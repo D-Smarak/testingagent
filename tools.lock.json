@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 1,
+  "tools": {
+    "pi": {
+      "repository": "https://github.com/earendil-works/pi.git",
+      "revision": "8b0caefc2260a28d2cec0a7ce3daef1d3de24776",
+      "sourcePath": "upstreams/pi",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "artemis": {
+      "repository": "https://github.com/google/artemis.git",
+      "revision": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "sourcePath": "upstreams/artemis",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "maestro": {
+      "repository": "https://github.com/mobile-dev-inc/Maestro.git",
+      "revision": "0df4cf3c8cad946e0494f462c6ce4987145cd36f",
+      "sourcePath": "upstreams/maestro",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "playwright": {
+      "repository": "https://github.com/microsoft/playwright.git",
+      "revision": "b8336b3b7207be8af5439bf5de53252edde158cf",
+      "sourcePath": "upstreams/playwright",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "postgres": {
+      "repository": "https://github.com/postgres/postgres.git",
+      "revision": "cf765d6e1451c133f131b2ce8aa2cdc306f451b9",
+      "sourcePath": "upstreams/postgres",
+      "licenseFiles": [],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "seaweedfs": {
+      "repository": "https://github.com/seaweedfs/seaweedfs.git",
+      "revision": "74abcb630e8e6595d14c3a33f0123ab22034a194",
+      "sourcePath": "upstreams/seaweedfs",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "rclone": {
+      "repository": "https://github.com/rclone/rclone.git",
+      "revision": "1d11d94927304e801b951f5360b59eab57209418",
+      "sourcePath": "upstreams/rclone",
+      "licenseFiles": [
+        "COPYING"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "openbao": {
+      "repository": "https://github.com/openbao/openbao.git",
+      "revision": "9381054a7f11912003501efe5c335afb54b70a36",
+      "sourcePath": "upstreams/openbao",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "sops": {
+      "repository": "https://github.com/getsops/sops.git",
+      "revision": "453e7e6ab01b1340dca9f9025fd8430229320f97",
+      "sourcePath": "upstreams/sops",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "age": {
+      "repository": "https://github.com/FiloSottile/age.git",
+      "revision": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+      "sourcePath": "upstreams/age",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "passbolt": {
+      "repository": "https://github.com/passbolt/passbolt_api.git",
+      "revision": "5de65b8491b925fdf500e1b06e1f6fafa3b7bc29",
+      "sourcePath": "upstreams/passbolt",
+      "licenseFiles": [
+        "LICENSE.txt"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "passbolt-cli": {
+      "repository": "https://github.com/passbolt/go-passbolt-cli.git",
+      "revision": "5ad2e0f1b19c53aec5e228226f3e708097adf92d",
+      "sourcePath": "upstreams/passbolt-cli",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "restic": {
+      "repository": "https://github.com/restic/restic.git",
+      "revision": "dd09b6bd01af220b1d5d95c0d4d7d472e05e05c4",
+      "sourcePath": "upstreams/restic",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "prometheus": {
+      "repository": "https://github.com/prometheus/prometheus.git",
+      "revision": "8d8dc0ccc564c9c350c403326839e16a0a07c185",
+      "sourcePath": "upstreams/prometheus",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "grafana": {
+      "repository": "https://github.com/grafana/grafana.git",
+      "revision": "82187be1b526e498be30fe081c63a2b21c4a550f",
+      "sourcePath": "upstreams/grafana",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "node_exporter": {
+      "repository": "https://github.com/prometheus/node_exporter.git",
+      "revision": "32d5bccdaff4ede0b0412af4536ce83ee7ab5f6e",
+      "sourcePath": "upstreams/node_exporter",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "alertmanager": {
+      "repository": "https://github.com/prometheus/alertmanager.git",
+      "revision": "f4ef433b5d55e6d2395166d4ee40e73866e34507",
+      "sourcePath": "upstreams/alertmanager",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "otel-collector": {
+      "repository": "https://github.com/open-telemetry/opentelemetry-collector-contrib.git",
+      "revision": "9ba242a9ccf30502da4b93ba2af22d7d5265a688",
+      "sourcePath": "upstreams/otel-collector",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "signoz": {
+      "repository": "https://github.com/SigNoz/signoz.git",
+      "revision": "1e89b49ecfea7cd6fb64d044d7ae5ac1fcccefbc",
+      "sourcePath": "upstreams/signoz",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "signoz-foundry": {
+      "repository": "https://github.com/SigNoz/foundry.git",
+      "revision": "0b874c0d7ddf0a689b1853d8fdb8efb72cd284d8",
+      "sourcePath": "upstreams/signoz-foundry",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "gatus": {
+      "repository": "https://github.com/TwiN/gatus.git",
+      "revision": "fae6edef2f288c47c294fbe55453b92390551869",
+      "sourcePath": "upstreams/gatus",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "schemathesis": {
+      "repository": "https://github.com/schemathesis/schemathesis.git",
+      "revision": "5415fd739ac0c58be4ad52b2f7b5fb48620ed529",
+      "sourcePath": "upstreams/schemathesis",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "k6": {
+      "repository": "https://github.com/grafana/k6.git",
+      "revision": "8ba085f9e15cb059ba82a1ef91e76d056da63d99",
+      "sourcePath": "upstreams/k6",
+      "licenseFiles": [
+        "LICENSE.md"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "toxiproxy": {
+      "repository": "https://github.com/Shopify/toxiproxy.git",
+      "revision": "49299d8838525126e09c85ebe0ba89940a3261e5",
+      "sourcePath": "upstreams/toxiproxy",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "gitleaks": {
+      "repository": "https://github.com/gitleaks/gitleaks.git",
+      "revision": "5f6ec56cfa6f8c67648d863582c7ae2f206d5c1c",
+      "sourcePath": "upstreams/gitleaks",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "trivy": {
+      "repository": "https://github.com/aquasecurity/trivy.git",
+      "revision": "4e948808830af7bc0f02c9f8107ab0e9d2d4efce",
+      "sourcePath": "upstreams/trivy",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "ansible": {
+      "repository": "https://github.com/ansible/ansible.git",
+      "revision": "c7f8de207a51ba73f49e10e4e9e3d9fdcc709088",
+      "sourcePath": "upstreams/ansible",
+      "licenseFiles": [
+        "COPYING",
+        "licenses"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "caddy": {
+      "repository": "https://github.com/caddyserver/caddy.git",
+      "revision": "71c5812cfeb7ce9ab471d323ccd98e6fb7cf8d26",
+      "sourcePath": "upstreams/caddy",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "scrcpy": {
+      "repository": "https://github.com/Genymobile/scrcpy.git",
+      "revision": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+      "sourcePath": "upstreams/scrcpy",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    },
+    "mailpit": {
+      "repository": "https://github.com/axllent/mailpit.git",
+      "revision": "537308555e84010801cea9486a532676bce3abf4",
+      "sourcePath": "upstreams/mailpit",
+      "licenseFiles": [
+        "LICENSE"
+      ],
+      "sourceStatus": "cloned",
+      "updatedAt": "2026-10-26T21:41:53Z"
+    }
+  }
+}

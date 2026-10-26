@@ -1,0 +1,2 @@
+import fs from 'node:fs';import path from 'node:path';import {db} from '../apps/coordinator/src/db.ts';import {getEvidence} from '../apps/coordinator/src/storage.ts';
+const dest=path.resolve(process.argv[2]);fs.mkdirSync(dest,{recursive:true});try{for(const a of (await db.query("SELECT * FROM artifacts WHERE status='available'")).rows){const v=await getEvidence(a.object_key);fs.writeFileSync(path.join(dest,a.id+'-'+a.name),await v.Body!.transformToByteArray());}console.log('Available artifacts exported for encrypted backup');}finally{await db.end();}

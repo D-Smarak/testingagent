@@ -1,0 +1,14 @@
+storage:
+  type: sqlite
+  path: /data/gatus.db
+endpoints:
+  - name: coordinator
+    group: testingagent
+    url: http://coordinator:18401/health
+    interval: 10s
+    conditions: ["[STATUS] == 200"]
+  - name: pilot
+    group: testingagent
+    url: http://pilot-web:18500/health
+    interval: 10s
+    conditions: ["[STATUS] == 200"]

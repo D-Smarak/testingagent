@@ -1,0 +1,6 @@
+appId: internal.testingagent.pilot
+---
+- launchApp:
+    clearState: true
+- tapOn: "Calculate total"
+- assertVisible: 'Total: $15.00'

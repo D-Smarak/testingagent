@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for cmd in node npm python3 podman git docker-compose; do
+  command -v "$cmd" >/dev/null || { echo "Prerequisite missing: $cmd. Install it before resuming bootstrap."; exit 1; }
+done
+[ "$(podman info --format '{{.Host.Security.Rootless}}')" = true ] || { echo 'Use the existing rootless Podman account.'; exit 1; }
+mkdir -p .state/logs .tools .secrets
+chmod 700 .secrets
+npm ci --ignore-scripts
+python3 scripts/upstreams.py
+python3 scripts/install-tools.py
+UV_PYTHON_BIN_DIR="$PWD/.tools/bin" .tools/bin/uv python install 3.12.15 --install-dir .tools/python
+if [ ! -d .tools/artemis-venv ]; then .tools/bin/uv venv --python "$(find "$PWD/.tools/python" -path '*/bin/python3.12' -print -quit)" .tools/artemis-venv; fi
+.tools/bin/uv pip install --python .tools/artemis-venv/bin/python -r requirements.tools.lock.txt
+PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/playwright" node_modules/.bin/playwright install chromium
+python3 scripts/infra.py core
+python3 scripts/init-secrets.py
+python3 scripts/build-job-image.py
+npm run build
+bin/testingagent up
+bin/testingagent doctor --json

@@ -1,0 +1,626 @@
+{
+  "name": "testingagent",
+  "services": {
+    "postgres": {
+      "image": "docker.io/library/postgres@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
+      "profiles": [
+        "core"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "environment": {
+        "POSTGRES_USER": "testingagent",
+        "POSTGRES_DB": "testingagent",
+        "POSTGRES_PASSWORD": "${TA_DATABASE_PASSWORD}"
+      },
+      "ports": [
+        "127.0.0.1:15432:5432"
+      ],
+      "volumes": [
+        "postgres_data:/var/lib/postgresql/data"
+      ],
+      "mem_limit": "384m",
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "pg_isready -U testingagent"
+        ],
+        "interval": "5s",
+        "timeout": "3s",
+        "retries": 20
+      }
+    },
+    "seaweedfs": {
+      "image": "docker.io/chrislusf/seaweedfs@sha256:b2e51562743be5637381a82eeeee4872eb2f86994b723d25a1bbd171855fe18d",
+      "profiles": [
+        "core"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "user": "0:0",
+      "entrypoint": [
+        "/usr/bin/weed"
+      ],
+      "command": [
+        "server",
+        "-s3",
+        "-dir=/data",
+        "-ip=seaweedfs",
+        "-ip.bind=0.0.0.0",
+        "-s3.config=/etc/seaweed/s3.json",
+        "-master.volumeSizeLimitMB=256",
+        "-volume.max=16"
+      ],
+      "ports": [
+        "127.0.0.1:18333:8333"
+      ],
+      "volumes": [
+        "seaweed_data:/data",
+        "./.secrets/seaweed-s3.json:/etc/seaweed/s3.json:ro,Z"
+      ],
+      "mem_limit": "384m"
+    },
+    "openbao": {
+      "image": "quay.io/openbao/openbao@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f",
+      "profiles": [
+        "core"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "command": [
+        "server",
+        "-config=/etc/openbao/config.hcl"
+      ],
+      "ports": [
+        "127.0.0.1:18200:8200"
+      ],
+      "volumes": [
+        "bao_data:/openbao/data",
+        "./infra/config/openbao.hcl:/etc/openbao/config.hcl:ro,Z"
+      ],
+      "mem_limit": "192m"
+    },
+    "coordinator": {
+      "build": {
+        "context": ".",
+        "dockerfile": "Containerfile"
+      },
+      "image": "localhost/testingagent-coordinator:0.1.0",
+      "profiles": [
+        "app"
+      ],
+      "restart": "unless-stopped",
+      "ports": [
+        "127.0.0.1:18401:18401"
+      ],
+      "environment": {
+        "HOST": "0.0.0.0",
+        "PORT": "18401",
+        "TESTINGAGENT_ROOT": "/app",
+        "DATABASE_URL": "postgresql://testingagent:${TA_DATABASE_PASSWORD}@postgres:5432/testingagent",
+        "S3_ENDPOINT": "http://seaweedfs:8333",
+        "BAO_ADDR": "http://openbao:8200"
+      },
+      "volumes": [
+        "./.secrets:/app/.secrets:ro,z",
+        "./.state:/app/.state:rw,z"
+      ],
+      "mem_limit": "384m",
+      "labels": {
+        "testingagent.managed": "true"
+      }
+    },
+    "pilot-web": {
+      "image": "docker.io/library/node@sha256:2dd9a4f758e173b65fee15388f7706af6fb01ef50cf7a2c0538711d67a6981ae",
+      "profiles": [
+        "app"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "command": [
+        "node",
+        "server.mjs"
+      ],
+      "working_dir": "/workspace",
+      "environment": {
+        "HOST": "0.0.0.0",
+        "PORT": "18500"
+      },
+      "volumes": [
+        "./.state/pilots/web:/workspace:ro,z"
+      ],
+      "mem_limit": "96m"
+    },
+    "caddy": {
+      "image": "docker.io/library/caddy@sha256:04913b1da43339a40ad1ea87827d70a576ac5aa6cf674c6e24fdca675887533a",
+      "profiles": [
+        "app"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "ports": [
+        "127.0.0.1:18400:8080"
+      ],
+      "volumes": [
+        "./infra/config/Caddyfile:/etc/caddy/Caddyfile:ro,Z"
+      ],
+      "mem_limit": "64m"
+    },
+    "prometheus": {
+      "image": "docker.io/prom/prometheus@sha256:d445d1806b38f85b5c394a1b87f94113fde0473b45245922c2e8b1bd41fa68ae",
+      "profiles": [
+        "metrics"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "volumes": [
+        "./infra/config/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z",
+        "prometheus_data:/prometheus"
+      ],
+      "ports": [
+        "127.0.0.1:19090:9090"
+      ],
+      "command": [
+        "--config.file=/etc/prometheus/prometheus.yml",
+        "--storage.tsdb.retention.time=2d"
+      ],
+      "mem_limit": "384m"
+    },
+    "grafana": {
+      "image": "docker.io/grafana/grafana@sha256:7b22f3edf947329d75eba7a62d9f6ea1ac1e786736813ef7a98cfb275a52e49b",
+      "profiles": [
+        "metrics"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "environment": {
+        "GF_SECURITY_ADMIN_USER": "admin",
+        "GF_SECURITY_ADMIN_PASSWORD": "${TA_GRAFANA_PASSWORD}",
+        "GF_USERS_ALLOW_SIGN_UP": "false"
+      },
+      "volumes": [
+        "grafana_data:/var/lib/grafana",
+        "./infra/grafana/provisioning:/etc/grafana/provisioning:ro,Z",
+        "./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro,Z"
+      ],
+      "ports": [
+        "127.0.0.1:13000:3000"
+      ],
+      "mem_limit": "256m"
+    },
+    "alertmanager": {
+      "image": "quay.io/prometheus/alertmanager@sha256:84967b9b7ba45e38a9278d3e594305f43d4993c310df3905b51138b816c365f3",
+      "profiles": [
+        "metrics"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "user": "0:0",
+      "volumes": [
+        "./.secrets/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro,z"
+      ],
+      "ports": [
+        "127.0.0.1:19093:9093"
+      ],
+      "mem_limit": "96m"
+    },
+    "node_exporter": {
+      "image": "quay.io/prometheus/node-exporter@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0",
+      "profiles": [
+        "metrics"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "command": [
+        "--path.rootfs=/host"
+      ],
+      "volumes": [
+        "/:/host:ro,rslave"
+      ],
+      "security_opt": [
+        "label=disable"
+      ],
+      "ports": [
+        "127.0.0.1:19100:9100"
+      ],
+      "mem_limit": "64m"
+    },
+    "gatus": {
+      "image": "ghcr.io/twin/gatus@sha256:d04f9cc90641cb9728fa04c635da5c290258047c91ca0d3b3a50da7be407c5cf",
+      "profiles": [
+        "metrics"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "user": "0:0",
+      "volumes": [
+        "./.secrets/gatus.yml:/config/config.yaml:ro,z",
+        "gatus_data:/data"
+      ],
+      "ports": [
+        "127.0.0.1:18480:8080"
+      ],
+      "mem_limit": "96m"
+    },
+    "otel": {
+      "image": "docker.io/otel/opentelemetry-collector-contrib@sha256:7f22d2a6748110ffb6a59bc0df448bccbf501cdb667d610ede4c61d3863d5849",
+      "profiles": [
+        "telemetry"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "command": [
+        "--config=/etc/otel/config.yaml"
+      ],
+      "volumes": [
+        "./infra/config/otel.yaml:/etc/otel/config.yaml:ro,Z"
+      ],
+      "ports": [
+        "127.0.0.1:14317:4317",
+        "127.0.0.1:14318:4318"
+      ],
+      "mem_limit": "192m"
+    },
+    "toxiproxy": {
+      "image": "ghcr.io/shopify/toxiproxy@sha256:5d3dae09bc185dcc5ff6cf43abf6062a4a720aff0c4306a471e773acdcd107aa",
+      "profiles": [
+        "resilience"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "ports": [
+        "127.0.0.1:18474:8474",
+        "127.0.0.1:18501:18501"
+      ],
+      "mem_limit": "64m"
+    },
+    "mariadb": {
+      "image": "docker.io/library/mariadb@sha256:d689f65e09e887e96db5c40ca3957dd9f4e3fad3516baec96d7726c78a5fc2ee",
+      "profiles": [
+        "sharing"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "environment": {
+        "MARIADB_ROOT_PASSWORD": "${TA_PASSBOLT_DB_PASSWORD}",
+        "MARIADB_DATABASE": "passbolt",
+        "MARIADB_USER": "passbolt",
+        "MARIADB_PASSWORD": "${TA_PASSBOLT_DB_PASSWORD}"
+      },
+      "volumes": [
+        "passbolt_db:/var/lib/mysql"
+      ],
+      "mem_limit": "384m"
+    },
+    "passbolt": {
+      "image": "docker.io/passbolt/passbolt@sha256:4a9ef89423fbbd64dbda1ebc55608a2df0e6474b96c77b4d03f3482f4eaa41c3",
+      "profiles": [
+        "sharing"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "environment": {
+        "APP_FULL_BASE_URL": "http://127.0.0.1:18481",
+        "DATASOURCES_DEFAULT_HOST": "mariadb",
+        "DATASOURCES_DEFAULT_USERNAME": "passbolt",
+        "DATASOURCES_DEFAULT_PASSWORD": "${TA_PASSBOLT_DB_PASSWORD}",
+        "DATASOURCES_DEFAULT_DATABASE": "passbolt",
+        "EMAIL_TRANSPORT_DEFAULT_HOST": "mailpit",
+        "EMAIL_TRANSPORT_DEFAULT_PORT": "1025",
+        "PASSBOLT_SSL_FORCE": "false"
+      },
+      "volumes": [
+        "passbolt_gpg:/etc/passbolt/gpg",
+        "passbolt_jwt:/etc/passbolt/jwt"
+      ],
+      "ports": [
+        "127.0.0.1:18481:8080"
+      ],
+      "mem_limit": "384m",
+      "depends_on": [
+        "mariadb",
+        "mailpit"
+      ]
+    },
+    "mailpit": {
+      "image": "docker.io/axllent/mailpit@sha256:0790692be935ea4420d085694f7985b1f692ca6a8771ab0e0bd8ba75ac180498",
+      "profiles": [
+        "sharing"
+      ],
+      "restart": "unless-stopped",
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "ports": [
+        "127.0.0.1:18025:8025",
+        "127.0.0.1:11025:1025"
+      ],
+      "mem_limit": "64m"
+    },
+    "ingester": {
+      "command": [
+        "-c",
+        "/signoz-otel-collector migrate sync check &&\n/signoz-otel-collector --config=/etc/otel-collector-config.yaml --manager-config=/etc/opamp-config.yaml --copy-path=/var/tmp/collector-config.yaml\n"
+      ],
+      "entrypoint": [
+        "/bin/sh"
+      ],
+      "environment": [
+        "SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_DSN=tcp://signoz-telemetrystore-clickhouse-0-0:9000",
+        "SIGNOZ_OTEL_COLLECTOR_TIMEOUT=10m"
+      ],
+      "image": "docker.io/signoz/signoz-otel-collector@sha256:22d722ef43373ec89f612b6c8535189aded062f2dae34ae78a248edf5f674841",
+      "networks": {
+        "signoz-network": {
+          "aliases": [
+            "signoz-ingester"
+          ]
+        }
+      },
+      "ports": [
+        "127.0.0.1:19417:4317",
+        "127.0.0.1:19418:4318"
+      ],
+      "restart": "unless-stopped",
+      "volumes": [
+        "./infra/signoz/ingester/ingester.yaml:/etc/otel-collector-config.yaml:ro,z",
+        "./infra/signoz/ingester/opamp.yaml:/etc/opamp-config.yaml:ro,z"
+      ],
+      "profiles": [
+        "signoz"
+      ],
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "mem_limit": "512m"
+    },
+    "signoz-metastore-postgres-0": {
+      "environment": [
+        "POSTGRES_DB=signoz",
+        "POSTGRES_PASSWORD=signoz",
+        "POSTGRES_USER=signoz"
+      ],
+      "healthcheck": {
+        "interval": "30s",
+        "retries": 3,
+        "start_period": "30s",
+        "test": [
+          "CMD-SHELL",
+          "pg_isready -U signoz -d signoz"
+        ],
+        "timeout": "10s"
+      },
+      "image": "docker.io/library/postgres@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97",
+      "networks": [
+        "signoz-network"
+      ],
+      "restart": "unless-stopped",
+      "volumes": [
+        "signoz-metastore-postgres-0-data:/var/lib/postgresql/data"
+      ],
+      "profiles": [
+        "signoz"
+      ],
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "mem_limit": "256m"
+    },
+    "signoz-signoz-0": {
+      "environment": [
+        "SIGNOZ_SQLSTORE_POSTGRES_DSN=postgres://signoz:signoz@signoz-metastore-postgres-0:5432/signoz?sslmode=disable",
+        "SIGNOZ_SQLSTORE_PROVIDER=postgres",
+        "SIGNOZ_TELEMETRYSTORE_CLICKHOUSE_DSN=tcp://signoz-telemetrystore-clickhouse-0-0:9000",
+        "SIGNOZ_TELEMETRYSTORE_PROVIDER=clickhouse"
+      ],
+      "healthcheck": {
+        "interval": "30s",
+        "retries": 3,
+        "start_period": "60s",
+        "test": [
+          "CMD",
+          "wget",
+          "--spider",
+          "-q",
+          "http://localhost:8080/api/v1/health"
+        ],
+        "timeout": "10s"
+      },
+      "image": "docker.io/signoz/signoz@sha256:9ac8554f0d31e07a5ce04ee7708fecc15209f5a1af0fb48f5c37ca0ad6b038fc",
+      "networks": [
+        "signoz-network"
+      ],
+      "ports": [
+        "127.0.0.1:19400:8080"
+      ],
+      "restart": "unless-stopped",
+      "profiles": [
+        "signoz"
+      ],
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "mem_limit": "512m",
+      "volumes": []
+    },
+    "signoz-telemetrykeeper-clickhousekeeper-0": {
+      "entrypoint": [
+        "/usr/bin/clickhouse-keeper",
+        "--config-file=/etc/clickhouse-keeper/keeper.yaml"
+      ],
+      "healthcheck": {
+        "interval": "30s",
+        "retries": 3,
+        "start_period": "40s",
+        "test": [
+          "CMD",
+          "clickhouse-keeper-client",
+          "-h",
+          "localhost",
+          "-p",
+          "9181",
+          "-q",
+          "ls"
+        ],
+        "timeout": "10s"
+      },
+      "image": "docker.io/clickhouse/clickhouse-keeper@sha256:525b8b0f93ccb371131c46f22a066ea43d33d74aba314203e8044609945d8524",
+      "networks": [
+        "signoz-network"
+      ],
+      "restart": "unless-stopped",
+      "volumes": [
+        "signoz-telemetrykeeper-0-data:/var/lib/clickhouse-keeper",
+        "./infra/signoz/telemetrykeeper/clickhousekeeper/keeper-0.yaml:/etc/clickhouse-keeper/keeper.yaml:ro,z"
+      ],
+      "profiles": [
+        "signoz"
+      ],
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "mem_limit": "256m"
+    },
+    "signoz-telemetrystore-clickhouse-0-0": {
+      "depends_on": {
+        "signoz-telemetrykeeper-clickhousekeeper-0": {
+          "condition": "service_healthy"
+        },
+        "signoz-telemetrystore-clickhouse-user-scripts": {
+          "condition": "service_completed_successfully"
+        }
+      },
+      "environment": [
+        "CLICKHOUSE_SKIP_USER_SETUP=1",
+        "CLICKHOUSE_CONFIG=/etc/clickhouse-server/config-0-0.yaml"
+      ],
+      "healthcheck": {
+        "interval": "30s",
+        "retries": 3,
+        "start_period": "40s",
+        "test": [
+          "CMD",
+          "wget",
+          "--spider",
+          "-q",
+          "http://localhost:8123/ping"
+        ],
+        "timeout": "10s"
+      },
+      "image": "docker.io/clickhouse/clickhouse-server@sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
+      "networks": [
+        "signoz-network"
+      ],
+      "restart": "unless-stopped",
+      "volumes": [
+        "signoz-telemetrystore-0-0-data:/var/lib/clickhouse",
+        "signoz-telemetrystore-user-scripts:/var/lib/clickhouse/user_scripts:ro",
+        "./infra/signoz/telemetrystore/clickhouse/config-0-0.yaml:/etc/clickhouse-server/config-0-0.yaml:ro,z",
+        "./infra/signoz/telemetrystore/clickhouse/functions.yaml:/etc/clickhouse-server/functions.yaml:ro,z"
+      ],
+      "profiles": [
+        "signoz"
+      ],
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "mem_limit": "2048m"
+    },
+    "signoz-telemetrystore-clickhouse-user-scripts": {
+      "command": [
+        "bash",
+        "-c",
+        "version=\"v0.0.1\"\nnode_os=$$(uname -s | tr '[:upper:]' '[:lower:]')\nnode_arch=$$(uname -m | sed s/aarch64/arm64/ | sed s/x86_64/amd64/)\necho \"Fetching histogram-binary for $${node_os}/$${node_arch}\"\ncd /tmp\nwget -O histogram-quantile.tar.gz \"https://github.com/SigNoz/signoz/releases/download/histogram-quantile%2F$${version}/histogram-quantile_$${node_os}_$${node_arch}.tar.gz\"\ntar -xvzf histogram-quantile.tar.gz\nmv histogram-quantile /var/lib/clickhouse/user_scripts/histogramQuantile"
+      ],
+      "image": "docker.io/clickhouse/clickhouse-server@sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
+      "networks": [
+        "signoz-network"
+      ],
+      "restart": "on-failure",
+      "volumes": [
+        "signoz-telemetrystore-user-scripts:/var/lib/clickhouse/user_scripts"
+      ],
+      "profiles": [
+        "signoz"
+      ],
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "mem_limit": "256m"
+    },
+    "signoz-telemetrystore-migrator": {
+      "command": [
+        "-c",
+        "/signoz-otel-collector migrate ready &&\n/signoz-otel-collector migrate bootstrap &&\n/signoz-otel-collector migrate sync up &&\n/signoz-otel-collector migrate async up\n"
+      ],
+      "entrypoint": [
+        "/bin/sh"
+      ],
+      "environment": [
+        "SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_DSN=tcp://signoz-telemetrystore-clickhouse-0-0:9000",
+        "SIGNOZ_OTEL_COLLECTOR_TIMEOUT=10m"
+      ],
+      "image": "docker.io/signoz/signoz-otel-collector@sha256:22d722ef43373ec89f612b6c8535189aded062f2dae34ae78a248edf5f674841",
+      "networks": [
+        "signoz-network"
+      ],
+      "restart": "on-failure",
+      "profiles": [
+        "signoz"
+      ],
+      "labels": {
+        "testingagent.managed": "true"
+      },
+      "mem_limit": "256m",
+      "volumes": []
+    }
+  },
+  "volumes": {
+    "postgres_data": {},
+    "seaweed_data": {},
+    "bao_data": {},
+    "prometheus_data": {},
+    "grafana_data": {},
+    "gatus_data": {},
+    "passbolt_db": {},
+    "passbolt_gpg": {},
+    "passbolt_jwt": {},
+    "signoz-metastore-postgres-0-data": {},
+    "signoz-telemetrykeeper-0-data": {},
+    "signoz-telemetrystore-0-0-data": {},
+    "signoz-telemetrystore-user-scripts": {}
+  },
+  "networks": {
+    "signoz-network": {
+      "name": "testingagent-signoz-network"
+    }
+  }
+}

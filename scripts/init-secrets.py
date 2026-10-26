@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+import json,pathlib,urllib.request,urllib.error,time
+ROOT=pathlib.Path(__file__).resolve().parents[1];D=ROOT/'.secrets';URL='http://127.0.0.1:18200/v1/'
+def write(name,value):
+ p=D/name;p.write_text(value);p.chmod(0o600)
+def call(method,p,data=None,token=None):
+ body=json.dumps(data).encode() if data is not None else None
+ headers={'Content-Type':'application/json'}
+ if token:headers['X-Vault-Token']=token
+ req=urllib.request.Request(URL+p,data=body,method=method,headers=headers)
+ try:
+  with urllib.request.urlopen(req,timeout=15) as r:return json.load(r) if r.status!=204 else {}
+ except urllib.error.HTTPError as e:
+  if e.code==204:return {}
+  raise RuntimeError('OpenBao '+p+' returned HTTP '+str(e.code)) from None
+for _ in range(30):
+ try:status=call('GET','sys/init');break
+ except Exception:time.sleep(1)
+else:raise SystemExit('OpenBao did not become reachable')
+bundle=D/'bao-recovery.json'
+if not status['initialized']:
+ result=call('PUT','sys/init',{'secret_shares':1,'secret_threshold':1});write(bundle.name,json.dumps(result,indent=2)+'\n')
+if not bundle.exists():raise SystemExit('OpenBao is initialized but local recovery material is missing; refusing to reinitialize')
+recovery=json.loads(bundle.read_text());root_token=recovery['root_token']
+if call('GET','sys/seal-status')['sealed']:
+ call('PUT','sys/unseal',{'key':recovery['keys'][0]})
+mounts=call('GET','sys/mounts',token=root_token)
+if 'secret/' not in mounts:call('POST','sys/mounts/secret',{'type':'kv','options':{'version':'2'}},root_token)
+policy='path "secret/data/providers/openrouter" { capabilities = ["read"] }\npath "secret/data/testingagent/*" { capabilities = ["create", "read", "update", "delete"] }\n'
+call('PUT','sys/policies/acl/testingagent-app',{'policy':policy},root_token)
+app_token=D/'bao-app-token'
+if app_token.exists():
+ try:call('POST','auth/token/renew-self',{},app_token.read_text().strip())
+ except RuntimeError:app_token.unlink()
+if not app_token.exists():
+ token=call('POST','auth/token/create',{'policies':['testingagent-app'],'ttl':'720h','renewable':True,'display_name':'testingagent-local'},root_token)['auth']['client_token'];write(app_token.name,token+'\n')
+keyfile=D/'openrouter.key'
+if keyfile.exists():
+ key=keyfile.read_text().strip()
+ if '\n' in key or not key.startswith('sk-'):raise SystemExit('OpenRouter file must contain one API key, not an environment assignment')
+ call('POST','secret/data/providers/openrouter',{'data':{'apiKey':key}},root_token);keyfile.chmod(0o600)
+ print('OpenRouter credential imported into persistent OpenBao; value not displayed')
+else:print('OpenRouter credential missing; live calls remain unavailable')
+call('POST','secret/data/testingagent/bootstrap',{'data':{'value':'synthetic-roundtrip'}},root_token)
+assert call('GET','secret/data/testingagent/bootstrap',token=app_token.read_text().strip())['data']['data']['value']=='synthetic-roundtrip'
+try:
+ call('GET','sys/policies/acl',token=app_token.read_text().strip())
+ raise SystemExit('Scoped token unexpectedly has administrative policy access')
+except RuntimeError:pass
+print('OpenBao persistent initialization, scoped secret roundtrip and administrative denial passed')
