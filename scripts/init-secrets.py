@@ -8,11 +8,15 @@ def call(method,p,data=None,token=None):
  headers={'Content-Type':'application/json'}
  if token:headers['X-Vault-Token']=token
  req=urllib.request.Request(URL+p,data=body,method=method,headers=headers)
- try:
-  with urllib.request.urlopen(req,timeout=15) as r:return json.load(r) if r.status!=204 else {}
- except urllib.error.HTTPError as e:
-  if e.code==204:return {}
-  raise RuntimeError('OpenBao '+p+' returned HTTP '+str(e.code)) from None
+ safe_retry=method=='GET' or (method=='PUT' and p.startswith('sys/policies/'))
+ for attempt in range(30 if safe_retry else 1):
+  try:
+   with urllib.request.urlopen(req,timeout=15) as r:return json.load(r) if r.status!=204 else {}
+  except urllib.error.HTTPError as e:
+   if e.code==204:return {}
+   if safe_retry and e.code in [429,500,502,503] and attempt<29:time.sleep(.5);continue
+   raise RuntimeError('OpenBao '+p+' returned HTTP '+str(e.code)) from None
+
 for _ in range(30):
  try:status=call('GET','sys/init');break
  except Exception:time.sleep(1)
@@ -24,6 +28,11 @@ if not bundle.exists():raise SystemExit('OpenBao is initialized but local recove
 recovery=json.loads(bundle.read_text());root_token=recovery['root_token']
 if call('GET','sys/seal-status')['sealed']:
  call('PUT','sys/unseal',{'key':recovery['keys'][0]})
+for _ in range(60):
+ try:
+  call('GET','sys/health');break
+ except (RuntimeError,urllib.error.URLError):time.sleep(.5)
+else:raise SystemExit('OpenBao is unsealed but its active storage is not ready; resume testingagent up after checking its logs')
 mounts=call('GET','sys/mounts',token=root_token)
 if 'secret/' not in mounts:call('POST','sys/mounts/secret',{'type':'kv','options':{'version':'2'}},root_token)
 policy='path "secret/data/providers/openrouter" { capabilities = ["read"] }\npath "secret/data/testingagent/*" { capabilities = ["create", "read", "update", "delete"] }\n'

@@ -101,7 +101,7 @@ app.post('/model/v1/chat/completions',async(req:any,reply)=>{const response=awai
 app.get('/model/v1/models',async()=>modelsCatalog());
 const dashboard=path.join(root,'apps/dashboard/dist');
 if(fs.existsSync(dashboard)){await app.register(fastifyStatic,{root:dashboard,prefix:'/'});app.setNotFoundHandler((req,reply)=>{if(req.url.startsWith('/api/')||req.url.startsWith('/model/'))return reply.code(404).send({error:'Not found'});return reply.sendFile('index.html');});}
-await migrate();await db.query("UPDATE model_usage SET status='uncertain',error=COALESCE(error,'Coordinator restarted before provider usage could be reconciled; reservation retained') WHERE status='reserved'");await ensureBucket();await reconcile();
+await migrate();await db.query("UPDATE model_usage SET status='uncertain',error=COALESCE(error,'Coordinator restarted before provider usage could be reconciled; reservation retained') WHERE status='reserved'");for(let attempt=0;;attempt++){try{await ensureBucket();break;}catch(e){if(attempt>=29)throw e;await new Promise(r=>setTimeout(r,1000));}}await reconcile();
 const interval=setInterval(()=>reconcile().catch(e=>app.log.warn(redact(String(e)))),15000);interval.unref();
 await app.listen({port:config.port,host:config.host});
 fs.writeFileSync(path.join(state,'coordinator.pid'),String(process.pid));

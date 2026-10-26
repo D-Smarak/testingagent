@@ -3,8 +3,9 @@ import pathlib,shutil,subprocess,json,sys
 ROOT=pathlib.Path(__file__).resolve().parents[1];BASE=ROOT/'.state/pilots';BASE.mkdir(parents=True,exist_ok=True)
 for name in ['web','android']:
  dest=BASE/name
- if dest.exists():continue
- shutil.copytree(ROOT/'fixtures'/name,dest)
+ if (dest/'.git').exists():continue
+ if dest.exists() and any(dest.iterdir()):raise SystemExit('Managed pilot directory is nonempty but has no Git metadata: '+str(dest))
+ shutil.copytree(ROOT/'fixtures'/name,dest,dirs_exist_ok=True)
  if name=='web':
   for f in ['check.mjs','unit-check.mjs']:(dest/f).unlink()
  else:(dest/'check.yaml').unlink()

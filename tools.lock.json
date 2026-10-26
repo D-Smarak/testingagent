@@ -206,7 +206,7 @@
       "verification": {
         "status": "pass",
         "evidence": ".state/integration-evidence/prometheus.json",
-        "recordedAt": "2026-10-26T21:36:54.326Z"
+        "recordedAt": "2026-10-26T22:31:51.932Z"
       }
     },
     "grafana": {
@@ -221,7 +221,7 @@
       "verification": {
         "status": "pass",
         "evidence": ".state/integration-evidence/grafana.json",
-        "recordedAt": "2026-10-26T21:36:54.538Z"
+        "recordedAt": "2026-10-26T22:31:52.021Z"
       }
     },
     "node_exporter": {
@@ -236,7 +236,7 @@
       "verification": {
         "status": "pass",
         "evidence": ".state/integration-evidence/node_exporter.json",
-        "recordedAt": "2026-10-26T21:36:54.347Z"
+        "recordedAt": "2026-10-26T22:31:51.951Z"
       }
     },
     "alertmanager": {
@@ -417,7 +417,7 @@
       "verification": {
         "status": "pass",
         "evidence": ".state/integration-evidence/caddy.json",
-        "recordedAt": "2026-10-26T21:30:13.575Z"
+        "recordedAt": "2026-10-26T22:31:52.034Z"
       }
     },
     "scrcpy": {
