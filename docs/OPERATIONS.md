@@ -52,3 +52,7 @@ Recovery: rerun `up` after host/container restart. It unseals the existing OpenB
 Supporting profiles: `bin/testingagent up --profile metrics`, `telemetry`, `sharing`, or `resilience`. SigNoz uses `python3 scripts/infra.py signoz`, adapted from the recorded Foundry source. Stop heavy profiles after their exercises. Local restic restore checks are not off-site disaster recovery. Never commit `.secrets`, downloaded tools, state, private keys, or upstream clones.
 
 Readiness is generated at `.state/reports/readiness.html` and `.json`. Missing exercises remain unverified. Phase 2 cannot begin before MVP review.
+
+Free-only operation is enabled following the user's execution update. The budget display separates settled usage from conservative reservations. Existing paid demonstration records remain visible. `testingagent models set ROLE MODEL_ID` changes an alias, but the gateway continues to reject priced models while free-only policy is enabled. No automatic paid fallback is permitted. Free provider rate limits can leave a model task blocked.
+
+For a failed/interrupted job with attempts remaining, `testingagent retry JOB_ID --wait` preserves the original attempt and evidence. A physical USB reconnection may require unplugging/reconnecting the cable; only the authorized device transport is targeted, never a shared ADB server restart. The pilot installer itself uses a queued exclusive device lease and validates the APK manifest's package before installation.

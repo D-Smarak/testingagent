@@ -14,3 +14,5 @@ export const config={port:Number(process.env.PORT||18401),host:process.env.HOST|
 export const digest=(v:string|Buffer)=>crypto.createHash('sha256').update(v).digest('hex');
 export function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&crypto.timingSafeEqual(x,y);}
 export function redact(v:string){return v.replace(/\bsk-(?:or-v1-)?[a-zA-Z0-9_-]{12,}\b/g,'[REDACTED]').replace(/(Bearer\s+)[a-zA-Z0-9._-]+/gi,'$1[REDACTED]');}
+
+fs.chmodSync(state,0o700);

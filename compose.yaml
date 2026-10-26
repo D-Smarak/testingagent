@@ -108,9 +108,17 @@
         "BAO_ADDR": "http://openbao:8200"
       },
       "volumes": [
-        "./.secrets:/app/.secrets:ro,z",
+        "./.secrets/coordinator-runtime.json:/app/.secrets/runtime.json:ro,z",
+        "./.secrets/bao-app-token:/app/.secrets/bao-app-token:ro,z",
         "./.state:/app/.state:rw,z"
       ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "read_only": true,
       "mem_limit": "384m",
       "labels": {
         "testingagent.managed": "true"

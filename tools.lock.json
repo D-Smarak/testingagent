@@ -9,7 +9,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/pi.json",
+        "recordedAt": "2026-10-26T22:24:10.329Z"
+      }
     },
     "artemis": {
       "repository": "https://github.com/google/artemis.git",
@@ -19,7 +24,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/artemis.json",
+        "recordedAt": "2026-10-26T22:24:10.314Z"
+      }
     },
     "maestro": {
       "repository": "https://github.com/mobile-dev-inc/Maestro.git",
@@ -29,7 +39,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/maestro.json",
+        "recordedAt": "2026-10-26T21:41:48.289Z"
+      }
     },
     "playwright": {
       "repository": "https://github.com/microsoft/playwright.git",
@@ -39,7 +54,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/playwright.json",
+        "recordedAt": "2026-10-26T21:38:36.779Z"
+      }
     },
     "postgres": {
       "repository": "https://github.com/postgres/postgres.git",
@@ -47,7 +67,12 @@
       "sourcePath": "upstreams/postgres",
       "licenseFiles": [],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/postgres.json",
+        "recordedAt": "2026-10-26T21:20:11.473Z"
+      }
     },
     "seaweedfs": {
       "repository": "https://github.com/seaweedfs/seaweedfs.git",
@@ -57,7 +82,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/seaweedfs.json",
+        "recordedAt": "2026-10-26T21:20:11.435Z"
+      }
     },
     "rclone": {
       "repository": "https://github.com/rclone/rclone.git",
@@ -67,7 +97,12 @@
         "COPYING"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/rclone.json",
+        "recordedAt": "2026-10-26T21:20:11.716Z"
+      }
     },
     "openbao": {
       "repository": "https://github.com/openbao/openbao.git",
@@ -77,7 +112,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/openbao.json",
+        "recordedAt": "2026-10-26T21:20:11.607Z"
+      }
     },
     "sops": {
       "repository": "https://github.com/getsops/sops.git",
@@ -87,7 +127,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/sops.json",
+        "recordedAt": "2026-10-26T21:20:11.789Z"
+      }
     },
     "age": {
       "repository": "https://github.com/FiloSottile/age.git",
@@ -97,7 +142,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/age.json",
+        "recordedAt": "2026-10-26T21:39:52.274Z"
+      }
     },
     "passbolt": {
       "repository": "https://github.com/passbolt/passbolt_api.git",
@@ -107,7 +157,12 @@
         "LICENSE.txt"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/passbolt.json",
+        "recordedAt": "2026-10-26T21:38:06.882Z"
+      }
     },
     "passbolt-cli": {
       "repository": "https://github.com/passbolt/go-passbolt-cli.git",
@@ -117,7 +172,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/passbolt-cli.json",
+        "recordedAt": "2026-10-26T21:38:06.889Z"
+      }
     },
     "restic": {
       "repository": "https://github.com/restic/restic.git",
@@ -127,7 +187,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/restic.json",
+        "recordedAt": "2026-10-26T21:23:31.509Z"
+      }
     },
     "prometheus": {
       "repository": "https://github.com/prometheus/prometheus.git",
@@ -137,7 +202,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/prometheus.json",
+        "recordedAt": "2026-10-26T21:36:54.326Z"
+      }
     },
     "grafana": {
       "repository": "https://github.com/grafana/grafana.git",
@@ -147,7 +217,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/grafana.json",
+        "recordedAt": "2026-10-26T21:36:54.538Z"
+      }
     },
     "node_exporter": {
       "repository": "https://github.com/prometheus/node_exporter.git",
@@ -157,7 +232,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/node_exporter.json",
+        "recordedAt": "2026-10-26T21:36:54.347Z"
+      }
     },
     "alertmanager": {
       "repository": "https://github.com/prometheus/alertmanager.git",
@@ -167,7 +247,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/alertmanager.json",
+        "recordedAt": "2026-10-26T21:37:08.585Z"
+      }
     },
     "otel-collector": {
       "repository": "https://github.com/open-telemetry/opentelemetry-collector-contrib.git",
@@ -177,7 +262,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/otel-collector.json",
+        "recordedAt": "2026-10-26T21:37:10.750Z"
+      }
     },
     "signoz": {
       "repository": "https://github.com/SigNoz/signoz.git",
@@ -187,7 +277,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/signoz.json",
+        "recordedAt": "2026-10-26T21:34:50.101Z"
+      }
     },
     "signoz-foundry": {
       "repository": "https://github.com/SigNoz/foundry.git",
@@ -197,7 +292,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/signoz-foundry.json",
+        "recordedAt": "2026-10-26T21:34:50.112Z"
+      }
     },
     "gatus": {
       "repository": "https://github.com/TwiN/gatus.git",
@@ -207,7 +307,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/gatus.json",
+        "recordedAt": "2026-10-26T21:38:06.571Z"
+      }
     },
     "schemathesis": {
       "repository": "https://github.com/schemathesis/schemathesis.git",
@@ -217,7 +322,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/schemathesis.json",
+        "recordedAt": "2026-10-26T21:23:53.792Z"
+      }
     },
     "k6": {
       "repository": "https://github.com/grafana/k6.git",
@@ -227,7 +337,12 @@
         "LICENSE.md"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/k6.json",
+        "recordedAt": "2026-10-26T21:20:17.370Z"
+      }
     },
     "toxiproxy": {
       "repository": "https://github.com/Shopify/toxiproxy.git",
@@ -237,7 +352,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/toxiproxy.json",
+        "recordedAt": "2026-10-26T21:30:39.575Z"
+      }
     },
     "gitleaks": {
       "repository": "https://github.com/gitleaks/gitleaks.git",
@@ -247,7 +367,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/gitleaks.json",
+        "recordedAt": "2026-10-26T21:21:26.338Z"
+      }
     },
     "trivy": {
       "repository": "https://github.com/aquasecurity/trivy.git",
@@ -257,7 +382,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/trivy.json",
+        "recordedAt": "2026-10-26T22:04:11.989Z"
+      }
     },
     "ansible": {
       "repository": "https://github.com/ansible/ansible.git",
@@ -268,7 +398,12 @@
         "licenses"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/ansible.json",
+        "recordedAt": "2026-10-26T21:20:22.285Z"
+      }
     },
     "caddy": {
       "repository": "https://github.com/caddyserver/caddy.git",
@@ -278,7 +413,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/caddy.json",
+        "recordedAt": "2026-10-26T21:30:13.575Z"
+      }
     },
     "scrcpy": {
       "repository": "https://github.com/Genymobile/scrcpy.git",
@@ -288,7 +428,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/scrcpy.json",
+        "recordedAt": "2026-10-26T21:32:32.098Z"
+      }
     },
     "mailpit": {
       "repository": "https://github.com/axllent/mailpit.git",
@@ -298,7 +443,12 @@
         "LICENSE"
       ],
       "sourceStatus": "cloned",
-      "updatedAt": "2026-10-26T21:41:53Z"
+      "updatedAt": "2026-10-26T21:41:53Z",
+      "verification": {
+        "status": "pass",
+        "evidence": ".state/integration-evidence/mailpit.json",
+        "recordedAt": "2026-10-26T21:39:52.293Z"
+      }
     }
   }
 }

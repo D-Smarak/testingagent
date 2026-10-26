@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Go module integrity checksum lines are not credentials"
+regexTarget = "line"
+regexes = ['''^\+?[A-Za-z0-9][A-Za-z0-9./_~+-]+ v[0-9][^ ]* h1:[A-Za-z0-9+/=]+$''']

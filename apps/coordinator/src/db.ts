@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS incidents(id uuid PRIMARY KEY, project_id uuid REFERE
 CREATE TABLE IF NOT EXISTS repair_attempts(id uuid PRIMARY KEY, incident_id uuid REFERENCES incidents, job_id uuid REFERENCES jobs NOT NULL, result jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS lessons(id uuid PRIMARY KEY, project_id uuid REFERENCES projects, incident_id uuid REFERENCES incidents, content text NOT NULL, verified boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS settings(key text PRIMARY KEY, value jsonb NOT NULL);
-INSERT INTO settings(key,value) VALUES('budget','{"limitUsd":10,"maxParallel":2,"maxOutputTokens":4096,"requestTimeoutSeconds":120}'),('models','{"triage":"google/gemini-2.5-flash-lite","coding":"deepseek/deepseek-v3.2","vision":"google/gemini-2.5-flash","verification":"qwen/qwen3-coder","escalation":"anthropic/claude-sonnet-4.5"}') ON CONFLICT DO NOTHING;
+INSERT INTO settings(key,value) VALUES('budget','{"limitUsd":10,"maxParallel":2,"maxOutputTokens":4096,"requestTimeoutSeconds":120,"freeOnly":true}'),('models','{"triage":"liquid/lfm-2.5-2.6b:free","coding":"cohere/north-mini-code:free","vision":"nvidia/nemotron-3.5-super-vl:free","verification":"recursive/flint-v1.0:free","escalation":"nvidia/nemotron-3-ultra-550b-a55b:free"}') ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS model_tokens(token_hash text PRIMARY KEY, job_id uuid REFERENCES jobs NOT NULL, expires_at timestamptz NOT NULL, revoked boolean NOT NULL DEFAULT false);
 CREATE TABLE IF NOT EXISTS model_usage(id uuid PRIMARY KEY, job_id uuid REFERENCES jobs, model text NOT NULL, status text NOT NULL, reserved_usd numeric NOT NULL, actual_usd numeric, input_tokens int, output_tokens int, generation_id text, error text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS integration_runs(tool text PRIMARY KEY, status text NOT NULL, result jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
@@ -25,5 +25,6 @@ export async function reconcile(){
  const client=await db.connect();try{await client.query('BEGIN');
  const expired=await client.query("SELECT id FROM jobs WHERE status='running' AND lease_until<now() FOR UPDATE");
  for(const {id} of expired.rows){await client.query("UPDATE jobs SET status=CASE WHEN attempts<max_attempts THEN 'queued' ELSE 'interrupted' END,worker_id=NULL,fence=NULL,lease_until=NULL,updated_at=now() WHERE id=$1",[id]);await client.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'lease_expired','{}')",[id]);await client.query('DELETE FROM resource_leases WHERE job_id=$1',[id]);await client.query('UPDATE model_tokens SET revoked=true WHERE job_id=$1',[id]);}
+ await client.query("UPDATE incidents i SET status='resolved',resolution=j.result,updated_at=now() FROM jobs j WHERE i.job_id=j.id AND i.status='blocked' AND j.status='passed' AND i.details->'details'->>'evidencePending'='true'");
  await client.query('COMMIT');return expired.rowCount;
  }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}

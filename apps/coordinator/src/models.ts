@@ -20,6 +20,7 @@ export async function modelRequest(jobId:string,body:any){
  if(!Array.isArray(body.messages)||!body.messages.length)throw Error('messages required');
  const encoded=JSON.stringify(body);if(encoded.length>2_000_000)throw Error('Model payload too large');
  const model=(await modelsCatalog()).data.find((m:any)=>m.id===body.model);if(!model)throw Error('Configured model unavailable');
+ if(budget.freeOnly){if(body.tools?.some((t:any)=>t.type!=='function'))throw Error('Free-only mode permits local function tools only');if(![model.pricing?.prompt,model.pricing?.completion,model.pricing?.request||0,model.pricing?.image||0].every(v=>Number(v)===0))throw Error('Free-only policy rejects nonzero model pricing');body={...body,models:undefined,provider:{...(body.provider||{}),max_price:{prompt:0,completion:0,request:0,image:0}},plugins:[],web_search_options:undefined};}
  if(body.tools?.length&&!model.supported_parameters?.includes('tools'))throw Error('Model lacks tool calling');
  const images=body.messages.flatMap((m:any)=>Array.isArray(m.content)?m.content:[]).filter((p:any)=>p.type==='image_url');
  if(images.length&&!model.architecture?.input_modalities?.includes('image'))throw Error('Model lacks image input');
@@ -33,7 +34,7 @@ export async function modelRequest(jobId:string,body:any){
  const total=Number((await client.query("SELECT COALESCE(SUM(COALESCE(actual_usd,reserved_usd)),0) AS total FROM model_usage")).rows[0].total);
  const active=Number((await client.query("SELECT COUNT(*) AS n FROM model_usage WHERE status='reserved'")).rows[0].n);
  if(active>=budget.maxParallel)throw Error('Model concurrency limit reached');
- if(total+reservation>budget.limitUsd)throw Error('Application model budget exhausted');
+ if(reservation>0&&total+reservation>budget.limitUsd)throw Error('Application model budget exhausted');
  await client.query("INSERT INTO model_usage(id,job_id,model,status,reserved_usd) VALUES($1,$2,$3,'reserved',$4)",[id,jobId,body.model,reservation]);await client.query('COMMIT');
  }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
  try{

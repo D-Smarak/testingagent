@@ -9,5 +9,5 @@ export type ArtifactInput=z.infer<typeof artifactSchema>;
 export type JobStatus='queued'|'running'|'passed'|'failed'|'interrupted'|'cancelled'|'blocked';
 export type Evidence={id?:string;name:string;path?:string;mime:string;sha256?:string;size?:number;status?:'available'|'pending'|'missing'};
 export type EngineResult={status:'passed'|'failed'|'blocked';summary:string;evidence:Evidence[];details?:Record<string,unknown>;exitCode?:number};
-export const models={triage:'google/gemini-2.5-flash-lite',coding:'deepseek/deepseek-v3.2',vision:'google/gemini-2.5-flash',verification:'qwen/qwen3-coder',escalation:'anthropic/claude-sonnet-4.5'};
+export const models={"triage":"liquid/lfm-2.5-2.6b:free","coding":"cohere/north-mini-code:free","vision":"nvidia/nemotron-3.5-super-vl:free","verification":"recursive/flint-v1.0:free","escalation":"nvidia/nemotron-3-ultra-550b-a55b:free"};
 export const devicePackage='internal.testingagent.pilot';

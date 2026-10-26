@@ -21,9 +21,8 @@ export async function browser(job:any,signal?:AbortSignal):Promise<EngineResult>
  page.on('console',m=>consoleLog.push(`${m.type()}: ${m.text()}`));page.on('pageerror',e=>consoleLog.push('pageerror: '+e.message));page.on('requestfailed',r=>consoleLog.push('requestfailed: '+r.url()+' '+r.failure()?.errorText));
  const abort=()=>browser.close().catch(()=>{});signal?.addEventListener('abort',abort,{once:true});let failure:unknown;
  try{
-  await page.goto(baseUrl,{waitUntil:'domcontentloaded',timeout:20000});
-  const check=project.browserTest||path.join(root,'fixtures/web/check.mjs');
-  const test=await import(pathToFileURL(check).href+'?t='+Date.now());await test.check(page,baseUrl);
+  const response=await page.goto(baseUrl,{waitUntil:'domcontentloaded',timeout:20000});if(response&&response.status()>=400)throw Error('Navigation returned HTTP '+response.status());
+  if(project.browserTest){const test=await import(pathToFileURL(project.browserTest).href+'?t='+Date.now());await test.check(page,baseUrl);}else{await page.locator('body').waitFor({state:'visible',timeout:10000});if(consoleLog.some(line=>line.startsWith('pageerror:')))throw Error('Page raised an unhandled JavaScript error');}
  }catch(e){failure=e;}
  try{await page.screenshot({path:path.join(dir,'screen.png'),fullPage:true});items.push(evidence(path.join(dir,'screen.png')));}catch(e){items.push(logEvidence(dir,'missing-screenshot.txt',String(e)));}
  await context.tracing.stop({path:path.join(dir,'trace.zip')}).catch(()=>{});if(fs.existsSync(path.join(dir,'trace.zip')))items.push(evidence(path.join(dir,'trace.zip')));
@@ -32,7 +31,7 @@ export async function browser(job:any,signal?:AbortSignal):Promise<EngineResult>
  items.push(logEvidence(dir,'browser.log',consoleLog.join('\n')));
  if(failure)items.push(logEvidence(dir,'failure.txt',String(failure)));
  for(const item of items)item.name=item.name.replace(/[^a-zA-Z0-9._-]/g,'_');
- return {status:failure?'failed':'passed',summary:failure?'Browser acceptance failed: '+String(failure).slice(0,250):'Browser acceptance passed',evidence:items.map(i=>({...i,name:job.captureTag?job.captureTag+'-'+i.name:i.name})),details:{baseUrl,engine:'playwright',checkedAt:new Date().toISOString()}};
+ return {status:failure?'failed':'passed',summary:failure?'Browser acceptance failed: '+String(failure).slice(0,250):project.browserTest?'Browser acceptance passed':'Browser navigation smoke passed; no custom assertions configured',evidence:items.map(i=>({...i,name:job.captureTag?job.captureTag+'-'+i.name:i.name})),details:{baseUrl,engine:'playwright',coverage:project.browserTest?'registered-assertions':'navigation-smoke',checkedAt:new Date().toISOString()}};
 }
 export async function maestro(job:any,signal?:AbortSignal):Promise<EngineResult>{
  const base=evidenceDir(job.id);const dir=job.captureTag?path.join(base,job.captureTag):base;fs.mkdirSync(dir,{recursive:true});assertPackage(job.project.packageName);const serial=job.device_id;if(!serial)throw Error('Device id required');await deviceReady(serial);
@@ -48,7 +47,7 @@ export async function maestro(job:any,signal?:AbortSignal):Promise<EngineResult>
  if(fs.existsSync(path.join(dir,'junit.xml')))items.push(evidence(path.join(dir,'junit.xml'),'application/xml'));
  const pid=await run(adb,['-s',serial,'shell','pidof',devicePackage],{timeout:5000});if(pid.stdout.trim()){
  const logcat=await run(adb,['-s',serial,'logcat','--pid='+pid.stdout.trim().split(' ')[0],'-d','-t','200'],{timeout:10000});items.push(logEvidence(dir,'logcat.txt',logcat.stdout+logcat.stderr));}
- const disconnected=result.code!==0&&/device.*(?:offline|not found|disconnected)|connection.*(?:closed|reset)|device_disconnected/i.test(result.stdout+result.stderr);
+ const disconnected=result.code!==0&&/device.*(?:offline|not found|not connected|disconnected)|connection.*(?:closed|reset)|device_disconnected/i.test(result.stdout+result.stderr);
  return {status:disconnected?'blocked':result.code===0?'passed':'failed',summary:disconnected?'Android transport interrupted':result.code===0?'Android Maestro acceptance passed':'Android Maestro acceptance failed',evidence:items.map(i=>({...i,name:job.captureTag?job.captureTag+'-'+i.name:i.name})),exitCode:result.code,details:{deviceId:serial,packageName:devicePackage,interrupted:disconnected,recoverableDevice:disconnected}};
 }
 export async function command(job:any,signal?:AbortSignal):Promise<EngineResult>{
