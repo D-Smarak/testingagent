@@ -63,3 +63,22 @@ export function startBaoRenewal(log: (message: string) => void, intervalMs = con
     clearInterval(timer);
   };
 }
+
+/** Only target credentials (test accounts, overlays) may be written or read through TestingAgent APIs. */
+export function assertTargetPath(p: string) {
+  if (!/^testingagent\/targets\/[a-z0-9][a-z0-9/_-]{0,200}$/.test(p) || p.includes('//')) throw Object.assign(Error('Secret path must be under testingagent/targets/'), {statusCode: 400});
+  return p;
+}
+
+export async function writeSecret(p: string, data: Record<string, string>) {
+  await call('POST', 'secret/data/' + assertTargetPath(p), {data});
+}
+
+export async function secretExists(p: string) {
+  try {
+    await readSecret(assertTargetPath(p));
+    return true;
+  } catch {
+    return false;
+  }
+}

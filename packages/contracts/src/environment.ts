@@ -62,6 +62,8 @@ export const environmentSchema = z
       .default({header: 'X-TestingAgent-Run', traceparent: true, canaryHeader: false}),
     logs: logSourceSchema.default({kind: 'none'}),
     accounts: z.partialRecord(accountRoleSchema, credentialRefSchema).default({}),
+    /** Other declared secrets (e.g. the Flutter .env overlay) a job in this environment may resolve. */
+    extraCredentialRefs: z.array(credentialRefSchema).default([]),
     safety: safetyPolicySchema.default(safetyPolicySchema.parse({})),
   })
   .superRefine((env, ctx) => {

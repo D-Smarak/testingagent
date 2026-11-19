@@ -31,12 +31,12 @@ export function childEnv(home: string, extra: Record<string, string> = {}) {
  * Run a Node child (TestingAgent-owned entry) with an allowlisted environment, cwd and HOME inside
  * the job directory, optional secret input over stdin only, and process-group kill on abort/timeout.
  */
-export async function runNodeChild(entry: string, args: string[], opts: {jobDir: string; timeoutMs: number; signal?: AbortSignal; stdin?: string; extraEnv?: Record<string, string>}) {
+export async function runNodeChild(entry: string, args: string[], opts: {jobDir: string; timeoutMs: number; signal?: AbortSignal; stdin?: string; extraEnv?: Record<string, string>; nodeArgs?: string[]}) {
   const home = path.join(opts.jobDir, 'runner-home');
   fs.mkdirSync(home, {recursive: true, mode: 0o700});
   return new Promise<{code: number; stdout: string; stderr: string}>((resolve, reject) => {
     // process-supervisor binds the child's process group to this worker's lifetime.
-    const child = spawn('python3', [path.join(root, 'scripts/process-supervisor.py'), process.execPath, entry, ...args], {cwd: opts.jobDir, env: childEnv(home, opts.extraEnv), detached: true, stdio: ['pipe', 'pipe', 'pipe']});
+    const child = spawn('python3', [path.join(root, 'scripts/process-supervisor.py'), process.execPath, ...(opts.nodeArgs ?? []), entry, ...args], {cwd: opts.jobDir, env: childEnv(home, opts.extraEnv), detached: true, stdio: ['pipe', 'pipe', 'pipe']});
     let stdout = '', stderr = '', settled = false;
     const kill = () => {
       try {

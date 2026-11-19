@@ -1,0 +1,114 @@
+# TestingAgent-owned override for an ISOLATED local NepoLive stack (compose project "nepolive-ta").
+# Never edits nepolive-infra. Renames containers (originals stay resolvable as network aliases), so the
+# owner's existing nepolive-infra containers and volumes are untouched. Use via targets/nepolive/local-stack.sh.
+services:
+  postgres:
+    container_name: nepolive_ta_postgres
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_postgres
+  redis:
+    container_name: nepolive_ta_redis
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_redis
+  rabbitmq:
+    container_name: nepolive_ta_rabbitmq
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_rabbitmq
+  minio:
+    container_name: nepolive_ta_minio
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_minio
+  mailpit:
+    container_name: nepolive_ta_mailpit
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_mailpit
+  nepolive_api:
+    container_name: nepolive_ta_api
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_api
+          - nepolive-api
+  nepolive_celery_worker:
+    container_name: nepolive_ta_celery_worker
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_celery_worker
+  nepolive_celery_beat:
+    container_name: nepolive_ta_celery_beat
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_celery_beat
+  nepolive_user_data_consumer:
+    container_name: nepolive_ta_user_data_consumer
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_user_data_consumer
+  nepolive_messaging:
+    container_name: nepolive_ta_messaging
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_messaging
+          - nepolive-messaging
+  nepolive_messaging_celery:
+    container_name: nepolive_ta_messaging_celery
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_messaging_celery
+  nepolive_messaging_outbox:
+    container_name: nepolive_ta_messaging_outbox
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_messaging_outbox
+  nepolive_messaging_event_consumer:
+    container_name: nepolive_ta_messaging_event_consumer
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_messaging_event_consumer
+  nepolive_messaging_beat:
+    container_name: nepolive_ta_messaging_beat
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_messaging_beat
+  nepolive_chat:
+    container_name: nepolive_ta_chat
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_chat
+  nepolive_admin:
+    container_name: nepolive_ta_admin
+    # Locally NepoLive-Admin is a sibling of nepolive-infra (on the server it is nested inside it).
+    build:
+      context: ${TA_NEPOLIVE_ADMIN_DIR}
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_admin
+  nginx:
+    container_name: nepolive_ta_nginx
+    networks:
+      nepolive_net:
+        aliases:
+          - nepolive_nginx
+    volumes:
+      # Replace the host /etc/letsencrypt mount: nginx then creates its own self-signed bootstrap certificate.
+      - ${TA_LETSENCRYPT_DIR}:/etc/letsencrypt:ro
