@@ -55,10 +55,10 @@ Bugs found and fixed while verifying (pre-existing in Phase 1): killing a job SI
 
 Evidence: `.state/reports/phase-a/A1/` (`verification.json`, `summary.html`, `migration-rehearsal.json`, `live-artifact-check.json`, `partition-check.json`, `logs/`, `baseline/`). Phase 1 reports archived read-only at `.state/reports/phase1-archive-2026-11-19/` before any re-run.
 
-Honest limitations and open items:
-- `scripts/core-checks.ts` fails on unchanged master too: the configured free `triage` alias `liquid/lfm-2.5-2.6b:free` no longer exists on OpenRouter. Its `finally` block then throws and leaves a synthetic probe job running (cancelled via the admin API twice). Needs an owner decision on a replacement free model.
+Owner review of A1 (2026-11-20): approved switching the removed free triage model to `nvidia/nemotron-3.5-lightning:free` (live forced-tool probe passed; `core-checks` passes again); the 24 Phase 1 pilot-android jobs queued since 2026-10-27 were cancelled through the admin API (record in `cancelled-stale-phase1-jobs.json`); the Samsung SM-S921B (`RZCX40W6JWE`) holds grants for `internal.testingagent.pilot` and `com.nepolive.nepo_live.dev`; the single combined A1 commit is accepted.
+
+Remaining notes:
 - Starting the stack for the baseline drained 14 Playwright jobs queued since 2026-10-27; two `registered-web` failures auto-queued Pi repairs (free models, USD 0, branch policy, nothing integrated).
-- 24 more Phase 1 jobs (pilot-android repair ×18, Artemis ×4, Maestro ×2) remain queued since 2026-10-27, bound to the disconnected Vivo; cancelling them needs owner approval.
-- The Phase 1 Vivo is gone; Android regression passed on a newly connected Samsung SM-S921B after an explicit pilot grant.
-- Decomposition and behavior changes landed in one commit, not the planned two.
+- The Samsung also has the production NepoLive app installed; it is outside the allowlist and is never touched.
+- `scripts/core-checks.ts` leaves a synthetic probe job running if its `finally` block throws; harden when that script is next touched.
 - Remaining Linux lock-ins in untouched Phase 1 scripts (`install-tools.py`, `build-android.py`, some `scripts/*.ts` `/proc` reads, SigNoz profile volume labels) are deferred until those files are touched.
