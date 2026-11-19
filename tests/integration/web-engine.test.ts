@@ -38,6 +38,7 @@ test('matrix run detects 5xx, console errors and overflow per viewport; correlat
   assert.ok(fx.seen.runHeader > 0, 'same-origin requests carry X-TestingAgent-Run');
   assert.ok(r.details.blockedThirdParty.some((b: any) => b.origin === 'http://127.0.0.2:9'));
   assert.equal(r.coverage.length, 6);
+  assert.equal(failed(r, 'clipped-dialog').length, 0, 'off-canvas drawers are hidden, not clipped');
 });
 
 test('evidence (redacted HAR, outcome, screenshots) contains none of the canary secrets', async () => {

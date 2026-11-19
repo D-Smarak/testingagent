@@ -49,9 +49,13 @@ export async function infraSecurity(job: any, signal?: AbortSignal, ctx: EngineC
   // Login throttling, only against the dedicated throwaway account and never in production.
   if (found.bruteforce && env.kind !== 'production') {
     const statuses: number[] = [];
-    for (let i = 0; i < 12; i++) statuses.push((await signin(found.bruteforce.email, 'wrong-' + i)).status);
+    // Long random wrong passwords, so every attempt reaches authentication instead of failing length validation.
+    for (let i = 0; i < 12; i++) statuses.push((await signin(found.bruteforce.email, 'wrong-' + crypto.randomBytes(16).toString('hex'))).status);
     report.bruteforce = statuses;
-    check('POST /api/v1/usermanagement/auth/signin/', 'no-login-rate-limit', !statuses.includes(429), 'P2', 'no throttling after 12 failures', 'Repeated failed logins are not throttled');
+    const authAttempts = statuses.filter(x => x === 401 || x === 403 || x === 429).length;
+    report.bruteforceAuthAttempts = authAttempts;
+    if (authAttempts < 10) assertions.push({probe: probe('POST /api/v1/usermanagement/auth/signin/', 'no-login-rate-limit'), status: 'blocked', title: 'Throttling probe inconclusive: attempts did not reach authentication'});
+    else check('POST /api/v1/usermanagement/auth/signin/', 'no-login-rate-limit', !statuses.includes(429), 'P2', 'no throttling after 12 failures', 'Repeated failed logins are not throttled');
   }
 
   const list = await client.request('GET', '/media/?list-type=2');

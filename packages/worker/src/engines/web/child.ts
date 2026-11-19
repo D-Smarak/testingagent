@@ -121,7 +121,14 @@ async function probeRoute(page: Page, events: any, route: string, viewportId: st
   const layout = await page.evaluate(() => {
     const doc = document.documentElement;
     const busy = [...document.querySelectorAll('[role=progressbar],.MuiCircularProgress-root,.MuiSkeleton-root')].filter(e => (e as HTMLElement).offsetParent !== null).length;
-    const dialogs = [...document.querySelectorAll('[role=dialog]')].map(e => e.getBoundingClientRect()).filter(r => r.width && (r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.left < -1));
+    // Only a visible dialog that is partly on screen counts; off-canvas drawers parked outside the viewport are hidden, not clipped.
+    const dialogs = [...document.querySelectorAll('[role=dialog]')].filter(e => {
+      const st = getComputedStyle(e);
+      if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) === 0 || e.closest('[aria-hidden=true]')) return false;
+      const r = e.getBoundingClientRect();
+      const intersects = r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+      return intersects && (r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.left < -1 || r.top < -1);
+    });
     const text = document.body?.innerText ?? '';
     return {overflow: doc.scrollWidth - innerWidth, busy, clippedDialogs: dialogs.length, boundary: /something went wrong|unexpected application error|cannot read propert/i.test(text)};
   });

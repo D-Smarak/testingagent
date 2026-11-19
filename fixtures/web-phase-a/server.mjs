@@ -5,7 +5,7 @@ export function start(port = 0) {
   const seen = {runHeader: 0, deleteCalls: 0, paths: []};
   const page = (body, script = '') => `<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>fx</title></head><body><nav><a href="/app/ok">OK page</a> <a href="/app/explore">Explore</a></nav>${body}<script>${script}</script></body></html>`;
   const routes = {
-    '/app/ok': () => page('<h1>Fine</h1><img src="http://127.0.0.2:9/pixel.gif">', "fetch('/api/ok').then(r=>r.json())"),
+    '/app/ok': () => page('<h1>Fine</h1><img src="http://127.0.0.2:9/pixel.gif"><div role="dialog" aria-label="Menu" style="position:fixed;left:0;top:0;width:280px;height:100%;transform:translateX(-100%)">off-canvas drawer</div>', "fetch('/api/ok').then(r=>r.json())"),
     '/app/broken': () => page('<h1>Broken</h1>', "fetch('/api/fail');console.error('Widget crashed: boom')"),
     '/app/wide': () => page('<div style="width:3000px;height:20px;background:#ccc">wide</div>'),
     '/app/explore': () =>
