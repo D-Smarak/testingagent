@@ -105,7 +105,9 @@
         "TESTINGAGENT_ROOT": "/app",
         "DATABASE_URL": "postgresql://testingagent:${TA_DATABASE_PASSWORD}@postgres:5432/testingagent",
         "S3_ENDPOINT": "http://seaweedfs:8333",
-        "BAO_ADDR": "http://openbao:8200"
+        "BAO_ADDR": "http://openbao:8200",
+        "PUBLIC_URL": "${TA_PUBLIC_URL:-http://127.0.0.1:18401}",
+        "ALLOWED_ORIGINS": "${TA_ALLOWED_ORIGINS:-}"
       },
       "volumes": [
         "./.secrets/coordinator-runtime.json:/app/.secrets/runtime.json:ro,z",

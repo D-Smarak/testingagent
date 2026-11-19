@@ -1,0 +1,19 @@
+-- Phase 1 schema exactly as created by the original startup migrate(). Idempotent, so
+-- adopting it on an existing Phase 1 database changes nothing.
+CREATE TABLE IF NOT EXISTS projects(id uuid PRIMARY KEY, name text UNIQUE NOT NULL, config jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS workers(id uuid PRIMARY KEY, name text NOT NULL, token_hash text UNIQUE NOT NULL, capabilities jsonb NOT NULL DEFAULT '{}', last_seen timestamptz NOT NULL DEFAULT now(), revoked boolean NOT NULL DEFAULT false);
+CREATE TABLE IF NOT EXISTS devices(id text PRIMARY KEY, worker_id uuid REFERENCES workers, info jsonb NOT NULL, last_seen timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS jobs(id uuid PRIMARY KEY, project_id uuid REFERENCES projects NOT NULL, engine text NOT NULL, input jsonb NOT NULL, device_id text, status text NOT NULL DEFAULT 'queued', worker_id uuid REFERENCES workers, fence uuid, lease_until timestamptz, attempts int NOT NULL DEFAULT 0, max_attempts int NOT NULL DEFAULT 2, result jsonb, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(status,created_at);
+CREATE TABLE IF NOT EXISTS job_events(id bigserial PRIMARY KEY, job_id uuid REFERENCES jobs NOT NULL, kind text NOT NULL, data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS resource_leases(name text PRIMARY KEY, job_id uuid REFERENCES jobs NOT NULL, fence uuid NOT NULL, expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS artifacts(id uuid PRIMARY KEY, job_id uuid REFERENCES jobs NOT NULL, name text NOT NULL, mime text NOT NULL, sha256 text NOT NULL, size bigint NOT NULL, object_key text NOT NULL, status text NOT NULL DEFAULT 'pending', created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(job_id,name,sha256));
+CREATE TABLE IF NOT EXISTS incidents(id uuid PRIMARY KEY, project_id uuid REFERENCES projects, job_id uuid REFERENCES jobs, fingerprint text NOT NULL UNIQUE, title text NOT NULL, status text NOT NULL DEFAULT 'detected', details jsonb NOT NULL DEFAULT '{}', resolution jsonb, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS repair_attempts(id uuid PRIMARY KEY, incident_id uuid REFERENCES incidents, job_id uuid REFERENCES jobs NOT NULL, result jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS lessons(id uuid PRIMARY KEY, project_id uuid REFERENCES projects, incident_id uuid REFERENCES incidents, content text NOT NULL, verified boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS settings(key text PRIMARY KEY, value jsonb NOT NULL);
+INSERT INTO settings(key,value) VALUES('budget','{"limitUsd":10,"maxParallel":2,"maxOutputTokens":4096,"requestTimeoutSeconds":120,"freeOnly":true}'),('models','{"triage":"liquid/lfm-2.5-2.6b:free","coding":"cohere/north-mini-code:free","vision":"nvidia/nemotron-3.5-super-vl:free","verification":"recursive/flint-v1.0:free","escalation":"nvidia/nemotron-3-ultra-550b-a55b:free"}') ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS model_tokens(token_hash text PRIMARY KEY, job_id uuid REFERENCES jobs NOT NULL, expires_at timestamptz NOT NULL, revoked boolean NOT NULL DEFAULT false);
+CREATE TABLE IF NOT EXISTS model_usage(id uuid PRIMARY KEY, job_id uuid REFERENCES jobs, model text NOT NULL, status text NOT NULL, reserved_usd numeric NOT NULL, actual_usd numeric, input_tokens int, output_tokens int, generation_id text, error text, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS integration_runs(tool text PRIMARY KEY, status text NOT NULL, result jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS pairing_codes(code_hash text PRIMARY KEY, expires_at timestamptz NOT NULL);

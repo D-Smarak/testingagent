@@ -1,0 +1,91 @@
+import test, {after, before} from 'node:test';
+import assert from 'node:assert/strict';
+import {setup, localEnv, stagingEnv} from './harness.ts';
+
+let h: Awaited<ReturnType<typeof setup>>;
+let w: Awaited<ReturnType<typeof h.worker>>;
+let projectId: string, legacyId: string;
+before(async () => {
+  h = await setup();
+  w = await h.worker(['web', 'playwright', 'command']);
+  const p = await h.admin('POST', '/api/v1/projects', {schemaVersion: 2, name: 'it-v2', environments: [localEnv, stagingEnv]});
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  projectId = p.body.id;
+  legacyId = (await h.admin('POST', '/api/v1/projects', {name: 'it-legacy', baseUrl: 'http://127.0.0.1:9', sourcePath: '/tmp', testCommand: ['true'], repairPolicy: 'branch'})).body.id;
+});
+after(() => h.teardown());
+
+const probe = (location: string, deviceProfile = 'web-mobile', defectClass = 'http-5xx') => ({surface: 'web', location, deviceProfile, defectClass});
+
+/** Create → lease → report, exactly as a worker does. */
+async function runJob(opts: {project?: string; engine?: string; environment?: string; status: 'passed' | 'failed' | 'blocked'; assertions?: any[]; details?: any; input?: any}) {
+  const created = await h.admin('POST', '/api/v1/jobs', {projectId: opts.project ?? projectId, engine: opts.engine ?? 'web', environment: opts.environment, input: opts.input ?? {}});
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const lease = await w.call('POST', '/api/v1/worker/lease', {});
+  assert.equal(lease.body.job.id, created.body.id);
+  const r = await w.call('POST', '/api/v1/worker/result', {jobId: created.body.id, fence: lease.body.job.fence, result: {status: opts.status, summary: 'it', evidence: [], details: opts.details, assertions: opts.assertions}});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return created.body.id as string;
+}
+const incident = async () => (await h.db.query("SELECT * FROM incidents WHERE project_id=$1 AND location='/users' AND device_profile='web-mobile'", [projectId])).rows;
+
+test('a failing probe opens one deduplicated v2 incident', async () => {
+  await runJob({environment: 'local', status: 'failed', assertions: [{probe: probe('/users'), status: 'failed', signature: 'GET /api/v1/users/12 500', severity: 'P1'}]});
+  await runJob({environment: 'local', status: 'failed', assertions: [{probe: probe('/users'), status: 'failed', signature: 'GET /api/v1/users/77 500'}]});
+  const rows = await incident();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'detected');
+  assert.equal(rows[0].occurrence_count, 2);
+  assert.equal(rows[0].severity, 'P1');
+});
+
+test('unrelated passing jobs do NOT close the incident', async () => {
+  await runJob({environment: 'local', status: 'passed', assertions: [{probe: probe('/settings'), status: 'passed'}]});
+  await runJob({environment: 'local', status: 'passed', assertions: [{probe: probe('/users', 'web-desktop'), status: 'passed'}]});
+  await runJob({environment: 'local', status: 'passed', assertions: [{probe: probe('/users', 'web-mobile', 'console-error'), status: 'passed'}]});
+  await runJob({environment: 'staging', status: 'passed', assertions: [{probe: probe('/users'), status: 'passed'}]});
+  await runJob({environment: 'local', status: 'passed'}); // a pass with no assertions at all
+  assert.equal((await incident())[0].status, 'detected');
+});
+
+test('a same-probe pass with pending evidence does not close it', async () => {
+  const candidate = {status: 'passed', summary: 'it', evidence: [], assertions: [{probe: probe('/users'), status: 'passed'}]};
+  await runJob({environment: 'local', status: 'blocked', details: {evidencePending: true, verificationCandidate: candidate}, assertions: candidate.assertions});
+  assert.equal((await incident())[0].status, 'detected');
+});
+
+test('a complete same-probe pass resolves it, and a recurrence reopens it', async () => {
+  const resolver = await runJob({environment: 'local', status: 'passed', assertions: [{probe: probe('/users'), status: 'passed'}]});
+  let row = (await incident())[0];
+  assert.equal(row.status, 'resolved');
+  assert.equal(row.resolved_by_job_id, resolver);
+  await runJob({environment: 'local', status: 'failed', assertions: [{probe: probe('/users'), status: 'failed', signature: 'GET /api/v1/users/5 500'}]});
+  row = (await incident())[0];
+  assert.equal(row.status, 'detected');
+  assert.equal(row.reopen_count, 1);
+  assert.equal(row.resolved_by_job_id, null);
+});
+
+test('legacy: a passing job of another engine no longer resolves a verified incident (old line 85); same engine+case still does', async () => {
+  await runJob({project: legacyId, engine: 'command', status: 'failed'});
+  const legacy = (await h.db.query('SELECT id FROM incidents WHERE project_id=$1', [legacyId])).rows[0];
+  await h.db.query("UPDATE incidents SET status='verified' WHERE id=$1", [legacy.id]); // as after a verified branch repair
+  await runJob({project: legacyId, engine: 'playwright', status: 'passed'});
+  assert.equal((await h.db.query('SELECT status FROM incidents WHERE id=$1', [legacy.id])).rows[0].status, 'verified');
+  await runJob({project: legacyId, engine: 'command', status: 'passed', input: {case: 'other-case'}});
+  assert.equal((await h.db.query('SELECT status FROM incidents WHERE id=$1', [legacy.id])).rows[0].status, 'verified');
+  await runJob({project: legacyId, engine: 'command', status: 'passed'});
+  assert.equal((await h.db.query('SELECT status FROM incidents WHERE id=$1', [legacy.id])).rows[0].status, 'resolved');
+});
+
+test('a deferred pass resolves only after evidence finalization', async () => {
+  await runJob({environment: 'local', status: 'failed', assertions: [{probe: probe('/orders'), status: 'failed', signature: 'GET /api/v1/orders 500'}]});
+  const candidate = {status: 'passed', summary: 'it', evidence: [], assertions: [{probe: probe('/orders'), status: 'passed'}]};
+  const jobId = await runJob({environment: 'local', status: 'blocked', details: {evidencePending: true, verificationCandidate: candidate}, assertions: candidate.assertions});
+  const status = async () => (await h.db.query("SELECT status FROM incidents WHERE location='/orders'")).rows[0].status;
+  assert.equal(await status(), 'detected');
+  const fence = (await h.db.query('SELECT fence FROM jobs WHERE id=$1', [jobId])).rows[0].fence;
+  const r = await w.call('POST', '/api/v1/worker/finalize-evidence', {jobId, fence});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(await status(), 'resolved');
+});

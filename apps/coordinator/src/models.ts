@@ -13,7 +13,7 @@ export async function providerKey(){
  }
  throw Error('OpenRouter key must be imported into OpenBao first');
 }
-export async function scopedToken(jobId:string){const token=crypto.randomBytes(32).toString('hex');await db.query("INSERT INTO model_tokens(token_hash,job_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",[digest(token),jobId]);return token;}
+export async function scopedToken(jobId:string,pool:{query:(...a:any[])=>Promise<any>}=db){const token=crypto.randomBytes(32).toString('hex');await pool.query("INSERT INTO model_tokens(token_hash,job_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",[digest(token),jobId]);return token;}
 export async function modelRequest(jobId:string,body:any){
  const budget=await setting('budget');const roles=await setting('models');
  if(!Object.values(roles).includes(body.model))throw Error('Model is not in the configured allowlist');

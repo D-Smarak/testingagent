@@ -38,11 +38,21 @@ if 'secret/' not in mounts:call('POST','sys/mounts/secret',{'type':'kv','options
 policy='path "secret/data/providers/openrouter" { capabilities = ["read"] }\npath "secret/data/testingagent/*" { capabilities = ["create", "read", "update", "delete"] }\n'
 call('PUT','sys/policies/acl/testingagent-app',{'policy':policy},root_token)
 app_token=D/'bao-app-token'
+# Periodic tokens can be renewed indefinitely (the coordinator renews every 12h), unlike a ttl token whose
+# max TTL caps renewal at ~32 days. A legacy non-periodic token is replaced in place and revoked.
+def periodic_token():
+ return call('POST','auth/token/create',{'policies':['testingagent-app'],'period':'168h','renewable':True,'display_name':'testingagent-local','no_parent':True},root_token)['auth']['client_token']
 if app_token.exists():
- try:call('POST','auth/token/renew-self',{},app_token.read_text().strip())
+ old=app_token.read_text().strip()
+ try:
+  info=call('GET','auth/token/lookup-self',token=old)['data']
+  if not info.get('period'):
+   write(app_token.name,periodic_token()+'\n')
+   call('POST','auth/token/revoke',{'token':old},root_token)
+   print('OpenBao app token migrated to a periodic token; previous token revoked')
+  else:call('POST','auth/token/renew-self',{},old)
  except RuntimeError:app_token.unlink()
-if not app_token.exists():
- token=call('POST','auth/token/create',{'policies':['testingagent-app'],'ttl':'720h','renewable':True,'display_name':'testingagent-local'},root_token)['auth']['client_token'];write(app_token.name,token+'\n')
+if not app_token.exists():write(app_token.name,periodic_token()+'\n')
 keyfile=D/'openrouter.key'
 if keyfile.exists():
  key=keyfile.read_text().strip()

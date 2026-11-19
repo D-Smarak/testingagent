@@ -1,0 +1,72 @@
+import {adb, run} from '../runtime.ts';
+import {assertAllowlistedPackage} from '../../../contracts/src/index.ts';
+import type {LeaseGuard} from '../lease.ts';
+
+/**
+ * Every adb side effect goes through this allowlist, scoped to one device and one package.
+ * Global device changes (settings, wm, svc, reboot, logcat clearing, other packages) are refused.
+ */
+const LOGCAT_FORBIDDEN = /^(-c|--clear|-G|--buffer-size|-P|--prune|-L)/;
+const TCP = /^tcp:\d{2,5}$/;
+
+export function checkAdbCommand(args: string[], pkg: string | null): void {
+  const deny = (why: string) => {
+    throw Object.assign(Error(`Device command refused (${why}): ${args.slice(0, 6).join(' ')}`), {deviceCommandRefused: true});
+  };
+  const [a0, a1, a2, a3] = args;
+  const own = (value: string | undefined) => !!pkg && value === pkg;
+  if (args.length === 1 && a0 === 'get-state') return;
+  if (a0 === 'exec-out' && a1 === 'screencap' && a2 === '-p' && args.length === 3) return;
+  if (a0 === 'logcat') {
+    if (args.slice(1).some(x => LOGCAT_FORBIDDEN.test(x))) deny('log buffer changes are global');
+    if (!args.includes('-d')) deny('logcat must be a bounded dump');
+    return;
+  }
+  if (a0 === 'reverse') {
+    if (args.length === 3 && TCP.test(a1) && TCP.test(a2)) return;
+    if (args.length === 3 && a1 === '--remove' && TCP.test(a2)) return;
+    deny('only explicit tcp reverse mappings may be added or removed');
+  }
+  if (a0 === 'install') {
+    const flags = args.slice(1, -1);
+    if (args.length >= 2 && flags.every(f => ['-r', '-t', '-g'].includes(f)) && args.at(-1)!.endsWith('.apk')) return;
+    deny('install flags');
+  }
+  if (a0 === 'shell') {
+    if (a1 === 'dumpsys' && ['battery', 'input_method'].includes(a2) && args.length === 3) return;
+    if (a1 === 'dumpsys' && a2 === 'activity' && a3 === 'activities' && args.length === 4) return;
+    if (a1 === 'dumpsys' && a2 === 'window' && args.length <= 4) return;
+    if (a1 === 'dumpsys' && a2 === 'gfxinfo' && own(a3) && (args.length === 4 || (args.length === 5 && ['reset', 'framestats'].includes(args[4])))) return;
+    if (a1 === 'pidof' && own(a2) && args.length === 3) return;
+    if (a1 === 'date' && args.length <= 3) return;
+    if (a1 === 'am' && a2 === 'start' && a3 === '-n' && args.length === 5 && pkg && args[4].startsWith(pkg + '/')) return;
+    if (a1 === 'am' && a2 === 'force-stop' && own(a3) && args.length === 4) return;
+    if (a1 === 'pm' && a2 === 'clear' && own(a3) && args.length === 4) return;
+    if (a1 === 'cmd' && a2 === 'package' && a3 === 'resolve-activity' && args.length === 8 && args[4] === '--brief' && args[5] === '-c' && args[6] === 'android.intent.category.LAUNCHER' && own(args[7])) return;
+    deny('shell command not allowlisted');
+  }
+  deny('command not allowlisted');
+}
+
+export class DeviceBroker {
+  readonly pkg: string | null;
+  constructor(readonly serial: string, pkg: string | null, private readonly guard?: LeaseGuard, private readonly signal?: AbortSignal) {
+    this.pkg = pkg === null ? null : assertAllowlistedPackage(pkg);
+  }
+  async adb(args: string[], opts: {timeout?: number} = {}) {
+    checkAdbCommand(args, this.pkg);
+    this.guard?.assertValid();
+    if (this.signal?.aborted) throw Error('Job aborted');
+    return run(adb, ['-s', this.serial, ...args], {timeout: opts.timeout ?? 15000, signal: this.signal});
+  }
+  /** Launch the app's launcher activity, resolved from the device instead of hardcoding it. */
+  async launch() {
+    if (!this.pkg) throw Error('No package bound to this broker');
+    const resolved = await this.adb(['shell', 'cmd', 'package', 'resolve-activity', '--brief', '-c', 'android.intent.category.LAUNCHER', this.pkg]);
+    const component = resolved.stdout.trim().split('\n').map(s => s.trim()).find(s => s.startsWith(this.pkg + '/'));
+    if (!component) throw Error('Launcher activity not found for ' + this.pkg);
+    const started = await this.adb(['shell', 'am', 'start', '-n', component]);
+    if (started.code !== 0) throw Error('Could not launch ' + this.pkg);
+    return component;
+  }
+}

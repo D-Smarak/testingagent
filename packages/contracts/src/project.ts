@@ -1,0 +1,93 @@
+import {z} from 'zod';
+import {isAllowlistedPackage} from './android.ts';
+import {environmentSchema} from './environment.ts';
+import {engineSchema} from './engines.ts';
+import {projectSchema} from './legacy.ts';
+
+/** Repository reference: a named workspace root (worker config) plus a relative path. Never absolute in Git. */
+export const repoRefSchema = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/),
+  workspace: z.string().regex(/^[A-Za-z0-9_-]+$/),
+  path: z.string().min(1).refine(p => !p.startsWith('/') && !p.split(/[\\/]/).includes('..'), 'Repository path must be relative without ..'),
+});
+
+const packageName = z.string().refine(isAllowlistedPackage, 'Android package is not allowlisted');
+const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/);
+
+export const webTargetSchema = z.object({
+  kind: z.literal('web'), id, environment: z.string(),
+  basePath: z.string().startsWith('/').default('/'),
+  viewports: z.array(z.string()).default(['web-desktop', 'web-laptop', 'web-tablet', 'web-mobile']),
+  routeSeeds: z.array(z.string().startsWith('/')).default([]),
+  scenariosDir: z.string().optional(),
+  auth: z.object({role: z.string(), loginScenario: z.string()}).optional(),
+  explorer: z.object({
+    enabled: z.boolean().default(false),
+    maxSteps: z.number().int().min(1).max(25).default(20),
+    maxMinutes: z.number().int().min(1).max(30).default(10),
+    allowedPathPrefixes: z.array(z.string()).default(['/']),
+    denyActionPattern: z.string().default('delete|remove|ban|suspend|logout|sign out|payout|refund|approve|reject|publish|send|block'),
+    allowedThirdPartyOrigins: z.array(z.url()).default([]),
+  }).default({enabled: false, maxSteps: 20, maxMinutes: 10, allowedPathPrefixes: ['/'], denyActionPattern: 'delete|remove|ban|suspend|logout|sign out|payout|refund|approve|reject|publish|send|block', allowedThirdPartyOrigins: []}),
+});
+export const apiTargetSchema = z.object({
+  kind: z.literal('api'), id, environment: z.string(),
+  schemaPath: z.string().startsWith('/').default('/api/schema/'),
+  committedSpecs: z.array(z.object({repo: z.string(), path: z.string()})).default([]),
+  identities: z.array(z.enum(['anon', 'userA', 'userB', 'admin'])).default(['anon', 'userA', 'userB', 'admin']),
+  fuzz: z.object({maxExamples: z.number().int().min(1).max(50).default(25), maxMinutes: z.number().int().min(1).max(30).default(10), excludePathRegex: z.string().optional()}).optional(),
+  raceProbes: z.array(z.object({method: z.enum(['POST', 'PUT', 'PATCH']), path: z.string(), parallel: z.number().int().min(2).max(20).default(10)})).default([]),
+});
+export const websocketTargetSchema = z.object({
+  kind: z.literal('websocket'), id, environment: z.string(),
+  endpoints: z.array(z.object({name: z.string(), path: z.string().startsWith('/'), auth: z.enum(['query-token', 'header', 'cookie'])})).min(1),
+});
+export const flutterTargetSchema = z.object({
+  kind: z.literal('flutter'), id, environment: z.string(), repo: z.string(),
+  flavors: z.partialRecord(z.enum(['dev', 'stg']), z.object({packageName, entrypoint: z.string()})).refine(f => Object.keys(f).length > 0, 'At least one flavor is required'),
+  buildOverlay: z.object({patch: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/)}).optional(),
+  dotenv: z.object({mode: z.enum(['synthetic', 'synthetic+overlay']).default('synthetic'), overlayRef: z.string().optional()}).default({mode: 'synthetic'}),
+  matrix: z.object({profiles: z.array(z.string()).default([]), textScales: z.array(z.number().min(0.5).max(3)).default([1, 1.3]), keyboard: z.boolean().default(true)}).optional(),
+  screenRegistry: z.string().optional(),
+  maestroFlowsDir: z.string().optional(),
+  deepLinks: z.object({schemes: z.array(z.string()), hosts: z.array(z.string())}).default({schemes: [], hosts: []}),
+});
+export const targetSchema = z.discriminatedUnion('kind', [webTargetSchema, apiTargetSchema, websocketTargetSchema, flutterTargetSchema]);
+export type TargetConfig = z.infer<typeof targetSchema>;
+
+export const jobTemplateSchema = z.object({
+  engine: engineSchema, target: z.string().optional(), environment: z.string(), input: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const projectV2Schema = z
+  .object({
+    schemaVersion: z.literal(2),
+    name: z.string().min(1).max(120),
+    repos: z.array(repoRefSchema).default([]),
+    environments: z.array(environmentSchema).min(1),
+    targets: z.array(targetSchema).default([]),
+    suites: z.record(z.string(), z.array(jobTemplateSchema)).default({}),
+    repairPolicy: z.enum(['report', 'branch', 'integrate']).default('report'),
+    autoRepair: z.literal(false).default(false),
+    requirements: z.string().max(10000).optional(),
+  })
+  .superRefine((project, ctx) => {
+    const envs = new Set(project.environments.map(e => e.name));
+    if (envs.size !== project.environments.length) ctx.addIssue({code: 'custom', message: 'Environment names must be unique', path: ['environments']});
+    const targets = new Set<string>();
+    for (const [i, t] of project.targets.entries()) {
+      if (targets.has(t.id)) ctx.addIssue({code: 'custom', message: 'Target ids must be unique', path: ['targets', i, 'id']});
+      targets.add(t.id);
+      if (!envs.has(t.environment)) ctx.addIssue({code: 'custom', message: `Unknown environment ${t.environment}`, path: ['targets', i, 'environment']});
+    }
+    for (const env of project.environments)
+      if (!env.safety.allowedRepairPolicies.includes(project.repairPolicy) && project.repairPolicy !== 'report')
+        ctx.addIssue({code: 'custom', message: `Repair policy ${project.repairPolicy} is not permitted in environment ${env.name}`, path: ['repairPolicy']});
+  });
+export type ProjectV2 = z.infer<typeof projectV2Schema>;
+
+export type ParsedProject = {version: 1; value: z.infer<typeof projectSchema>} | {version: 2; value: ProjectV2};
+export function parseProject(body: unknown): ParsedProject {
+  if (body && typeof body === 'object' && (body as {schemaVersion?: unknown}).schemaVersion === 2) return {version: 2, value: projectV2Schema.parse(body)};
+  return {version: 1, value: projectSchema.parse(body)};
+}

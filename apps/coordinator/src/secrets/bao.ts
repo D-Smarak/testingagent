@@ -1,0 +1,65 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {config, secretDir} from '../config.ts';
+
+const tokenFile = path.join(secretDir, 'bao-app-token');
+export const baoStatus: {ttlSeconds: number | null; periodic: boolean | null; lastRenewal: string | null; lastError: string | null} = {
+  ttlSeconds: null,
+  periodic: null,
+  lastRenewal: null,
+  lastError: null,
+};
+
+function token() {
+  return fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, 'utf8').trim() : null;
+}
+
+async function call(method: string, p: string, body?: unknown, baseUrl = config.baoUrl, value = token()) {
+  if (!value) throw Error('OpenBao app token file missing');
+  const r = await fetch(baseUrl + '/v1/' + p, {
+    method,
+    headers: {'X-Vault-Token': value, 'Content-Type': 'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!r.ok) throw Error(`OpenBao ${p} returned HTTP ${r.status}`);
+  return r.status === 204 ? {} : ((await r.json()) as any);
+}
+
+export async function readSecret(p: string) {
+  const j = await call('GET', 'secret/data/' + p);
+  return j.data.data as Record<string, unknown>;
+}
+
+/** Look up the app token, renew it (periodic tokens renew indefinitely) and record the TTL. Never logs the token. */
+export async function renewAppToken(baseUrl = config.baoUrl, value = token()) {
+  try {
+    const before = await call('GET', 'auth/token/lookup-self', undefined, baseUrl, value);
+    baoStatus.periodic = Number(before.data?.period || 0) > 0;
+    if (before.data?.renewable) {
+      const renewed = await call('POST', 'auth/token/renew-self', {}, baseUrl, value);
+      baoStatus.ttlSeconds = Number(renewed.auth?.lease_duration ?? before.data.ttl);
+      baoStatus.lastRenewal = new Date().toISOString();
+    } else baoStatus.ttlSeconds = Number(before.data?.ttl ?? 0);
+    baoStatus.lastError = null;
+  } catch (e) {
+    baoStatus.lastError = String((e as Error).message).slice(0, 200);
+  }
+  return {...baoStatus};
+}
+
+export function startBaoRenewal(log: (message: string) => void, intervalMs = config.baoRenewIntervalMs) {
+  const tick = async () => {
+    const status = await renewAppToken();
+    if (status.lastError) log('OpenBao token renewal failed: ' + status.lastError);
+    else if (status.periodic === false && (status.ttlSeconds ?? 0) < 48 * 3600) log('OpenBao app token is not periodic and expires within 48h; run testingagent up');
+  };
+  const first = setTimeout(() => void tick(), 5000);
+  const timer = setInterval(() => void tick(), intervalMs);
+  first.unref();
+  timer.unref();
+  return () => {
+    clearTimeout(first);
+    clearInterval(timer);
+  };
+}

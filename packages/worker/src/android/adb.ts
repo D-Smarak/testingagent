@@ -1,0 +1,64 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {adb, env, evidence, run} from '../runtime.ts';
+import type {DeviceBroker} from './broker.ts';
+
+/** Devices visible to the local ADB server. Emulators report kind 'emulator' (AVD names resolved in A3). */
+export async function androidDevices() {
+  const r = await run(adb, ['devices', '-l'], {timeout: 5000});
+  return r.stdout
+    .split('\n')
+    .slice(1)
+    .filter(l => /\sdevice\s/.test(l))
+    .map(l => {
+      const id = l.split(/\s/)[0];
+      return {id, platform: 'android', kind: id.startsWith('emulator-') ? 'emulator' : 'physical', info: {status: 'connected', description: l.split(/\s/).slice(2).join(' ')}};
+    });
+}
+
+export async function deviceReady(broker: DeviceBroker) {
+  const r = await broker.adb(['get-state'], {timeout: 5000});
+  if (r.stdout.trim() !== 'device') throw Error('Authorized Android device is disconnected');
+  const battery = await broker.adb(['shell', 'dumpsys', 'battery'], {timeout: 5000});
+  const level = Number(battery.stdout.match(/level:\s*(\d+)/)?.[1] || 0);
+  if (level < 5) throw Error('Android battery below 5%; device testing postponed');
+  return {level, charging: /powered: true/.test(battery.stdout)};
+}
+
+/** Screenshot via exec-out (binary-safe direct subprocess). The command is allowlisted by the broker first. */
+export async function androidCapture(broker: DeviceBroker, dir: string, name = 'screen.png') {
+  const {checkAdbCommand} = await import('./broker.ts');
+  checkAdbCommand(['exec-out', 'screencap', '-p'], broker.pkg);
+  const file = path.join(dir, name);
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(adb, ['-s', broker.serial, 'exec-out', 'screencap', '-p'], {env: env()});
+    const output = fs.createWriteStream(file);
+    let error = '', exited = false, finished = false, done = false;
+    const finish = (e?: Error) => {
+      if (done) return;
+      if (e || (exited && finished)) {
+        done = true;
+        clearTimeout(timer);
+        e ? reject(e) : resolve();
+      }
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(Error('Screenshot timed out'));
+    }, 10000);
+    child.stdout.pipe(output);
+    child.stderr.on('data', b => (error += b.toString()));
+    output.on('error', finish);
+    output.on('finish', () => {
+      finished = true;
+      finish();
+    });
+    child.on('error', finish);
+    child.on('close', code => {
+      exited = true;
+      finish(code !== 0 ? Error('Screenshot unavailable: ' + error) : undefined);
+    });
+  });
+  return evidence(file, 'image/png');
+}

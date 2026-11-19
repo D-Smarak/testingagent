@@ -1,0 +1,47 @@
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import {root} from '../config.ts';
+import {run} from '../runtime.ts';
+import {containerEngine, volume} from '../platform/container.ts';
+
+export function pinnedImage(name: string): string | undefined {
+  const pins = JSON.parse(fs.readFileSync(path.join(root, 'infra/images.lock.json'), 'utf8'));
+  return pins[name]?.image;
+}
+
+/**
+ * Run a command in a restricted container: read-only root, no capabilities, private tmpfs,
+ * only the declared mounts (never `.secrets`), and no network unless explicitly requested.
+ */
+export async function runInContainer(opts: {image: string; command: string[]; mounts: {host: string; target: string; mode: 'ro' | 'rw'}[]; workdir: string; network?: 'none' | 'host' | 'default'; readOnly?: boolean; pidsLimit?: number; tmpfsSize?: string; memory?: string; timeoutMs?: number; signal?: AbortSignal; env?: Record<string, string>}) {
+  for (const m of opts.mounts) if (fs.realpathSync(m.host).split(path.sep).includes('.secrets')) throw Error('Secret directories cannot be mounted into job containers');
+  // A named container with an init process: SIGTERM reaches the workload (not an ignoring PID 1), and an
+  // aborted/timed-out job removes the container explicitly instead of trusting the client process to.
+  const name = `testingagent-job-${crypto.randomBytes(6).toString('hex')}`;
+  const args = [
+    'run', '--rm', '--init', '--name', name,
+    ...(opts.network === 'default' ? [] : [`--network=${opts.network ?? 'none'}`]),
+    ...(opts.readOnly === false ? [] : ['--read-only']),
+    '--cap-drop=all', '--security-opt=no-new-privileges', `--pids-limit=${opts.pidsLimit ?? 128}`, `--memory=${opts.memory ?? '512m'}`,
+    ...(opts.tmpfsSize === '' ? [] : ['--tmpfs', `/tmp:rw,size=${opts.tmpfsSize ?? '128m'}`]),
+    ...opts.mounts.flatMap(m => ['-v', volume(m.host, m.target, m.mode)]),
+    ...Object.entries(opts.env ?? {}).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
+    '-w', opts.workdir, opts.image, ...opts.command,
+  ];
+  // `kill` then `rm -f` works on Podman and Docker and does not wait for a stop timeout.
+  const destroy = async () => {
+    await run(containerEngine(), ['kill', name], {timeout: 15000}).catch(() => {});
+    await run(containerEngine(), ['rm', '-f', name], {timeout: 15000}).catch(() => {});
+  };
+  const remove = () => void destroy();
+  opts.signal?.addEventListener('abort', remove, {once: true});
+  const timer = setTimeout(remove, (opts.timeoutMs ?? 180000) + 1000);
+  try {
+    return await run(containerEngine(), args, {timeout: opts.timeoutMs ?? 180000, signal: opts.signal});
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener('abort', remove);
+    if (opts.signal?.aborted) await destroy();
+  }
+}

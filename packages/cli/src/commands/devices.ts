@@ -1,0 +1,30 @@
+import type {Command} from 'commander';
+import {privateJson} from '../../../../apps/coordinator/src/config.ts';
+import {ANDROID_PACKAGE_ALLOWLIST, assertAllowlistedPackage} from '../../../contracts/src/index.ts';
+import {run, adb} from '../../../worker/src/runtime.ts';
+import {adminApi, show} from '../api.ts';
+
+export function register(program: Command) {
+  const device = program.command('device');
+  device.command('attach').option('--android <serial>', 'Device serial, or auto', 'auto').action(async opts => {
+    const r = await run(adb, ['devices', '-l']);
+    const devices = r.stdout.split('\n').slice(1).filter(l => /\sdevice\s/.test(l));
+    if (!devices.length) throw Error('No authorized Android device');
+    const serial = opts.android === 'auto' ? devices[0].split(/\s/)[0] : opts.android;
+    if (!devices.some(l => l.startsWith(serial + ' ') || l.startsWith(serial + '\t'))) throw Error('Device is not authorized');
+    // The attached device is recorded without a package: packages are granted per device on the coordinator.
+    privateJson('device.json', {serial});
+    show({device: serial, status: 'attached', grants: 'use: testingagent device grant ' + serial + ' --package <allowlisted package>'});
+  });
+  device.command('list').option('--json').action(async () => show(await adminApi('/devices')));
+  device
+    .command('grant')
+    .argument('<deviceId>')
+    .requiredOption('--package <name>', `One of: ${ANDROID_PACKAGE_ALLOWLIST.join(', ')}`)
+    .action(async (deviceId, opts) => show(await adminApi(`/devices/${encodeURIComponent(deviceId)}/grants`, {packageName: assertAllowlistedPackage(opts.package)})));
+  device
+    .command('revoke-grant')
+    .argument('<deviceId>')
+    .requiredOption('--package <name>')
+    .action(async (deviceId, opts) => show(await adminApi(`/devices/${encodeURIComponent(deviceId)}/grants/${encodeURIComponent(opts.package)}`, undefined, 'DELETE')));
+}

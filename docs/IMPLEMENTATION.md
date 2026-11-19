@@ -35,3 +35,30 @@ Actual Docker Engine testing is deferred. Backups are on the same laptop. A shar
 Artemis defaults to observation-only internal checking; Maestro independently verifies application assertions. Callers can explicitly select Artemis's stronger verification level for journeys that need it. This avoids duplicating application acceptance inside an exploratory observation.
 
 The fixture repositories intentionally contain defects so additional disposable projects can reproduce failures. Existing pilot repositories preserve their actual model-generated repair commits; never replace those demonstrations with canned patches. Do not remove failed run history or reset usage to hide prior calls. No remote Git push or external production deployment occurred.
+
+# Phase A (Breakthrough 1) ledger
+
+Branch `feat/phase-a-nepolive` from `master@9b3fee2`. Plan approved 2026-11-19 with decisions D1 (TestingAgent build-time overlay for the Flutter origin), D2 (synthetic `.env` + optional OpenBao overlay), D3 (rootless local NepoLive stack + loopback override). Each milestone stops for owner review.
+
+## A1 — contracts, correctness and portability foundation (2026-11-19, awaiting review)
+
+Delivered:
+- Contracts split into modules (`packages/contracts/src/`): engine taxonomy with policy classes, exact Android allowlist (`internal.testingagent.pilot`, `com.nepolive.nepo_live.dev`, `com.nepolive.nepo_live.stg`), environments (`local | staging | production`, local must be loopback, production ceilings), single `decide()` policy function, project manifest v2 (repos via workspace refs, web/api/websocket/flutter targets), device profiles, per-probe assertions and signature normalization. Phase 1 contracts unchanged.
+- Versioned migrations with checksum-drift refusal; `0001` is byte-identical to the former startup DDL; `0002` adds environments, per-device package grants (DB CHECK mirrors the allowlist; existing device keeps only its pilot grant), v2 incident fingerprints, job assertions, occurrences, audit events, retention classes (all 229 existing artifacts marked never-prune) and the `execution.productionEnabled=false` kill switch. Rehearsed on a copy of the live DB (no Phase 1 row changed), then applied live after a restic backup + restore check.
+- Incident auto-closure fixed: a pass resolves only open v2 incidents with the same probe key (project, environment, surface, location, device profile, defect class) and complete evidence; the former project-wide resolution of `verified` incidents is removed; Phase 1 same-engine/same-case resolution kept for v1 incidents. Failures deduplicate (occurrence count) and reopen after resolution.
+- Policy enforced at job creation, again at lease time (grant revoked / kill switch / environment change), and in the worker before any engine runs. Device engines need an allowlisted package and an explicit device grant.
+- Worker: local monotonic lease watchdog; `DeviceBroker` command allowlist for every adb side effect; launcher activity resolved from the device; aborted attempts reported as blocked, never as outcomes; streaming evidence hashing/upload; env allowlist for subprocesses; isolated Playwright child (private HOME, no inherited env); container runner with `--init`, named containers and explicit kill on abort; configurable workspace roots/SDK paths; portable process/memory/SELinux helpers.
+- Coordinator decomposed into `app.ts`, `auth/`, `db/`, `routes/`, `services/`, `secrets/`; streaming artifact uploads (size + sha256 verified in flight via a temporary key); configurable `ALLOWED_ORIGINS`/`PUBLIC_URL`; periodic OpenBao app token with 12 h background renewal.
+- CLI decomposed into `commands/`; new `device grant|revoke-grant|list`, `env list`, `worker configure`, `incident list`; `/proc` reads replaced.
+
+Bugs found and fixed while verifying (pre-existing in Phase 1): killing a job SIGKILLed the process supervisor before it could kill its child, orphaning `podman run` clients; containers whose PID 1 ignores SIGTERM kept running; `run()` hung forever when an orphan held its pipes. Found by the new live partition check.
+
+Evidence: `.state/reports/phase-a/A1/` (`verification.json`, `summary.html`, `migration-rehearsal.json`, `live-artifact-check.json`, `partition-check.json`, `logs/`, `baseline/`). Phase 1 reports archived read-only at `.state/reports/phase1-archive-2026-11-19/` before any re-run.
+
+Honest limitations and open items:
+- `scripts/core-checks.ts` fails on unchanged master too: the configured free `triage` alias `liquid/lfm-2.5-2.6b:free` no longer exists on OpenRouter. Its `finally` block then throws and leaves a synthetic probe job running (cancelled via the admin API twice). Needs an owner decision on a replacement free model.
+- Starting the stack for the baseline drained 14 Playwright jobs queued since 2026-10-27; two `registered-web` failures auto-queued Pi repairs (free models, USD 0, branch policy, nothing integrated).
+- 24 more Phase 1 jobs (pilot-android repair ×18, Artemis ×4, Maestro ×2) remain queued since 2026-10-27, bound to the disconnected Vivo; cancelling them needs owner approval.
+- The Phase 1 Vivo is gone; Android regression passed on a newly connected Samsung SM-S921B after an explicit pilot grant.
+- Decomposition and behavior changes landed in one commit, not the planned two.
+- Remaining Linux lock-ins in untouched Phase 1 scripts (`install-tools.py`, `build-android.py`, some `scripts/*.ts` `/proc` reads, SigNoz profile volume labels) are deferred until those files are touched.

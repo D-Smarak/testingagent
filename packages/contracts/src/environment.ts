@@ -1,0 +1,90 @@
+import {z} from 'zod';
+
+export const environmentKindSchema = z.enum(['local', 'staging', 'production']);
+export type EnvironmentKind = z.infer<typeof environmentKindSchema>;
+
+/** OpenBao reference; the value is resolved by the coordinator only for an authorized job. */
+export const credentialRefSchema = z.string().regex(/^bao:testingagent\/targets\/[a-z0-9][a-z0-9/_-]{0,200}$/);
+export const accountRoleSchema = z.enum(['userA', 'userB', 'admin', 'creator', 'bruteforce']);
+
+export const safetyPolicySchema = z.object({
+  allowMutatingHttp: z.boolean().default(false),
+  allowFuzz: z.boolean().default(false),
+  allowRace: z.boolean().default(false),
+  allowLoad: z.boolean().default(false),
+  allowFaultInjection: z.boolean().default(false),
+  allowClearState: z.boolean().default(false),
+  allowedRepairPolicies: z.array(z.enum(['report', 'branch', 'integrate'])).default(['report']),
+  maxRequestsPerMinute: z.number().int().min(1).max(600).default(120),
+  requireCanaryAccounts: z.boolean().default(false),
+});
+export type SafetyPolicy = z.infer<typeof safetyPolicySchema>;
+
+/** Non-overridable production ceiling (Phase B). Phase A additionally disables production execution. */
+export const PRODUCTION_CEILING = {
+  allowMutatingHttp: false,
+  allowFuzz: false,
+  allowRace: false,
+  allowLoad: false,
+  allowFaultInjection: false,
+  allowClearState: false,
+  allowedRepairPolicies: ['report', 'branch'] as const,
+  maxRequestsPerMinute: 60,
+  requireCanaryAccounts: true,
+};
+
+const logSourceSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('container'),
+    engine: z.enum(['podman', 'docker']).default('podman'),
+    socket: z.string().optional(),
+    containers: z.array(z.string().regex(/^[a-zA-Z0-9_.-]+$/)).min(1),
+    pathMappings: z.array(z.object({container: z.string(), repo: z.string(), path: z.string()})).default([]),
+  }),
+  z.object({kind: z.literal('http-readonly'), url: z.url(), tokenRef: credentialRefSchema}),
+  z.object({kind: z.literal('none')}),
+]);
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+export function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost') || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+export const environmentSchema = z
+  .object({
+    name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+    kind: environmentKindSchema,
+    origin: z.url(),
+    tls: z.object({allowSelfSigned: z.boolean().default(false), pinnedSha256: z.string().regex(/^[a-f0-9]{64}$/).optional()}).default({allowSelfSigned: false}),
+    correlation: z
+      .object({header: z.literal('X-TestingAgent-Run').default('X-TestingAgent-Run'), traceparent: z.boolean().default(true), canaryHeader: z.boolean().default(false)})
+      .default({header: 'X-TestingAgent-Run', traceparent: true, canaryHeader: false}),
+    logs: logSourceSchema.default({kind: 'none'}),
+    accounts: z.partialRecord(accountRoleSchema, credentialRefSchema).default({}),
+    safety: safetyPolicySchema.default(safetyPolicySchema.parse({})),
+  })
+  .superRefine((env, ctx) => {
+    const url = new URL(env.origin);
+    if (!['http:', 'https:'].includes(url.protocol)) ctx.addIssue({code: 'custom', message: 'Environment origin must be http or https', path: ['origin']});
+    if (env.kind === 'local' && !isLoopbackHost(url.hostname))
+      ctx.addIssue({code: 'custom', message: 'A local environment origin must be a loopback host', path: ['origin']});
+    if (env.kind !== 'local' && env.tls.allowSelfSigned && !env.tls.pinnedSha256)
+      ctx.addIssue({code: 'custom', message: 'Self-signed TLS outside local requires a pinned certificate', path: ['tls']});
+    if (env.kind === 'production') {
+      if (url.protocol !== 'https:') ctx.addIssue({code: 'custom', message: 'Production origin must use https', path: ['origin']});
+      if (env.tls.allowSelfSigned) ctx.addIssue({code: 'custom', message: 'Production cannot allow self-signed TLS', path: ['tls']});
+      const s = env.safety;
+      for (const key of ['allowMutatingHttp', 'allowFuzz', 'allowRace', 'allowLoad', 'allowFaultInjection', 'allowClearState'] as const)
+        if (s[key]) ctx.addIssue({code: 'custom', message: `Production cannot enable ${key}`, path: ['safety', key]});
+      if (s.allowedRepairPolicies.includes('integrate'))
+        ctx.addIssue({code: 'custom', message: 'Production cannot allow the integrate repair policy', path: ['safety', 'allowedRepairPolicies']});
+      if (s.maxRequestsPerMinute > PRODUCTION_CEILING.maxRequestsPerMinute)
+        ctx.addIssue({code: 'custom', message: 'Production request rate exceeds the ceiling', path: ['safety', 'maxRequestsPerMinute']});
+      if (!s.requireCanaryAccounts) ctx.addIssue({code: 'custom', message: 'Production requires canary accounts', path: ['safety', 'requireCanaryAccounts']});
+    }
+  });
+export type EnvironmentConfig = z.infer<typeof environmentSchema>;
+
+/** Phase 1 projects have no environments; they behave as an implicit local environment. */
+export const LEGACY_LOCAL_ENVIRONMENT = {kind: 'local' as const, safety: safetyPolicySchema.parse({allowedRepairPolicies: ['report', 'branch', 'integrate'], allowClearState: true})};

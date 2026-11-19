@@ -5,6 +5,16 @@ ROOT=pathlib.Path(__file__).resolve().parents[1];SECRETS=ROOT/'.secrets';STATE=R
 for p in [SECRETS,STATE,ROOT/'infra/config']:
  p.mkdir(parents=True,exist_ok=True)
 SECRETS.chmod(0o700)
+def selinux_enforcing():
+ try:return pathlib.Path('/sys/fs/selinux/enforce').read_text().strip()=='1'
+ except OSError:return False
+SE=selinux_enforcing()
+def mnt(host,target,mode,shared=True):return f'{host}:{target}:{mode}'+((',z' if shared else ',Z') if SE else '')
+def available_memory():
+ meminfo=pathlib.Path('/proc/meminfo')
+ if meminfo.exists():return int(next(l.split()[1] for l in meminfo.read_text().splitlines() if l.startswith('MemAvailable:')))*1024
+ try:return os.sysconf('SC_AVPHYS_PAGES')*os.sysconf('SC_PAGE_SIZE')
+ except (ValueError,OSError,AttributeError):return 1<<62
 def private(name,data):
  p=SECRETS/name;p.write_text(data);p.chmod(0o600)
 runtime=SECRETS/'runtime.json'
@@ -52,17 +62,17 @@ def write_config():
  def vol(name,target,mode='rw'):return f'{name}:{target}:{mode}'
  services={
  'postgres':service('postgres','core',{'environment':{'POSTGRES_USER':'testingagent','POSTGRES_DB':'testingagent','POSTGRES_PASSWORD':'${TA_DATABASE_PASSWORD}'},'ports':['127.0.0.1:15432:5432'],'volumes':['postgres_data:/var/lib/postgresql/data'],'mem_limit':'384m','healthcheck':{'test':['CMD-SHELL','pg_isready -U testingagent'],'interval':'5s','timeout':'3s','retries':20}}),
- 'seaweedfs':service('seaweedfs','core',{'user':'0:0','entrypoint':['/usr/bin/weed'],'command':['server','-s3','-dir=/data','-ip=seaweedfs','-ip.bind=0.0.0.0','-s3.config=/etc/seaweed/s3.json','-master.volumeSizeLimitMB=256','-volume.max=16'],'ports':['127.0.0.1:18333:8333'],'volumes':['seaweed_data:/data','./.secrets/seaweed-s3.json:/etc/seaweed/s3.json:ro,Z'],'mem_limit':'384m'}),
- 'openbao':service('openbao','core',{'command':['server','-config=/etc/openbao/config.hcl'],'ports':['127.0.0.1:18200:8200'],'volumes':['bao_data:/openbao/data','./infra/config/openbao.hcl:/etc/openbao/config.hcl:ro,Z'],'mem_limit':'192m'}),
- 'coordinator':{'build':{'context':'.','dockerfile':'Containerfile'},'image':'localhost/testingagent-coordinator:0.1.0','profiles':['app'],'restart':'unless-stopped','ports':['127.0.0.1:18401:18401'],'environment':{'HOST':'0.0.0.0','PORT':'18401','TESTINGAGENT_ROOT':'/app','DATABASE_URL':'postgresql://testingagent:${TA_DATABASE_PASSWORD}@postgres:5432/testingagent','S3_ENDPOINT':'http://seaweedfs:8333','BAO_ADDR':'http://openbao:8200'},'volumes':['./.secrets/coordinator-runtime.json:/app/.secrets/runtime.json:ro,z','./.secrets/bao-app-token:/app/.secrets/bao-app-token:ro,z','./.state:/app/.state:rw,z'],'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'read_only':True,'mem_limit':'384m','labels':{'testingagent.managed':'true'}},
- 'pilot-web':service('node','app',{'command':['node','server.mjs'],'working_dir':'/workspace','environment':{'HOST':'0.0.0.0','PORT':'18500'},'volumes':['./.state/pilots/web:/workspace:ro,z'],'mem_limit':'96m'}),
- 'caddy':service('caddy','app',{'ports':['127.0.0.1:18400:8080'],'volumes':['./infra/config/Caddyfile:/etc/caddy/Caddyfile:ro,Z'],'mem_limit':'64m'}),
- 'prometheus':service('prometheus','metrics',{'volumes':['./infra/config/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z','prometheus_data:/prometheus'],'ports':['127.0.0.1:19090:9090'],'command':['--config.file=/etc/prometheus/prometheus.yml','--storage.tsdb.retention.time=2d'],'mem_limit':'384m'}),
- 'grafana':service('grafana','metrics',{'environment':{'GF_SECURITY_ADMIN_USER':'admin','GF_SECURITY_ADMIN_PASSWORD':'${TA_GRAFANA_PASSWORD}','GF_USERS_ALLOW_SIGN_UP':'false'},'volumes':['grafana_data:/var/lib/grafana','./infra/grafana/provisioning:/etc/grafana/provisioning:ro,Z','./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro,Z'],'ports':['127.0.0.1:13000:3000'],'mem_limit':'256m'}),
- 'alertmanager':service('alertmanager','metrics',{'user':'0:0','volumes':['./.secrets/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro,z'],'ports':['127.0.0.1:19093:9093'],'mem_limit':'96m'}),
+ 'seaweedfs':service('seaweedfs','core',{'user':'0:0','entrypoint':['/usr/bin/weed'],'command':['server','-s3','-dir=/data','-ip=seaweedfs','-ip.bind=0.0.0.0','-s3.config=/etc/seaweed/s3.json','-master.volumeSizeLimitMB=256','-volume.max=16'],'ports':['127.0.0.1:18333:8333'],'volumes':['seaweed_data:/data',mnt('./.secrets/seaweed-s3.json','/etc/seaweed/s3.json','ro',False)],'mem_limit':'384m'}),
+ 'openbao':service('openbao','core',{'command':['server','-config=/etc/openbao/config.hcl'],'ports':['127.0.0.1:18200:8200'],'volumes':['bao_data:/openbao/data',mnt('./infra/config/openbao.hcl','/etc/openbao/config.hcl','ro',False)],'mem_limit':'192m'}),
+ 'coordinator':{'build':{'context':'.','dockerfile':'Containerfile'},'image':'localhost/testingagent-coordinator:0.1.0','profiles':['app'],'restart':'unless-stopped','ports':['127.0.0.1:18401:18401'],'environment':{'HOST':'0.0.0.0','PORT':'18401','TESTINGAGENT_ROOT':'/app','DATABASE_URL':'postgresql://testingagent:${TA_DATABASE_PASSWORD}@postgres:5432/testingagent','S3_ENDPOINT':'http://seaweedfs:8333','BAO_ADDR':'http://openbao:8200','PUBLIC_URL':'${TA_PUBLIC_URL:-http://127.0.0.1:18401}','ALLOWED_ORIGINS':'${TA_ALLOWED_ORIGINS:-}'},'volumes':[mnt('./.secrets/coordinator-runtime.json','/app/.secrets/runtime.json','ro'),mnt('./.secrets/bao-app-token','/app/.secrets/bao-app-token','ro'),mnt('./.state','/app/.state','rw')],'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'read_only':True,'mem_limit':'384m','labels':{'testingagent.managed':'true'}},
+ 'pilot-web':service('node','app',{'command':['node','server.mjs'],'working_dir':'/workspace','environment':{'HOST':'0.0.0.0','PORT':'18500'},'volumes':[mnt('./.state/pilots/web','/workspace','ro')],'mem_limit':'96m'}),
+ 'caddy':service('caddy','app',{'ports':['127.0.0.1:18400:8080'],'volumes':[mnt('./infra/config/Caddyfile','/etc/caddy/Caddyfile','ro',False)],'mem_limit':'64m'}),
+ 'prometheus':service('prometheus','metrics',{'volumes':[mnt('./infra/config/prometheus.yml','/etc/prometheus/prometheus.yml','ro',False),'prometheus_data:/prometheus'],'ports':['127.0.0.1:19090:9090'],'command':['--config.file=/etc/prometheus/prometheus.yml','--storage.tsdb.retention.time=2d'],'mem_limit':'384m'}),
+ 'grafana':service('grafana','metrics',{'environment':{'GF_SECURITY_ADMIN_USER':'admin','GF_SECURITY_ADMIN_PASSWORD':'${TA_GRAFANA_PASSWORD}','GF_USERS_ALLOW_SIGN_UP':'false'},'volumes':['grafana_data:/var/lib/grafana',mnt('./infra/grafana/provisioning','/etc/grafana/provisioning','ro',False),mnt('./infra/grafana/dashboards','/var/lib/grafana/dashboards','ro',False)],'ports':['127.0.0.1:13000:3000'],'mem_limit':'256m'}),
+ 'alertmanager':service('alertmanager','metrics',{'user':'0:0','volumes':[mnt('./.secrets/alertmanager.yml','/etc/alertmanager/alertmanager.yml','ro')],'ports':['127.0.0.1:19093:9093'],'mem_limit':'96m'}),
  'node_exporter':service('node_exporter','metrics',{'command':['--path.rootfs=/host'],'volumes':['/:/host:ro,rslave'],'security_opt':['label=disable'],'ports':['127.0.0.1:19100:9100'],'mem_limit':'64m'}),
- 'gatus':service('gatus','metrics',{'user':'0:0','volumes':['./.secrets/gatus.yml:/config/config.yaml:ro,z','gatus_data:/data'],'ports':['127.0.0.1:18480:8080'],'mem_limit':'96m'}),
- 'otel':service('otel','telemetry',{'command':['--config=/etc/otel/config.yaml'],'volumes':['./infra/config/otel.yaml:/etc/otel/config.yaml:ro,Z'],'ports':['127.0.0.1:14317:4317','127.0.0.1:14318:4318'],'mem_limit':'192m'}),
+ 'gatus':service('gatus','metrics',{'user':'0:0','volumes':[mnt('./.secrets/gatus.yml','/config/config.yaml','ro'),'gatus_data:/data'],'ports':['127.0.0.1:18480:8080'],'mem_limit':'96m'}),
+ 'otel':service('otel','telemetry',{'command':['--config=/etc/otel/config.yaml'],'volumes':[mnt('./infra/config/otel.yaml','/etc/otel/config.yaml','ro',False)],'ports':['127.0.0.1:14317:4317','127.0.0.1:14318:4318'],'mem_limit':'192m'}),
  'toxiproxy':service('toxiproxy','resilience',{'ports':['127.0.0.1:18474:8474','127.0.0.1:18501:18501'],'mem_limit':'64m'}),
  'mariadb':service('mariadb','sharing',{'environment':{'MARIADB_ROOT_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}','MARIADB_DATABASE':'passbolt','MARIADB_USER':'passbolt','MARIADB_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}'},'volumes':['passbolt_db:/var/lib/mysql'],'mem_limit':'384m'}),
  'passbolt':service('passbolt','sharing',{'environment':{'APP_FULL_BASE_URL':'http://127.0.0.1:18481','DATASOURCES_DEFAULT_HOST':'mariadb','DATASOURCES_DEFAULT_USERNAME':'passbolt','DATASOURCES_DEFAULT_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}','DATASOURCES_DEFAULT_DATABASE':'passbolt','EMAIL_TRANSPORT_DEFAULT_HOST':'mailpit','EMAIL_TRANSPORT_DEFAULT_PORT':'1025','PASSBOLT_SSL_FORCE':'false'},'volumes':['passbolt_gpg:/etc/passbolt/gpg','passbolt_jwt:/etc/passbolt/jwt'],'ports':['127.0.0.1:18481:8080'],'mem_limit':'384m','depends_on':['mariadb','mailpit']}),
@@ -73,7 +83,7 @@ def write_config():
  compose['volumes'].update(SIGNOZ.get('volumes',{}));compose['networks']=SIGNOZ.get('networks',{})
  (ROOT/'compose.yaml').write_text(json.dumps(compose,indent=2)+'\n')
 def compose(*args):
- env=os.environ.copy();env['DOCKER_HOST']=f'unix:///run/user/{os.getuid()}/podman/podman.sock'
+ env=os.environ.copy();env.setdefault('DOCKER_HOST','unix://'+os.path.join(os.environ.get('XDG_RUNTIME_DIR',f'/run/user/{os.getuid()}'),'podman/podman.sock'))
  return subprocess.run(['docker-compose','--project-name','testingagent','--env-file',str(SECRETS/'compose.env'),'-f',str(ROOT/'compose.yaml'),*args],cwd=ROOT,env=env,check=True)
 if __name__=='__main__':
  command=sys.argv[1] if len(sys.argv)>1 else 'core'
@@ -82,7 +92,7 @@ if __name__=='__main__':
  elif command in ['core','metrics','telemetry','sharing','resilience','signoz']:
   names={'core':['postgres','seaweedfs','openbao'],'metrics':['prometheus','grafana','alertmanager','node_exporter','gatus'],'telemetry':['otel'],'sharing':['mariadb','passbolt','mailpit'],'resilience':['toxiproxy'],'signoz':list(SIGNOZ.get('services',{}))}[command]
   if command!='core':
-   available=int(next(l.split()[1] for l in pathlib.Path('/proc/meminfo').read_text().splitlines() if l.startswith('MemAvailable:')))*1024
+   available=available_memory()
    if available<(4*1024**3 if command=='signoz' else 1536*1024*1024):raise SystemExit('Insufficient available memory for another profile; stop a TestingAgent heavy profile first')
   resolve(list(SIGNOZ['images']) if command=='signoz' else names);write_config();compose('--profile',command,'up','-d',*names)
  elif command=='app':write_config();compose('--profile','app','up','-d','--build','coordinator','caddy','pilot-web')

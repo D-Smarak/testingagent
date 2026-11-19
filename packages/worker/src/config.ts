@@ -1,0 +1,46 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const root = path.resolve(process.env.TESTINGAGENT_ROOT || process.cwd());
+export const state = path.join(root, '.state');
+export const workerConfigFile = path.join(state, 'worker-config.json');
+
+/**
+ * Non-secret worker configuration. Sources, lowest to highest precedence: derived defaults,
+ * `.state/worker-config.json` (written by `testingagent worker configure`), environment variables.
+ */
+export type WorkerConfig = {
+  workspaceRoots: Record<string, string>;
+  androidSdk: string;
+  adb: string;
+  flutterSdks: Record<string, string>;
+  containerEngine: 'podman' | 'docker';
+};
+
+function firstExisting(candidates: string[]) {
+  return candidates.find(p => fs.existsSync(p)) ?? candidates[0];
+}
+
+export function loadWorkerConfig(file = workerConfigFile, env = process.env): WorkerConfig {
+  const saved: Partial<WorkerConfig> = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  const home = os.homedir();
+  const androidSdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT || saved.androidSdk ||
+    firstExisting([path.join(home, '.cache/android-sdk'), path.join(home, 'Android/Sdk'), path.join(home, 'Library/Android/sdk')]);
+  const workspaceRoots: Record<string, string> = {default: path.dirname(root), ...(saved.workspaceRoots || {})};
+  if (env.TESTINGAGENT_WORKSPACE_ROOTS)
+    for (const entry of env.TESTINGAGENT_WORKSPACE_ROOTS.split(',')) {
+      const [name, dir] = entry.split('=');
+      if (name && dir) workspaceRoots[name.trim()] = path.resolve(dir.trim());
+    }
+  const engine = (env.TESTINGAGENT_CONTAINER_ENGINE || saved.containerEngine || 'podman') as WorkerConfig['containerEngine'];
+  return {
+    workspaceRoots,
+    androidSdk,
+    adb: env.ADB_PATH || saved.adb || path.join(androidSdk, 'platform-tools/adb'),
+    flutterSdks: saved.flutterSdks || {},
+    containerEngine: engine === 'docker' ? 'docker' : 'podman',
+  };
+}
+
+export const workerConfig = loadWorkerConfig();
