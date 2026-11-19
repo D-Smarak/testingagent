@@ -29,6 +29,18 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
     await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'assertions_recorded',$2)", [job.id, summary]);
   }
 
+  // Coverage of routes/screens/operations (Phase A environments only).
+  if (job.environment_id && Array.isArray(clean.coverage))
+    for (const cov of clean.coverage.slice(0, 2000)) {
+      if (typeof cov?.location !== 'string' || typeof cov?.surface !== 'string') continue;
+      await c.query(
+        `INSERT INTO screen_coverage(project_id,environment_id,surface,location,device_profile,last_visited_at,visit_count,last_job_id,content_hash,discovered_by)
+         VALUES($1,$2,$3,$4,$5,now(),1,$6,$7,$8)
+         ON CONFLICT(project_id,environment_id,surface,location,device_profile) DO UPDATE SET last_visited_at=now(),visit_count=screen_coverage.visit_count+1,last_job_id=excluded.last_job_id,content_hash=COALESCE(excluded.content_hash,screen_coverage.content_hash)`,
+        [job.project_id, job.environment_id, cov.surface.slice(0, 40), cov.location.slice(0, 300), String(cov.deviceProfile ?? 'any').slice(0, 80), job.id, cov.contentHash ?? null, job.engine === 'web' && clean.details?.mode === 'explore' ? 'explorer' : 'scenario'],
+      );
+    }
+
   // Phase 1: one incident per failing job without assertions.
   if (clean.status !== 'passed' && job.engine !== 'repair' && !assertions.length) {
     const fingerprint = digest(job.project_id + ':' + job.engine + ':' + String(job.input.case || clean.summary).slice(0, 200) + (job.environment_id ? ':' + job.environment_id : ''));

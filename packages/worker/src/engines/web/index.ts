@@ -1,0 +1,70 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {root, state} from '../../config.ts';
+import {api, credentials, evidence, evidenceDir, logEvidence} from '../../runtime.ts';
+import {resolveAccounts} from '../../shared/credentials.ts';
+import {runNodeChild, scriptTrust} from '../../runners/process-runner.ts';
+import type {EngineContext} from '../types.ts';
+import type {WebOutcome, WebSpec} from './types.ts';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+/** Web matrix / exploration for a Phase A web target. */
+export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
+  const env = job.environment;
+  if (!env?.config) throw Error('The web engine requires a Phase A (schemaVersion 2) environment');
+  const target = (job.project.targets ?? []).find((t: any) => t.kind === 'web' && (job.target_id ? t.id === job.target_id : t.environment === env.name));
+  if (!target) throw Error('No web target for this job');
+  const dir = evidenceDir(job.id);
+  const mode: 'matrix' | 'explore' = job.input?.mode === 'explore' ? 'explore' : 'matrix';
+  const routes: string[] = job.input?.routes ?? target.routeSeeds;
+  const viewports: string[] = job.input?.viewports ?? (mode === 'explore' ? [target.viewports[0]] : target.viewports);
+  const secrets: Record<string, unknown> = {};
+  let login: WebSpec['login'];
+  let storageStatePath: string | undefined;
+  if (target.auth) {
+    const scenario = path.resolve(root, target.auth.loginScenario);
+    if (scriptTrust(scenario) !== 'trusted') throw Error('Login scenario must live in reviewed TestingAgent paths');
+    const {found, missing} = await resolveAccounts(job, [target.auth.role]);
+    if (missing.length) return {status: 'blocked' as const, summary: `Account ${target.auth.role} is not configured in OpenBao for ${env.name}`, evidence: [await logEvidence(dir, 'blocked.txt', 'Missing credential for role ' + target.auth.role)], details: {missingAccounts: missing}};
+    secrets.credentials = found[target.auth.role];
+    login = {scenario};
+    storageStatePath = path.join(state, 'secure/auth', job.project_id, env.name, target.auth.role + '.json');
+  }
+  if (mode === 'explore' && job.input?.useModel !== false) {
+    // No model (or gateway unavailable) → deterministic breadth-first exploration; never a failed job.
+    try {
+      const token = await api(`/api/v1/jobs/${job.id}/model-token`, {}, job);
+      Object.assign(secrets, {modelToken: token.token, gatewayUrl: credentials().server + '/model/v1'});
+    } catch {}
+  }
+  const spec: WebSpec = {
+    jobId: job.id, mode, origin: env.config.origin, basePath: target.basePath, routes, viewports,
+    ignoreHTTPSErrors: env.kind === 'local' && env.config.tls?.allowSelfSigned === true,
+    allowedThirdParty: target.explorer?.allowedThirdPartyOrigins ?? [], outDir: dir,
+    maxMinutes: Number(job.input?.maxMinutes ?? (mode === 'explore' ? target.explorer.maxMinutes : 25)), settleMs: 1500,
+    login, storageStatePath, storageTtlMinutes: 25,
+    explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: job.modelRoles?.explorer ?? job.modelRoles?.escalation} : undefined,
+  };
+  const specPath = path.join(dir, 'web-spec.json');
+  fs.writeFileSync(specPath, JSON.stringify(spec, null, 2));
+  ctx.guard?.assertValid();
+  const r = await runNodeChild(path.join(here, 'child.ts'), [specPath], {jobDir: dir, timeoutMs: (spec.maxMinutes + 3) * 60_000, signal, stdin: JSON.stringify(secrets), nodeArgs: ['--import', 'tsx']});
+  const outcomeFile = path.join(dir, 'outcome.json');
+  if (!fs.existsSync(outcomeFile)) return {status: 'blocked' as const, summary: 'Web runner did not finish', evidence: [await logEvidence(dir, 'runner.log', r.stdout + '\n' + r.stderr)], details: {exitCode: r.code}};
+  const outcome: WebOutcome = JSON.parse(fs.readFileSync(outcomeFile, 'utf8'));
+  for (const leak of outcome.blockedThirdParty.filter(b => b.remoteNepoLive))
+    outcome.assertions.push({probe: {surface: 'web', location: '*', deviceProfile: 'any', defectClass: 'env-leak'}, status: 'failed', severity: 'P1', signature: leak.origin, title: `Local build tried to call remote ${leak.origin}`});
+  const items = [await evidence(outcomeFile), await evidence(specPath), ...(await Promise.all(outcome.files.filter(f => fs.existsSync(f)).map(f => evidence(f))))];
+  if (r.stderr.trim()) items.push(await logEvidence(dir, 'runner.log', r.stderr));
+  const failed = outcome.assertions.filter(a => a.status === 'failed');
+  return {
+    status: outcome.fatal ? ('blocked' as const) : failed.length ? ('failed' as const) : ('passed' as const),
+    summary: outcome.fatal ? 'Web runner error: ' + outcome.notes.join('; ').slice(0, 300) : `${mode}: ${outcome.assertions.length} probes, ${failed.length} failed across ${viewports.length} viewport(s)`,
+    evidence: items,
+    assertions: outcome.assertions,
+    coverage: outcome.coverage,
+    details: {engine: 'web', mode, target: target.id, environment: env.name, viewports, routes: routes.length, notes: outcome.notes, explorer: outcome.explorer, blockedThirdParty: outcome.blockedThirdParty.slice(0, 50)},
+  };
+}

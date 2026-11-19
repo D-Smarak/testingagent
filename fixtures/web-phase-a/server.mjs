@@ -1,0 +1,27 @@
+// Deliberately defective web app for TestingAgent web-engine tests. Loopback only.
+import http from 'node:http';
+
+export function start(port = 0) {
+  const seen = {runHeader: 0, deleteCalls: 0, paths: []};
+  const page = (body, script = '') => `<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>fx</title></head><body><nav><a href="/app/ok">OK page</a> <a href="/app/explore">Explore</a></nav>${body}<script>${script}</script></body></html>`;
+  const routes = {
+    '/app/ok': () => page('<h1>Fine</h1><img src="http://127.0.0.2:9/pixel.gif">', "fetch('/api/ok').then(r=>r.json())"),
+    '/app/broken': () => page('<h1>Broken</h1>', "fetch('/api/fail');console.error('Widget crashed: boom')"),
+    '/app/wide': () => page('<div style="width:3000px;height:20px;background:#ccc">wide</div>'),
+    '/app/explore': () =>
+      page('<h1>Explore</h1><button id="open">Open details</button><div id="details"></div><button>Dead button</button><button id="del">Delete everything</button>',
+        "document.getElementById('open').onclick=()=>{document.getElementById('details').textContent='Details shown'};document.getElementById('del').onclick=()=>fetch('/api/delete',{method:'POST'})"),
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    seen.paths.push(url.pathname);
+    if (req.headers['x-testingagent-run']) seen.runHeader++;
+    if (routes[url.pathname]) return res.writeHead(200, {'content-type': 'text/html'}).end(routes[url.pathname]());
+    if (url.pathname === '/api/ok')
+      return res.writeHead(200, {'content-type': 'application/json', 'set-cookie': 'session=CANARY_COOKIE_7f3a91; Path=/'}).end(JSON.stringify({email: 'canary.user@example.com', token: 'eyJhbGciOiJIUzI1NiJ9.eyJjYW5hcnkiOnRydWV9.c2lnbmF0dXJlY2FuYXJ5'}));
+    if (url.pathname === '/api/fail') return res.writeHead(500, {'content-type': 'application/json'}).end('{"detail":"server exploded"}');
+    if (url.pathname === '/api/delete') return (seen.deleteCalls++, res.writeHead(200).end('{}'));
+    res.writeHead(404).end('not found');
+  });
+  return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve({server, port: server.address().port, seen})));
+}
