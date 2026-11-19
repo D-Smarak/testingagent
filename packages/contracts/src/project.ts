@@ -36,7 +36,15 @@ export const apiTargetSchema = z.object({
   committedSpecs: z.array(z.object({repo: z.string(), path: z.string()})).default([]),
   identities: z.array(z.enum(['anon', 'userA', 'userB', 'admin'])).default(['anon', 'userA', 'userB', 'admin']),
   fuzz: z.object({maxExamples: z.number().int().min(1).max(50).default(25), maxMinutes: z.number().int().min(1).max(30).default(10), excludePathRegex: z.string().optional()}).optional(),
-  raceProbes: z.array(z.object({method: z.enum(['POST', 'PUT', 'PATCH']), path: z.string(), parallel: z.number().int().min(2).max(20).default(10)})).default([]),
+  raceProbes: z.array(z.object({method: z.enum(['POST', 'PUT', 'PATCH']), path: z.string(), role: z.enum(['userA', 'userB']).default('userA'), body: z.unknown().optional(), parallel: z.number().int().min(2).max(20).default(10), maxSuccesses: z.number().int().min(0).default(1)})).default([]),
+  /** Client code whose API call sites are checked against the live schema (read-only). */
+  clients: z.array(z.object({repo: z.string(), kind: z.enum(['admin', 'flutter'])})).default([]),
+  /** Private object routes: ids come from User A's listing, then User B tries to read (and locally, empty-write) them. */
+  idor: z.array(z.object({list: z.string().startsWith('/'), detail: z.string().startsWith('/'), idField: z.string().optional(), writeMethod: z.enum(['PATCH', 'PUT']).optional()})).default([]),
+  wsAuthEndpoints: z.array(z.object({name: z.string(), path: z.string().startsWith('/')})).default([]),
+  adminBasePath: z.string().startsWith('/').optional(),
+  composeRepo: z.string().optional(),
+  composeFile: z.string().optional(),
 });
 export const websocketTargetSchema = z.object({
   kind: z.literal('websocket'), id, environment: z.string(),

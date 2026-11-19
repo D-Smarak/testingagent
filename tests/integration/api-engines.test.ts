@@ -1,0 +1,82 @@
+import test, {after, before} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {state} from '../../packages/worker/src/config.ts';
+import {credentialResolver} from '../../packages/worker/src/shared/credentials.ts';
+import {apiAuthz} from '../../packages/worker/src/engines/api/authz.ts';
+import {apiRace} from '../../packages/worker/src/engines/api/race.ts';
+import {infraSecurity} from '../../packages/worker/src/engines/api/infra.ts';
+import {wsAuth} from '../../packages/worker/src/engines/api/ws.ts';
+// @ts-ignore plain JS fixture
+import {start} from '../../fixtures/api-phase-a/server.mjs';
+
+let fx: any;
+const ids: string[] = [];
+const accounts: Record<string, any> = {
+  'bao:testingagent/targets/fx/user-a': {email: 'a@ta.test', password: 'pa'},
+  'bao:testingagent/targets/fx/user-b': {email: 'b@ta.test', password: 'pb'},
+  'bao:testingagent/targets/fx/admin': {email: 'admin@ta.test', password: 'padmin'},
+  'bao:testingagent/targets/fx/brute': {email: 'brute@ta.test', password: 'pbrute'},
+};
+before(async () => {
+  fx = await start();
+  credentialResolver.resolve = async (_job, ref) => accounts[ref];
+});
+after(() => {
+  fx.close();
+  for (const id of ids) fs.rmSync(path.join(state, 'spool', id), {recursive: true, force: true});
+});
+
+const job = (kind: 'local' | 'production', safety: any = {}) => {
+  const id = crypto.randomUUID();
+  ids.push(id);
+  return {
+    id, input: {},
+    project: {targets: [{kind: 'api', id: 'fx-api', environment: 'local', schemaPath: '/api/schema/', adminBasePath: '/superadmin/',
+      idor: [{list: '/api/v1/me/notes/', detail: '/api/v1/me/notes/{id}/', writeMethod: 'PATCH'}],
+      raceProbes: [{method: 'POST', path: '/api/v1/coins/claim/', role: 'userA', parallel: 8, maxSuccesses: 1}],
+      wsAuthEndpoints: [{name: 'private', path: '/ws/private/'}, {name: 'secure', path: '/ws/secure/'}]}]},
+    environment: {name: 'local', kind, safety: {maxRequestsPerMinute: 6000, ...safety}, config: {origin: `http://127.0.0.1:${fx.port}`, tls: {}, accounts: {userA: 'bao:testingagent/targets/fx/user-a', userB: 'bao:testingagent/targets/fx/user-b', admin: 'bao:testingagent/targets/fx/admin', bruteforce: 'bao:testingagent/targets/fx/brute'}}},
+  };
+};
+const failedClasses = (r: any) => r.assertions.filter((a: any) => a.status === 'failed').map((a: any) => `${a.probe.defectClass} ${a.probe.location}`).sort();
+
+test('authz matrix flags the exposed admin route, anonymous leak and IDOR; protected routes pass', async () => {
+  const r: any = await apiAuthz(job('local', {allowMutatingHttp: true}));
+  const f = failedClasses(r);
+  assert.ok(f.includes('authz-admin-exposed GET /api/v1/administrator/stats/'), f.join('\n'));
+  assert.ok(f.includes('authn-missing GET /api/v1/leaky/'));
+  assert.ok(f.includes('idor-read GET /api/v1/me/notes/{id}/'));
+  assert.ok(f.includes('idor-write-suspect PATCH /api/v1/me/notes/{id}/'));
+  assert.ok(!f.some((x: string) => x.includes('/api/v1/administrator/users/') || x.includes('/api/v1/public/feed/')), 'correctly protected routes must pass');
+  const evidenceText = r.evidence.map((e: any) => fs.readFileSync(e.path, 'utf8')).join('\n');
+  for (const pw of ['"pa"', 'padmin', 'pbrute']) assert.ok(!evidenceText.includes(pw), 'passwords never in evidence');
+});
+
+test('without mutation permission no write probe is sent', async () => {
+  const r: any = await apiAuthz(job('local'));
+  assert.ok(!failedClasses(r).some((x: string) => x.startsWith('idor-write')));
+  assert.ok(!r.evidence.some((e: any) => fs.readFileSync(e.path, 'utf8').includes('"method": "PATCH"')));
+});
+
+test('race probe detects the non-atomic coin claim', async () => {
+  const r: any = await apiRace(job('local', {allowMutatingHttp: true, allowRace: true}));
+  assert.ok(failedClasses(r).includes('race-double-submit POST /api/v1/coins/claim/'), JSON.stringify(r.assertions));
+  assert.ok(fx.coins() > 1);
+});
+
+test('infra probes flag debug page, CORS, public listing, source maps and user enumeration', async () => {
+  const r: any = await infraSecurity(job('local'));
+  const f = failedClasses(r).join('\n');
+  for (const cls of ['django-debug', 'cors-credentials', 'storage-public-listing', 'sourcemaps-exposed', 'user-enumeration', 'no-login-rate-limit', 'api-docs-exposed']) assert.match(f, new RegExp(cls), cls);
+  assert.doesNotMatch(f, /silk-exposed|missing-frame-protection \/superadmin\//);
+});
+
+test('WebSocket probe flags the unauthenticated socket and passes the protected one', async () => {
+  const r: any = await wsAuth(job('local'));
+  const f = failedClasses(r);
+  assert.ok(f.includes('ws-unauthenticated WS /ws/private/'));
+  assert.ok(!f.some((x: string) => x.includes('/ws/secure/')));
+});

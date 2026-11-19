@@ -31,10 +31,18 @@ mkdir -p "$OPS_SECRETS_DIR" && chmod 700 "$OPS_SECRETS_DIR"
 [[ -f "$OPS_SECRETS_DIR/firebase-service-account.json" ]] || printf '{}\n' > "$OPS_SECRETS_DIR/firebase-service-account.json"
 [[ -f "$OPS_SECRETS_DIR/AuthKey_9F8FMNZK3J.p8" ]] || : > "$OPS_SECRETS_DIR/AuthKey_9F8FMNZK3J.p8"
 [[ -f "$OPS_SECRETS_DIR/bichitras.htpasswd" ]] || printf 'disabled:!\n' > "$OPS_SECRETS_DIR/bichitras.htpasswd"
+# Repo files that the compose file bind-mounts are copied into a TestingAgent-owned directory, so they can be
+# SELinux-labelled without relabelling the owner's repository.
+export TA_MOUNTS="$ta_root/.state/targets/nepolive/mounts"
+mkdir -p "$TA_MOUNTS"
+cp -f "$infra/scripts/init-db.sh" "$infra/rabbitmq/rabbitmq.conf" "$infra/nginx/dev.conf" "$infra/nginx/05-bootstrap-tls.envsh" "$TA_MOUNTS/"
+rm -rf "$TA_MOUNTS/deeplink" && cp -r "$infra/nginx/deeplink" "$TA_MOUNTS/deeplink"
+if [[ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" == 1 ]]; then export TA_SELINUX_LABEL=",z"; else export TA_SELINUX_LABEL=""; fi
 compose=(docker-compose --project-name nepolive-ta --env-file "$infra/.env.dev" -f "$infra/docker-compose.dev.yaml" -f "$here/compose.ta-local.override.yaml")
 case "${1:-ps}" in
   # Sequential builds: parallel Podman builds of the shared Dockerfiles hit API EOFs and DNS failures.
-  up) COMPOSE_PARALLEL_LIMIT=1 "${compose[@]}" build && "${compose[@]}" up -d ;;
+  # Build each distinct image once with the podman CLI (heavy parallel builds through the API socket failed).
+  up) "${compose[@]}" config --format json | python3 "$here/build-images.py" nepolive-ta && "${compose[@]}" up -d --no-build ;;
   ps) "${compose[@]}" ps ;;
   logs) "${compose[@]}" logs --no-color --tail="${3:-200}" "$2" ;;
   stop) "${compose[@]}" stop ;;

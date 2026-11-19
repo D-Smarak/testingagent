@@ -4,6 +4,8 @@
 services:
   postgres:
     container_name: nepolive_ta_postgres
+    volumes:
+      - ${TA_MOUNTS}/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro${TA_SELINUX_LABEL}
     networks:
       nepolive_net:
         aliases:
@@ -16,6 +18,8 @@ services:
           - nepolive_redis
   rabbitmq:
     container_name: nepolive_ta_rabbitmq
+    volumes:
+      - ${TA_MOUNTS}/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro${TA_SELINUX_LABEL}
     networks:
       nepolive_net:
         aliases:
@@ -112,3 +116,7 @@ services:
     volumes:
       # Replace the host /etc/letsencrypt mount: nginx then creates its own self-signed bootstrap certificate.
       - ${TA_LETSENCRYPT_DIR}:/etc/letsencrypt:ro
+      # Copies of repo config files (SELinux-labelled here; the repo's own files are never relabelled).
+      - ${TA_MOUNTS}/dev.conf:/etc/nginx/templates/default.conf.template:ro${TA_SELINUX_LABEL}
+      - ${TA_MOUNTS}/deeplink:/usr/share/nginx/deeplink:ro${TA_SELINUX_LABEL}
+      - ${TA_MOUNTS}/05-bootstrap-tls.envsh:/docker-entrypoint.d/05-bootstrap-tls.envsh:ro${TA_SELINUX_LABEL}

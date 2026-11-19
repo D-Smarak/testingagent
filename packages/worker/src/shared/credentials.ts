@@ -1,10 +1,13 @@
 import {api} from '../runtime.ts';
 
-/** Resolve a declared credential reference for the running job (coordinator-brokered, audited). */
-export async function resolveCredential(job: any, ref: string): Promise<Record<string, string>> {
-  const r = await api(`/api/v1/jobs/${job.id}/credentials`, {ref}, job);
-  return r.value;
-}
+/**
+ * Credential resolution goes through the coordinator broker (fenced job, declared ref, audited).
+ * Tests substitute `credentialResolver.resolve`; job input cannot reach this object.
+ */
+export const credentialResolver = {
+  resolve: async (job: any, ref: string): Promise<Record<string, string>> => (await api(`/api/v1/jobs/${job.id}/credentials`, {ref}, job)).value,
+};
+export const resolveCredential = (job: any, ref: string) => credentialResolver.resolve(job, ref);
 
 /** Credentials for each requested account role declared by the job's environment. Missing roles are reported, not guessed. */
 export async function resolveAccounts(job: any, roles: string[]) {

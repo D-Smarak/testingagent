@@ -1,0 +1,60 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {evidence, evidenceDir} from '../../runtime.ts';
+import {TargetClient} from '../../shared/http-client.ts';
+import {resolveAccounts} from '../../shared/credentials.ts';
+import {signIn} from './nepolive-auth.ts';
+import {operations, parseSpec} from './openapi.ts';
+import type {EngineContext} from '../types.ts';
+
+export type ApiAssertion = {probe: {surface: 'api' | 'websocket' | 'security' | 'infra'; location: string; deviceProfile: string; defectClass: string}; status: 'passed' | 'failed' | 'blocked' | 'skipped'; signature?: string; severity?: 'P0' | 'P1' | 'P2' | 'P3'; title?: string};
+
+export function apiSetup(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
+  const env = job.environment;
+  if (!env?.config) throw Error('API engines require a Phase A (schemaVersion 2) environment');
+  const target = (job.project.targets ?? []).find((t: any) => t.kind === 'api' && (job.target_id ? t.id === job.target_id : t.environment === env.name));
+  if (!target) throw Error('No api target for this job');
+  const client = new TargetClient(env.config.origin, job, {guard: ctx.guard, signal});
+  const dir = evidenceDir(job.id);
+  const assertions: ApiAssertion[] = [];
+  const pass = (probe: ApiAssertion['probe']) => assertions.push({probe, status: 'passed'});
+  const fail = (probe: ApiAssertion['probe'], severity: ApiAssertion['severity'], signature: string, title: string) => assertions.push({probe, status: 'failed', severity, signature, title});
+  return {env, target, client, dir, assertions, pass, fail};
+}
+
+export async function liveOperations(client: TargetClient, schemaPath: string) {
+  const r = await client.request('GET', schemaPath + (schemaPath.includes('?') ? '&' : '?') + 'format=json', {timeoutMs: 60000});
+  if (r.status !== 200) throw Error(`Live schema unavailable (HTTP ${r.status})`);
+  const spec = parseSpec(r.text);
+  return {spec, ops: operations(spec)};
+}
+
+/** Tokens for requested roles; missing accounts are reported, never guessed. */
+export async function tokens(job: any, client: TargetClient, roles: string[]) {
+  const {found, missing} = await resolveAccounts(job, roles);
+  const out: Record<string, string> = {};
+  for (const [role, account] of Object.entries(found)) {
+    try {
+      out[role] = await signIn(client, account, role);
+    } catch (e) {
+      missing.push(role + ' (sign-in failed: ' + String((e as Error).message).slice(0, 80) + ')');
+    }
+  }
+  return {tokens: out, missing};
+}
+
+export async function finish(dir: string, name: string, report: unknown, client: TargetClient, assertions: ApiAssertion[], summary: string, details: Record<string, unknown> = {}, blocked?: string) {
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, JSON.stringify(report, null, 2));
+  const ex = path.join(dir, 'http-exchanges.json');
+  fs.writeFileSync(ex, JSON.stringify(client.exchanges.slice(-3000), null, 2));
+  await client.close();
+  const failed = assertions.filter(a => a.status === 'failed').length;
+  return {
+    status: blocked ? ('blocked' as const) : failed ? ('failed' as const) : ('passed' as const),
+    summary: blocked ?? `${summary}: ${assertions.length} probes, ${failed} failed`,
+    evidence: [await evidence(file), await evidence(ex)],
+    assertions,
+    details: {...details, requests: client.exchanges.length},
+  };
+}
