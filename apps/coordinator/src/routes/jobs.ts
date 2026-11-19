@@ -97,6 +97,20 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
     return {...incident, attempts: attempts.rows, artifacts: artifacts.rows, occurrences: occurrences.rows};
   });
 
+  // Operator triage: dismiss a false positive or accepted risk. Recurrences stay suppressed but are still counted.
+  app.post('/api/v1/incidents/:id/dismiss', async (req: any) => {
+    admin(req);
+    const reason = String(req.body?.reason ?? '').trim();
+    if (reason.length < 10) throw Error('A dismissal reason (at least 10 characters) is required');
+    const r = await db.query(
+      "UPDATE incidents SET status='dismissed', resolution=COALESCE(resolution,'{}')||jsonb_build_object('dismissedBy','admin','reason',$2::text,'dismissedAt',now()), updated_at=now() WHERE id=$1 AND status<>'resolved' RETURNING id",
+      [req.params.id, reason.slice(0, 500)],
+    );
+    if (!r.rowCount) throw Object.assign(Error('Incident not found or already resolved'), {statusCode: 404});
+    await audit(db, 'admin', 'incident.dismiss', req.params.id, {reason: reason.slice(0, 500)});
+    return {ok: true, id: req.params.id, status: 'dismissed'};
+  });
+
   app.get('/api/v1/artifacts/:id', async (req: any, reply) => {
     admin(req);
     const artifact = (await db.query("SELECT * FROM artifacts WHERE id=$1 AND status='available'", [req.params.id])).rows[0];

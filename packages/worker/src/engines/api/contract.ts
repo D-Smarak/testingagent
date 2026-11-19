@@ -8,11 +8,24 @@ import {adminCallsites, flutterCallsites, readRepoFile, resolveRepo} from './rep
 export async function apiContract(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const {target, client, dir, assertions, pass, fail} = apiSetup(job, signal, ctx);
   const {ops} = await liveOperations(client, target.schemaPath);
-  const report: any = {liveOperations: ops.length, clients: {}, specs: {}};
-  const live = (p: string) => ops.some(o => matches(p, o.path));
+  const report: any = {liveOperations: ops.length, clients: {}, specs: {}, serviceSchemas: {}};
+  // Other services behind the same origin (messaging, live chat) publish their own schemas under a prefix.
+  const services: {prefix: string; ops: {path: string}[]}[] = [];
+  for (const svc of target.serviceSchemas ?? []) {
+    try {
+      services.push({prefix: svc.prefix, ops: (await liveOperations(client, svc.schemaPath)).ops});
+      report.serviceSchemas[svc.prefix] = services.at(-1)!.ops.length;
+    } catch (e) {
+      report.serviceSchemas[svc.prefix] = 'unavailable: ' + String((e as Error).message);
+    }
+  }
+  const live = (p: string) => {
+    const svc = services.find(s => p.startsWith(s.prefix + '/'));
+    return svc ? svc.ops.some(o => matches(p.slice(svc.prefix.length), o.path)) : ops.some(o => matches(p, o.path));
+  };
   for (const c of target.clients ?? []) {
     const root = resolveRepo(job, c.repo);
-    const sites = c.kind === 'admin' ? adminCallsites(root) : flutterCallsites(root);
+    const sites = c.kind === 'admin' ? adminCallsites(root) : flutterCallsites(root, (target.serviceSchemas ?? []).map((x: any) => x.prefix));
     const missing = new Map<string, string[]>();
     for (const s of sites) {
       const key = norm(s.path);

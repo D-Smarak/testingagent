@@ -49,6 +49,11 @@ export function register(program: Command) {
 
   const incident = program.command('incident');
   incident.command('show').argument('<id>').option('--evidence').action(async id => show(await adminApi('/incidents/' + id)));
+  incident
+    .command('dismiss')
+    .argument('<id>')
+    .requiredOption('--reason <text>', 'Why this is a false positive or accepted risk (recorded and audited)')
+    .action(async (id, opts) => show(await adminApi('/incidents/' + id + '/dismiss', {reason: opts.reason})));
   incident.command('list').option('--open').option('--json').action(async opts => show(await adminApi('/incidents' + (opts.open ? '?open=true' : ''))));
 
   const pilot = program.command('pilot');

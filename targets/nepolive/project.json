@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 2,
+  "name": "nepolive",
+  "requirements": "NepoLive live-streaming/social/e-commerce platform. Phase A: local nepolive-infra stack only, synthetic accounts, diagnosis-first.",
+  "repos": [
+    {
+      "id": "nepolive-infra",
+      "workspace": "NepoLive",
+      "path": "nepolive-infra"
+    },
+    {
+      "id": "nepolive-server",
+      "workspace": "NepoLive",
+      "path": "nepolive-infra/NepoLiveServer"
+    },
+    {
+      "id": "nepo-live-chat",
+      "workspace": "NepoLive",
+      "path": "nepolive-infra/Nepo-Live-Chat"
+    },
+    {
+      "id": "nepolive-private-messaging",
+      "workspace": "NepoLive",
+      "path": "nepolive-infra/Nepolive-Private-Messaging"
+    },
+    {
+      "id": "nepolive-admin",
+      "workspace": "NepoLive",
+      "path": "NepoLive-Admin"
+    },
+    {
+      "id": "nepolive-flutter",
+      "workspace": "NepoLive",
+      "path": "Nepolive-Flutter"
+    }
+  ],
+  "environments": [
+    {
+      "name": "local",
+      "kind": "local",
+      "origin": "https://localhost:8443",
+      "tls": {
+        "allowSelfSigned": true
+      },
+      "logs": {
+        "kind": "container",
+        "engine": "podman",
+        "containers": [
+          "nepolive_ta_api",
+          "nepolive_ta_chat",
+          "nepolive_ta_messaging",
+          "nepolive_ta_celery_worker",
+          "nepolive_ta_nginx"
+        ],
+        "pathMappings": []
+      },
+      "accounts": {
+        "userA": "bao:testingagent/targets/nepolive/local/accounts/user-a",
+        "userB": "bao:testingagent/targets/nepolive/local/accounts/user-b",
+        "admin": "bao:testingagent/targets/nepolive/local/accounts/admin",
+        "bruteforce": "bao:testingagent/targets/nepolive/local/accounts/bruteforce"
+      },
+      "safety": {
+        "allowMutatingHttp": true,
+        "allowFuzz": true,
+        "allowRace": true,
+        "allowLoad": false,
+        "allowFaultInjection": true,
+        "allowClearState": true,
+        "allowedRepairPolicies": [
+          "report"
+        ],
+        "maxRequestsPerMinute": 600,
+        "requireCanaryAccounts": false
+      }
+    }
+  ],
+  "targets": [
+    {
+      "kind": "web",
+      "id": "admin-web",
+      "environment": "local",
+      "basePath": "/superadmin",
+      "routeSeeds": [
+        "/admin/ad",
+        "/admin/admin-users",
+        "/admin/agency/agencyHistory",
+        "/admin/agency/agencyList",
+        "/admin/agency/redeem",
+        "/admin/agent-management/agencies",
+        "/admin/agent-management/agents",
+        "/admin/agent-management/applications",
+        "/admin/agent-management/commission-tiers",
+        "/admin/audit-logs",
+        "/admin/content/banned-reels",
+        "/admin/content/live-streams",
+        "/admin/content/report-stats",
+        "/admin/content/reported-reels",
+        "/admin/content/reported-users",
+        "/admin/content/reports",
+        "/admin/dashboard",
+        "/admin/dashboard/analytics",
+        "/admin/dashboard/ecommerce",
+        "/admin/dashboard/health",
+        "/admin/dashboard/leaderboards",
+        "/admin/dashboard/live-video",
+        "/admin/dashboard/users",
+        "/admin/dashboard/video-scrolling",
+        "/admin/ecommerce/applications",
+        "/admin/ecommerce/collections",
+        "/admin/ecommerce/products",
+        "/admin/ecommerce/reports",
+        "/admin/ecommerce/vendors",
+        "/admin/gaming",
+        "/admin/gift/giftCategory",
+        "/admin/gift/giftList",
+        "/admin/gifting/categories",
+        "/admin/gifting/config",
+        "/admin/gifting/gifts",
+        "/admin/host/hostList",
+        "/admin/host/hostRequest",
+        "/admin/payment/packages",
+        "/admin/payment/transactions",
+        "/admin/payment/withdrawal-tiers",
+        "/admin/profile",
+        "/admin/setting",
+        "/admin/settings/ads",
+        "/admin/settings/banners",
+        "/admin/settings/events",
+        "/admin/settings/vip",
+        "/admin/users"
+      ],
+      "viewports": [
+        "web-desktop",
+        "web-laptop",
+        "web-tablet",
+        "web-mobile"
+      ],
+      "auth": {
+        "role": "admin",
+        "loginScenario": "targets/nepolive/web/scenarios/login-admin.mjs"
+      },
+      "explorer": {
+        "enabled": true,
+        "maxSteps": 20,
+        "maxMinutes": 10,
+        "allowedPathPrefixes": [
+          "/admin"
+        ],
+        "denyActionPattern": "delete|remove|ban|suspend|logout|sign out|payout|refund|approve|reject|publish|send|block|deactivate|disable|reset|withdraw|revoke|terminate|archive",
+        "allowedThirdPartyOrigins": []
+      }
+    },
+    {
+      "kind": "api",
+      "id": "backend-api",
+      "environment": "local",
+      "schemaPath": "/api/schema/",
+      "adminBasePath": "/superadmin/",
+      "committedSpecs": [
+        {
+          "repo": "nepolive-admin",
+          "path": "Nepolive API.yaml"
+        },
+        {
+          "repo": "nepolive-admin",
+          "path": "admin-api.yaml"
+        }
+      ],
+      "clients": [
+        {
+          "repo": "nepolive-admin",
+          "kind": "admin"
+        },
+        {
+          "repo": "nepolive-flutter",
+          "kind": "flutter"
+        }
+      ],
+      "idor": [
+        {
+          "list": "/api/v1/ecom/orders/address/",
+          "detail": "/api/v1/ecom/orders/address/{id}/",
+          "writeMethod": "PATCH"
+        },
+        {
+          "list": "/api/v1/ecom/order-support/buyer/threads/",
+          "detail": "/api/v1/ecom/order-support/buyer/threads/{thread_id}/"
+        }
+      ],
+      "fuzz": {
+        "maxExamples": 10,
+        "maxMinutes": 15,
+        "excludePathRegex": "administrator|logout|delete|withdraw|payout|password|account|social|otp|verify"
+      },
+      "raceProbes": [],
+      "wsAuthEndpoints": [
+        {
+          "name": "private-messaging",
+          "path": "/msg/ws/chat/"
+        },
+        {
+          "name": "private-messaging-alias",
+          "path": "/ws/chat/"
+        }
+      ],
+      "composeRepo": "nepolive-infra",
+      "composeFile": "docker-compose.dev.yaml",
+      "serviceSchemas": [
+        {
+          "prefix": "/msg",
+          "schemaPath": "/msg/api/schema/"
+        },
+        {
+          "prefix": "/chat",
+          "schemaPath": "/chat/api/schema/"
+        }
+      ]
+    }
+  ],
+  "suites": {},
+  "repairPolicy": "report"
+}

@@ -43,6 +43,8 @@ export const apiTargetSchema = z.object({
   idor: z.array(z.object({list: z.string().startsWith('/'), detail: z.string().startsWith('/'), idField: z.string().optional(), writeMethod: z.enum(['PATCH', 'PUT']).optional()})).default([]),
   wsAuthEndpoints: z.array(z.object({name: z.string(), path: z.string().startsWith('/')})).default([]),
   adminBasePath: z.string().startsWith('/').optional(),
+  /** Additional services behind the same origin: call sites under `prefix` are checked against that schema (prefix stripped). */
+  serviceSchemas: z.array(z.object({prefix: z.string().regex(/^\/[a-z0-9-]+$/), schemaPath: z.string().startsWith('/')})).default([]),
   composeRepo: z.string().optional(),
   composeFile: z.string().optional(),
 });

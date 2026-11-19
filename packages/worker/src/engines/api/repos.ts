@@ -31,8 +31,14 @@ export function adminCallsites(adminRoot: string) {
   return out;
 }
 
-/** Flutter REST call sites: `const kUrlX = '/path'` constants appended to the /api/v1 base. */
-export function flutterCallsites(flutterRoot: string) {
+/**
+ * Flutter REST call sites from `const kUrlX = '/path'` constants. Paths under a configured service prefix
+ * (e.g. /msg, /chat) are origin-relative; all others are appended to the main /api/v1 base.
+ */
+export function flutterCallsites(flutterRoot: string, servicePrefixes: string[] = []) {
   const src = readRepoFile(flutterRoot, 'lib/api/endpoints.dart');
-  return [...src.matchAll(/const\s+(kUrl\w+)\s*=\s*['"](\/[^'"]*)['"]/g)].map(m => ({name: m[1], path: '/api/v1' + m[2]}));
+  return [...src.matchAll(/const\s+(kUrl\w+)\s*=\s*['"](\/[^'"]*)['"]/g)].map(m => ({
+    name: m[1],
+    path: servicePrefixes.some(p => m[2].startsWith(p + '/')) ? m[2] : '/api/v1' + m[2],
+  }));
 }
