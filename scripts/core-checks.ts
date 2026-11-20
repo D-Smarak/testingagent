@@ -5,11 +5,11 @@ try{
  const worker=JSON.parse(fs.readFileSync(path.join(root,'.secrets/worker.json'),'utf8'));assert.equal((await fetch(server+'/api/v1/settings/budget',{headers:{Authorization:'Bearer '+worker.token}})).status,403);
  await assert.rejects(()=>adminApi('/projects',{name:'denied-package-'+crypto.randomUUID(),packageName:'com.android.settings'}),/Only the authorized pilot/);
  assert.throws(()=>assertPackage('com.android.settings'));assert.throws(()=>assertPackage('not.our.pilot'));
- const snap=await adminApi('/overview');const web=snap.jobs.find((j:any)=>j.engine==='repair'&&j.status==='passed'&&!j.device_id);assert(web);
- const original=snap.jobs.find((j:any)=>j.id==='e88f48c7-426d-42d7-bc7d-85f7f5dd66c7');const evidence=await adminApi('/jobs/'+original.id);const screenshot=evidence.artifacts.find((a:any)=>a.name==='screen.png');assert.equal(screenshot.status,'available');
+ const snap=await adminApi('/overview');/* /overview lists only the newest 100 jobs; look historical jobs up directly (same assertions). */const web=(await db.query("SELECT id FROM jobs WHERE engine='repair' AND status='passed' AND device_id IS NULL ORDER BY created_at LIMIT 1")).rows[0];assert(web);
+ const original={id:'e88f48c7-426d-42d7-bc7d-85f7f5dd66c7'};const evidence=await adminApi('/jobs/'+original.id);const screenshot=evidence.artifacts.find((a:any)=>a.name==='screen.png');assert.equal(screenshot.status,'available');
  const bytes=Buffer.from(await (await fetch(server+'/api/v1/artifacts/'+screenshot.id,{headers:{Authorization:'Bearer '+runtime.adminToken}})).arrayBuffer());assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),screenshot.sha256);
  record('evidence',{status:'pass',reason:'Original failing screenshot survived S3 rejection in the local spool and was later uploaded with matching SHA-256',jobId:original.id,artifactId:screenshot.id});
- const post=snap.jobs.find((j:any)=>j.engine==='playwright'&&j.status==='passed');assert(post);
+ const post=(await db.query("SELECT id FROM jobs WHERE engine='playwright' AND status='passed' ORDER BY created_at LIMIT 1")).rows[0];assert(post);
  record('web-repair',{status:'pass',reason:'Live Pi patch, independent arithmetic checks, rebuilt-source browser preview, Qwen review, fast-forward integration, and subsequent registered URL check all passed',repairJob:web.id,verificationJob:post.id});
  // Enforce a zero-dollar ceiling before attempting a real transport call. It must fail locally without spending.
  const old=await adminApi('/settings/budget');const project=snap.projects[0];const fake=crypto.randomUUID();await db.query("INSERT INTO jobs(id,project_id,engine,input,status) VALUES($1,$2,'command','{}','running')",[fake,project.id]);
