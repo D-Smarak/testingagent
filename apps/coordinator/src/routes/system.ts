@@ -4,8 +4,12 @@ import {digest, equal, redact, runtime} from '../config.ts';
 import {admin} from '../auth/guards.ts';
 import {setting} from '../db/settings.ts';
 import {accountQuota, cooldowns, modelProbes, modelsCatalog, probeFresh, tierSettings} from '../models.ts';
-import {probeModel} from '../services/model-probe.ts';
+import {benchmarkModel, probeModel} from '../services/model-probe.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import {root} from '../config.ts';
 import {buildDossier, renderDossierHtml, renderSarif} from '../services/dossier.ts';
+import {buildDigest, digestMarkdown} from '../services/digest.ts';
 import {config} from '../config.ts';
 import {MODEL_TIERS, ROLE_TIER, modelTierSchema, modelTiersSchema} from '../../../../packages/contracts/src/models.ts';
 import {baoSealed, baoStatus} from '../secrets/bao.ts';
@@ -138,6 +142,20 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     return results;
   });
 
+  /** Frozen golden benchmark (tests/golden) for up to 3 free candidates; refuses to run if the suite was edited. */
+  app.post('/api/v1/models/benchmark', async (req: any) => {
+    admin(req);
+    const models: string[] = Array.isArray(req.body?.models) ? req.body.models.slice(0, 3) : [];
+    if (!models.length) throw Object.assign(Error('models required'), {statusCode: 400});
+    const raw = fs.readFileSync(path.join(root, 'tests/golden/cases.json'));
+    const sha256 = crypto.createHash('sha256').update(raw).digest('hex');
+    if (sha256 !== fs.readFileSync(path.join(root, 'tests/golden/cases.sha256'), 'utf8').trim()) throw Object.assign(Error('Golden suite changed; scores would not be comparable'), {statusCode: 409});
+    const suite = {...JSON.parse(raw.toString()), sha256};
+    const out = [];
+    for (const model of models) out.push(await benchmarkModel(db, model, suite));
+    return out;
+  });
+
   /** Replace the tier pools. Every candidate must be $0 (free-only) and hold a fresh passing probe, or be the configured role model. */
   app.put('/api/v1/settings/model-tiers', async (req: any) => {
     admin(req);
@@ -169,6 +187,13 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     if (format === 'html') return reply.type('text/html; charset=utf-8').send(renderDossierHtml(dossier));
     if (format === 'sarif') return reply.type('application/sarif+json').send(JSON.stringify(renderSarif(dossier)));
     return dossier;
+  });
+
+  /** Weekly signal digest (read-only): `format=markdown` or JSON. */
+  app.get('/api/v1/digest', async (req: any, reply) => {
+    admin(req);
+    const digest = await buildDigest(db, {days: Number(req.query?.days ?? 7), project: req.query?.project});
+    return req.query?.format === 'markdown' ? reply.type('text/markdown; charset=utf-8').send(digestMarkdown(digest)) : digest;
   });
 
   app.post('/api/v1/integrations/:tool', async (req: any) => {

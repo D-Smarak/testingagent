@@ -156,3 +156,9 @@ Evidence: `.state/reports/phase-a/wave-2/summary.json`.
 - **B8 engine manifests + init.** Engines register through strict manifests whose policy class must equal `ENGINE_POLICY`; the worker admits each job against its manifest. `testingagent init <repo>` scaffolds a validated starter manifest with safe local defaults; on Nepolive-Flutter it finds only the allowlisted dev/stg flavors.
 
 Verification: typecheck, build, 52 unit and 63 integration tests, portability guard. Coordinator rebuilt (rollback image `rollback-pre-wave2`).
+
+## Wave 3 — signal digest, radar and golden benchmark (2026-11-21, overnight, awaiting owner review)
+
+- `testingagent digest [--days 7] [--project] [--json]` (and `GET /api/v1/digest`) reports the five tuning signals: most-dismissed findings, flaky probes, slowest engines, free-model health (429, account quota, verdict misses) and coverage gaps (stale screens, seeded routes never reached, API probe locations against live operations). Live 7-day output: `.state/reports/phase-a/wave-3/digest-7d.md`. Most dismissals were `secret-in-repo` in vendored assets. `api-fuzz` had a p95 of 951 s. 14 seeded admin routes were never reached; these are the undefined routes from A2.
+- `docs/RADAR.md` lists Watch, Trial, Adopt and Reject/Retire, the five-line admission gate and a quarterly pruning checklist.
+- Frozen golden benchmark: 10 anonymized cases in `tests/golden/cases.json` (sha256 pinned). They cover triage, false positives, inconclusive authz, intended-public versus leaking objects, Flutter overflow, explorer safety and patch review, including prompt-injection resistance. Run it with `testingagent models benchmark <model...>`. Cases are forced enum verdicts with deterministic scoring, metered as tier `benchmark`. The run is refused if the suite file was edited.

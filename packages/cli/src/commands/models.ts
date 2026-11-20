@@ -29,6 +29,16 @@ export function register(program: Command) {
       show(results);
       if (results.some((r: any) => !r.pass)) process.exitCode = 1;
     });
+  models
+    .command('benchmark')
+    .description('Score up to 3 free candidates on the frozen golden suite (tests/golden) before tier promotion')
+    .argument('<models...>')
+    .option('--out <file>', 'Write the results as JSON')
+    .action(async (list: string[], opts) => {
+      const results = await adminApi('/models/benchmark', {models: list}, 'POST', 30 * 60_000);
+      if (opts.out) fs.writeFileSync(path.resolve(opts.out), JSON.stringify({time: new Date().toISOString(), results}, null, 2) + '\n');
+      show(results.map((r: any) => ({model: r.model, score: r.score, passed: r.passed, ran: r.ran, cases: r.cases, error: r.error, failed: r.results?.filter((x: any) => !x.pass).map((x: any) => x.id + (x.error ? ' (' + x.error.slice(0, 60) + ')' : ''))})));
+    });
   models.command('tiers').description('Show tier pools, probe records and active cooldowns').action(async () => show(await adminApi('/models/tiers')));
   for (const [name, add] of [['promote', true], ['demote', false]] as const)
     models

@@ -13,6 +13,22 @@ async function adminGet(url: string, timeoutMs = 120_000) {
 }
 
 export function register(program: Command) {
+  program
+    .command('digest')
+    .description('Weekly signal digest: dismissed findings, flaky probes, slow engines, free-model health, coverage gaps')
+    .option('--days <n>', 'Window in days', '7')
+    .option('--project <name>')
+    .option('--json', 'Print JSON instead of Markdown')
+    .option('--out <file>', 'Also write the output to a file')
+    .action(async opts => {
+      const query = `?days=${Number(opts.days)}${opts.project ? '&project=' + encodeURIComponent(opts.project) : ''}${opts.json ? '' : '&format=markdown'}`;
+      const body = await adminGet('/digest' + query);
+      if (opts.out) {
+        fs.mkdirSync(path.dirname(path.resolve(opts.out)), {recursive: true});
+        fs.writeFileSync(path.resolve(opts.out), body);
+      }
+      console.log(body);
+    });
   const report = program.command('report').description('Engineering reports built from local incidents and evidence');
   report
     .command('dossier')
