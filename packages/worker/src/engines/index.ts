@@ -17,20 +17,38 @@ import {repoSecrets, imageScan} from './security/scans.ts';
 import {flutterTest} from './flutter/matrix.ts';
 import {flutterBuild} from './flutter/build.ts';
 import {mobileFlow} from './flutter/mobile.ts';
+import {staticAnalysis} from './static/index.ts';
 
-export type EngineFn = (job: any, signal?: AbortSignal, ctx?: EngineContext) => Promise<EngineResult>;
+import {admitJob, registerEngines, type EngineFn} from './registry.ts';
 
-/** Engines this worker implements. Phase A engines register here as their milestones land. */
-export const ENGINE_REGISTRY: Record<string, EngineFn> = {playwright: browser, maestro, artemis, repair, command, install, web: web as EngineFn,
-  'api-contract': apiContract as EngineFn,
-  'api-authz': apiAuthz as EngineFn,
-  'api-fuzz': apiFuzz as EngineFn,
-  'api-race': apiRace as EngineFn,
-  'infra-security': infraSecurity as EngineFn,
-  'ws-auth': wsAuth as EngineFn,
-  'repo-secrets': repoSecrets as EngineFn,
-  'image-scan': imageScan as EngineFn,
-  'flutter-test': flutterTest as EngineFn,
-  'flutter-build': flutterBuild as EngineFn,
-  'mobile-flow': mobileFlow as EngineFn,
-};
+export type {EngineFn} from './registry.ts';
+export {admitJob} from './registry.ts';
+
+const m = (name: string, policyClass: string, targetKinds: string[], summary: string, defaults: {timeoutMinutes: number; memoryMiB: number}, requires: Record<string, boolean> = {}) =>
+  ({name, policyClass, targetKinds, summary, defaults, requires});
+
+/** Every engine this worker implements, with its manifest. Policy classes must match ENGINE_POLICY exactly. */
+export const ENGINES = registerEngines([
+  [m('playwright', 'observe', ['legacy'], 'Phase 1 Playwright smoke and registered browser checks', {timeoutMinutes: 10, memoryMiB: 768}), browser],
+  [m('maestro', 'device', ['legacy'], 'Phase 1 Maestro flows on the authorized pilot package', {timeoutMinutes: 15, memoryMiB: 512}, {device: true}), maestro],
+  [m('artemis', 'device', ['legacy'], 'Artemis observation-only Android exploration', {timeoutMinutes: 20, memoryMiB: 768}, {device: true, modelGateway: true}), artemis],
+  [m('repair', 'source', ['legacy', 'project'], 'Pi source repair in an isolated worktree with independent verification', {timeoutMinutes: 30, memoryMiB: 1024}, {modelGateway: true, containerEngine: true}), repair],
+  [m('command', 'source', ['legacy'], 'Registered check command in the restricted container', {timeoutMinutes: 10, memoryMiB: 768}, {containerEngine: true}), command],
+  [m('install', 'device', ['legacy'], 'Install the authorized pilot APK through the device broker', {timeoutMinutes: 5, memoryMiB: 256}, {device: true}), install],
+  [m('web', 'observe', ['web'], 'Route x viewport matrix, quality checks and bounded explorer', {timeoutMinutes: 30, memoryMiB: 1024}), web as EngineFn],
+  [m('api-contract', 'observe', ['api'], 'Live schema vs client call sites and committed specs', {timeoutMinutes: 10, memoryMiB: 512}), apiContract as EngineFn],
+  [m('api-authz', 'mutating', ['api'], 'Four-role authentication/authorization matrix and IDOR probes', {timeoutMinutes: 20, memoryMiB: 512}), apiAuthz as EngineFn],
+  [m('api-fuzz', 'destructive', ['api'], 'Bounded Schemathesis shards in a container', {timeoutMinutes: 30, memoryMiB: 1024}, {containerEngine: true}), apiFuzz as EngineFn],
+  [m('api-race', 'destructive', ['api'], 'Parallel identical requests against declared race probes', {timeoutMinutes: 10, memoryMiB: 256}), apiRace as EngineFn],
+  [m('infra-security', 'observe', ['api'], 'Django/nginx/storage hardening and login abuse probes', {timeoutMinutes: 10, memoryMiB: 256}), infraSecurity as EngineFn],
+  [m('ws-auth', 'observe', ['api', 'websocket'], 'WebSocket authentication probes', {timeoutMinutes: 5, memoryMiB: 256}), wsAuth as EngineFn],
+  [m('repo-secrets', 'observe', ['api', 'project'], 'Gitleaks over declared repositories', {timeoutMinutes: 15, memoryMiB: 768}, {containerEngine: true}), repoSecrets as EngineFn],
+  [m('image-scan', 'observe', ['api', 'project'], 'Trivy over repository manifests and images', {timeoutMinutes: 20, memoryMiB: 1024}, {containerEngine: true}), imageScan as EngineFn],
+  [m('flutter-test', 'observe', ['flutter'], 'Headless Flutter multi-profile ergonomics matrix', {timeoutMinutes: 15, memoryMiB: 2048}, {flutterSdk: true}), flutterTest as EngineFn],
+  [m('flutter-build', 'source', ['flutter'], 'Local dev APK build with the reviewed overlay and synthetic environment', {timeoutMinutes: 20, memoryMiB: 4096}, {flutterSdk: true}), flutterBuild as EngineFn],
+  [m('mobile-flow', 'device', ['flutter'], 'Reviewed Maestro subset through the package-scoped broker', {timeoutMinutes: 15, memoryMiB: 512}, {device: true}), mobileFlow as EngineFn],
+  [m('static-analysis', 'observe', ['project'], 'Semgrep plus stack-native analyzers on a private export', {timeoutMinutes: 20, memoryMiB: 2048}), staticAnalysis as EngineFn],
+]);
+
+/** Name → implementation, kept for callers that only need the engine list (worker join, CLI). */
+export const ENGINE_REGISTRY: Record<string, EngineFn> = Object.fromEntries([...ENGINES].map(([name, e]) => [name, e.run]));

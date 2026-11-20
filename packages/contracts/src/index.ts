@@ -8,3 +8,4 @@ export * from './device-profiles.ts';
 export * from './incident.ts';
 export * from './engine-result.ts';
 export * from './models.ts';
+export * from './engine-manifest.ts';

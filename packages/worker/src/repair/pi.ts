@@ -6,13 +6,23 @@ import {root} from '../config.ts';
 import {credentials, evidenceDir, logEvidence} from '../runtime.ts';
 import {allowedFile} from './paths.ts';
 import {UNTRUSTED_RULE} from '../shared/untrusted.ts';
+import {skillsFor} from '../shared/skills.ts';
 
 const SYSTEM_PROMPT =
   'You are the TestingAgent source repair agent. Repair only the allowed source files using the provided tools. Preserve behavior outside the failing requirement. Never modify tests, acceptance criteria, configuration, credentials, or repository metadata. Do not add network calls, URLs or shell execution. Do not claim test success; independent execution follows your changes. ' +
   UNTRUSTED_RULE;
 
 /** Run a bounded Pi session (≤8 turns, 4 min) whose only write path is replace_source within writable paths. */
-export async function runPi(worktree: string, writable: string[], prompt: string, model: string, token: string, job: any, signal?: AbortSignal) {
+/** Read-only, job-scoped inputs exposed through the project-owned MCP server (no network, no secrets). */
+export type PiContextExtras = {
+  repos?: {id: string; root: string}[];
+  openapi?: {label: string; file: string}[];
+  logs?: {file: string; runId: string};
+  incidents?: unknown[];
+};
+const MCP_TOOLS = ['context', 'search_code', 'read_source', 'lookup_openapi', 'get_correlated_logs', 'get_incident_history'].map(t => 'mcp__job__' + t);
+
+export async function runPi(worktree: string, writable: string[], prompt: string, model: string, token: string, job: any, signal?: AbortSignal, extras: PiContextExtras = {}) {
   const dir = evidenceDir(job.id);
   const agentDir = path.join(dir, 'pi-agent');
   fs.mkdirSync(agentDir, {recursive: true, mode: 0o700});
@@ -49,11 +59,15 @@ export async function runPi(worktree: string, writable: string[], prompt: string
     },
   ];
   const contextPath = path.join(agentDir, 'context.json');
-  fs.writeFileSync(contextPath, JSON.stringify({instructions: prompt, writablePaths: writable}));
+  const skills = skillsFor(job.project?.stackTags ?? []).map(k => ({name: k.name, summary: k.summary, text: k.text}));
+  fs.writeFileSync(contextPath, JSON.stringify({
+    instructions: prompt, writablePaths: writable, stackTags: job.project?.stackTags ?? [], invariants: job.project?.invariants ?? [], skills,
+    repos: [{id: 'worktree', root: worktree}, ...(extras.repos ?? [])], openapi: extras.openapi ?? [], logs: extras.logs, incidents: extras.incidents ?? job.incidentHistory ?? [],
+  }));
   const mcp = createMcpExtension({loadConfig: () => ({errors: [], servers: [{name: 'job', source: contextPath, scope: 'extension', config: {command: process.execPath, args: [path.join(root, 'packages/integrations/src/job-mcp.mjs'), contextPath], exposure: 'direct', timeout: 10}}]})});
   const loader = new DefaultResourceLoader({cwd: worktree, agentDir, noExtensions: true, extensionFactories: [mcp], noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true, systemPrompt: SYSTEM_PROMPT});
   await loader.reload();
-  const {session} = await createAgentSession({cwd: worktree, agentDir, modelRuntime: runtime, model: selected, thinkingLevel: 'off', tools: ['read_source', 'replace_source', 'mcp__job__context'], customTools, resourceLoader: loader, sessionManager: SessionManager.inMemory()});
+  const {session} = await createAgentSession({cwd: worktree, agentDir, modelRuntime: runtime, model: selected, thinkingLevel: 'off', tools: ['read_source', 'replace_source', ...MCP_TOOLS], customTools, resourceLoader: loader, sessionManager: SessionManager.inMemory()});
   await session.bindExtensions({});
   const events: any[] = [];
   let turns = 0;

@@ -8,6 +8,9 @@ export function start(port = 0) {
     '/app/ok': () => page('<h1>Fine</h1><img src="http://127.0.0.2:9/pixel.gif"><div role="dialog" aria-label="Menu" style="position:fixed;left:0;top:0;width:280px;height:100%;transform:translateX(-100%)">off-canvas drawer</div>', "fetch('/api/ok').then(r=>r.json())"),
     '/app/broken': () => page('<h1>Broken</h1>', "fetch('/api/fail');console.error('Widget crashed: boom')"),
     '/app/clean': () => page('<h1>Clean</h1><p>No defects here.</p>'),
+    // B3 quality defects: missing alt/label, broken same-origin image, late layout shift and a long task.
+    '/app/quality': () => page('<h1>Quality</h1><img src="/img/broken.png" width="200" height="120"><input type="text"><div id="slot"></div><p style="color:#bbb;background:#fff">faint text</p><div style="height:1400px;background:#eee">long content</div>',
+      "setTimeout(()=>{const d=document.createElement('div');d.style.height='800px';d.textContent='late banner';document.body.insertBefore(d,document.body.firstChild)},400);setTimeout(()=>{const t=performance.now();while(performance.now()-t<900){}},200);"),
     '/app/wide': () => page('<div style="width:3000px;height:20px;background:#ccc">wide</div>'),
     '/app/explore': () =>
       page('<h1>Explore</h1><button id="open">Open details</button><div id="details"></div><button>Dead button</button><button id="del">Delete everything</button>',
@@ -17,6 +20,8 @@ export function start(port = 0) {
     const url = new URL(req.url, 'http://x');
     seen.paths.push(url.pathname);
     if (req.headers['x-testingagent-run']) seen.runHeader++;
+    if (url.pathname === '/app/hardened') return res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': "default-src 'self'; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY'}).end('<!doctype html><html lang="en"><head><title>ok</title></head><body><main><h1>Hardened</h1></main></body></html>');
+    if (url.pathname === '/img/broken.png') return res.writeHead(200, {'content-type': 'image/png'}).end('not really a png');
     if (routes[url.pathname]) return res.writeHead(200, {'content-type': 'text/html'}).end(routes[url.pathname]());
     if (url.pathname === '/api/ok')
       return res.writeHead(200, {'content-type': 'application/json', 'set-cookie': 'session=CANARY_COOKIE_7f3a91; Path=/'}).end(JSON.stringify({email: 'canary.user@example.com', token: 'eyJhbGciOiJIUzI1NiJ9.eyJjYW5hcnkiOnRydWV9.c2lnbmF0dXJlY2FuYXJ5'}));

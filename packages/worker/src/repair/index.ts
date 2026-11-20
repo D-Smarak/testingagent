@@ -20,6 +20,7 @@ import {allowedFile} from './paths.ts';
 import {runPi} from './pi.ts';
 import {UNTRUSTED_RULE, untrustedSnippet} from '../shared/untrusted.ts';
 import {guardDiff} from './diff-guard.ts';
+import {captureCorrelatedLogs} from '../shared/logs.ts';
 
 export {allowedFile} from './paths.ts';
 export {independentChecks} from './checks.ts';
@@ -79,7 +80,10 @@ export async function repair(job: any, signal?: AbortSignal, ctx: EngineContext 
   // Check output and stored lessons come from the target and earlier runs: data inside an explicit taint boundary.
   const prompt = `Investigate and repair the source defect that caused these independently executed checks to fail.\nAllowed files: ${allowed.join(', ')}\nFailure output:\n${untrustedSnippet(before.stdout + '\n' + before.stderr, 'check-output', 12000)}\nAcceptance: ${requirement}\nVerified history:\n${untrustedSnippet(JSON.stringify(lessons), 'lessons', 4000)}\nRead the source first and make the smallest correct change. Do not edit acceptance tests. Finish with a concise explanation.`;
   ctx.guard?.assertValid();
-  items.push(await runPi(tree, project.writablePaths, prompt, roles.coding, scoped.token, job, signal));
+  // Job-scoped read-only context for the MCP tools: backend log lines of the failing run and the incident history.
+  const runId: string | undefined = job.incidentHistory?.[0]?.recentOccurrences?.[0]?.job_id;
+  const logs = runId && job.environment ? await captureCorrelatedLogs(job.environment, runId, dir).catch(() => undefined) : undefined;
+  items.push(await runPi(tree, project.writablePaths, prompt, roles.coding, scoped.token, job, signal, {logs, incidents: job.incidentHistory}));
 
   const diff = await run('git', ['diff', '--no-ext-diff', '--'], {cwd: tree});
   items.push(await logEvidence(dir, 'repair.patch', diff.stdout));

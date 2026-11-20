@@ -1,0 +1,37 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type {Command} from 'commander';
+import {runtime, state} from '../../../../apps/coordinator/src/config.ts';
+import {server, show} from '../api.ts';
+
+/** Raw admin GET (the dossier HTML is not JSON). */
+async function adminGet(url: string, timeoutMs = 120_000) {
+  const r = await fetch(server + '/api/v1' + url, {headers: {Authorization: 'Bearer ' + runtime.adminToken}, signal: AbortSignal.timeout(timeoutMs)});
+  const text = await r.text();
+  if (!r.ok) throw Error((() => { try { return JSON.parse(text).error; } catch { return 'API ' + r.status; } })());
+  return text;
+}
+
+export function register(program: Command) {
+  const report = program.command('report').description('Engineering reports built from local incidents and evidence');
+  report
+    .command('dossier')
+    .description('Write a self-contained HTML Bug Dossier and a SARIF 2.1.0 export for one project')
+    .requiredOption('--project <name>')
+    .option('--format <list>', 'Comma-separated: html, sarif, json', 'html,sarif')
+    .option('--out <dir>', 'Output directory (default .state/reports/dossiers)')
+    .action(async opts => {
+      const out = path.resolve(opts.out ?? path.join(state, 'reports/dossiers'));
+      fs.mkdirSync(out, {recursive: true, mode: 0o700});
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const written: Record<string, string> = {};
+      for (const format of String(opts.format).split(',').map((f: string) => f.trim()).filter(Boolean)) {
+        if (!['html', 'sarif', 'json'].includes(format)) throw Error('Unknown format ' + format);
+        const body = await adminGet(`/projects/${encodeURIComponent(opts.project)}/dossier?format=${format}`);
+        const file = path.join(out, `${opts.project}-${stamp}.${format === 'sarif' ? 'sarif.json' : format}`);
+        fs.writeFileSync(file, body, {mode: 0o600});
+        written[format] = file;
+      }
+      show(written);
+    });
+}

@@ -34,6 +34,7 @@ export const ENGINE_POLICY = {
   'mobile-flow': 'device',
   'mobile-explore': 'device',
   'apk-audit': 'observe',
+  'static-analysis': 'observe',
   diagnose: 'model',
   'ux-review': 'model',
 } as const;

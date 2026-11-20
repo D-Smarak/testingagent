@@ -30,6 +30,8 @@ export const webTargetSchema = z.object({
     denyActionPattern: z.string().default('delete|remove|ban|suspend|logout|sign out|payout|refund|approve|reject|publish|send|block'),
     allowedThirdPartyOrigins: z.array(z.url()).default([]),
   }).default({enabled: false, maxSteps: 20, maxMinutes: 10, allowedPathPrefixes: ['/'], denyActionPattern: 'delete|remove|ban|suspend|logout|sign out|payout|refund|approve|reject|publish|send|block', allowedThirdPartyOrigins: []}),
+  /** In-page quality checks inside the existing browser session: axe-core, Core Web Vitals, passive headers/cookies. */
+  quality: z.object({axe: z.enum(['off', 'first-viewport', 'all']).default('first-viewport'), vitals: z.boolean().default(true), headers: z.boolean().default(true)}).optional(),
 });
 /**
  * Declarative sign-in recipes (replace app-specific auth code in the engines). Template values may use

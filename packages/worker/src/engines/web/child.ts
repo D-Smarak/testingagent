@@ -9,6 +9,7 @@ import {WEB_VIEWPORTS} from '../../../../contracts/src/device-profiles.ts';
 import {redactBody, redactHar, redactText} from '../../shared/redact.ts';
 import {pathTemplate, RUN_HEADER, traceparent} from '../../shared/correlation.ts';
 import {explore} from './explorer.ts';
+import {DEFAULT_QUALITY, POOR, brokenImages, cookieFindings, headerFindings, installVitals, readVitals, runAxe} from './quality.ts';
 import type {WebSpec, WebOutcome, WebAssertion} from './types.ts';
 
 const spec: WebSpec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -27,6 +28,9 @@ const routeOf = (u: string) => {
 };
 const slug = (s: string) => s.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'root';
 const add = (a: WebAssertion) => outcome.assertions.push(a);
+const quality = {...DEFAULT_QUALITY, ...(spec.quality ?? {})};
+const https = new URL(spec.origin).protocol === 'https:';
+outcome.metrics = [];
 /** Environment-declared hosts a build must never call (the host itself or any subdomain). */
 const isForbiddenHost = (hostname: string) => (spec.forbiddenExternalHosts ?? []).some(h => hostname.toLowerCase() === h.toLowerCase() || hostname.toLowerCase().endsWith('.' + h.toLowerCase()));
 
@@ -41,6 +45,7 @@ async function newContext(viewportId: string, storageState?: string): Promise<{c
     ignoreHTTPSErrors: spec.ignoreHTTPSErrors, serviceWorkers: 'block', recordHar: {path: harPath, content: 'omit', mode: 'minimal'},
     ...(storageState && fs.existsSync(storageState) ? {storageState} : {}),
   });
+  if (quality.vitals) await installVitals(context);
   const events = {responses: [] as any[], console: [] as string[], pageErrors: [] as string[], failed: [] as string[], requests: 0};
   await context.route('**/*', async route => {
     const req = route.request();
@@ -98,8 +103,10 @@ async function probeRoute(page: Page, events: any, route: string, viewportId: st
   const location = pathTemplate(route);
   const probe = (defectClass: string) => ({surface: 'web' as const, location, deviceProfile: viewportId, defectClass});
   let navError = '';
+  let docHeaders: Record<string, string> | undefined;
   try {
-    await page.goto(url(route), {waitUntil: 'networkidle', timeout: 25000});
+    const response = await page.goto(url(route), {waitUntil: 'networkidle', timeout: 25000});
+    docHeaders = await response?.allHeaders().catch(() => undefined);
   } catch (e) {
     navError = String(e);
   }
@@ -107,6 +114,9 @@ async function probeRoute(page: Page, events: any, route: string, viewportId: st
   const landed = routeOf(page.url());
   if (spec.login && landed.endsWith('/login')) {
     add({probe: probe('auth-redirect'), status: 'failed', severity: 'P2', signature: 'redirected to login', title: `Authenticated route ${location} redirected to login`});
+    // Evidence of where the user actually landed (the dossier embeds it next to the finding).
+    const landedShot = path.join(spec.outDir, `shot-${viewportId}-${slug(location)}.png`);
+    await page.screenshot({path: landedShot}).then(() => outcome.files.push(landedShot)).catch(() => {});
     return;
   }
   add({probe: probe('auth-redirect'), status: 'passed'});
@@ -143,6 +153,34 @@ async function probeRoute(page: Page, events: any, route: string, viewportId: st
     spinning = await page.evaluate(() => [...document.querySelectorAll('[role=progressbar],.MuiCircularProgress-root')].some(e => (e as HTMLElement).offsetParent !== null));
   }
   byClass('infinite-spinner', spinning ? [{signature: 'loading indicator still visible after 10s', severity: 'P2', title: `${location} keeps loading at ${viewportId}`}] : []);
+  // B3 in-page quality checks (same session, no extra browser).
+  const sample: NonNullable<WebOutcome['metrics']>[number] | undefined = quality.vitals ? {location, viewport: viewportId, ...(await readVitals(page).catch(() => ({lcpMs: 0, cls: 0, longTasks: 0, totalBlockingMs: 0, ttfbMs: null, domContentLoadedMs: null, loadMs: null})))} : undefined;
+  if (sample) {
+    outcome.metrics!.push(sample);
+    byClass('cwv-lcp-poor', sample.lcpMs > POOR.lcpMs ? [{signature: 'lcp > 4 s', severity: 'P3', title: `Largest Contentful Paint ${sample.lcpMs} ms on ${location} at ${viewportId}`}] : []);
+    byClass('cwv-cls-poor', sample.cls > POOR.cls ? [{signature: 'cls > 0.25', severity: 'P3', title: `Cumulative Layout Shift ${sample.cls} on ${location} at ${viewportId}`}] : []);
+    byClass('long-tasks', sample.totalBlockingMs > POOR.totalBlockingMs ? [{signature: 'blocking > 600 ms', severity: 'P3', title: `${sample.longTasks} long tasks block the main thread for ${sample.totalBlockingMs} ms on ${location}`}] : []);
+  }
+  byClass('broken-image', (await brokenImages(page).catch(() => [])).map(src => ({signature: pathTemplate(src), severity: 'P3' as const, title: `Image ${pathTemplate(src)} does not render on ${location}`})));
+  const firstMatrixViewport = viewportId === (spec.mode === 'explore' ? spec.viewports[1] : spec.viewports[0]);
+  if (quality.axe === 'all' || (quality.axe === 'first-viewport' && firstMatrixViewport)) {
+    try {
+      const violations = await runAxe(page);
+      if (sample) sample.a11yViolations = violations.length;
+      byClass('a11y-violation', violations.map(v => ({signature: v.id, severity: v.impact === 'critical' || v.impact === 'serious' ? 'P2' as const : 'P3' as const, title: `${v.help} (${v.nodes} element(s), ${v.impact}) on ${location}`})));
+    } catch (e) {
+      outcome.notes.push('axe unavailable on ' + location + ': ' + redactText(String(e)).slice(0, 120));
+    }
+  }
+  // Passive header checks are per page, not per viewport: recorded once, device profile 'any'.
+  if (quality.headers && firstMatrixViewport && docHeaders) {
+    const {checked, findings} = headerFindings(docHeaders, https);
+    for (const cls of checked) {
+      const hit = findings.find(f => f.defectClass === cls);
+      add(hit ? {probe: {surface: 'web', location, deviceProfile: 'any', defectClass: cls}, status: 'failed', severity: 'P3', signature: hit.signature, title: `${hit.title} (${location})`}
+        : {probe: {surface: 'web', location, deviceProfile: 'any', defectClass: cls}, status: 'passed'});
+    }
+  }
   const shot = path.join(spec.outDir, `shot-${viewportId}-${slug(location)}.png`);
   await page.screenshot({path: shot}).then(() => outcome.files.push(shot)).catch(() => {});
   outcome.coverage.push({surface: 'web', location, deviceProfile: viewportId, contentHash: crypto.createHash('sha256').update(await page.locator('body').ariaSnapshot().catch(() => '')).digest('hex').slice(0, 16)});
@@ -172,6 +210,16 @@ try {
         if (Date.now() > deadline) break;
         await probeRoute(page, events, route, viewportId);
         done++;
+      }
+      if (quality.headers && viewportId === spec.viewports[0]) {
+        // Cookie flags once per run, from the first matrix viewport's session (after login and every route).
+        const cookies = (await context.cookies(origin)).map(c => ({name: c.name, httpOnly: c.httpOnly, secure: c.secure, sameSite: c.sameSite}));
+        const found = cookieFindings(cookies, https);
+        for (const cls of ['cookie-not-httponly', 'cookie-samesite-none-insecure', ...(https ? ['cookie-not-secure'] : [])]) {
+          const hits = found.filter(f => f.defectClass === cls);
+          if (!hits.length) add({probe: {surface: 'web', location: '*', deviceProfile: 'any', defectClass: cls}, status: 'passed'});
+          for (const f of hits) add({probe: {surface: 'web', location: '*', deviceProfile: 'any', defectClass: cls}, status: 'failed', severity: 'P3', signature: f.signature, title: f.title});
+        }
       }
       matrix.completedProbes += done;
       if (done === spec.routes.length) matrix.completedViewports.push(viewportId);

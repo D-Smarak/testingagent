@@ -3,7 +3,7 @@ import path from 'node:path';
 import {state, api, upload, credentials, evidenceDir, safeText, logEvidence, evidence, setAttempt, clearAttempt, run, adb} from './runtime.ts';
 import {androidDevices} from './android/adb.ts';
 import {assertJobPolicy} from './android/policy.ts';
-import {ENGINE_REGISTRY} from './engines/index.ts';
+import {ENGINE_REGISTRY, ENGINES, admitJob} from './engines/index.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
 import type {EngineResult} from '../../contracts/src/index.ts';
@@ -47,9 +47,8 @@ async function execute(job: any, leaseSentAt: number) {
   try {
     assertJobPolicy(job);
     await api(`/api/v1/jobs/${job.id}/events`, {kind: 'started', data: {engine: job.engine}}, job);
-    const fn = ENGINE_REGISTRY[job.engine];
-    if (!fn) throw Error('Unsupported engine');
-    result = await fn(job, abort.signal, {guard});
+    const engine = admitJob(ENGINES, job);
+    result = await engine.run(job, abort.signal, {guard});
     // A killed subprocess makes engines return normally; an aborted attempt is never a product outcome.
     if (abort.signal.aborted) throw abort.signal.reason ?? Error('Job aborted');
   } catch (e: any) {

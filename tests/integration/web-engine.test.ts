@@ -59,7 +59,7 @@ test('explorer without a model finds the dead button and never presses the denie
 
 test('a matrix cut short by the time budget is blocked (never passed) and reports completed/requested', async () => {
   // ~0.6 s budget: the first route finishes (settle alone is 1.5 s), everything after the deadline is skipped.
-  const r: any = await web(job({routes: ['/clean', '/clean?second', '/clean?third'], viewports: ['web-desktop', 'web-mobile'], maxMinutes: 0.01}));
+  const r: any = await web(job({routes: ['/clean', '/clean?second', '/clean?third'], viewports: ['web-desktop', 'web-mobile'], maxMinutes: 0.01, quality: {axe: 'off', vitals: false, headers: false}}));
   assert.equal(r.status, 'blocked', r.summary);
   assert.match(r.summary, /INCOMPLETE/);
   const m = r.details.matrix;
@@ -72,7 +72,7 @@ test('a matrix cut short by the time budget is blocked (never passed) and report
 });
 
 test('a complete matrix reports full completion', async () => {
-  const r: any = await web(job({routes: ['/clean'], viewports: ['web-desktop']}));
+  const r: any = await web(job({routes: ['/clean'], viewports: ['web-desktop'], quality: {axe: 'off', vitals: false, headers: false}}));
   assert.equal(r.status, 'passed', r.summary);
   assert.deepEqual([r.details.matrix.completedProbes, r.details.matrix.requestedProbes, r.details.matrix.truncated], [1, 1, false]);
 });
@@ -84,4 +84,24 @@ test('a request to an environment-forbidden external host is an env-leak finding
   assert.ok(failed(r, 'env-leak').some((a: any) => a.signature === 'http://127.0.0.2:9'), JSON.stringify(r.assertions.filter((a: any) => a.status === 'failed')));
   const plain: any = await web(job({routes: ['/ok'], viewports: ['web-desktop']}));
   assert.equal(failed(plain, 'env-leak').length, 0, 'blocked third parties are not leaks unless the environment forbids them');
+});
+
+test('in-page quality: axe violations, poor CLS/long tasks, broken same-origin image, passive header and cookie flags', async () => {
+  const r: any = await web(job({routes: ['/ok', '/quality', '/hardened'], viewports: ['web-desktop', 'web-mobile']}));
+  const at = (cls: string, loc: string, profile?: string) => r.assertions.filter((a: any) => a.probe.defectClass === cls && a.probe.location === loc && (!profile || a.probe.deviceProfile === profile));
+  const rules = at('a11y-violation', '/quality').filter((a: any) => a.status === 'failed').map((a: any) => a.signature);
+  assert.ok(rules.includes('image-alt') && rules.includes('label'), rules.join(','));
+  assert.equal(at('a11y-violation', '/quality', 'web-mobile').length, 0, 'axe runs on the first viewport only by default');
+  assert.equal(at('cwv-cls-poor', '/quality', 'web-desktop')[0].status, 'failed');
+  assert.equal(at('long-tasks', '/quality', 'web-desktop')[0].status, 'failed');
+  assert.equal(at('broken-image', '/quality', 'web-desktop')[0].signature, '/img/broken.png');
+  assert.equal(at('broken-image', '/ok', 'web-desktop')[0].status, 'passed', 'a blocked third-party image is not a broken image');
+  assert.equal(at('missing-csp', '/quality', 'any')[0].status, 'failed');
+  assert.deepEqual(['missing-csp', 'missing-nosniff', 'missing-frame-protection'].map(c => at(c, '/hardened', 'any')[0].status), ['passed', 'passed', 'passed']);
+  assert.equal(at('a11y-violation', '/hardened', 'web-desktop')[0].status, 'passed');
+  const cookie = at('cookie-not-httponly', '*', 'any');
+  assert.ok(cookie.some((a: any) => a.status === 'failed' && a.signature === 'session'), JSON.stringify(cookie));
+  assert.ok(!JSON.stringify(r.assertions).includes('CANARY_COOKIE_7f3a91'), 'cookie values never recorded');
+  const sample = r.details.metrics.find((m: any) => m.location === '/quality' && m.viewport === 'web-desktop');
+  assert.ok(sample.cls > 0.25 && sample.totalBlockingMs > 600 && sample.a11yViolations >= 2, JSON.stringify(sample));
 });

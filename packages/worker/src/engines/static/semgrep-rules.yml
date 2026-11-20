@@ -1,0 +1,85 @@
+# Curated, offline Semgrep rules (no registry download, metrics off). Each rule is a well-known high-signal
+# pattern; findings are leads for review, never auto-fixed.
+rules:
+  - id: python-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: eval/exec on dynamic input can execute attacker-controlled code
+    patterns:
+      - pattern-either:
+          - pattern: eval($X)
+          - pattern: exec($X)
+      - pattern-not: eval("...")
+      - pattern-not: exec("...")
+  - id: python-subprocess-shell
+    languages: [python]
+    severity: ERROR
+    message: subprocess with shell=True allows shell injection
+    pattern: subprocess.$F(..., shell=True, ...)
+  - id: django-raw-sql-format
+    languages: [python]
+    severity: ERROR
+    message: SQL built with string formatting is injectable; use parameters
+    pattern-either:
+      - pattern: $C.execute(f"...")
+      - pattern: $C.execute("..." % ...)
+      - pattern: $C.execute("...".format(...))
+      - pattern: $M.objects.raw(f"...")
+      - pattern: $M.objects.raw("..." % ...)
+  - id: django-csrf-exempt
+    languages: [python]
+    severity: WARNING
+    message: csrf_exempt disables CSRF protection on this view; confirm it is token-authenticated only
+    pattern: "@csrf_exempt"
+  - id: django-mark-safe
+    languages: [python]
+    severity: WARNING
+    message: mark_safe on non-literal content can introduce XSS
+    patterns:
+      - pattern: mark_safe($X)
+      - pattern-not: mark_safe("...")
+  - id: drf-allowany-on-unsafe-methods
+    languages: [python]
+    severity: WARNING
+    message: AllowAny permission on a view; confirm the endpoint is meant to be public
+    pattern: "permission_classes = [AllowAny]"
+  - id: python-insecure-deserialization
+    languages: [python]
+    severity: ERROR
+    message: pickle/yaml.load on untrusted data can execute code
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: yaml.load($X)
+  - id: python-requests-verify-false
+    languages: [python]
+    severity: WARNING
+    message: TLS verification disabled
+    pattern: requests.$M(..., verify=False, ...)
+  - id: js-dangerously-set-inner-html
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: dangerouslySetInnerHTML with non-literal content can introduce XSS
+    patterns:
+      - pattern: <$E dangerouslySetInnerHTML={$X} />
+  - id: js-eval
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: eval / new Function on dynamic input can execute attacker-controlled code
+    pattern-either:
+      - pattern: eval($X)
+      - pattern: new Function(...)
+  - id: js-token-in-localstorage
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: Auth tokens in localStorage are readable by any script on the origin (XSS impact)
+    pattern-regex: localStorage\.setItem\(\s*['"`][^'"`]*(token|jwt|auth)[^'"`]*['"`]
+  - id: dart-http-cleartext
+    languages: [dart]
+    severity: WARNING
+    message: Cleartext http:// URL in app code
+    pattern-regex: "['\"]http://(?!localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2)[a-zA-Z0-9.-]+"
+  - id: dart-bad-certificate-callback
+    languages: [dart]
+    severity: ERROR
+    message: badCertificateCallback that accepts every certificate disables TLS validation
+    pattern-regex: badCertificateCallback\s*=\s*\([^)]*\)\s*=>\s*true

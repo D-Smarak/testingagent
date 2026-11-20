@@ -5,6 +5,8 @@ import {admin} from '../auth/guards.ts';
 import {setting} from '../db/settings.ts';
 import {accountQuota, cooldowns, modelProbes, modelsCatalog, probeFresh, tierSettings} from '../models.ts';
 import {probeModel} from '../services/model-probe.ts';
+import {buildDossier, renderDossierHtml, renderSarif} from '../services/dossier.ts';
+import {config} from '../config.ts';
 import {MODEL_TIERS, ROLE_TIER, modelTierSchema, modelTiersSchema} from '../../../../packages/contracts/src/models.ts';
 import {baoSealed, baoStatus} from '../secrets/bao.ts';
 import type {Deps} from './types.ts';
@@ -157,6 +159,16 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
       }
     await db.query("INSERT INTO settings(key,value) VALUES('modelTiers',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [value]);
     return value;
+  });
+
+  /** Engineering Bug Dossier for one project: `format=html` (self-contained), `sarif` (2.1.0) or `json`. Admin only. */
+  app.get('/api/v1/projects/:name/dossier', async (req: any, reply) => {
+    admin(req);
+    const format = String(req.query?.format ?? 'json');
+    const dossier = await buildDossier(db, {project: req.params.name, publicUrl: config.publicUrl, s3: deps.s3, bucket: deps.bucket, maxScreenshots: format === 'html' ? 24 : 0});
+    if (format === 'html') return reply.type('text/html; charset=utf-8').send(renderDossierHtml(dossier));
+    if (format === 'sarif') return reply.type('application/sarif+json').send(JSON.stringify(renderSarif(dossier)));
+    return dossier;
   });
 
   app.post('/api/v1/integrations/:tool', async (req: any) => {

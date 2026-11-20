@@ -144,3 +144,15 @@ Evidence: `.state/reports/phase-a/wave-1/summary.json` and the files next to it.
 - Live friction: two transient lease expiries on long host jobs coincided with 10 s+ Postgres fsync stalls during Gradle; re-runs passed and heartbeat timing is now logged. Four noise incidents from ad-hoc web routes were dismissed with an audited reason.
 
 Verification: typecheck, build, 49 unit and 53 integration tests, portability guard. Coordinator rebuilt after `pg_dump` (`.state/backups/pre-wave1-0004.dump`; rollback image `rollback-pre-wave1`).
+
+## Wave 2 — dossier, Playwright quality, static checks, job MCP, engine manifests (2026-11-21, overnight, awaiting owner review)
+
+Evidence: `.state/reports/phase-a/wave-2/summary.json`.
+
+- **B2 part 2 Bug Dossier.** `testingagent report dossier --project <name>` writes a self-contained HTML dossier (scope banner, coverage, engines, invariants, severity-ranked findings with correlation ids, evidence links, embedded screenshots, no scripts) plus SARIF 2.1.0 and JSON. Live on NepoLive: 453 open findings (1 P0, 66 P1). Auth-redirect probes now keep a screenshot of the landing page.
+- **B3 in-page quality.** axe-core (WCAG 2.x A/AA), LCP/CLS/long tasks, broken same-origin images, passive document headers and cookie flags inside the existing Playwright session. Live on NepoLive-Admin: icon buttons without accessible names (critical), contrast and list markup issues, no Content-Security-Policy.
+- **B6 static checks.** `static-analysis` (observe) runs Semgrep (offline curated rules, metrics off), Ruff, Bandit, `tsc --noEmit` and `dart analyze` on a private export chosen by `stackTags`. Live: 2,019 findings in 78 rule groups across the three NepoLive repos; worth a look first: an undefined name `user_vip` in `apps/UserManagement/submodules/vip/views.py:389`, string-built SQL, `mark_safe` on dynamic content, auth tokens in `localStorage`. Repositories unchanged.
+- **B7 job MCP + skills.** Read-only `search_code`, `read_source`, `lookup_openapi`, `get_correlated_logs`, `get_incident_history` over inputs resolved into the job context; secrets and env files are refused; output is wrapped as untrusted evidence. Four stack micro-skills are selected by `stackTags`. NepoLive does not log `X-TestingAgent-Run` yet, so correlated logs are empty until the app-side enabler lands.
+- **B8 engine manifests + init.** Engines register through strict manifests whose policy class must equal `ENGINE_POLICY`; the worker admits each job against its manifest. `testingagent init <repo>` scaffolds a validated starter manifest with safe local defaults; on Nepolive-Flutter it finds only the allowlisted dev/stg flavors.
+
+Verification: typecheck, build, 52 unit and 63 integration tests, portability guard. Coordinator rebuilt (rollback image `rollback-pre-wave2`).

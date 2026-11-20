@@ -45,6 +45,7 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
     allowedThirdParty: target.explorer?.allowedThirdPartyOrigins ?? [], forbiddenExternalHosts: env.config.forbiddenExternalHosts ?? [], outDir: dir,
     maxMinutes: Number(job.input?.maxMinutes ?? (mode === 'explore' ? target.explorer.maxMinutes : 25)), settleMs: 1500,
     login, storageStatePath, storageTtlMinutes: 25,
+    quality: {...(target.quality ?? {}), ...(job.input?.quality ?? {})},
     explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: job.modelRoles?.explorer ?? job.modelRoles?.escalation} : undefined,
   };
   const specPath = path.join(dir, 'web-spec.json');
@@ -70,7 +71,7 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
     evidence: items,
     assertions: outcome.assertions,
     coverage: outcome.coverage,
-    details: {engine: 'web', mode, target: target.id, environment: env.name, viewports, routes: routes.length, matrix: m, notes: outcome.notes, explorer: outcome.explorer, blockedThirdParty: outcome.blockedThirdParty.slice(0, 50)},
+    details: {engine: 'web', mode, target: target.id, environment: env.name, viewports, routes: routes.length, matrix: m, metrics: (outcome.metrics ?? []).slice(0, 400), notes: outcome.notes, explorer: outcome.explorer, blockedThirdParty: outcome.blockedThirdParty.slice(0, 50)},
   };
 }
 

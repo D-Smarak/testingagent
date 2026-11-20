@@ -127,6 +127,7 @@ export async function workerRoutes(app: FastifyInstance, {db}: Deps) {
           environment: {name: env.name, kind: env.kind, safety: env.safety, config: env.config},
           execution: await executionSettings(db),
           modelRoles: await setting('models', db),
+          ...(job.engine === 'repair' && job.input?.incidentId ? {incidentHistory: await incidentHistory(db, job.project_id, job.input.incidentId)} : {}),
         },
       };
     } catch (e) {
@@ -177,4 +178,15 @@ export async function workerRoutes(app: FastifyInstance, {db}: Deps) {
     if (req.identity.role !== 'worker') throw Error('Worker required');
     return (await db.query('SELECT content FROM lessons WHERE project_id=$1 AND verified ORDER BY created_at DESC LIMIT 10', [req.params.projectId])).rows;
   });
+}
+
+/** Bounded history for the job-scoped MCP tool: the incident, its recent occurrences and sibling incidents on the same probe. */
+async function incidentHistory(db: any, projectId: string, incidentId: string) {
+  const incident = (await db.query('SELECT id,probe_key,location,defect_class,device_profile,severity,status,title,occurrence_count,reopen_count,first_seen_at,last_seen_at,resolution FROM incidents WHERE id=$1 AND project_id=$2', [incidentId, projectId])).rows[0];
+  if (!incident) return [];
+  const siblings = incident.probe_key ? (await db.query('SELECT id,location,defect_class,device_profile,severity,status,title,occurrence_count,last_seen_at,resolution FROM incidents WHERE project_id=$1 AND probe_key=$2 AND id<>$3 ORDER BY last_seen_at DESC LIMIT 10', [projectId, incident.probe_key, incidentId])).rows : [];
+  const occurrences = (await db.query('SELECT job_id,seen_at,summary FROM incident_occurrences WHERE incident_id=$1 ORDER BY seen_at DESC LIMIT 20', [incidentId])).rows;
+  const shape = (i: any) => ({id: i.id, location: i.location, defectClass: i.defect_class, deviceProfile: i.device_profile, severity: i.severity, status: i.status, title: i.title, occurrences: i.occurrence_count,
+    lastSeen: i.last_seen_at, dismissal: i.status === 'dismissed' ? {reason: i.resolution?.reason, by: i.resolution?.dismissedBy, suppression: i.resolution?.suppression} : undefined});
+  return [{...shape(incident), reopenCount: incident.reopen_count, firstSeen: incident.first_seen_at, recentOccurrences: occurrences}, ...siblings.map(shape)];
 }

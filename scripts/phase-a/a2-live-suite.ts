@@ -18,12 +18,12 @@ const plan: [string, string | undefined, Record<string, unknown>][] = custom ?? 
   ['image-scan', 'backend-api', {}],
 ];
 const jobs = [];
-for (const [engine, targetId, input] of plan) jobs.push(await adminApi('/jobs', {projectId, engine, environment: 'local', targetId, input, maxAttempts: 1}));
+for (const [engine, targetId, input] of plan) jobs.push(await adminApi('/jobs', {projectId, engine, environment: 'local', ...(targetId ? {targetId} : {}), input, maxAttempts: 1}));
 const results: any[] = [];
 for (const job of jobs) {
   let j;
   for (;;) {
-    j = await adminApi('/jobs/' + job.id);
+    j = await adminApi('/jobs/' + job.id).catch(() => ({status: 'running'}));
     if (!['queued', 'running'].includes(j.status)) break;
     await new Promise(r => setTimeout(r, 5000));
   }
