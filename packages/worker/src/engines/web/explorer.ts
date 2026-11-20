@@ -72,10 +72,10 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
   const visits = new Map<string, number>();
   const stats = {steps: 0, modelChoices: 0, fallbackChoices: 0, routes: new Set<string>(), deadControls: 0};
   const frontier = [...ex.startRoutes];
-  const reportedDead = new Set<string>();
+  const deadCandidates = new Map<string, {route: string; action: Action}>();
   // A control that changed the screen once on a route is proven live; idempotent re-clicks are not dead.
   const provenLive = new Set<string>();
-  const trace: {route: string; action: string; changed: boolean; landed: string}[] = [];
+  const trace: {route: string; action: string; changed: boolean; clicked: boolean; landed: string}[] = [];
   await page.goto(ctx.url(frontier.shift() ?? '/'), {waitUntil: 'networkidle', timeout: 25000}).catch(() => {});
   while (stats.steps < ex.maxSteps && Date.now() < ctx.deadline) {
     const route = ctx.routeOf(page.url());
@@ -105,23 +105,21 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
     stats.steps++;
     const before = {url: page.url(), snap: await fingerprint(page), requests: events.requests};
     const errorsBefore = {responses: events.responses.length, pageErrors: events.pageErrors.length};
-    const click = async () => page.locator(`[data-ta-explore-id="${action.index}"]`).first().click({timeout: 5000}).catch(() => {});
-    await click();
+    // A failed click (element hidden/detached) is "not actionable", never evidence of a dead control.
+    const click = async () => page.locator(`[data-ta-explore-id="${action.index}"]`).first().click({timeout: 5000}).then(() => true, () => false);
+    let clicked = await click();
     await page.waitForTimeout(2000);
     let changed = page.url() !== before.url || (await fingerprint(page)) !== before.snap || events.requests > before.requests;
-    if (!changed) {
-      await click();
+    if (!changed && clicked) {
+      clicked = await click();
       await page.waitForTimeout(2000);
       changed = page.url() !== before.url || (await fingerprint(page)) !== before.snap || events.requests > before.requests;
     }
-    trace.push({route, action: `${action.role} "${action.name}"`, changed, landed: ctx.routeOf(page.url())});
+    trace.push({route, action: `${action.role} "${action.name}"`, changed, clicked, landed: ctx.routeOf(page.url())});
     const probe = {surface: 'web' as const, location: route, deviceProfile: ctx.spec.viewports[0], defectClass: 'dead-control'};
     if (changed) provenLive.add(route + action.name);
-    if (!changed && !action.href && !provenLive.has(route + action.name) && !reportedDead.has(route + action.name)) {
-      reportedDead.add(route + action.name);
-      stats.deadControls++;
-      ctx.add({probe, status: 'failed', severity: 'P2', signature: `${action.role} "${action.name}"`, title: `Control "${action.name}" on ${route} does nothing`});
-    }
+    // Decided at the end: a control proven live anywhere on this route later is not dead.
+    if (!changed && clicked && !action.href) deadCandidates.set(route + action.name, {route, action});
     for (const r of events.responses.slice(errorsBefore.responses).filter((r: any) => r.status >= 500))
       ctx.add({probe: {...probe, defectClass: 'http-5xx'}, status: 'failed', severity: 'P1', signature: `${r.method} ${r.template} ${r.status}`, title: `${r.method} ${r.template} returned ${r.status} after "${action.name}"`});
     for (const m of events.pageErrors.slice(errorsBefore.pageErrors))
@@ -129,6 +127,11 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
     if (await page.locator('[role=dialog]').count()) await page.keyboard.press('Escape').catch(() => {});
     const landed = ctx.routeOf(page.url());
     if (landed !== route) ctx.outcome.coverage.push({surface: 'web', location: landed, deviceProfile: ctx.spec.viewports[0]});
+  }
+  for (const [key, c] of deadCandidates) {
+    if (provenLive.has(key)) continue;
+    stats.deadControls++;
+    ctx.add({probe: {surface: 'web', location: c.route, deviceProfile: ctx.spec.viewports[0], defectClass: 'dead-control'}, status: 'failed', severity: 'P2', signature: `${c.action.role} "${c.action.name}"`, title: `Control "${c.action.name}" on ${c.route} does nothing (clicked twice, no screen, URL or network change)`});
   }
   ctx.outcome.explorer = {...stats, routes: [...stats.routes], trace};
 }
