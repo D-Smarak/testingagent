@@ -63,7 +63,7 @@ Remaining notes:
 - `scripts/core-checks.ts` leaves a synthetic probe job running if its `finally` block throws; harden when that script is next touched.
 - Remaining Linux lock-ins in untouched Phase 1 scripts (`install-tools.py`, `build-android.py`, some `scripts/*.ts` `/proc` reads, SigNoz profile volume labels) are deferred until those files are touched.
 
-## A2 — Web (NepoLive-Admin), API and security testing (2026-11-20, in progress)
+## A2 — Web (NepoLive-Admin), API and security testing (2026-11-20, awaiting review)
 
 Owner direction (2026-11-20): keep the setup local on this machine; flag when a remote server or real credentials become necessary (not needed for A2–A5).
 
@@ -82,3 +82,19 @@ Live findings on the local stack (confirmed by direct checks, not only by the en
 - Compose publishes nginx on all interfaces by default; API docs/schema are reachable anonymously.
 
 Engine mistakes found by the live run and fixed (recorded honestly): Flutter messaging call sites compared against the wrong schema (10 false incidents, dismissed with reason); off-canvas drawers reported as clipped dialogs; login-throttling probe used passwords short enough to fail validation (inconclusive, now reported as blocked if attempts do not reach authentication); admin login saved browser state before redux-persist stored the user.
+
+Second live round (after detector fixes) and final verification (`.state/reports/phase-a/A2/summary.html`): typecheck, 31 unit and 34 integration tests, Phase 1 queue/core/pilot-web regressions, credential-leak scan and Bao renewal all pass; every A2 engine was exercised live. Round 1 reports are kept as `superseded-*.json`.
+
+Additional confirmed findings:
+- Schemathesis (two bounded shards, 5 examples per operation): 43 operations returned 5xx under generated inputs (38 in `/api/v1/ecom/`, 5 in `/api/v1/usermanagement/`), plus 162 undocumented status codes / response-schema violations (P3). A few 502s (e.g. sign-up, wallet-info) need log correlation before being called app bugs.
+- Login throttling: 12 consecutive wrong passwords all answered 401; no throttling or lockout.
+- Gitleaks (calibrated): 17 P1 credential findings, several history-only (an APNs private key, a Stripe secret-style key, a GitHub token, an AWS key pattern; none present at HEAD; rotation is the owner's call); 17 P2 in tests/docs; 7 P3 public Firebase client keys. Vendored Tencent effect assets excluded via the manifest.
+- Trivy (repository manifests): 5 CRITICAL and 6 HIGH dependency vulnerability groups.
+- IDOR: User B is correctly denied (404) User A's address on read and write; recorded as a pass.
+- Explorer with a free model (17 of 20 choices by the model): one low-confidence dead control ("0" button on Mod Users) left for A4 visual review.
+
+Model drift: OpenRouter removed the free `coding` model as well; switched to `nvidia/nemotron-3-ultra-550b-a55b:free` (same as escalation) after a live forced-tool probe (`google/gemma-4-31b-it:free` was rate-limited). Free-only unchanged.
+
+More engine/test fixes from live use: incident recurrence keeps severity unless re-rated; stale incidents for excluded paths and explorer false positives dismissed with audited reasons; explorer decides dead controls at the end of a run; `scripts/core-checks.ts` looks up historical jobs directly (overview only lists 100 jobs; assertions unchanged).
+
+Not done in A2 (honest): no race probes are configured for NepoLive yet (engine verified on the fixture; NepoLive needs endpoint-specific probes with seeded balances); Schemathesis covered two API areas, not all 1,057 operations; the buyer support-thread IDOR probe was skipped (User A owns no thread).
