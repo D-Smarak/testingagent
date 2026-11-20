@@ -13,7 +13,9 @@ const repos = (job: any): {id: string; root: string}[] =>
 export async function repoSecrets(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const dir = evidenceDir(job.id);
   const config = path.join(dir, 'gitleaks.toml');
-  fs.writeFileSync(config, `[extend]\nuseDefault = true\n\n[[allowlists]]\ndescription = "TestingAgent never reports .env* contents (owner rule)"\npaths = ['''(^|/)\\.env[^/]*$''']\n`);
+  const excludes: string[] = job.project.scanning?.secretExcludePaths ?? [];
+  const toml = (re: string) => `'''${re}'''`;
+  fs.writeFileSync(config, `[extend]\nuseDefault = true\n\n[[allowlists]]\ndescription = "TestingAgent never reports .env* contents (owner rule); vendored/binary paths from the project manifest"\npaths = [${[String.raw`(^|/)\.env[^/]*$`, ...excludes].map(toml).join(', ')}]\n`);
   const assertions: any[] = [];
   const items: any[] = [await evidence(config)];
   for (const r of repos(job)) {
@@ -23,11 +25,17 @@ export async function repoSecrets(job: any, signal?: AbortSignal, ctx: EngineCon
     const findings: any[] = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8') || '[]') : [];
     const groups = new Map<string, any>();
     for (const f of findings) groups.set(`${f.RuleID}|${f.File}`, f);
+    const tracked = new Set((await run('git', ['ls-files'], {cwd: r.root, timeout: 60000})).stdout.split('\n'));
     for (const [key, f] of groups) {
       const testish = /(^|\/)(tests?|fixtures?|docs?|examples?)\//i.test(f.File) || /\.(md|example)$/i.test(f.File);
+      // Firebase client configs carry API keys that are public by design (restrict them in the console instead).
+      const firebaseClient = f.RuleID === 'gcp-api-key' && /(google-services\.json|GoogleService-Info\.plist|firebase_options\.dart)$/.test(f.File);
+      const historyOnly = !tracked.has(f.File);
+      const severity = firebaseClient ? 'P3' : testish ? 'P2' : 'P1';
       assertions.push({
         probe: {surface: 'security', location: `repo:${r.id} ${f.File}`.slice(0, 300), deviceProfile: 'any', defectClass: 'secret-in-repo'},
-        status: 'failed', severity: testish ? 'P2' : 'P1', signature: key, title: `${f.RuleID} in ${r.id}/${f.File} (value redacted)`,
+        status: 'failed', severity, signature: key,
+        title: `${f.RuleID} in ${r.id}/${f.File}${historyOnly ? ' (history only: removed from HEAD, still in git history — rotate)' : ''}${firebaseClient ? ' (Firebase client key, public by design)' : ''} (value redacted)`,
       });
     }
     if (!groups.size) assertions.push({probe: {surface: 'security', location: `repo:${r.id}`, deviceProfile: 'any', defectClass: 'secret-in-repo'}, status: 'passed'});
@@ -43,13 +51,14 @@ export async function imageScan(job: any, signal?: AbortSignal, ctx: EngineConte
   const image = pinnedImage('trivy');
   if (!image) return {status: 'blocked' as const, summary: 'Pinned Trivy image missing', evidence: [], details: {}};
   const cache = path.join(root, '.state/trivy-cache');
-  fs.mkdirSync(cache, {recursive: true});
+  fs.mkdirSync(path.join(cache, 'tmp'), {recursive: true});
   const assertions: any[] = [];
   const items: any[] = [];
   for (const r of repos(job)) {
     ctx.guard?.assertValid();
     const res = await runInContainer({
-      image, network: 'default', memory: '1536m', workdir: '/', readOnly: false, timeoutMs: 900000, signal,
+      // No small tmpfs: the vulnerability DB (~600 MB) is downloaded via TMPDIR on the cache volume.
+      image, network: 'default', memory: '1536m', workdir: '/', readOnly: false, tmpfsSize: '', env: {TMPDIR: '/root/.cache/trivy/tmp'}, timeoutMs: 900000, signal,
       mounts: [{host: r.root, target: '/src', mode: 'ro'}, {host: cache, target: '/root/.cache/trivy', mode: 'rw'}, {host: dir, target: '/out', mode: 'rw'}],
       command: ['fs', '--quiet', '--scanners', 'vuln', '--severity', 'HIGH,CRITICAL', '--skip-dirs', '**/node_modules', '--skip-files', '**/.env*', '--format', 'json', '--output', `/out/trivy-${r.id}.json`, '/src'],
     });

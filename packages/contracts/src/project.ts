@@ -79,6 +79,8 @@ export const projectV2Schema = z
     suites: z.record(z.string(), z.array(jobTemplateSchema)).default({}),
     repairPolicy: z.enum(['report', 'branch', 'integrate']).default('report'),
     autoRepair: z.literal(false).default(false),
+    /** Scan tuning: regexes of vendored/binary paths excluded from secret scanning (findings are dropped, not hidden in reports). */
+    scanning: z.object({secretExcludePaths: z.array(z.string()).default([])}).default({secretExcludePaths: []}),
     requirements: z.string().max(10000).optional(),
   })
   .superRefine((project, ctx) => {

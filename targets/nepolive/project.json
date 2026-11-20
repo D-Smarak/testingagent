@@ -219,5 +219,13 @@
     }
   ],
   "suites": {},
-  "repairPolicy": "report"
+  "repairPolicy": "report",
+  "scanning": {
+    "secretExcludePaths": [
+      "android/app/src/main/assets/MotionRes/",
+      "\\.studio$",
+      "\\.bak$",
+      "(^|/)Podfile\\.lock$"
+    ]
+  }
 }

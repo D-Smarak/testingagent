@@ -5,7 +5,10 @@ import {adminApi} from '../admin.ts';
 import {state} from '../../packages/worker/src/runtime.ts';
 
 const projectId = process.argv[2];
-const plan: [string, string | undefined, Record<string, unknown>][] = [
+// Optional custom plan (argv[3], JSON array of [engine, targetId, input]) and report name (argv[4]).
+const custom = process.argv[3] ? (JSON.parse(process.argv[3]) as [string, string | undefined, Record<string, unknown>][]) : undefined;
+const reportName = process.argv[4] ?? 'live-suite.json';
+const plan: [string, string | undefined, Record<string, unknown>][] = custom ?? [
   ['web', 'admin-web', {}],
   ['api-authz', 'backend-api', {}],
   ['infra-security', 'backend-api', {}],
@@ -32,4 +35,4 @@ for (const job of jobs) {
 }
 const out = path.join(state, 'reports/phase-a/A2');
 fs.mkdirSync(out, {recursive: true});
-fs.writeFileSync(path.join(out, 'live-suite.json'), JSON.stringify({time: new Date().toISOString(), projectId, results}, null, 2));
+fs.writeFileSync(path.join(out, reportName), JSON.stringify({time: new Date().toISOString(), projectId, results}, null, 2));

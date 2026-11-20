@@ -62,3 +62,23 @@ Remaining notes:
 - The Samsung also has the production NepoLive app installed; it is outside the allowlist and is never touched.
 - `scripts/core-checks.ts` leaves a synthetic probe job running if its `finally` block throws; harden when that script is next touched.
 - Remaining Linux lock-ins in untouched Phase 1 scripts (`install-tools.py`, `build-android.py`, some `scripts/*.ts` `/proc` reads, SigNoz profile volume labels) are deferred until those files are touched.
+
+## A2 — Web (NepoLive-Admin), API and security testing (2026-11-20, in progress)
+
+Owner direction (2026-11-20): keep the setup local on this machine; flag when a remote server or real credentials become necessary (not needed for A2–A5).
+
+Local target:
+- Isolated rootless compose project `nepolive-ta` (`targets/nepolive/local-stack.sh`): fresh `nepolive-ta_*` volumes (the owner's `nepolive-infra_*` volumes and containers are untouched), all ports on 127.0.0.1, renamed containers with original names as network aliases, inert placeholders instead of the server's Firebase/APNs credentials (no real push possible), SELinux-labelled copies of repo bind mounts (repo files never relabelled), images built once each with the podman CLI.
+- Four synthetic `@testingagent.invalid` accounts (User A, User B, Admin, brute-force target) created by `scripts/phase-a/seed-local-accounts.py`; passwords exist only in OpenBao.
+
+Delivered: migration 0003 (screen coverage, API inventory); admin-only target secrets and a job-scoped credential broker (declared refs only, audited); shared redaction, correlation and policy-aware HTTP client; web engine (route × viewport probes, isolated child, redacted HAR, same-origin correlation headers, blocked third-party egress, bounded explorer with deterministic fallback); API/security engines (contract drift incl. messaging/chat service schemas, 4-role authz + IDOR, Schemathesis, race, infra, WebSocket, Gitleaks, Trivy); incident dismissal with audited reason.
+
+Live findings on the local stack (confirmed by direct checks, not only by the engines):
+- NepoLive-Admin navigation (Sidebar, Header, MobileNav, MobileBottomNavigation) links 14 routes the router does not define; the catch-all sends logged-in admins to /login (every viewport).
+- `GET /api/v1/usermanagement/virtualstore/item-history/` returns 500 to anonymous callers instead of 401.
+- Sign-in distinguishes unknown accounts (404 "Please signup first") from wrong passwords (401): account enumeration.
+- `GET /api/v1/administrator/collection/vendor/collections/active/` answers any authenticated user (view is `IsAuthenticated`); probably intentional, severity to be calibrated.
+- 93 NepoLive-Admin and 4 Flutter API call sites have no endpoint in the live schemas; both committed OpenAPI specs have drifted far from the live API (526 / 933 live operations undocumented).
+- Compose publishes nginx on all interfaces by default; API docs/schema are reachable anonymously.
+
+Engine mistakes found by the live run and fixed (recorded honestly): Flutter messaging call sites compared against the wrong schema (10 false incidents, dismissed with reason); off-canvas drawers reported as clipped dialogs; login-throttling probe used passwords short enough to fail validation (inconclusive, now reported as blocked if attempts do not reach authentication); admin login saved browser state before redux-persist stored the user.
