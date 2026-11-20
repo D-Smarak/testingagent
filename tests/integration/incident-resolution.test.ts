@@ -89,3 +89,10 @@ test('a deferred pass resolves only after evidence finalization', async () => {
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(await status(), 'resolved');
 });
+
+test('a recurrence refreshes severity and title (engine calibration applies to open incidents)', async () => {
+  await runJob({environment: 'local', status: 'failed', assertions: [{probe: probe('/calibrate'), status: 'failed', signature: 'x', severity: 'P1', title: 'old title'}]});
+  await runJob({environment: 'local', status: 'failed', assertions: [{probe: probe('/calibrate'), status: 'failed', signature: 'x', severity: 'P3', title: 'new title'}]});
+  const row = (await h.db.query("SELECT severity, title, occurrence_count FROM incidents WHERE location='/calibrate'")).rows[0];
+  assert.deepEqual([row.severity, row.title, row.occurrence_count], ['P3', 'new title', 2]);
+});

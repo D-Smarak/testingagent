@@ -39,12 +39,13 @@ export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: As
            VALUES($1,$2,$3,$4,$5,'detected',$6,2,$7,$8,$9,$10,$11,$12,$13,$14,1,now(),now(),$3)
            ON CONFLICT(fingerprint) DO UPDATE SET
              job_id=excluded.job_id, last_job_id=excluded.last_job_id, details=excluded.details,
+             severity=COALESCE($15, incidents.severity), title=CASE WHEN $16 THEN excluded.title ELSE incidents.title END,
              occurrence_count=incidents.occurrence_count+1, last_seen_at=now(), updated_at=now(),
              reopen_count=incidents.reopen_count+CASE WHEN incidents.status='resolved' THEN 1 ELSE 0 END,
              resolved_by_job_id=CASE WHEN incidents.status='resolved' THEN NULL ELSE incidents.resolved_by_job_id END,
              status=CASE WHEN incidents.status='resolved' THEN 'detected' ELSE incidents.status END
            RETURNING id, (xmax<>0) AS existed, reopen_count`,
-          [crypto.randomUUID(), job.project_id, job.id, fingerprint, title, details, job.environment_id, a.probe.surface, a.probe.location, a.probe.deviceProfile, a.probe.defectClass, a.signature ? normalizeSignature(a.signature) : null, probeKey, a.severity ?? 'P2'],
+          [crypto.randomUUID(), job.project_id, job.id, fingerprint, title, details, job.environment_id, a.probe.surface, a.probe.location, a.probe.deviceProfile, a.probe.defectClass, a.signature ? normalizeSignature(a.signature) : null, probeKey, a.severity ?? 'P2', a.severity ?? null, !!a.title],
         )
       ).rows[0];
       await c.query('INSERT INTO incident_occurrences(incident_id,job_id,summary) VALUES($1,$2,$3)', [row.id, job.id, {title, severity: a.severity ?? 'P2'}]);

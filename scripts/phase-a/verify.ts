@@ -41,6 +41,9 @@ if (milestone === 'A1') {
   }
 } else {
   // Live NepoLive runs are recorded separately (scripts/phase-a/a2-live-suite.ts); executed = pass, findings are listed, not hidden.
+  // Superseded rounds (detector bugs since fixed) are kept on disk as superseded-*.json and listed, not counted.
+  const superseded = fs.readdirSync(out).filter(f => /^superseded-.*\.json$/.test(f));
+  if (superseded.length) checks.push({id: 'superseded-runs', title: 'Earlier live rounds superseded after detector fixes', status: 'info', note: superseded.join(', ')});
   for (const file of fs.readdirSync(out).filter(f => /^live-suite.*\.json$/.test(f))) {
     for (const r of reportFile(file).results) checks.push({id: `${file.replace('.json', '')}:${r.engine}`, title: `Live NepoLive ${r.engine}`, status: r.status === 'blocked' ? 'blocked' : 'exercised', note: `${r.summary}${Object.keys(r.failedByClass ?? {}).length ? ' | findings: ' + JSON.stringify(r.failedByClass) : ''}`, report: path.join('reports/phase-a', milestone, file)});
   }
@@ -54,7 +57,7 @@ fs.writeFileSync(path.join(out, 'verification.json'), JSON.stringify(report, nul
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]!);
 fs.writeFileSync(
   path.join(out, 'summary.html'),
-  `<!doctype html><meta charset="utf-8"><title>Phase A ${milestone} verification</title><style>body{font:15px system-ui;max-width:1000px;margin:32px auto;padding:0 16px}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}.pass{color:#16794a}.fail{color:#b00020}.blocked,.known-fail{color:#9a6700}.exercised{color:#1d4ed8}</style><h1>Phase A ${milestone} verification</h1><p>${esc(report.generatedAt)} · branch ${esc(report.branch)} · ${esc(JSON.stringify(report.summary))}</p><table><tr><th>Check</th><th>Status</th><th>Detail</th></tr>${checks.map(c => `<tr><td>${esc(c.title)}</td><td class="${esc(c.status)}">${esc(c.status)}</td><td>${esc(c.tests ? `${c.tests.pass} passed, ${c.tests.fail} failed` : '')} ${esc(c.note || '')} ${esc(c.log || c.report || '')}</td></tr>`).join('')}</table>`,
+  `<!doctype html><meta charset="utf-8"><title>Phase A ${milestone} verification</title><style>body{font:15px system-ui;max-width:1000px;margin:32px auto;padding:0 16px}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}.pass{color:#16794a}.fail{color:#b00020}.blocked,.known-fail{color:#9a6700}.exercised{color:#1d4ed8}.info{color:#555}</style><h1>Phase A ${milestone} verification</h1><p>${esc(report.generatedAt)} · branch ${esc(report.branch)} · ${esc(JSON.stringify(report.summary))}</p><table><tr><th>Check</th><th>Status</th><th>Detail</th></tr>${checks.map(c => `<tr><td>${esc(c.title)}</td><td class="${esc(c.status)}">${esc(c.status)}</td><td>${esc(c.tests ? `${c.tests.pass} passed, ${c.tests.fail} failed` : '')} ${esc(c.note || '')} ${esc(c.log || c.report || '')}</td></tr>`).join('')}</table>`,
 );
 console.log(JSON.stringify(report.summary), path.join(out, 'summary.html'));
 if (checks.some(c => c.status === 'fail')) process.exitCode = 1;
