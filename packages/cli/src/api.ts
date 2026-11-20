@@ -2,12 +2,12 @@ import {runtime} from '../../../apps/coordinator/src/config.ts';
 
 export const server = process.env.TESTINGAGENT_SERVER || 'http://127.0.0.1:18401';
 
-export async function adminApi(url: string, body?: unknown, method?: string) {
+export async function adminApi(url: string, body?: unknown, method?: string, timeoutMs = 20000) {
   const r = await fetch(server + '/api/v1' + url, {
     method: method || (body === undefined ? 'GET' : 'POST'),
     headers: {Authorization: 'Bearer ' + runtime.adminToken, ...(body === undefined ? {} : {'Content-Type': 'application/json'})},
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const result: any = await r.json();
   if (!r.ok) throw Error(result.error || 'API ' + r.status);

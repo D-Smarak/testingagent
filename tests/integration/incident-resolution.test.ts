@@ -126,3 +126,26 @@ test('a deferred pass does not resolve a probe that also failed or was blocked i
   assert.equal((await w.call('POST', '/api/v1/worker/finalize-evidence', {jobId, fence})).status, 200);
   assert.equal((await h.db.query("SELECT status FROM incidents WHERE location='/deferred-mixed'")).rows[0].status, 'detected');
 });
+
+test('an owner-approved Spec Sheet suppression dismisses matching failures with an audit record; expired or non-matching ones do not', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const manifest = {schemaVersion: 2, name: 'it-suppress', environments: [localEnv], suppressions: [
+    {id: 'public-collections', match: {surface: 'web', defectClass: 'http-5xx', location: '/public/*'}, reason: 'Known upstream outage page, accepted by the owner until fixed', approvedBy: 'owner', approvedAt: today},
+    {id: 'expired', match: {defectClass: 'http-5xx', location: '/old'}, reason: 'Was accepted for an earlier release only, now expired', approvedBy: 'owner', approvedAt: '2026-01-01', expiresAt: '2026-02-01'},
+  ]};
+  const p = await h.admin('POST', '/api/v1/projects', manifest);
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  const fail = (location: string) => runJob({project: p.body.id, environment: 'local', status: 'failed', assertions: [{probe: probe(location), status: 'failed', signature: 'GET /x 500'}]});
+  await fail('/public/feed');
+  await fail('/old');
+  await fail('/private');
+  const rows = (await h.db.query('SELECT location,status,resolution FROM incidents WHERE project_id=$1 ORDER BY location', [p.body.id])).rows;
+  assert.deepEqual(rows.map(r => [r.location, r.status]), [['/old', 'detected'], ['/private', 'detected'], ['/public/feed', 'dismissed']]);
+  assert.equal(rows[2].resolution.suppression, 'public-collections');
+  assert.equal(rows[2].resolution.approvedBy, 'owner');
+  assert.equal((await h.db.query("SELECT count(*)::int AS n FROM audit_events WHERE action='incident.suppress'")).rows[0].n, 1);
+  await fail('/public/feed'); // recurrence stays dismissed and is counted
+  assert.equal((await h.db.query("SELECT occurrence_count FROM incidents WHERE project_id=$1 AND location='/public/feed'", [p.body.id])).rows[0].occurrence_count, 2);
+  const bad = await h.admin('POST', '/api/v1/projects', {...manifest, name: 'it-suppress-bad', suppressions: [{id: 'x', match: {defectClass: 'http-5xx', location: '/a'}, reason: 'short'}]});
+  assert.notEqual(bad.status, 200, 'a suppression without approval metadata is refused');
+});

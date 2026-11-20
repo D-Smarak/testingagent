@@ -14,10 +14,23 @@ const capabilities = {engines: Object.keys(ENGINE_REGISTRY), platform: process.p
 
 /** Heartbeat renews the coordinator lease; only a successful response moves the local deadline (from request send time). */
 async function heartbeat() {
+  const started = performance.now();
   const devices = await androidDevices().catch(() => []);
   const current = active;
   const sentAt = performance.now();
-  const r = await api('/api/v1/worker/heartbeat', {capabilities, devices, jobId: current?.job.id, fence: current?.job.fence});
+  // Slow or failing heartbeats are what expire leases under host load: make them visible with timings.
+  const log = (outcome: string) => {
+    const deviceMs = Math.round(sentAt - started), apiMs = Math.round(performance.now() - sentAt);
+    if (outcome !== 'ok' || deviceMs + apiMs > 5000) console.error(new Date().toISOString(), `Heartbeat ${outcome}: devices ${deviceMs} ms, api ${apiMs} ms, lease remaining ${current ? Math.round(current.guard.remainingMs()) : '-'} ms`);
+  };
+  let r: any;
+  try {
+    r = await api('/api/v1/worker/heartbeat', {capabilities, devices, jobId: current?.job.id, fence: current?.job.fence});
+  } catch (e) {
+    log('failed (' + safeText(String((e as any)?.cause ?? e)).slice(0, 120) + ')');
+    throw e;
+  }
+  log(!current ? 'ok' : r.jobActive === false ? 'job-inactive' : r.leaseSeconds ? 'ok' : 'no-lease-seconds');
   if (!current) return;
   if (r.jobActive === false) current.abort.abort(Error('Coordinator reports the job is no longer active'));
   else if (r.leaseSeconds) current.guard.renewed(sentAt, r.leaseSeconds);

@@ -42,7 +42,7 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
   const spec: WebSpec = {
     jobId: job.id, mode, origin: env.config.origin, basePath: target.basePath, routes, viewports,
     ignoreHTTPSErrors: env.kind === 'local' && env.config.tls?.allowSelfSigned === true,
-    allowedThirdParty: target.explorer?.allowedThirdPartyOrigins ?? [], outDir: dir,
+    allowedThirdParty: target.explorer?.allowedThirdPartyOrigins ?? [], forbiddenExternalHosts: env.config.forbiddenExternalHosts ?? [], outDir: dir,
     maxMinutes: Number(job.input?.maxMinutes ?? (mode === 'explore' ? target.explorer.maxMinutes : 25)), settleMs: 1500,
     login, storageStatePath, storageTtlMinutes: 25,
     explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: job.modelRoles?.explorer ?? job.modelRoles?.escalation} : undefined,
@@ -54,8 +54,8 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
   const outcomeFile = path.join(dir, 'outcome.json');
   if (!fs.existsSync(outcomeFile)) return {status: 'blocked' as const, summary: 'Web runner did not finish', evidence: [await logEvidence(dir, 'runner.log', r.stdout + '\n' + r.stderr)], details: {exitCode: r.code}};
   const outcome: WebOutcome = JSON.parse(fs.readFileSync(outcomeFile, 'utf8'));
-  for (const leak of outcome.blockedThirdParty.filter(b => b.remoteNepoLive))
-    outcome.assertions.push({probe: {surface: 'web', location: '*', deviceProfile: 'any', defectClass: 'env-leak'}, status: 'failed', severity: 'P1', signature: leak.origin, title: `Local build tried to call remote ${leak.origin}`});
+  for (const leak of outcome.blockedThirdParty.filter(b => b.forbidden))
+    outcome.assertions.push({probe: {surface: 'web', location: '*', deviceProfile: 'any', defectClass: 'env-leak'}, status: 'failed', severity: 'P1', signature: leak.origin, title: `${env.name} build tried to call forbidden external host ${leak.origin}`});
   const items = [await evidence(outcomeFile), await evidence(specPath), ...(await Promise.all(outcome.files.filter(f => fs.existsSync(f)).map(f => evidence(f))))];
   if (r.stderr.trim()) items.push(await logEvidence(dir, 'runner.log', r.stderr));
   const failed = outcome.assertions.filter(a => a.status === 'failed');

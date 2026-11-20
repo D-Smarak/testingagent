@@ -3,11 +3,14 @@ import type {FastifyInstance} from 'fastify';
 import {digest, equal, redact, runtime} from '../config.ts';
 import {admin} from '../auth/guards.ts';
 import {setting} from '../db/settings.ts';
-import {modelsCatalog} from '../models.ts';
+import {accountQuota, cooldowns, modelProbes, modelsCatalog, probeFresh, tierSettings} from '../models.ts';
+import {probeModel} from '../services/model-probe.ts';
+import {MODEL_TIERS, ROLE_TIER, modelTierSchema, modelTiersSchema} from '../../../../packages/contracts/src/models.ts';
 import {baoSealed, baoStatus} from '../secrets/bao.ts';
 import type {Deps} from './types.ts';
 
-export async function systemRoutes(app: FastifyInstance, {db}: Deps) {
+export async function systemRoutes(app: FastifyInstance, deps: Deps) {
+  const {db} = deps;
   app.get('/health', async (_req, reply) => {
     try {
       await db.query('SELECT 1');
@@ -30,6 +33,7 @@ export async function systemRoutes(app: FastifyInstance, {db}: Deps) {
       `testingagent_process_rss_bytes ${process.memoryUsage().rss}`,
     ];
     if (baoStatus.ttlSeconds !== null) lines.push(`testingagent_bao_token_ttl_seconds ${baoStatus.ttlSeconds}`);
+    lines.push(`testingagent_model_quota_exhausted ${accountQuota.until > Date.now() ? 1 : 0}`);
     const sealed = await baoSealed();
     if (sealed !== null) lines.push('# HELP testingagent_bao_sealed 1 when OpenBao is sealed (credentials and model calls unavailable)', `testingagent_bao_sealed ${sealed ? 1 : 0}`);
     return reply.type('text/plain; version=0.0.4').send(lines.join('\n') + '\n');
@@ -103,6 +107,56 @@ export async function systemRoutes(app: FastifyInstance, {db}: Deps) {
       const m = catalog.data.find((m: any) => m.id === id);
       return {role, id, available: !!m, inputModalities: m?.architecture?.input_modalities, toolCalling: m?.supported_parameters?.includes('tools'), pricing: m?.pricing};
     });
+  });
+
+  app.get('/api/v1/models/tiers', async (req: any) => {
+    admin(req);
+    const now = Date.now();
+    return {
+      ...(await tierSettings(db)), probes: await modelProbes(db),
+      cooldowns: Object.fromEntries([...cooldowns].filter(([, c]) => c.until > now).map(([m, c]) => [m, {reason: c.reason, secondsLeft: Math.round((c.until - now) / 1000)}])),
+      accountQuota: accountQuota.until > now ? {exhausted: true, resetsAt: new Date(accountQuota.until).toISOString(), limitPerDay: accountQuota.limit, reason: accountQuota.reason} : {exhausted: false},
+    };
+  });
+
+  /** Live admission probes. Each probe is metered in model_usage (tier 'probe'); free-only prevents calling priced models. */
+  app.post('/api/v1/models/probe', async (req: any) => {
+    admin(req);
+    const tiers = await tierSettings(db);
+    const roles = (await setting('models', db)) ?? {};
+    const tier = req.body?.tier ? modelTierSchema.parse(req.body.tier) : undefined;
+    const requested: string[] = Array.isArray(req.body?.models) && req.body.models.length ? req.body.models
+      : tier ? tiers.tiers[tier] : [...new Set([...Object.values(tiers.tiers).flat(), ...Object.entries(roles).filter(([r]) => ROLE_TIER[r]).map(([, m]) => m as string)])];
+    if (requested.length > 12 || requested.some(m => typeof m !== 'string')) throw Object.assign(Error('Probe at most 12 models per call'), {statusCode: 400});
+    const results = [];
+    for (const model of requested) {
+      const image = tier === 'vision' || tiers.tiers.vision.includes(model) || roles.vision === model || req.body?.image === true;
+      results.push(await probeModel(db, model, {image}));
+    }
+    return results;
+  });
+
+  /** Replace the tier pools. Every candidate must be $0 (free-only) and hold a fresh passing probe, or be the configured role model. */
+  app.put('/api/v1/settings/model-tiers', async (req: any) => {
+    admin(req);
+    const value = modelTiersSchema.parse(req.body);
+    const budget = await setting('budget', db);
+    const roles: Record<string, string> = (await setting('models', db)) ?? {};
+    const probes = await modelProbes(db);
+    const catalog = await modelsCatalog(true);
+    for (const tier of MODEL_TIERS)
+      for (const model of value.tiers[tier]) {
+        const entry = catalog.data.find((m: any) => m.id === model);
+        if (!entry) throw Object.assign(Error('Unavailable model ' + model), {statusCode: 400});
+        const zero = [entry.pricing?.prompt, entry.pricing?.completion, entry.pricing?.request || 0, entry.pricing?.image || 0].every((v: any) => Number(v) === 0);
+        if (budget?.freeOnly && !zero) throw Object.assign(Error('Free-only policy rejects nonzero pricing for ' + model), {statusCode: 400});
+        const configured = Object.entries(roles).some(([role, id]) => id === model && ROLE_TIER[role] === tier);
+        const probe = probes[model];
+        if (!configured && (!probeFresh(probe, value.probeMaxAgeDays) || (tier === 'vision' && probe?.imageVerdict !== true)))
+          throw Object.assign(Error(`${model} has no fresh passing probe${tier === 'vision' ? ' with an image verdict' : ''}; run testingagent models probe first`), {statusCode: 400});
+      }
+    await db.query("INSERT INTO settings(key,value) VALUES('modelTiers',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [value]);
+    return value;
   });
 
   app.post('/api/v1/integrations/:tool', async (req: any) => {

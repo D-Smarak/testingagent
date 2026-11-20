@@ -259,7 +259,8 @@
     "gatus": {
       "image": "ghcr.io/twin/gatus@sha256:d04f9cc90641cb9728fa04c635da5c290258047c91ca0d3b3a50da7be407c5cf",
       "profiles": [
-        "metrics"
+        "metrics",
+        "health"
       ],
       "restart": "unless-stopped",
       "labels": {
@@ -366,7 +367,8 @@
     "mailpit": {
       "image": "docker.io/axllent/mailpit@sha256:0790692be935ea4420d085694f7985b1f692ca6a8771ab0e0bd8ba75ac180498",
       "profiles": [
-        "sharing"
+        "sharing",
+        "mail-test"
       ],
       "restart": "unless-stopped",
       "labels": {

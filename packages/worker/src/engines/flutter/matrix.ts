@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {DEVICE_PROFILES, type Assertion, type TargetConfig} from '../../../../contracts/src/index.ts';
+import {DEVICE_PROFILES, assertAllowlistedPackage, type Assertion, type TargetConfig} from '../../../../contracts/src/index.ts';
 import {workerConfig} from '../../config.ts';
 import {evidenceDir, logEvidence, root, run, under} from '../../runtime.ts';
 import {resolveRepo} from '../api/repos.ts';
@@ -27,9 +27,14 @@ export function flutterExecutable(target: FlutterTarget) {
 
 export const flutterEnv = {CI: 'true', FLUTTER_SUPPRESS_ANALYTICS: 'true'};
 
-export async function stageFlutter(job: any, target: FlutterTarget, checkout: string, signal?: AbortSignal) {
+/** The package the synthetic dotenv names: the requested flavor's, else the first declared flavor's. */
+export function stagingPackage(target: FlutterTarget) {
+  return (target.flavors.dev ?? target.flavors.stg)!.packageName;
+}
+
+export async function stageFlutter(job: any, target: FlutterTarget, checkout: string, signal?: AbortSignal, pkg = stagingPackage(target)) {
   const repo = resolveRepo(job, target.repo);
-  const staged = await run('python3', [path.join(root, 'scripts/phase-a/stage-flutter.py'), repo, checkout], {timeout: 60_000, signal});
+  const staged = await run('python3', [path.join(root, 'scripts/phase-a/stage-flutter.py'), repo, checkout, assertAllowlistedPackage(pkg)], {timeout: 60_000, signal});
   const commit = staged.stdout.trim();
   if (staged.code !== 0 || !/^[a-f0-9]{40,64}$/.test(commit)) throw Error('Could not export committed Flutter source');
   return commit;

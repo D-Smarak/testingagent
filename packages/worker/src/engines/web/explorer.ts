@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type {Page} from 'playwright';
-import {redactText} from '../../shared/redact.ts';
+import {UNTRUSTED_RULE, untrustedLabel, untrustedSnippet} from '../../shared/untrusted.ts';
 import type {WebAssertion, WebOutcome, WebSpec} from './types.ts';
 
 type Action = {id: string; role: string; name: string; index: number; href?: string};
@@ -49,8 +49,8 @@ async function chooseWithModel(ctx: Ctx, route: string, snapshot: string, action
     tools: [{type: 'function', function: {name: 'choose_action', description: 'Choose the next UI action most likely to reveal a bug or unvisited screen.', parameters: {type: 'object', properties: {actionId: {type: 'string', enum: actions.map(a => a.id)}, reason: {type: 'string'}}, required: ['actionId', 'reason'], additionalProperties: false}}}],
     tool_choice: {type: 'function', function: {name: 'choose_action'}},
     messages: [
-      {role: 'system', content: 'You explore an admin web app to find broken pages, dead buttons and errors. Never choose destructive actions. Prefer unvisited areas. Reply only with the choose_action tool.'},
-      {role: 'user', content: JSON.stringify({route, accessibilitySnapshot: redactText(snapshot).slice(0, 6000), actions: actions.map(a => ({id: a.id, role: a.role, name: a.name}))})},
+      {role: 'system', content: 'You explore a web app to find broken pages, dead buttons and errors. Never choose destructive actions. Prefer unvisited areas. Reply only with the choose_action tool. ' + UNTRUSTED_RULE},
+      {role: 'user', content: `Route: ${untrustedLabel(route, 200)}\nAccessibility snapshot of the current page:\n${untrustedSnippet(snapshot, 'dom:accessibility-snapshot', 6000)}\nCandidate actions (choose one id):\n${untrustedSnippet(JSON.stringify(actions.map(a => ({id: a.id, role: a.role, name: untrustedLabel(a.name)}))), 'dom:actions', 4000)}`},
     ],
   };
   try {

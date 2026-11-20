@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {assertAllowlistedPackage} from '../../../../contracts/src/index.ts';
 import {evidenceDir, hashFile, logEvidence, root, run, under} from '../../runtime.ts';
 import {apkPackage} from '../install.ts';
 import type {EngineContext} from '../types.ts';
@@ -7,10 +8,13 @@ import {flutterEnv, flutterExecutable, flutterTarget, stageFlutter} from './matr
 
 export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const target = flutterTarget(job);
-  const flavor = target.flavors.dev;
+  const flavorName = (job.input?.flavor ?? 'dev') as 'dev' | 'stg';
+  const flavor = target.flavors[flavorName];
   const overlay = target.buildOverlay;
-  if (!flavor || flavor.packageName !== 'com.nepolive.nepo_live.dev' || flavor.entrypoint !== 'lib/main_dev.dart' ||
-      !overlay || job.input?.flavor && job.input.flavor !== 'dev') throw Error('Build requires the reviewed NepoLive dev overlay');
+  // Package, entrypoint and overlay come from the reviewed manifest; the package must still be on the exact allowlist.
+  if (!flavor || !overlay) throw Error(`Build requires a manifest flavor '${flavorName}' and a reviewed build overlay`);
+  assertAllowlistedPackage(flavor.packageName);
+  if (!/^lib\/[A-Za-z0-9_/]+\.dart$/.test(flavor.entrypoint) || flavor.entrypoint.includes('..')) throw Error('Flutter entrypoint must be a Dart file under lib/');
   const origin = new URL(job.environment.config.origin);
   if (origin.protocol !== 'https:' || !['localhost', '127.0.0.1'].includes(origin.hostname) ||
       origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) {
@@ -25,7 +29,7 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
   const patch = under(path.join(root, 'targets'), path.resolve(root, overlay.patch));
   const checkout = fs.mkdtempSync(path.join(dir, 'checkout-'));
   try {
-    const commit = await stageFlutter(job, target, checkout, signal);
+    const commit = await stageFlutter(job, target, checkout, signal, flavor.packageName);
     const overlayHash = await hashFile(patch);
     if (overlayHash.sha256 !== overlay.sha256) throw Error('Flutter overlay SHA-256 does not match the manifest');
     const localPatch = path.join(checkout, 'testingagent.patch');
@@ -34,8 +38,15 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
     const applied = await run('git', ['apply', '--unidiff-zero', '--whitespace=error', localPatch],
       {cwd: checkout, signal, env: {GIT_CEILING_DIRECTORIES: path.dirname(checkout)}});
     if (applied.code) throw Error('Reviewed Flutter overlay does not match the committed source');
-    fs.copyFileSync(under(path.join(root, 'targets'), path.join(path.dirname(patch), 'testingagent_transport.dart')),
-      path.join(checkout, 'lib/testingagent_transport.dart'), fs.constants.COPYFILE_EXCL);
+    for (const file of overlay.files) {
+      const source = under(path.join(root, 'targets'), path.resolve(root, file.from));
+      if (file.sha256 && (await hashFile(source)).sha256 !== file.sha256) throw Error('Overlay file SHA-256 does not match the manifest: ' + file.from);
+      const destination = path.join(checkout, file.to.replaceAll('{flavor}', flavorName));
+      fs.mkdirSync(path.dirname(destination), {recursive: true});
+      // The destination may not exist yet: confine its (real) parent directory to the checkout.
+      under(checkout, path.dirname(destination));
+      fs.copyFileSync(source, destination);
+    }
     const googleServices = {
       project_info: {project_number: '000000000000', project_id: 'testingagent-local'},
       client: [{client_info: {
@@ -44,9 +55,10 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
       }, api_key: [{current_key: 'SYNTHETIC_TESTINGAGENT_KEY'}]}],
       configuration_version: '1',
     };
-    fs.writeFileSync(path.join(checkout, 'android/app/src/dev/google-services.json'), JSON.stringify(googleServices));
-    fs.copyFileSync(under(path.join(root, 'targets'), path.join(path.dirname(patch), 'AndroidManifest.xml')),
-      path.join(checkout, 'android/app/src/dev/AndroidManifest.xml'));
+    // A synthetic Firebase config keeps the Gradle plugin happy without any real project credentials.
+    const servicesDir = path.join(checkout, 'android/app/src', flavorName);
+    fs.mkdirSync(servicesDir, {recursive: true});
+    fs.writeFileSync(path.join(servicesDir, 'google-services.json'), JSON.stringify(googleServices));
     ctx.guard?.assertValid();
     const deps = await run(flutter, ['pub', 'get', '--offline', '--enforce-lockfile'], {cwd: checkout, timeout: 120_000, signal, env: flutterEnv});
     if (deps.code) return {status: 'blocked' as const, summary: 'Flutter dependencies are unavailable for the locked source', evidence: [await logEvidence(dir, 'flutter-pub.log', deps.stdout + deps.stderr)]};
@@ -61,23 +73,24 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
     fs.chmodSync(gradlew, 0o700);
     const webSocket = origin.origin.replace(/^https:/, 'wss:');
     ctx.guard?.assertValid();
-    const result = await run(flutter, ['build', 'apk', '--debug', '--flavor', 'dev', '--no-pub', '-t', flavor.entrypoint,
+    const result = await run(flutter, ['build', 'apk', '--debug', '--flavor', flavorName, '--no-pub', '-t', flavor.entrypoint,
       ...(target.androidPlatforms ? ['--target-platform', target.androidPlatforms.join(',')] : []),
       '--dart-define=TA_ORIGIN=' + origin.origin, '--dart-define=TA_WS_ORIGIN=' + webSocket, '--dart-define=TA_CERT_SHA256=' + certificate,
       '--dart-define=TA_RUN_ID=' + job.id], {cwd: checkout, timeout: 720_000, signal, env: flutterEnv});
     const log = await logEvidence(dir, 'flutter-build.log', result.stdout + '\n' + result.stderr);
     if (result.code) return {status: 'blocked' as const, summary: 'Flutter could not compile the local dev APK', evidence: [log], details: {sourceCommit: commit}};
-    const apk = path.join(checkout, 'build/app/outputs/flutter-apk/app-dev-debug.apk');
-    if (await apkPackage(apk, signal) !== flavor.packageName) throw Error('Built APK package does not match the allowed dev package');
+    const apk = path.join(checkout, `build/app/outputs/flutter-apk/app-${flavorName}-debug.apk`);
+    if (await apkPackage(apk, signal) !== flavor.packageName) throw Error('Built APK package does not match the manifest flavor package');
     const audit = await run('python3', [path.join(root, 'scripts/phase-a/apk-environment.py'), apk, flavor.packageName], {timeout: 15000, signal});
     if (audit.code) throw Error('The local APK failed synthetic environment verification');
     signal?.throwIfAborted();
     const digest = await hashFile(apk);
-    const destination = path.join(dir, 'nepolive-dev.apk');
+    const apkFile = `${target.id.replace(/[^a-z0-9-]/gi, '-')}-${flavorName}.apk`;
+    const destination = path.join(dir, apkFile);
     fs.copyFileSync(apk, destination, fs.constants.COPYFILE_EXCL);
-    const details = {sourceCommit: commit, sha256: digest.sha256, bytes: digest.size, packageName: flavor.packageName,
+    const details = {sourceCommit: commit, sha256: digest.sha256, bytes: digest.size, packageName: flavor.packageName, flavor: flavorName, apkFile,
       origin: origin.origin, pinnedSha256: certificate, syntheticEnvironmentVerified: true};
-    return {status: 'passed' as const, summary: 'Built and verified the local NepoLive dev APK', evidence: [log, await logEvidence(dir, 'build-identity.json', JSON.stringify(details))], details};
+    return {status: 'passed' as const, summary: `Built and verified the local ${flavorName} APK for ${flavor.packageName}`, evidence: [log, await logEvidence(dir, 'build-identity.json', JSON.stringify(details))], details};
   } finally {
     fs.rmSync(checkout, {recursive: true, force: true});
   }

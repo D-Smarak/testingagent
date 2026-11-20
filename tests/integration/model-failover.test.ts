@@ -1,0 +1,165 @@
+import test, {after, before, beforeEach} from 'node:test';
+import assert from 'node:assert/strict';
+import {setup} from './harness.ts';
+import {accountQuota, cooldowns, gateway, modelRequest} from '../../apps/coordinator/src/models.ts';
+import {probeModel, solidPng} from '../../apps/coordinator/src/services/model-probe.ts';
+
+let h: Awaited<ReturnType<typeof setup>>;
+let jobId: string;
+const original = {...gateway};
+const free = {prompt: '0', completion: '0', request: '0', image: '0'};
+const tools = {supported_parameters: ['tools', 'tool_choice'], architecture: {input_modalities: ['text']}};
+const catalog = [
+  {id: 'acme/primary:free', pricing: free, ...tools},
+  {id: 'acme/alt-a:free', pricing: free, ...tools},
+  {id: 'acme/alt-b:free', pricing: free, ...tools},
+  {id: 'acme/unprobed:free', pricing: free, ...tools},
+  {id: 'acme/paid', pricing: {prompt: '0.000001', completion: '0.000002'}, ...tools},
+  {id: 'acme/vision:free', pricing: free, supported_parameters: ['tools', 'tool_choice'], architecture: {input_modalities: ['text', 'image']}},
+];
+let script: Record<string, (body: any) => Promise<Response> | Response> = {};
+const sent: any[] = [];
+const ok = (model: string, args = '{"value":"READY"}') => new Response(JSON.stringify({id: 'gen-' + model, choices: [{message: {tool_calls: [{function: {name: 'record_probe', arguments: args}}]}}], usage: {prompt_tokens: 10, completion_tokens: 5, cost: 0}}), {status: 200});
+const status = (code: number) => new Response(JSON.stringify({error: {message: 'upstream ' + code}}), {status: code});
+const fresh = {probedAt: new Date().toISOString(), pass: true, zeroPrice: true, tools: true, toolChoice: true, image: false, structuredVerdict: true};
+
+before(async () => {
+  h = await setup();
+  const p = await h.admin('POST', '/api/v1/projects', {name: 'it-models', baseUrl: 'http://127.0.0.1:9'});
+  jobId = (await h.admin('POST', '/api/v1/jobs', {projectId: p.body.id, engine: 'web'})).body.id;
+  await h.db.query("UPDATE settings SET value=$1 WHERE key='models'", [{triage: 'acme/primary:free', coding: 'acme/primary:free', vision: 'acme/vision:free', verification: 'acme/primary:free', escalation: 'acme/primary:free', policy_probe: 'acme/paid'}]);
+  await h.db.query("UPDATE settings SET value=$1 WHERE key='modelTiers'", [{tiers: {light: ['acme/primary:free', 'acme/unprobed:free', 'acme/paid', 'acme/alt-a:free', 'acme/alt-b:free'], standard: [], deep: [], vision: ['acme/vision:free']}, cooldownSeconds: 600, probeMaxAgeDays: 14}]);
+  await h.db.query("UPDATE settings SET value=$1 WHERE key='modelProbes'", [{'acme/alt-a:free': {model: 'acme/alt-a:free', ...fresh}, 'acme/alt-b:free': {model: 'acme/alt-b:free', ...fresh}, 'acme/paid': {model: 'acme/paid', ...fresh}, 'acme/vision:free': {model: 'acme/vision:free', ...fresh, image: true, imageVerdict: true}}]);
+  gateway.key = async () => 'sk-test-not-a-real-key';
+  gateway.catalog = async () => ({data: catalog});
+  gateway.send = async (_url, init) => {
+    const body = JSON.parse(String(init.body));
+    sent.push(body);
+    const handler = script[body.model];
+    if (!handler) throw Error('unexpected provider call for ' + body.model);
+    return handler(body);
+  };
+});
+beforeEach(() => {
+  cooldowns.clear();
+  accountQuota.until = 0;
+  sent.length = 0;
+  script = {};
+});
+after(async () => {
+  Object.assign(gateway, original);
+  await h.teardown();
+});
+
+const request = (model: string, extra: any = {}) => modelRequest(jobId, {
+  model, max_tokens: 64, messages: [{role: 'user', content: 'probe'}],
+  tools: [{type: 'function', function: {name: 'record_probe', parameters: {type: 'object'}}}], tool_choice: {type: 'function', function: {name: 'record_probe'}}, ...extra,
+}, {pool: h.db});
+const rows = async () => (await h.db.query('SELECT model,status,outcome,attempt,tier,actual_usd FROM model_usage WHERE job_id=$1 ORDER BY created_at', [jobId])).rows;
+
+test('a 429 cools the primary down and fails over to the next probed free candidate; every attempt is audited', async () => {
+  await h.db.query('DELETE FROM model_usage');
+  script = {'acme/primary:free': () => status(429), 'acme/alt-a:free': () => ok('acme/alt-a:free')};
+  const r: any = await request('acme/primary:free');
+  assert.equal(r.testingagent.servedBy, 'acme/alt-a:free');
+  assert.equal(r.testingagent.tier, 'light');
+  assert.deepEqual(r.testingagent.attempts.map((a: any) => a.outcome), ['failover:429', 'skipped:unprobed', 'skipped:nonzero-price', 'ok']);
+  assert.deepEqual((await rows()).map(r => [r.model, r.status, r.outcome]), [['acme/primary:free', 'failed', 'failover:429'], ['acme/alt-a:free', 'settled', 'ok']]);
+  for (const body of sent) {
+    assert.deepEqual(body.provider.max_price, {prompt: 0, completion: 0, request: 0, image: 0});
+    assert.equal(body.models, undefined, 'no provider-side fallback list');
+    assert.deepEqual(body.plugins, []);
+  }
+  // Cooldown: the next request skips the primary without calling it.
+  sent.length = 0;
+  const again: any = await request('acme/primary:free');
+  assert.equal(again.testingagent.attempts[0].outcome, 'skipped:cooldown');
+  assert.deepEqual(sent.map(b => b.model), ['acme/alt-a:free']);
+});
+
+test('timeouts and 502/503 fail over; paid, unprobed and router candidates are never called', async () => {
+  script = {
+    'acme/primary:free': () => { throw Object.assign(Error('The operation was aborted due to timeout'), {name: 'TimeoutError'}); },
+    'acme/alt-a:free': () => status(503),
+    'acme/alt-b:free': () => status(502),
+  };
+  await assert.rejects(() => request('acme/primary:free'), (e: any) => {
+    assert.equal(e.statusCode, 503);
+    assert.match(e.message, /No free model candidate is available for tier light/);
+    assert.match(e.message, /acme\/paid skipped:nonzero-price/);
+    assert.match(e.message, /acme\/unprobed:free skipped:unprobed/);
+    return true;
+  });
+  assert.deepEqual(sent.map(b => b.model), ['acme/primary:free', 'acme/alt-a:free', 'acme/alt-b:free']);
+  assert.ok(!sent.some(b => b.model === 'acme/paid' || b.model === 'acme/unprobed:free'));
+});
+
+test('auto routers cannot be stored in a tier pool or requested as a model', async () => {
+  const {modelTiersSchema} = await import('../../packages/contracts/src/models.ts');
+  assert.throws(() => modelTiersSchema.parse({tiers: {light: ['openrouter/free']}}), /Auto routers are not admissible/);
+  const put = await h.admin('PUT', '/api/v1/settings/model-tiers', {tiers: {light: ['openrouter/free']}});
+  assert.notEqual(put.status, 200);
+  await h.db.query("UPDATE settings SET value=value||'{\"router_role\":\"openrouter/auto\"}'::jsonb WHERE key='models'");
+  await assert.rejects(() => request('openrouter/auto'), /Auto routers are not admissible/);
+  assert.equal(sent.length, 0);
+});
+
+test('a paid primary is rejected before any provider call (zero paid fallback)', async () => {
+  await assert.rejects(() => request('acme/paid'), /Free-only policy rejects nonzero model pricing/);
+  assert.equal(sent.length, 0);
+});
+
+test('a non-transient provider error does not fail over and is recorded as uncertain', async () => {
+  script = {'acme/primary:free': () => status(400)};
+  await assert.rejects(() => request('acme/primary:free'), /Provider request failed \(400\)/);
+  assert.deepEqual(sent.map(b => b.model), ['acme/primary:free']);
+  assert.equal((await rows()).at(-1)!.status, 'uncertain');
+});
+
+test('a missing forced structured verdict moves to the next candidate; the last answer is kept only as a last resort', async () => {
+  const prose = () => new Response(JSON.stringify({id: 'x', choices: [{message: {content: 'I think READY'}}], usage: {prompt_tokens: 1, completion_tokens: 1, cost: 0}}), {status: 200});
+  script = {'acme/primary:free': prose, 'acme/alt-a:free': () => ok('acme/alt-a:free')};
+  const r: any = await request('acme/primary:free');
+  assert.equal(r.testingagent.servedBy, 'acme/alt-a:free');
+  assert.equal(r.testingagent.attempts[0].outcome, 'no-structured-verdict');
+  script = {'acme/primary:free': prose, 'acme/alt-a:free': prose, 'acme/alt-b:free': prose};
+  const last: any = await request('acme/primary:free');
+  assert.equal(last.testingagent.structuredVerdict, false);
+});
+
+test('tier requests use only that tier; vision requires image capability', async () => {
+  script = {'acme/vision:free': () => ok('acme/vision:free')};
+  const image = {role: 'user', content: [{type: 'text', text: 'colour?'}, {type: 'image_url', image_url: {url: 'data:image/png;base64,' + solidPng(4, [255, 0, 0]).toString('base64')}}]};
+  const r: any = await request('tier:vision', {messages: [image]});
+  assert.equal(r.testingagent.servedBy, 'acme/vision:free');
+  await assert.rejects(() => request('tier:deep'), /No free model candidate is available for tier deep/);
+  await assert.rejects(() => request('acme/not-configured:free'), /not in the configured allowlist/);
+});
+
+test('the admission probe records $0, capabilities and a forced structured verdict; priced models are never called', async () => {
+  script = {'acme/alt-b:free': () => ok('acme/alt-b:free')};
+  const probe = await probeModel(h.db, 'acme/alt-b:free');
+  assert.equal(probe.pass, true);
+  const paid = await probeModel(h.db, 'acme/paid');
+  assert.equal(paid.pass, false);
+  assert.match(paid.error!, /nonzero catalog price/);
+  assert.ok(!sent.some(b => b.model === 'acme/paid'));
+  const stored = (await h.db.query("SELECT value FROM settings WHERE key='modelProbes'")).rows[0].value;
+  assert.equal(stored['acme/alt-b:free'].pass, true);
+  assert.equal(stored['acme/paid'].pass, false);
+});
+
+test('an account-wide free quota 429 stops failover at once and short-circuits later requests until reset', async () => {
+  const reset = Date.now() + 3600_000;
+  const quota = () => new Response(JSON.stringify({error: {message: 'Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day', code: 429,
+    metadata: {headers: {'X-RateLimit-Limit': '50', 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(reset)}}}}), {status: 429});
+  script = {'acme/primary:free': quota, 'acme/alt-a:free': () => ok('acme/alt-a:free')};
+  await assert.rejects(() => request('acme/primary:free'), (e: any) => e.statusCode === 429 && /quota exhausted.*50\/day.*No paid fallback/.test(e.message) && e.quotaResetAt === new Date(reset).toISOString());
+  assert.deepEqual(sent.map(b => b.model), ['acme/primary:free'], 'no other free candidate is tried: they share the account quota');
+  assert.equal((await rows()).at(-1)!.outcome, 'quota:account');
+  sent.length = 0;
+  await assert.rejects(() => request('tier:light'), /quota exhausted/);
+  assert.equal(sent.length, 0, 'no provider call while the quota is exhausted');
+  const status = await h.admin('GET', '/api/v1/models/tiers');
+  assert.equal(status.body.accountQuota.exhausted, true);
+});

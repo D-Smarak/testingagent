@@ -1,5 +1,6 @@
 """Export only committed, non-secret inputs to a new TestingAgent build directory."""
 import pathlib
+import re
 import subprocess
 import sys
 import tarfile
@@ -17,7 +18,12 @@ def allowed(relative: str) -> bool:
     )
 
 
-def stage(repo: str, target: str) -> str:
+PACKAGE = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$')
+
+
+def stage(repo: str, target: str, package: str) -> str:
+    if not PACKAGE.match(package):
+        raise ValueError('Invalid Android package name')
     git = ['git', '-C', repo]
     revision = subprocess.check_output([*git, 'rev-parse', 'HEAD'], text=True).strip()
     records = subprocess.check_output([*git, 'ls-tree', '-r', '-z', revision]).split(b'\0')
@@ -35,7 +41,7 @@ def stage(repo: str, target: str) -> str:
             bundle.extractall(target, filter='data')
         if archive.wait():
             raise RuntimeError('Git export failed')
-    pathlib.Path(target, '.env').write_text('BUNDLE_ID=com.nepolive.nepo_live.dev\n', encoding='utf-8')
+    pathlib.Path(target, '.env').write_text(f'BUNDLE_ID={package}\n', encoding='utf-8')
     return revision
 
 

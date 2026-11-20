@@ -16,6 +16,33 @@ export function register(program: Command) {
     show(await adminApi('/models/refresh', {}));
     fs.writeFileSync(path.join(state, 'model-roles.json'), JSON.stringify(await adminApi('/settings/models'), null, 2));
   });
+  models
+    .command('probe')
+    .description('Live admission probe: $0 catalog price, tools, forced tool choice, structured verdict (and an image verdict for vision)')
+    .option('--tier <tier>', 'Probe one tier pool (light, standard, deep, vision)')
+    .option('--model <id...>', 'Probe specific candidate model ids')
+    .option('--image', 'Also require an image verdict')
+    .option('--out <file>', 'Write the results as JSON')
+    .action(async opts => {
+      const results = await adminApi('/models/probe', {tier: opts.tier, models: opts.model, image: opts.image === true}, 'POST', 30 * 60_000);
+      if (opts.out) fs.writeFileSync(path.resolve(opts.out), JSON.stringify({time: new Date().toISOString(), results}, null, 2) + '\n');
+      show(results);
+      if (results.some((r: any) => !r.pass)) process.exitCode = 1;
+    });
+  models.command('tiers').description('Show tier pools, probe records and active cooldowns').action(async () => show(await adminApi('/models/tiers')));
+  for (const [name, add] of [['promote', true], ['demote', false]] as const)
+    models
+      .command(name)
+      .argument('<tier>')
+      .argument('<model>')
+      .option('--first', 'Insert at the front of the pool')
+      .action(async (tier, model, opts) => {
+        const current = await adminApi('/models/tiers');
+        const pool: string[] = (current.tiers[tier] ?? []).filter((m: string) => m !== model);
+        if (add) opts.first ? pool.unshift(model) : pool.push(model);
+        const {tiers, cooldownSeconds, probeMaxAgeDays} = current;
+        show(await adminApi('/settings/model-tiers', {tiers: {...tiers, [tier]: pool}, cooldownSeconds, probeMaxAgeDays}, 'PUT'));
+      });
   models.command('set').argument('<role>').argument('<model>').action(async (role, model) => {
     const roles = await adminApi('/settings/models');
     roles[role] = model;

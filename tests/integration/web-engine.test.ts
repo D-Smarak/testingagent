@@ -76,3 +76,12 @@ test('a complete matrix reports full completion', async () => {
   assert.equal(r.status, 'passed', r.summary);
   assert.deepEqual([r.details.matrix.completedProbes, r.details.matrix.requestedProbes, r.details.matrix.truncated], [1, 1, false]);
 });
+
+test('a request to an environment-forbidden external host is an env-leak finding', async () => {
+  const j: any = job({routes: ['/ok'], viewports: ['web-desktop']});
+  j.environment.config.forbiddenExternalHosts = ['127.0.0.2'];
+  const r: any = await web(j);
+  assert.ok(failed(r, 'env-leak').some((a: any) => a.signature === 'http://127.0.0.2:9'), JSON.stringify(r.assertions.filter((a: any) => a.status === 'failed')));
+  const plain: any = await web(job({routes: ['/ok'], viewports: ['web-desktop']}));
+  assert.equal(failed(plain, 'env-leak').length, 0, 'blocked third parties are not leaks unless the environment forbids them');
+});

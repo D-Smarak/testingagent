@@ -27,6 +27,8 @@ const routeOf = (u: string) => {
 };
 const slug = (s: string) => s.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'root';
 const add = (a: WebAssertion) => outcome.assertions.push(a);
+/** Environment-declared hosts a build must never call (the host itself or any subdomain). */
+const isForbiddenHost = (hostname: string) => (spec.forbiddenExternalHosts ?? []).some(h => hostname.toLowerCase() === h.toLowerCase() || hostname.toLowerCase().endsWith('.' + h.toLowerCase()));
 
 const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
 
@@ -45,7 +47,7 @@ async function newContext(viewportId: string, storageState?: string): Promise<{c
     const target = new URL(req.url());
     if (target.origin === origin) return route.continue({headers: {...req.headers(), [RUN_HEADER.toLowerCase()]: spec.jobId, traceparent: traceparent(spec.jobId)}});
     if (target.protocol === 'data:' || target.protocol === 'blob:' || spec.allowedThirdParty.includes(target.origin)) return route.continue();
-    outcome.blockedThirdParty.push({origin: target.origin, path: pathTemplate(target.pathname), remoteNepoLive: /(^|\.)nepolive\.com$/i.test(target.hostname)});
+    outcome.blockedThirdParty.push({origin: target.origin, path: pathTemplate(target.pathname), forbidden: isForbiddenHost(target.hostname)});
     return route.abort('blockedbyclient');
   });
   context.on('request', () => events.requests++);

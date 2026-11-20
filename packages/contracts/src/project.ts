@@ -3,6 +3,7 @@ import {isAllowlistedPackage} from './android.ts';
 import {environmentSchema} from './environment.ts';
 import {engineSchema} from './engines.ts';
 import {projectSchema} from './legacy.ts';
+import {severitySchema, surfaceSchema} from './incident.ts';
 
 /** Repository reference: a named workspace root (worker config) plus a relative path. Never absolute in Git. */
 export const repoRefSchema = z.object({
@@ -30,6 +31,57 @@ export const webTargetSchema = z.object({
     allowedThirdPartyOrigins: z.array(z.url()).default([]),
   }).default({enabled: false, maxSteps: 20, maxMinutes: 10, allowedPathPrefixes: ['/'], denyActionPattern: 'delete|remove|ban|suspend|logout|sign out|payout|refund|approve|reject|publish|send|block', allowedThirdPartyOrigins: []}),
 });
+/**
+ * Declarative sign-in recipes (replace app-specific auth code in the engines). Template values may use
+ * {{email}}, {{password}}, {{username}} and {{identifier}}, filled from the account resolved in OpenBao.
+ */
+const templateValue = z.string().max(200);
+export const authRecipeSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('bearer-json'),
+    loginPath: z.string().startsWith('/'),
+    body: z.record(z.string(), templateValue),
+    /** Dotted JSON paths tried in order for the access token. */
+    tokenPaths: z.array(z.string().regex(/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/)).min(1).default(['access', 'token', 'access_token']),
+    successStatuses: z.array(z.number().int().min(200).max(299)).default([200]),
+  }),
+  z.object({
+    kind: z.literal('form-cookie'),
+    loginPath: z.string().startsWith('/'),
+    fields: z.record(z.string(), templateValue),
+    cookieName: z.string().regex(/^[A-Za-z0-9_.-]+$/),
+  }),
+  z.object({
+    kind: z.literal('api-key'),
+    header: z.string().regex(/^[A-Za-z0-9-]+$/),
+    /** Account field in OpenBao holding the key. */
+    accountField: z.string().default('apiKey'),
+    prefix: z.string().max(20).default(''),
+  }),
+]);
+export type AuthRecipe = z.infer<typeof authRecipeSchema>;
+
+/**
+ * Client call-site analyzers by stack, not by app. Legacy `admin`/`flutter` kinds are accepted and normalized
+ * (see normalizeClient) so registered Phase A manifests keep working.
+ */
+/** Optional stable label used in probe identities (keeps incident deduplication across manifest edits). */
+const analyzerLabel = z.string().regex(/^[a-z0-9][a-z0-9:-]{0,40}$/).optional();
+export const clientAnalyzerSchema = z.discriminatedUnion('kind', [
+  z.object({repo: z.string(), kind: z.literal('ts-http'), label: analyzerLabel, dirs: z.array(z.string()).min(1).default(['src']), pathPrefix: z.string().startsWith('/').default('/api/')}),
+  z.object({repo: z.string(), kind: z.literal('dart-http'), label: analyzerLabel, files: z.array(z.string()).min(1), constantPrefix: z.string().regex(/^\w*$/).default(''), basePath: z.string().default('')}),
+  z.object({repo: z.string(), kind: z.literal('openapi-client'), label: analyzerLabel, spec: z.string()}),
+  z.object({repo: z.string(), kind: z.literal('admin')}),
+  z.object({repo: z.string(), kind: z.literal('flutter')}),
+]);
+export type ClientAnalyzer = z.infer<typeof clientAnalyzerSchema>;
+/** Legacy kinds carried the first Phase A target's layout implicitly; they now map to the generic analyzers with those defaults. */
+export function normalizeClient(c: ClientAnalyzer): Exclude<ClientAnalyzer, {kind: 'admin' | 'flutter'}> {
+  if (c.kind === 'admin') return {repo: c.repo, kind: 'ts-http', label: 'admin', dirs: ['src/services/api'], pathPrefix: '/api/v1/'};
+  if (c.kind === 'flutter') return {repo: c.repo, kind: 'dart-http', label: 'flutter', files: ['lib/api/endpoints.dart'], constantPrefix: 'kUrl', basePath: '/api/v1'};
+  return c;
+}
+
 export const apiTargetSchema = z.object({
   kind: z.literal('api'), id, environment: z.string(),
   schemaPath: z.string().startsWith('/').default('/api/schema/'),
@@ -44,7 +96,11 @@ export const apiTargetSchema = z.object({
   fuzz: z.object({maxExamples: z.number().int().min(1).max(50).default(25), maxMinutes: z.number().int().min(1).max(30).default(10), excludePathRegex: z.string().optional()}).optional(),
   raceProbes: z.array(z.object({method: z.enum(['POST', 'PUT', 'PATCH']), path: z.string(), role: z.enum(['userA', 'userB']).default('userA'), body: z.unknown().optional(), parallel: z.number().int().min(2).max(20).default(10), maxSuccesses: z.number().int().min(0).default(1)})).default([]),
   /** Client code whose API call sites are checked against the live schema (read-only). */
-  clients: z.array(z.object({repo: z.string(), kind: z.enum(['admin', 'flutter'])})).default([]),
+  clients: z.array(clientAnalyzerSchema).default([]),
+  /** How test accounts sign in. Without a recipe, role-based probes report missing accounts instead of guessing. */
+  auth: authRecipeSchema.optional(),
+  /** Path prefixes of administrator-only API operations (authz escalates exposure there to P0). */
+  adminPathPrefixes: z.array(z.string().startsWith('/')).default([]),
   /** Private object routes: ids come from User A's listing, then User B tries to read (and locally, empty-write) them. */
   idor: z.array(z.object({list: z.string().startsWith('/'), detail: z.string().startsWith('/'), idField: z.string().optional(), writeMethod: z.enum(['PATCH', 'PUT']).optional()})).default([]),
   wsAuthEndpoints: z.array(z.object({name: z.string(), path: z.string().startsWith('/')})).default([]),
@@ -63,7 +119,11 @@ export const flutterTargetSchema = z.object({
   sdkVersion: z.string().regex(/^\d+\.\d+\.\d+$/).optional(),
   androidPlatforms: z.array(z.enum(['android-arm', 'android-arm64', 'android-x64'])).min(1).optional(),
   flavors: z.partialRecord(z.enum(['dev', 'stg']), z.object({packageName, entrypoint: z.string()})).refine(f => Object.keys(f).length > 0, 'At least one flavor is required'),
-  buildOverlay: z.object({patch: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/)}).optional(),
+  buildOverlay: z.object({
+    patch: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    /** Reviewed files copied into the staged checkout; `{flavor}` in `to` is replaced. Sources must live under targets/. */
+    files: z.array(z.object({from: z.string(), to: z.string().regex(/^(?!\/)(?!.*\.\.)[A-Za-z0-9_./{}-]+$/), sha256: z.string().regex(/^[a-f0-9]{64}$/).optional()})).max(20).default([]),
+  }).optional(),
   dotenv: z.object({mode: z.enum(['synthetic', 'synthetic+overlay']).default('synthetic'), overlayRef: z.string().optional()}).default({mode: 'synthetic'}),
   matrix: z.object({profiles: z.array(z.string()).default([]), textScales: z.array(z.number().min(0.5).max(3)).default([1, 1.3]), keyboard: z.boolean().default(true), harness: z.string().optional()}).optional(),
   screenRegistry: z.string().optional(),
@@ -76,6 +136,43 @@ export type TargetConfig = z.infer<typeof targetSchema>;
 export const jobTemplateSchema = z.object({
   engine: engineSchema, target: z.string().optional(), environment: z.string(), input: z.record(z.string(), z.unknown()).default({}),
 });
+
+/**
+ * Spec Sheet (Manifest v2 extension). `stackTags` select static checks and micro-skills; `invariants` are the
+ * owner's critical rules handed to diagnosis and repair; `suppressions` record intentional behaviour so known
+ * non-bugs stop recurring as noise — each one carries who approved it, when, and why, and may expire.
+ */
+const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/);
+export const stackTagSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,30}$/);
+export const invariantSchema = z.object({
+  id: slug,
+  statement: z.string().min(10).max(500),
+  surfaces: z.array(surfaceSchema).default([]),
+  severity: severitySchema.default('P1'),
+});
+export const suppressionSchema = z.object({
+  id: slug,
+  match: z.object({
+    surface: surfaceSchema.optional(),
+    defectClass: z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/),
+    /** Exact probe location, or a pattern where `*` matches any run of characters. */
+    location: z.string().min(1).max(300),
+    deviceProfile: z.string().max(80).optional(),
+  }),
+  reason: z.string().min(20).max(500),
+  approvedBy: z.string().min(2).max(80),
+  approvedAt: z.iso.date(),
+  expiresAt: z.iso.date().optional(),
+});
+export type Suppression = z.infer<typeof suppressionSchema>;
+
+/** The active suppression matching a failed probe, if any. */
+export function matchSuppression(list: Suppression[] | undefined, probe: {surface: string; location: string; deviceProfile: string; defectClass: string}, today = new Date().toISOString().slice(0, 10)) {
+  const glob = (pattern: string) => new RegExp('^' + pattern.split('*').map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
+  return (list ?? []).find(s => (!s.expiresAt || s.expiresAt >= today) && s.match.defectClass === probe.defectClass &&
+    (!s.match.surface || s.match.surface === probe.surface) && (!s.match.deviceProfile || s.match.deviceProfile === probe.deviceProfile) &&
+    glob(s.match.location).test(probe.location));
+}
 
 export const projectV2Schema = z
   .object({
@@ -90,6 +187,9 @@ export const projectV2Schema = z
     /** Scan tuning: regexes of vendored/binary paths excluded from secret scanning (findings are dropped, not hidden in reports). */
     scanning: z.object({secretExcludePaths: z.array(z.string()).default([])}).default({secretExcludePaths: []}),
     requirements: z.string().max(10000).optional(),
+    stackTags: z.array(stackTagSchema).max(20).default([]),
+    invariants: z.array(invariantSchema).max(100).default([]),
+    suppressions: z.array(suppressionSchema).max(200).default([]),
   })
   .superRefine((project, ctx) => {
     const envs = new Set(project.environments.map(e => e.name));
@@ -99,6 +199,10 @@ export const projectV2Schema = z
       if (targets.has(t.id)) ctx.addIssue({code: 'custom', message: 'Target ids must be unique', path: ['targets', i, 'id']});
       targets.add(t.id);
       if (!envs.has(t.environment)) ctx.addIssue({code: 'custom', message: `Unknown environment ${t.environment}`, path: ['targets', i, 'environment']});
+    }
+    for (const key of ['invariants', 'suppressions'] as const) {
+      const ids = project[key].map(x => x.id);
+      if (new Set(ids).size !== ids.length) ctx.addIssue({code: 'custom', message: `${key} ids must be unique`, path: [key]});
     }
     for (const env of project.environments)
       if (!env.safety.allowedRepairPolicies.includes(project.repairPolicy) && project.repairPolicy !== 'report')

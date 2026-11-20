@@ -20,25 +20,43 @@ export function readRepoFile(root: string, relative: string) {
   return fs.readFileSync(under(root, path.join(root, relative)), 'utf8');
 }
 
-/** Admin API call sites (same extraction as NepoLive-Admin scripts/spec-diff.mjs, performed read-only). */
-export function adminCallsites(adminRoot: string) {
-  const dir = path.join(adminRoot, 'src/services/api');
-  const out: {path: string; file: string}[] = [];
-  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.ts')) : []) {
-    const src = readRepoFile(adminRoot, path.join('src/services/api', f));
-    for (const m of src.matchAll(/['"`](\/api\/v1\/[^'"`\s)]+)['"`]/g)) out.push({path: m[1], file: f});
-  }
+const MAX_FILES = 2000;
+
+/** Walk declared source directories (read-only), skipping protected paths. */
+function sourceFiles(root: string, dirs: string[], ext: RegExp) {
+  const out: string[] = [];
+  const walk = (rel: string) => {
+    if (out.length >= MAX_FILES || FORBIDDEN_REPO_PATH.test(rel)) return;
+    const abs = under(root, path.join(root, rel));
+    if (!fs.existsSync(abs)) return;
+    if (fs.statSync(abs).isDirectory()) for (const e of fs.readdirSync(abs).sort()) walk(path.join(rel, e));
+    else if (ext.test(rel)) out.push(rel);
+  };
+  for (const d of dirs) walk(d);
   return out;
+}
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** TypeScript/JavaScript HTTP clients: string literals that start with the API path prefix. */
+export function tsHttpCallsites(root: string, dirs: string[], pathPrefix: string) {
+  const re = new RegExp(`['"\`](${escape(pathPrefix)}[^'"\`\\s)]+)['"\`]`, 'g');
+  return sourceFiles(root, dirs, /\.(ts|tsx|js|jsx|mjs)$/).flatMap(file =>
+    [...readRepoFile(root, file).matchAll(re)].map(m => ({path: m[1], file: path.basename(file)})));
 }
 
 /**
- * Flutter REST call sites from `const kUrlX = '/path'` constants. Paths under a configured service prefix
- * (e.g. /msg, /chat) are origin-relative; all others are appended to the main /api/v1 base.
+ * Dart HTTP clients: `const <prefix>X = '/path'` constants. Paths under a configured service prefix
+ * (e.g. /msg, /chat) are origin-relative; all others are appended to `basePath`.
  */
-export function flutterCallsites(flutterRoot: string, servicePrefixes: string[] = []) {
-  const src = readRepoFile(flutterRoot, 'lib/api/endpoints.dart');
-  return [...src.matchAll(/const\s+(kUrl\w+)\s*=\s*['"](\/[^'"]*)['"]/g)].map(m => ({
+export function dartHttpCallsites(root: string, files: string[], opts: {constantPrefix?: string; basePath?: string; servicePrefixes?: string[]} = {}) {
+  const re = new RegExp(`const\\s+(${escape(opts.constantPrefix ?? '')}\\w*)\\s*=\\s*['"](\\/[^'"]*)['"]`, 'g');
+  return files.flatMap(file => [...readRepoFile(root, file).matchAll(re)].map(m => ({
     name: m[1],
-    path: servicePrefixes.some(p => m[2].startsWith(p + '/')) ? m[2] : '/api/v1' + m[2],
-  }));
+    path: (opts.servicePrefixes ?? []).some(p => m[2].startsWith(p + '/')) ? m[2] : (opts.basePath ?? '') + m[2],
+  })));
+}
+
+/** Generated clients: the operations of the OpenAPI document the client was generated from. */
+export function openapiClientCallsites(root: string, spec: string, parse: (text: string) => any, operations: (spec: any) => {method: string; path: string}[]) {
+  return operations(parse(readRepoFile(root, spec))).map(o => ({path: o.path, name: `${o.method} ${o.path}`}));
 }

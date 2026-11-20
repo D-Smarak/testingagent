@@ -23,7 +23,7 @@ function loopbackCertificate(origin: URL) {
   if (origin.protocol !== 'https:' || !['localhost', '127.0.0.1'].includes(origin.hostname)) throw Error('Mobile flows require loopback HTTPS');
   return new Promise<string>((resolve, reject) => {
     const socket = tls.connect({host: '127.0.0.1', port: Number(origin.port || 443), rejectUnauthorized: false, servername: 'localhost'});
-    socket.setTimeout(5000, () => socket.destroy(Error('Local NepoLive HTTPS is unavailable')));
+    socket.setTimeout(5000, () => socket.destroy(Error('Local target HTTPS is unavailable')));
     socket.once('error', reject);
     socket.once('secureConnect', () => {
       const cert = socket.getPeerCertificate();
@@ -71,19 +71,22 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
   const dir = evidenceDir(job.id);
   const apkId = job.input?.buildJobId;
   const digest = job.input?.buildSha256;
-  if (pkg !== target.flavors.dev?.packageName || typeof apkId !== 'string' || !/^[a-f0-9-]{36}$/.test(apkId) ||
+  const flavorPackages: string[] = Object.values(target.flavors).map(f => f!.packageName);
+  if (!flavorPackages.includes(pkg) || typeof apkId !== 'string' || !/^[a-f0-9-]{36}$/.test(apkId) ||
       typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) {
-    return {status: 'blocked' as const, summary: 'Mobile flow requires the granted dev package and an exact local build', evidence: []};
+    return {status: 'blocked' as const, summary: 'Mobile flow requires a granted manifest flavor package and an exact local build', evidence: []};
   }
   const buildRoot = path.join(state, 'spool', apkId);
   const candidates = fs.existsSync(buildRoot) ? fs.readdirSync(buildRoot, {withFileTypes: true})
     .filter(entry => entry.isDirectory() && /^[a-f0-9-]{36}$/.test(entry.name)).map(entry => entry.name) : [];
   let apk: string | undefined;
+  // The build job's APK is identified by its digest, whatever the artifact is named.
   for (const attempt of candidates) {
-    const candidate = path.join(buildRoot, attempt, 'nepolive-dev.apk');
-    if (!fs.existsSync(candidate)) continue;
-    const local = under(buildRoot, candidate);
-    if ((await hashFile(local)).sha256 === digest) { apk = local; break; }
+    for (const name of fs.readdirSync(path.join(buildRoot, attempt)).filter(n => n.endsWith('.apk'))) {
+      const local = under(buildRoot, path.join(buildRoot, attempt, name));
+      if ((await hashFile(local)).sha256 === digest) { apk = local; break; }
+    }
+    if (apk) break;
   }
   const verifiedApk = apk;
   if (!verifiedApk || await apkPackage(verifiedApk, signal) !== pkg) throw Error('Local build identity or package does not match the job');
@@ -107,7 +110,7 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
   if (mappings.code) throw Error('Could not inspect Android reverse mappings');
   const existing = mappings.stdout.trim().split('\n').map(line => line.trim().split(/\s+/)).find(parts => parts.at(-2) === portSpec);
   if (existing && existing.at(-1) !== portSpec) throw Error('Android loopback port is already mapped');
-  if (!existing && (await broker.adb(['reverse', '--no-rebind', portSpec, portSpec])).code) throw Error('Could not forward the local NepoLive HTTPS port');
+  if (!existing && (await broker.adb(['reverse', '--no-rebind', portSpec, portSpec])).code) throw Error('Could not forward the local target HTTPS port');
   const report: {command: string; status: string; keyboardShown?: boolean; keyboardFrameKnown?: boolean;
     occlusion?: {control: Bounds; keyboard: Bounds}}[] = [];
   let currentStep: string | undefined;

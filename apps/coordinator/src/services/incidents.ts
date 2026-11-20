@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
-import {assertionSchema, normalizeSignature, type Assertion, type Probe} from '../../../../packages/contracts/src/index.ts';
+import {assertionSchema, matchSuppression, normalizeSignature, type Assertion, type Probe, type Suppression} from '../../../../packages/contracts/src/index.ts';
+import {audit} from './audit.ts';
 
 const SEP = '\u001f';
 const sha = (parts: string[]) => crypto.createHash('sha256').update(parts.join(SEP)).digest('hex');
@@ -41,8 +42,10 @@ export function conclusivePassKeys(job: Job, assertions: Assertion[]) {
 }
 
 export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: Assertion[], opts: {resolvePasses: boolean}) {
-  const summary = {failed: 0, passed: 0, resolved: 0, reopened: 0, heldOpen: 0};
+  const summary = {failed: 0, passed: 0, resolved: 0, reopened: 0, heldOpen: 0, suppressed: 0};
   const resolvable = conclusivePassKeys(job, assertions), resolvedKeys = new Set<string>();
+  const suppressions: Suppression[] = assertions.some(a => a.status === 'failed')
+    ? (await c.query("SELECT config->'suppressions' AS s FROM projects WHERE id=$1", [job.project_id])).rows[0]?.s ?? [] : [];
   for (const a of assertions) {
     const probeKey = probeKeyFor(job.project_id, job.environment_id, a.probe);
     if (a.status === 'failed') {
@@ -64,7 +67,16 @@ export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: As
           [crypto.randomUUID(), job.project_id, job.id, fingerprint, title, details, job.environment_id, a.probe.surface, a.probe.location, a.probe.deviceProfile, a.probe.defectClass, a.signature ? normalizeSignature(a.signature) : null, probeKey, a.severity ?? 'P2', a.severity ?? null, !!a.title],
         )
       ).rows[0];
-      await c.query('INSERT INTO incident_occurrences(incident_id,job_id,summary) VALUES($1,$2,$3)', [row.id, job.id, {title, severity: a.severity ?? 'P2'}]);
+      // An owner-approved Spec Sheet suppression marks the incident dismissed (counted, audited, never silently dropped).
+      const suppression = matchSuppression(suppressions, a.probe);
+      if (suppression) {
+        const changed = await c.query(
+          `UPDATE incidents SET status='dismissed', updated_at=now(), resolution=COALESCE(resolution,'{}')||jsonb_build_object('dismissedBy','spec-sheet','suppression',$2::text,'reason',$3::text,'approvedBy',$4::text,'approvedAt',$5::text)
+           WHERE id=$1 AND status<>'dismissed' RETURNING id`, [row.id, suppression.id, suppression.reason, suppression.approvedBy, suppression.approvedAt]);
+        if (changed.rowCount) await audit(c, 'spec-sheet', 'incident.suppress', row.id, {suppression: suppression.id, jobId: job.id});
+        summary.suppressed++;
+      }
+      await c.query('INSERT INTO incident_occurrences(incident_id,job_id,summary) VALUES($1,$2,$3)', [row.id, job.id, {title, severity: a.severity ?? 'P2', ...(suppression ? {suppression: suppression.id} : {})}]);
       await c.query('INSERT INTO job_assertions(job_id,probe_key,status,fingerprint,details) VALUES($1,$2,$3,$4,$5)', [job.id, probeKey, 'failed', fingerprint, {probe: a.probe, incidentId: row.id}]);
       summary.failed++;
     } else {

@@ -35,6 +35,8 @@ const job = (kind: 'local' | 'production', safety: any = {}) => {
   return {
     id, input: {},
     project: {targets: [{kind: 'api', id: 'fx-api', environment: 'local', schemaPath: '/api/schema/', adminBasePath: '/superadmin/',
+      auth: {kind: 'bearer-json', loginPath: '/api/v1/usermanagement/auth/signin/', body: {method: 'email', identifier: '{{email}}', email: '{{email}}', password: '{{password}}'}, tokenPaths: ['tokens.access', 'access'], successStatuses: [200]},
+      adminPathPrefixes: ['/api/v1/administrator/'],
       idor: [{list: '/api/v1/me/notes/', detail: '/api/v1/me/notes/{id}/', writeMethod: 'PATCH'}, {list: '/api/v1/me/drafts/', detail: '/api/v1/me/drafts/{id}/', writeMethod: 'PATCH'}],
       raceProbes: [{method: 'POST', path: '/api/v1/coins/claim/', role: 'userA', parallel: 8, maxSuccesses: 1}],
       wsAuthEndpoints: [{name: 'private', path: '/ws/private/'}, {name: 'secure', path: '/ws/secure/'}]}]},
@@ -110,4 +112,12 @@ test('WebSocket probe flags the unauthenticated socket and passes the protected 
   const f = failedClasses(r);
   assert.ok(f.includes('ws-unauthenticated WS /ws/private/'));
   assert.ok(!f.some((x: string) => x.includes('/ws/secure/')));
+});
+
+test('without an auth recipe no account signs in and role probes are reported missing, not guessed', async () => {
+  const j: any = job('local');
+  delete j.project.targets[0].auth;
+  const r: any = await apiAuthz(j);
+  assert.ok(r.details.missingAccounts.every((m: string) => /no auth recipe/.test(m)), JSON.stringify(r.details.missingAccounts));
+  assert.deepEqual(r.details.roles, []);
 });

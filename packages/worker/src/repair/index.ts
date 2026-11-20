@@ -18,6 +18,8 @@ import type {EngineContext} from '../engines/types.ts';
 import {independentChecks} from './checks.ts';
 import {allowedFile} from './paths.ts';
 import {runPi} from './pi.ts';
+import {UNTRUSTED_RULE, untrustedSnippet} from '../shared/untrusted.ts';
+import {guardDiff} from './diff-guard.ts';
 
 export {allowedFile} from './paths.ts';
 export {independentChecks} from './checks.ts';
@@ -74,7 +76,8 @@ export async function repair(job: any, signal?: AbortSignal, ctx: EngineContext 
   const roles = job.modelRoles || JSON.parse(fs.readFileSync(path.join(state, 'model-roles.json'), 'utf8'));
   const lessons = await api('/api/v1/worker/lessons/' + job.project_id);
   const requirement = project.requirements || 'Satisfy the registered independent checks while preserving existing intended behavior.';
-  const prompt = `Investigate and repair the source defect that caused these independently executed checks to fail.\nAllowed files: ${allowed.join(', ')}\nFailure output:\n${before.stdout}\n${before.stderr}\nAcceptance: ${requirement}\nVerified history: ${JSON.stringify(lessons)}\nRead the source first and make the smallest correct change. Do not edit acceptance tests. Finish with a concise explanation.`;
+  // Check output and stored lessons come from the target and earlier runs: data inside an explicit taint boundary.
+  const prompt = `Investigate and repair the source defect that caused these independently executed checks to fail.\nAllowed files: ${allowed.join(', ')}\nFailure output:\n${untrustedSnippet(before.stdout + '\n' + before.stderr, 'check-output', 12000)}\nAcceptance: ${requirement}\nVerified history:\n${untrustedSnippet(JSON.stringify(lessons), 'lessons', 4000)}\nRead the source first and make the smallest correct change. Do not edit acceptance tests. Finish with a concise explanation.`;
   ctx.guard?.assertValid();
   items.push(await runPi(tree, project.writablePaths, prompt, roles.coding, scoped.token, job, signal));
 
@@ -83,6 +86,17 @@ export async function repair(job: any, signal?: AbortSignal, ctx: EngineContext 
   if (!diff.stdout.trim()) return {status: 'failed', summary: 'Pi did not produce a source change', evidence: items, details: {branch, worktree: tree}};
   const changed = (await run('git', ['diff', '--name-only'], {cwd: tree})).stdout.trim().split('\n');
   for (const file of changed) allowedFile(tree, file, project.writablePaths);
+  // Deterministic post-edit guard before anything is built or executed (tests/criteria/config/allowlists, new URLs/exec, size).
+  const originals = new Map<string, string>();
+  for (const file of changed) {
+    const shown = await run('git', ['show', 'HEAD:' + file], {cwd: tree});
+    if (shown.code === 0) originals.set(file, shown.stdout);
+  }
+  const criteria = [...(project.testCommand ?? []), ...(project.buildCommand ?? [])].filter((a: string) => /^[\w./-]+$/.test(a) && fs.existsSync(path.join(tree, a)) && !a.startsWith('-'));
+  const guarded = guardDiff(diff.stdout, {original: f => originals.get(f), protectedPaths: criteria});
+  items.push(await logEvidence(dir, 'diff-guard.json', JSON.stringify(guarded, null, 2)));
+  if (!guarded.ok)
+    return {status: 'blocked', summary: 'Diff guard rejected the model edit: ' + guarded.violations.map(v => `${v.rule} ${v.file}`).join('; ').slice(0, 300), evidence: items, details: {branch, worktree: tree, diffGuard: guarded}};
 
   if (project.buildCommand?.length && !project.packageName) {
     const build = await runInContainer({image: jobImage(), network: 'default', readOnly: false, tmpfsSize: '', pidsLimit: 256, memory: '768m', workdir: '/workspace', mounts: [{host: tree, target: '/workspace', mode: 'rw'}], command: project.buildCommand, timeoutMs: 300000, signal});
@@ -201,8 +215,8 @@ async function independentReview(dir: string, items: any[], token: string, model
       tools: [{type: 'function', function: {name: 'record_verdict', description: 'Record an independent review decision after evaluating the patch and test output.', parameters: {type: 'object', properties: {accept: {type: 'boolean'}, reason: {type: 'string'}}, required: ['accept', 'reason'], additionalProperties: false}}}],
       tool_choice: {type: 'function', function: {name: 'record_verdict'}},
       messages: [
-        {role: 'system', content: 'Independently review the source patch against the registered requirement. Respond only with JSON {"accept":true|false,"reason":"..."}. Do not infer anything beyond the patch and verified test output.'},
-        {role: 'user', content: JSON.stringify({requirement, patch, checkOutput})},
+        {role: 'system', content: 'Independently review the source patch against the registered requirement. Respond only with JSON {"accept":true|false,"reason":"..."}. Do not infer anything beyond the patch and verified test output. ' + UNTRUSTED_RULE},
+        {role: 'user', content: `Requirement: ${requirement}\nPatch:\n${untrustedSnippet(patch, 'candidate-patch', 60000)}\nVerified check output:\n${untrustedSnippet(checkOutput, 'check-output', 8000)}`},
       ],
     }),
   });

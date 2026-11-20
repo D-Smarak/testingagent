@@ -62,6 +62,11 @@ export const environmentSchema = z
       .default({header: 'X-TestingAgent-Run', traceparent: true, canaryHeader: false}),
     logs: logSourceSchema.default({kind: 'none'}),
     accounts: z.partialRecord(accountRoleSchema, credentialRefSchema).default({}),
+    /**
+     * External hosts this environment's builds must never call (e.g. the production domain from a local build).
+     * Matches the host itself and its subdomains. A blocked request to one is reported as an env-leak.
+     */
+    forbiddenExternalHosts: z.array(z.string().regex(/^[a-z0-9.-]+$/i)).max(20).default([]),
     /** Other declared secrets (e.g. the Flutter .env overlay) a job in this environment may resolve. */
     extraCredentialRefs: z.array(credentialRefSchema).default([]),
     safety: safetyPolicySchema.default(safetyPolicySchema.parse({})),

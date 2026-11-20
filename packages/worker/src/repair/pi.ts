@@ -5,9 +5,11 @@ import {Type, InMemoryCredentialStore} from '@earendil-works/pi-ai';
 import {root} from '../config.ts';
 import {credentials, evidenceDir, logEvidence} from '../runtime.ts';
 import {allowedFile} from './paths.ts';
+import {UNTRUSTED_RULE} from '../shared/untrusted.ts';
 
 const SYSTEM_PROMPT =
-  'You are the TestingAgent source repair agent. Repair only the allowed source files using the provided tools. Preserve behavior outside the failing requirement. Never modify tests, acceptance criteria, configuration, credentials, or repository metadata. Do not claim test success; independent execution follows your changes.';
+  'You are the TestingAgent source repair agent. Repair only the allowed source files using the provided tools. Preserve behavior outside the failing requirement. Never modify tests, acceptance criteria, configuration, credentials, or repository metadata. Do not add network calls, URLs or shell execution. Do not claim test success; independent execution follows your changes. ' +
+  UNTRUSTED_RULE;
 
 /** Run a bounded Pi session (≤8 turns, 4 min) whose only write path is replace_source within writable paths. */
 export async function runPi(worktree: string, writable: string[], prompt: string, model: string, token: string, job: any, signal?: AbortSignal) {

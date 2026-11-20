@@ -1,12 +1,13 @@
 import type {EngineContext} from '../types.ts';
 import {apiSetup, conclusive, finish, liveOperations, tokens, tryRequest} from './common.ts';
 
-const ADMIN = /^\/api\/v1\/administrator\//;
 
 /** 4-role AuthN/AuthZ matrix plus configured IDOR probes. GET-only except explicit local mutation probes. */
 export async function apiAuthz(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const {env, target, client, dir, assertions, pass, fail, block} = apiSetup(job, signal, ctx);
   const {ops} = await liveOperations(client, target.schemaPath, {undeclaredSecurity: target.undeclaredSecurity});
+  const adminPrefixes: string[] = target.adminPathPrefixes ?? [];
+  const ADMIN = {test: (p: string) => adminPrefixes.some(prefix => p.startsWith(prefix))};
   const {tokens: t, missing} = await tokens(job, client, ['userA', 'userB', 'admin']);
   const limit = Number(job.input?.maxOperations ?? 400);
   const candidates = ops.filter(o => o.method === 'GET' && !o.params.length).slice(0, limit);

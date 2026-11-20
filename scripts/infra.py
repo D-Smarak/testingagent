@@ -37,7 +37,7 @@ def resolve(names):
  with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
   for name,pin in pool.map(pull,[(n,IMAGES[n]) for n in names]):pins[name]=pin;LOCK.write_text(json.dumps(pins,indent=2)+'\n')
 def service(name,profile,extra=None):
- return {'image':pins.get(name,{}).get('image',IMAGES[name]),'profiles':[profile],'restart':'unless-stopped','labels':{'testingagent.managed':'true'},**(extra or {})}
+ return {'image':pins.get(name,{}).get('image',IMAGES[name]),'profiles':profile if isinstance(profile,list) else [profile],'restart':'unless-stopped','labels':{'testingagent.managed':'true'},**(extra or {})}
 def write_config():
  private('coordinator-runtime.json',json.dumps({k:s[k] for k in ['adminToken','databasePassword','s3AccessKey','s3SecretKey']}))
  private('seaweed-s3.json',json.dumps({'identities':[{'name':'testingagent','credentials':[{'accessKey':s['s3AccessKey'],'secretKey':s['s3SecretKey']}],'actions':['Admin','Read','Write','List','Tagging']}]}))
@@ -71,12 +71,12 @@ def write_config():
  'grafana':service('grafana','metrics',{'environment':{'GF_SECURITY_ADMIN_USER':'admin','GF_SECURITY_ADMIN_PASSWORD':'${TA_GRAFANA_PASSWORD}','GF_USERS_ALLOW_SIGN_UP':'false'},'volumes':['grafana_data:/var/lib/grafana',mnt('./infra/grafana/provisioning','/etc/grafana/provisioning','ro',False),mnt('./infra/grafana/dashboards','/var/lib/grafana/dashboards','ro',False)],'ports':['127.0.0.1:13000:3000'],'mem_limit':'256m'}),
  'alertmanager':service('alertmanager','metrics',{'user':'0:0','volumes':[mnt('./.secrets/alertmanager.yml','/etc/alertmanager/alertmanager.yml','ro')],'ports':['127.0.0.1:19093:9093'],'mem_limit':'96m'}),
  'node_exporter':service('node_exporter','metrics',{'command':['--path.rootfs=/host'],'volumes':['/:/host:ro,rslave'],'security_opt':['label=disable'],'ports':['127.0.0.1:19100:9100'],'mem_limit':'64m'}),
- 'gatus':service('gatus','metrics',{'user':'0:0','volumes':[mnt('./.secrets/gatus.yml','/config/config.yaml','ro'),'gatus_data:/data'],'ports':['127.0.0.1:18480:8080'],'mem_limit':'96m'}),
+ 'gatus':service('gatus',['metrics','health'],{'user':'0:0','volumes':[mnt('./.secrets/gatus.yml','/config/config.yaml','ro'),'gatus_data:/data'],'ports':['127.0.0.1:18480:8080'],'mem_limit':'96m'}),
  'otel':service('otel','telemetry',{'command':['--config=/etc/otel/config.yaml'],'volumes':[mnt('./infra/config/otel.yaml','/etc/otel/config.yaml','ro',False)],'ports':['127.0.0.1:14317:4317','127.0.0.1:14318:4318'],'mem_limit':'192m'}),
  'toxiproxy':service('toxiproxy','resilience',{'ports':['127.0.0.1:18474:8474','127.0.0.1:18501:18501'],'mem_limit':'64m'}),
  'mariadb':service('mariadb','sharing',{'environment':{'MARIADB_ROOT_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}','MARIADB_DATABASE':'passbolt','MARIADB_USER':'passbolt','MARIADB_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}'},'volumes':['passbolt_db:/var/lib/mysql'],'mem_limit':'384m'}),
  'passbolt':service('passbolt','sharing',{'environment':{'APP_FULL_BASE_URL':'http://127.0.0.1:18481','DATASOURCES_DEFAULT_HOST':'mariadb','DATASOURCES_DEFAULT_USERNAME':'passbolt','DATASOURCES_DEFAULT_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}','DATASOURCES_DEFAULT_DATABASE':'passbolt','EMAIL_TRANSPORT_DEFAULT_HOST':'mailpit','EMAIL_TRANSPORT_DEFAULT_PORT':'1025','PASSBOLT_SSL_FORCE':'false'},'volumes':['passbolt_gpg:/etc/passbolt/gpg','passbolt_jwt:/etc/passbolt/jwt'],'ports':['127.0.0.1:18481:8080'],'mem_limit':'384m','depends_on':['mariadb','mailpit']}),
- 'mailpit':service('mailpit','sharing',{'ports':['127.0.0.1:18025:8025','127.0.0.1:11025:1025'],'mem_limit':'64m'})}
+ 'mailpit':service('mailpit',['sharing','mail-test'],{'ports':['127.0.0.1:18025:8025','127.0.0.1:11025:1025'],'mem_limit':'64m'})}
  compose={'name':'testingagent','services':services,'volumes':{n:{} for n in ['postgres_data','seaweed_data','bao_data','prometheus_data','grafana_data','gatus_data','passbolt_db','passbolt_gpg','passbolt_jwt']}}
  for name,svc in SIGNOZ.get('services',{}).items():
   key=svc.pop('imageKey',None) or ('signoz_'+name.replace('-','_'));svc['image']=pins.get(key,{}).get('image',IMAGES[key]);compose['services'][name]=svc
@@ -89,11 +89,12 @@ if __name__=='__main__':
  command=sys.argv[1] if len(sys.argv)>1 else 'core'
  if command=='resolve':resolve(sys.argv[2:] or list(IMAGES));write_config()
  elif command=='config':write_config();compose('config','--quiet')
- elif command in ['core','metrics','telemetry','sharing','resilience','signoz']:
-  names={'core':['postgres','seaweedfs','openbao'],'metrics':['prometheus','grafana','alertmanager','node_exporter','gatus'],'telemetry':['otel'],'sharing':['mariadb','passbolt','mailpit'],'resilience':['toxiproxy'],'signoz':list(SIGNOZ.get('services',{}))}[command]
+ elif command in ['core','metrics','telemetry','sharing','resilience','signoz','health','mail-test']:
+  names={'core':['postgres','seaweedfs','openbao'],'metrics':['prometheus','grafana','alertmanager','node_exporter','gatus'],'telemetry':['otel'],'sharing':['mariadb','passbolt','mailpit'],'resilience':['toxiproxy'],'signoz':list(SIGNOZ.get('services',{})),'health':['gatus'],'mail-test':['mailpit']}[command]
   if command!='core':
-   available=available_memory()
-   if available<(4*1024**3 if command=='signoz' else 1536*1024*1024):raise SystemExit('Insufficient available memory for another profile; stop a TestingAgent heavy profile first')
+   # Lean single-service profiles (gatus 96 MiB, mailpit 64 MiB) need far less headroom than the bundled ones.
+   need={'signoz':4*1024**3,'health':256*1024**2,'mail-test':192*1024**2}.get(command,1536*1024*1024)
+   if available_memory()<need:raise SystemExit('Insufficient available memory for another profile; stop a TestingAgent heavy profile first')
   resolve(list(SIGNOZ['images']) if command=='signoz' else names);write_config();compose('--profile',command,'up','-d',*names)
  elif command=='app':write_config();compose('--profile','app','up','-d','--build','coordinator','caddy','pilot-web')
  elif command=='down':write_config();compose('--profile','*','down')

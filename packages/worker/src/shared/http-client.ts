@@ -27,6 +27,8 @@ export class TargetClient {
     this.dispatcher = new Agent({connect: {rejectUnauthorized: !insecure}, connections: 16});
     this.minGapMs = 60000 / Math.max(1, env.safety?.maxRequestsPerMinute ?? 120);
   }
+  /** Per-identity credential headers for cookie / API-key recipes; requests pass `token: 'identity:<role>'`. Never logged. */
+  readonly credentialHeaders = new Map<string, Record<string, string>>();
   get mutatingAllowed() {
     return this.job.environment?.safety?.allowMutatingHttp === true;
   }
@@ -43,7 +45,8 @@ export class TargetClient {
     const url = /^https?:/.test(path) ? path : this.origin + path;
     if (new URL(url).origin !== new URL(this.origin).origin) throw new PolicyRefusal('Request outside the target origin refused');
     const headers: Record<string, string> = {accept: 'application/json', ...correlationHeaders(this.job.id), ...(opts.headers ?? {})};
-    if (opts.token) headers.authorization = 'Bearer ' + opts.token;
+    if (opts.token?.startsWith('identity:')) Object.assign(headers, this.credentialHeaders.get(opts.token.slice(9)) ?? {});
+    else if (opts.token) headers.authorization = 'Bearer ' + opts.token;
     let body: string | undefined;
     if (opts.body !== undefined) {
       body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);

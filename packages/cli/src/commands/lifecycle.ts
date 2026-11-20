@@ -72,7 +72,7 @@ export function register(program: Command) {
     await checked('bash', [path.join(root, 'scripts/bootstrap')], 1800000);
   });
 
-  program.command('up').option('--profile <name>', 'core, metrics, telemetry, sharing, resilience or all', 'core').action(async ({profile}) => {
+  program.command('up').option('--profile <name>', 'core, metrics, telemetry, sharing, resilience, health (Gatus only), mail-test (Mailpit only) or all', 'core').action(async ({profile}) => {
     if (profile === 'core' || profile === 'all') {
       await checked('python3', ['scripts/pilots.py']);
       await checked('python3', ['scripts/infra.py', 'core']);

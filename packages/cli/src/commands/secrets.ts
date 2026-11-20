@@ -11,7 +11,7 @@ export function register(program: Command) {
   const secret = program.command('secret').description('Target secrets in OpenBao (testingagent/targets/...). Values are never printed.');
   secret
     .command('put')
-    .argument('<path>', 'e.g. testingagent/targets/nepolive/local/accounts/user-a')
+    .argument('<path>', 'e.g. testingagent/targets/<project>/local/accounts/user-a')
     .option('--stdin', 'Read a JSON object of string fields from standard input', true)
     .action(async p => {
       const raw = await readStdin();

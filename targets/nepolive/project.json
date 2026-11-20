@@ -54,6 +54,7 @@
         ],
         "pathMappings": []
       },
+      "forbiddenExternalHosts": ["nepolive.com"],
       "accounts": {
         "userA": "bao:testingagent/targets/nepolive/local/accounts/user-a",
         "userB": "bao:testingagent/targets/nepolive/local/accounts/user-b",
@@ -170,13 +171,27 @@
       "clients": [
         {
           "repo": "nepolive-admin",
-          "kind": "admin"
+          "kind": "ts-http",
+          "label": "admin",
+          "dirs": ["src/services/api"],
+          "pathPrefix": "/api/v1/"
         },
         {
           "repo": "nepolive-flutter",
-          "kind": "flutter"
+          "kind": "dart-http",
+          "label": "flutter",
+          "files": ["lib/api/endpoints.dart"],
+          "constantPrefix": "kUrl",
+          "basePath": "/api/v1"
         }
       ],
+      "auth": {
+        "kind": "bearer-json",
+        "loginPath": "/api/v1/usermanagement/auth/signin/",
+        "body": {"method": "email", "identifier": "{{email}}", "email": "{{email}}", "password": "{{password}}"},
+        "tokenPaths": ["tokens.access", "access"]
+      },
+      "adminPathPrefixes": ["/api/v1/administrator/"],
       "idor": [
         {
           "list": "/api/v1/ecom/orders/address/",
@@ -227,7 +242,11 @@
       "androidPlatforms": ["android-arm64"],
       "buildOverlay": {
         "patch": "targets/nepolive/flutter/local-origin.patch",
-        "sha256": "3ca5aa45c4f83f937d34c67081cc66f50d8afdcffac29047f9d4c42ab1e7f6e9"
+        "sha256": "3ca5aa45c4f83f937d34c67081cc66f50d8afdcffac29047f9d4c42ab1e7f6e9",
+        "files": [
+          {"from": "targets/nepolive/flutter/testingagent_transport.dart", "to": "lib/testingagent_transport.dart", "sha256": "c9a25a0b1e2a1375d97ca01762d160025fc15fc92e690150ef204566b6680357"},
+          {"from": "targets/nepolive/flutter/AndroidManifest.xml", "to": "android/app/src/{flavor}/AndroidManifest.xml", "sha256": "7f93d7e4aef5a5693ece23161e31c876b96639c04b142e89896dfa6bd5d6070b"}
+        ]
       },
       "flavors": {
         "dev": {
@@ -248,6 +267,16 @@
       }
     }
   ],
+  "stackTags": ["django-drf", "python", "react-spa", "typescript", "flutter", "dart", "android"],
+  "invariants": [
+    {"id": "no-cross-user-access", "statement": "A signed-in user must never read or modify another user's private objects (addresses, orders, wallet, messages).", "surfaces": ["api", "websocket"], "severity": "P1"},
+    {"id": "auth-required-stays-private", "statement": "Operations that require authentication must never answer anonymous callers with 2xx.", "surfaces": ["api"], "severity": "P1"},
+    {"id": "admin-only-endpoints", "statement": "Administrator endpoints must deny regular users and anonymous callers.", "surfaces": ["api", "web"], "severity": "P0"},
+    {"id": "no-negative-or-double-credit", "statement": "Coin, gift and wallet balances must never go negative or be credited twice under concurrent requests.", "surfaces": ["api"], "severity": "P1"},
+    {"id": "local-builds-stay-local", "statement": "A local or dev build must never call the production NepoLive domain.", "surfaces": ["web", "android", "flutter"], "severity": "P1"},
+    {"id": "inputs-stay-reachable", "statement": "On every supported phone and tablet profile, a focused input and its primary action stay visible above the keyboard.", "surfaces": ["flutter", "android"], "severity": "P2"}
+  ],
+  "suppressions": [],
   "suites": {},
   "repairPolicy": "report",
   "scanning": {

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type {EngineContext} from '../types.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
 import {apiSetup, finish} from './common.ts';
+import {loginPath, loginRequest} from './auth.ts';
 import {readRepoFile, resolveRepo} from './repos.ts';
 
 /** Django / nginx / MinIO hardening probes. Mutating probes only where policy allows and never in production. */
@@ -22,7 +23,8 @@ export async function infraSecurity(job: any, signal?: AbortSignal, ctx: EngineC
     check(p, 'api-docs-exposed', r.status === 200, env.kind === 'production' ? 'P2' : 'P3', 'publicly reachable', `API documentation ${p} is reachable without authentication`);
   }
 
-  const cors = await client.request('GET', '/api/v1/usermanagement/auth/signin/', {headers: {origin: 'https://evil.testingagent.invalid'}});
+  const login = loginPath(target.auth);
+  const cors = await client.request('GET', login ?? target.schemaPath, {headers: {origin: 'https://evil.testingagent.invalid'}});
   const acao = cors.headers['access-control-allow-origin'], acac = cors.headers['access-control-allow-credentials'];
   report.cors = {acao: acao ?? null, acac: acac ?? null};
   check('/api/v1/*', 'cors-credentials', (acao === 'https://evil.testingagent.invalid' || acao === '*') && acac === 'true', 'P1', `ACAO ${acao}`, 'CORS reflects an arbitrary origin with credentials');
@@ -36,14 +38,15 @@ export async function infraSecurity(job: any, signal?: AbortSignal, ctx: EngineC
   }
 
   // User enumeration: an unknown account and a known account with a wrong password must look identical.
-  const {found} = await resolveAccounts(job, ['userA', 'bruteforce']);
-  const signin = (email: string, password: string) =>
-    client.request('POST', '/api/v1/usermanagement/auth/signin/', {auth: true, body: {method: 'email', identifier: email, email, password}});
+  const {found} = login ? await resolveAccounts(job, ['userA', 'bruteforce']) : {found: {} as Record<string, any>};
+  const signin = (email: string, password: string) => loginRequest(client, target.auth!, {email, password});
+  const loginLoc = 'POST ' + (login ?? '<no login recipe>');
+  if (!login) report.loginProbes = 'skipped: the api target declares no login recipe';
   if (found.userA) {
     const unknown = await signin(`ta-unknown-${crypto.randomUUID().slice(0, 8)}@testingagent.invalid`, 'wrong-' + crypto.randomUUID());
     const known = await signin(found.userA.email, 'wrong-' + crypto.randomUUID());
     report.enumeration = {unknown: unknown.status, knownWrongPassword: known.status};
-    check('POST /api/v1/usermanagement/auth/signin/', 'user-enumeration', unknown.status !== known.status, 'P3', `${unknown.status} vs ${known.status}`,
+    check(loginLoc, 'user-enumeration', unknown.status !== known.status, 'P3', `${unknown.status} vs ${known.status}`,
       `Sign-in reveals whether an account exists (${unknown.status} for unknown vs ${known.status} for a wrong password)`);
   }
   // Login throttling, only against the dedicated throwaway account and never in production.
@@ -54,8 +57,8 @@ export async function infraSecurity(job: any, signal?: AbortSignal, ctx: EngineC
     report.bruteforce = statuses;
     const authAttempts = statuses.filter(x => x === 401 || x === 403 || x === 429).length;
     report.bruteforceAuthAttempts = authAttempts;
-    if (authAttempts < 10) assertions.push({probe: probe('POST /api/v1/usermanagement/auth/signin/', 'no-login-rate-limit'), status: 'blocked', title: 'Throttling probe inconclusive: attempts did not reach authentication'});
-    else check('POST /api/v1/usermanagement/auth/signin/', 'no-login-rate-limit', !statuses.includes(429), 'P2', 'no throttling after 12 failures', 'Repeated failed logins are not throttled');
+    if (authAttempts < 10) assertions.push({probe: probe(loginLoc, 'no-login-rate-limit'), status: 'blocked', title: 'Throttling probe inconclusive: attempts did not reach authentication'});
+    else check(loginLoc, 'no-login-rate-limit', !statuses.includes(429), 'P2', 'no throttling after 12 failures', 'Repeated failed logins are not throttled');
   }
 
   const list = await client.request('GET', '/media/?list-type=2');

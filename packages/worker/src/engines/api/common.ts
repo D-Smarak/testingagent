@@ -4,7 +4,7 @@ import {evidence, evidenceDir} from '../../runtime.ts';
 import {PolicyRefusal, TargetClient} from '../../shared/http-client.ts';
 import {LeaseExpiredError} from '../../lease.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
-import {signIn} from './nepolive-auth.ts';
+import {signIn} from './auth.ts';
 import {operations, parseSpec} from './openapi.ts';
 import type {EngineContext} from '../types.ts';
 
@@ -49,11 +49,19 @@ export async function liveOperations(client: TargetClient, schemaPath: string, o
 
 /** Tokens for requested roles; missing accounts are reported, never guessed. */
 export async function tokens(job: any, client: TargetClient, roles: string[]) {
-  const {found, missing} = await resolveAccounts(job, roles);
+  const target = (job.project.targets ?? []).find((t: any) => t.kind === 'api' && (job.target_id ? t.id === job.target_id : t.environment === job.environment?.name));
+  const recipe = target?.auth;
   const out: Record<string, string> = {};
+  if (!recipe) return {tokens: out, missing: roles.map(role => role + ' (no auth recipe on the api target)')};
+  const {found, missing} = await resolveAccounts(job, roles);
   for (const [role, account] of Object.entries(found)) {
     try {
-      out[role] = await signIn(client, account, role);
+      const credential = await signIn(client, recipe, account, role);
+      if (credential.token) out[role] = credential.token;
+      else {
+        client.credentialHeaders.set(role, credential.headers ?? {});
+        out[role] = 'identity:' + role;
+      }
     } catch (e) {
       missing.push(role + ' (sign-in failed: ' + String((e as Error).message).slice(0, 80) + ')');
     }

@@ -2,9 +2,10 @@ import path from 'node:path';
 import type {EngineContext} from '../types.ts';
 import {apiSetup, finish, liveOperations} from './common.ts';
 import {matches, norm, operations, parseSpec} from './openapi.ts';
-import {adminCallsites, flutterCallsites, readRepoFile, resolveRepo} from './repos.ts';
+import {dartHttpCallsites, openapiClientCallsites, readRepoFile, resolveRepo, tsHttpCallsites} from './repos.ts';
+import {normalizeClient, type ClientAnalyzer} from '../../../../contracts/src/index.ts';
 
-/** Contract drift: live drf-spectacular schema vs client call sites and committed specs (all read-only). */
+/** Contract drift: live OpenAPI schema vs client call sites and committed specs (all read-only). */
 export async function apiContract(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const {target, client, dir, assertions, pass, fail} = apiSetup(job, signal, ctx);
   const {ops} = await liveOperations(client, target.schemaPath);
@@ -23,20 +24,26 @@ export async function apiContract(job: any, signal?: AbortSignal, ctx: EngineCon
     const svc = services.find(s => p.startsWith(s.prefix + '/'));
     return svc ? svc.ops.some(o => matches(p.slice(svc.prefix.length), o.path)) : ops.some(o => matches(p, o.path));
   };
-  for (const c of target.clients ?? []) {
+  const servicePrefixes = (target.serviceSchemas ?? []).map((x: any) => x.prefix);
+  for (const raw of (target.clients ?? []) as ClientAnalyzer[]) {
+    const c = normalizeClient(raw);
     const root = resolveRepo(job, c.repo);
-    const sites = c.kind === 'admin' ? adminCallsites(root) : flutterCallsites(root, (target.serviceSchemas ?? []).map((x: any) => x.prefix));
+    const sites: {path: string; file?: string; name?: string}[] = c.kind === 'ts-http' ? tsHttpCallsites(root, c.dirs, c.pathPrefix)
+      : c.kind === 'dart-http' ? dartHttpCallsites(root, c.files, {constantPrefix: c.constantPrefix, basePath: c.basePath, servicePrefixes})
+      : openapiClientCallsites(root, c.spec, parseSpec, operations);
+    // A stable label keeps probe identities (and incident deduplication) across manifest edits.
+    const label = c.label ?? `${c.kind}:${c.repo}`;
     const missing = new Map<string, string[]>();
     for (const s of sites) {
       const key = norm(s.path);
-      const probe = {surface: 'api' as const, location: 'CLIENT ' + key, deviceProfile: c.kind, defectClass: 'contract-missing-endpoint'};
+      const probe = {surface: 'api' as const, location: 'CLIENT ' + key, deviceProfile: label, defectClass: 'contract-missing-endpoint'};
       if (live(s.path)) pass(probe);
       else if (!missing.has(key)) {
-        missing.set(key, [('file' in s ? s.file : s.name) as string]);
-        fail(probe, 'P2', key, `${c.kind} client calls ${key}, which the live API schema does not define`);
-      } else missing.get(key)!.push(('file' in s ? s.file : s.name) as string);
+        missing.set(key, [(s.file ?? s.name) as string]);
+        fail(probe, 'P2', key, `${label} client calls ${key}, which the live API schema does not define`);
+      } else missing.get(key)!.push((s.file ?? s.name) as string);
     }
-    report.clients[c.kind] = {callsites: sites.length, missing: Object.fromEntries(missing)};
+    report.clients[label] = {analyzer: c.kind, callsites: sites.length, missing: Object.fromEntries(missing)};
   }
   for (const s of target.committedSpecs ?? []) {
     const root = resolveRepo(job, s.repo);
