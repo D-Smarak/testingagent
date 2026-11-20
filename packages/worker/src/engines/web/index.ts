@@ -59,12 +59,22 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
   const items = [await evidence(outcomeFile), await evidence(specPath), ...(await Promise.all(outcome.files.filter(f => fs.existsSync(f)).map(f => evidence(f))))];
   if (r.stderr.trim()) items.push(await logEvidence(dir, 'runner.log', r.stderr));
   const failed = outcome.assertions.filter(a => a.status === 'failed');
+  const m = matrixCompletion(outcome);
+  // An incomplete matrix is never a pass: unprobed routes/viewports prove nothing. Real failures still fail the job.
+  const status = outcome.fatal ? ('blocked' as const) : failed.length ? ('failed' as const) : m.truncated ? ('blocked' as const) : ('passed' as const);
+  const coverage = m.requestedProbes ? `; ${m.completedProbes}/${m.requestedProbes} route×viewport probes completed in ${m.completedViewports.length}/${m.requestedViewports} viewport(s)` : '';
   return {
-    status: outcome.fatal ? ('blocked' as const) : failed.length ? ('failed' as const) : ('passed' as const),
-    summary: outcome.fatal ? 'Web runner error: ' + outcome.notes.join('; ').slice(0, 300) : `${mode}: ${outcome.assertions.length} probes, ${failed.length} failed across ${viewports.length} viewport(s)`,
+    status,
+    summary: outcome.fatal ? 'Web runner error: ' + outcome.notes.join('; ').slice(0, 300)
+      : `${mode}${m.truncated ? ' INCOMPLETE (time budget)' : ''}: ${outcome.assertions.length} probes, ${failed.length} failed${coverage}`,
     evidence: items,
     assertions: outcome.assertions,
     coverage: outcome.coverage,
-    details: {engine: 'web', mode, target: target.id, environment: env.name, viewports, routes: routes.length, notes: outcome.notes, explorer: outcome.explorer, blockedThirdParty: outcome.blockedThirdParty.slice(0, 50)},
+    details: {engine: 'web', mode, target: target.id, environment: env.name, viewports, routes: routes.length, matrix: m, notes: outcome.notes, explorer: outcome.explorer, blockedThirdParty: outcome.blockedThirdParty.slice(0, 50)},
   };
+}
+
+/** Completion as reported by the child; a missing record (older child) is treated as truncated, never complete. */
+export function matrixCompletion(outcome: Pick<WebOutcome, 'matrix'>) {
+  return outcome.matrix ?? {requestedViewports: 0, requestedProbes: 1, completedViewports: [], completedProbes: 0, truncated: true, skipped: []};
 }

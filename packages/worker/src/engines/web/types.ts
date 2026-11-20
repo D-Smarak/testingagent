@@ -15,4 +15,6 @@ export type WebOutcome = {
   assertions: WebAssertion[]; coverage: {surface: 'web'; location: string; deviceProfile: string; contentHash?: string}[];
   files: string[]; notes: string[]; blockedThirdParty: {origin: string; path: string; remoteNepoLive: boolean}[];
   fatal?: boolean; explorer?: any;
+  /** Explicit matrix completion: a viewport counts only when every route was probed in it. */
+  matrix?: {requestedViewports: number; requestedProbes: number; completedViewports: string[]; completedProbes: number; truncated: boolean; skipped: {viewport: string; routes: number}[]};
 };

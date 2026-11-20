@@ -35,6 +35,12 @@ export const apiTargetSchema = z.object({
   schemaPath: z.string().startsWith('/').default('/api/schema/'),
   committedSpecs: z.array(z.object({repo: z.string(), path: z.string()})).default([]),
   identities: z.array(z.enum(['anon', 'userA', 'userB', 'admin'])).default(['anon', 'userA', 'userB', 'admin']),
+  /**
+   * How to read an operation with no `security` and no global security. OpenAPI semantics say public (default).
+   * Generators that cannot describe a custom auth class (e.g. drf-spectacular) omit `security` on protected views
+   * and emit `[{}]` only where anonymous access is allowed; such targets set `protected` so anonymous probes run.
+   */
+  undeclaredSecurity: z.enum(['public', 'protected']).default('public'),
   fuzz: z.object({maxExamples: z.number().int().min(1).max(50).default(25), maxMinutes: z.number().int().min(1).max(30).default(10), excludePathRegex: z.string().optional()}).optional(),
   raceProbes: z.array(z.object({method: z.enum(['POST', 'PUT', 'PATCH']), path: z.string(), role: z.enum(['userA', 'userB']).default('userA'), body: z.unknown().optional(), parallel: z.number().int().min(2).max(20).default(10), maxSuccesses: z.number().int().min(0).default(1)})).default([]),
   /** Client code whose API call sites are checked against the live schema (read-only). */

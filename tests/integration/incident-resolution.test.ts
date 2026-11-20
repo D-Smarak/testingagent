@@ -96,3 +96,33 @@ test('a recurrence refreshes severity and title (engine calibration applies to o
   const row = (await h.db.query("SELECT severity, title, occurrence_count FROM incidents WHERE location='/calibrate'")).rows[0];
   assert.deepEqual([row.severity, row.title, row.occurrence_count], ['P3', 'new title', 2]);
 });
+
+test('a fail and a pass for the same probe in one run never close the incident (either order)', async () => {
+  const at = (location: string) => async () => (await h.db.query('SELECT status FROM incidents WHERE location=$1', [location])).rows.map(r => r.status);
+  await runJob({environment: 'local', status: 'failed', assertions: [
+    {probe: probe('/mixed-a'), status: 'failed', signature: 'GET /a 500'},
+    {probe: probe('/mixed-a'), status: 'passed'},
+  ]});
+  assert.deepEqual(await at('/mixed-a')(), ['detected']);
+  await runJob({environment: 'local', status: 'failed', assertions: [
+    {probe: probe('/mixed-b'), status: 'passed'},
+    {probe: probe('/mixed-b'), status: 'failed', signature: 'GET /b 500'},
+  ]});
+  assert.deepEqual(await at('/mixed-b')(), ['detected']);
+  // An existing open incident is not resolved by a run whose same-probe evidence is pass + blocked.
+  await runJob({environment: 'local', status: 'passed', assertions: [{probe: probe('/mixed-a'), status: 'passed'}, {probe: probe('/mixed-a'), status: 'blocked'}]});
+  assert.deepEqual(await at('/mixed-a')(), ['detected']);
+  // Other probes in the same run still resolve normally.
+  await runJob({environment: 'local', status: 'passed', assertions: [{probe: probe('/mixed-a'), status: 'passed'}, {probe: probe('/mixed-a'), status: 'passed'}, {probe: probe('/mixed-b'), status: 'skipped'}]});
+  assert.deepEqual(await at('/mixed-a')(), ['resolved']);
+  assert.deepEqual(await at('/mixed-b')(), ['detected']);
+});
+
+test('a deferred pass does not resolve a probe that also failed or was blocked in the same run', async () => {
+  await runJob({environment: 'local', status: 'failed', assertions: [{probe: probe('/deferred-mixed'), status: 'failed', signature: 'GET /d 500'}]});
+  const candidate = {status: 'passed', summary: 'it', evidence: [], assertions: [{probe: probe('/deferred-mixed'), status: 'passed'}, {probe: probe('/deferred-mixed'), status: 'blocked'}]};
+  const jobId = await runJob({environment: 'local', status: 'blocked', details: {evidencePending: true, verificationCandidate: candidate}, assertions: candidate.assertions});
+  const fence = (await h.db.query('SELECT fence FROM jobs WHERE id=$1', [jobId])).rows[0].fence;
+  assert.equal((await w.call('POST', '/api/v1/worker/finalize-evidence', {jobId, fence})).status, 200);
+  assert.equal((await h.db.query("SELECT status FROM incidents WHERE location='/deferred-mixed'")).rows[0].status, 'detected');
+});

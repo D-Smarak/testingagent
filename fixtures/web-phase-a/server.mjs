@@ -7,6 +7,7 @@ export function start(port = 0) {
   const routes = {
     '/app/ok': () => page('<h1>Fine</h1><img src="http://127.0.0.2:9/pixel.gif"><div role="dialog" aria-label="Menu" style="position:fixed;left:0;top:0;width:280px;height:100%;transform:translateX(-100%)">off-canvas drawer</div>', "fetch('/api/ok').then(r=>r.json())"),
     '/app/broken': () => page('<h1>Broken</h1>', "fetch('/api/fail');console.error('Widget crashed: boom')"),
+    '/app/clean': () => page('<h1>Clean</h1><p>No defects here.</p>'),
     '/app/wide': () => page('<div style="width:3000px;height:20px;background:#ccc">wide</div>'),
     '/app/explore': () =>
       page('<h1>Explore</h1><button id="open">Open details</button><div id="details"></div><button>Dead button</button><button id="del">Delete everything</button>',

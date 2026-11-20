@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {parseAllowedOrigins, DEFAULT_ALLOWED_ORIGINS} from '../../apps/coordinator/src/config.ts';
 import {loadMigrations} from '../../apps/coordinator/src/db/migrate.ts';
-import {fingerprintFor, probeKeyFor} from '../../apps/coordinator/src/services/incidents.ts';
+import {conclusivePassKeys, fingerprintFor, probeKeyFor} from '../../apps/coordinator/src/services/incidents.ts';
 
 test('ALLOWED_ORIGINS defaults to the Phase 1 loopback origins and accepts only bare origins', () => {
   assert.deepEqual(parseAllowedOrigins(undefined), DEFAULT_ALLOWED_ORIGINS);
@@ -33,4 +33,16 @@ test('probe keys separate environment, location, device profile and defect class
   assert.notEqual(base, probeKeyFor('p', 'e1', {...probe, defectClass: 'console-error'}));
   assert.equal(fingerprintFor(base, probe, 'GET /api/v1/users/12 500'), fingerprintFor(base, probe, 'GET /api/v1/users/99 500'));
   assert.notEqual(fingerprintFor(base, probe, 'GET /api/v1/users 500'), fingerprintFor(base, probe, 'GET /api/v1/users 502'));
+});
+
+test('conclusivePassKeys: pass resolves only when no failed/blocked assertion shares its probe', () => {
+  const job = {id: 'j', project_id: 'p', environment_id: 'e'};
+  const pr = (location: string) => ({surface: 'web' as const, location, deviceProfile: 'any', defectClass: 'http-5xx'});
+  const keys = conclusivePassKeys(job, [
+    {probe: pr('/a'), status: 'failed'}, {probe: pr('/a'), status: 'passed'},
+    {probe: pr('/b'), status: 'passed'}, {probe: pr('/b'), status: 'skipped'},
+    {probe: pr('/c'), status: 'passed'}, {probe: pr('/c'), status: 'blocked'},
+    {probe: pr('/d'), status: 'skipped'},
+  ]);
+  assert.deepEqual([...keys], [probeKeyFor('p', 'e', pr('/b'))]);
 });

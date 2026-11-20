@@ -25,8 +25,24 @@ type Job = {id: string; project_id: string; environment_id: string | null};
  * Record per-probe outcomes. Failures upsert/reopen deduplicated incidents. A pass resolves
  * only open v2 incidents with the SAME probe key, and only when `resolvePasses` (evidence complete).
  */
+/**
+ * Probe keys that may be resolved by this job: at least one pass and no failed/blocked assertion for the
+ * same probe anywhere in the job, regardless of order (a fail followed by a pass must not close the
+ * incident the fail just opened). Skipped assertions are neutral.
+ */
+export function conclusivePassKeys(job: Job, assertions: Assertion[]) {
+  const passed = new Set<string>(), inconclusive = new Set<string>();
+  for (const a of assertions) {
+    const key = probeKeyFor(job.project_id, job.environment_id, a.probe);
+    if (a.status === 'passed') passed.add(key);
+    else if (a.status === 'failed' || a.status === 'blocked') inconclusive.add(key);
+  }
+  return new Set([...passed].filter(key => !inconclusive.has(key)));
+}
+
 export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: Assertion[], opts: {resolvePasses: boolean}) {
-  const summary = {failed: 0, passed: 0, resolved: 0, reopened: 0};
+  const summary = {failed: 0, passed: 0, resolved: 0, reopened: 0, heldOpen: 0};
+  const resolvable = conclusivePassKeys(job, assertions), resolvedKeys = new Set<string>();
   for (const a of assertions) {
     const probeKey = probeKeyFor(job.project_id, job.environment_id, a.probe);
     if (a.status === 'failed') {
@@ -55,7 +71,11 @@ export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: As
       await c.query('INSERT INTO job_assertions(job_id,probe_key,status,details) VALUES($1,$2,$3,$4)', [job.id, probeKey, a.status, {probe: a.probe}]);
       if (a.status === 'passed') {
         summary.passed++;
-        if (opts.resolvePasses) summary.resolved += await resolveProbe(c, job, probeKey);
+        if (!resolvable.has(probeKey)) summary.heldOpen++;
+        else if (opts.resolvePasses && !resolvedKeys.has(probeKey)) {
+          resolvedKeys.add(probeKey);
+          summary.resolved += await resolveProbe(c, job, probeKey);
+        }
       }
     }
   }
@@ -66,7 +86,8 @@ export async function resolveProbe(c: pg.PoolClient, job: Job, probeKey: string)
   const r = await c.query(
     `UPDATE incidents SET status='resolved', resolved_by_job_id=$2::uuid, updated_at=now(),
        resolution=COALESCE(resolution,'{}')||jsonb_build_object('verificationJob',$2::text,'probeKey',$3::text)
-     WHERE project_id=$1 AND probe_key=$3 AND fingerprint_version=2 AND status<>'resolved'`,
+     WHERE project_id=$1 AND probe_key=$3 AND fingerprint_version=2 AND status<>'resolved'
+       AND NOT EXISTS (SELECT 1 FROM job_assertions ja WHERE ja.job_id=$2::uuid AND ja.probe_key=$3 AND ja.status IN ('failed','blocked'))`,
     [job.project_id, job.id, probeKey],
   );
   return r.rowCount ?? 0;
@@ -75,7 +96,7 @@ export async function resolveProbe(c: pg.PoolClient, job: Job, probeKey: string)
 /** Apply deferred passes once pending evidence has been durably recovered. */
 export async function resolveDeferredPasses(c: pg.PoolClient, job: Job, assertions: Assertion[]) {
   let resolved = 0;
-  for (const a of assertions) if (a.status === 'passed') resolved += await resolveProbe(c, job, probeKeyFor(job.project_id, job.environment_id, a.probe));
+  for (const key of conclusivePassKeys(job, assertions)) resolved += await resolveProbe(c, job, key);
   return resolved;
 }
 

@@ -26,6 +26,17 @@ async function call(method: string, p: string, body?: unknown, baseUrl = config.
   return r.status === 204 ? {} : ((await r.json()) as any);
 }
 
+/** Unauthenticated seal check. A restarted OpenBao comes back sealed until `testingagent up` unseals it. */
+export async function baoSealed(baseUrl = config.baoUrl): Promise<boolean | null> {
+  try {
+    const r = await fetch(baseUrl + '/v1/sys/seal-status', {signal: AbortSignal.timeout(3000)});
+    if (!r.ok) return null;
+    return Boolean(((await r.json()) as any).sealed);
+  } catch {
+    return null;
+  }
+}
+
 export async function readSecret(p: string) {
   const j = await call('GET', 'secret/data/' + p);
   return j.data.data as Record<string, unknown>;

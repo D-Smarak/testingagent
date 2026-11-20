@@ -52,10 +52,10 @@ async function execute(job: any, leaseSentAt: number) {
     }
     const files = fs.readdirSync(dir).filter(n => /\.(log|patch|png|zip)$/.test(n));
     result = {
-      status: abort.signal.aborted || disconnected || e?.policyBlocked ? 'blocked' : 'failed',
+      status: abort.signal.aborted || disconnected || e?.policyBlocked || e?.deviceUnavailable ? 'blocked' : 'failed',
       summary: safeText(String(e)).slice(0, 500),
       evidence: [await logEvidence(dir, 'exception.txt', String(e)), ...(await Promise.all(files.map(n => evidence(path.join(dir, n)))))],
-      details: {exception: true, cancelled: abort.signal.aborted && !leaseExpired, localLeaseExpired: leaseExpired, policyBlocked: !!e?.policyBlocked, interrupted: disconnected, recoverableDevice: disconnected},
+      details: {exception: true, cancelled: abort.signal.aborted && !leaseExpired, localLeaseExpired: leaseExpired, policyBlocked: !!e?.policyBlocked, deviceUnavailable: !!e?.deviceUnavailable, interrupted: disconnected, recoverableDevice: disconnected},
     };
   } finally {
     stopWatchdog();

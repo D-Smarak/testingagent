@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {evidence, evidenceDir} from '../../runtime.ts';
-import {TargetClient} from '../../shared/http-client.ts';
+import {PolicyRefusal, TargetClient} from '../../shared/http-client.ts';
+import {LeaseExpiredError} from '../../lease.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
 import {signIn} from './nepolive-auth.ts';
 import {operations, parseSpec} from './openapi.ts';
@@ -19,14 +20,31 @@ export function apiSetup(job: any, signal?: AbortSignal, ctx: EngineContext = {}
   const assertions: ApiAssertion[] = [];
   const pass = (probe: ApiAssertion['probe']) => assertions.push({probe, status: 'passed'});
   const fail = (probe: ApiAssertion['probe'], severity: ApiAssertion['severity'], signature: string, title: string) => assertions.push({probe, status: 'failed', severity, signature, title});
-  return {env, target, client, dir, assertions, pass, fail};
+  const block = (probe: ApiAssertion['probe'], title: string) => assertions.push({probe, status: 'blocked', title: title.slice(0, 240)});
+  return {env, target, client, dir, assertions, pass, fail, block};
 }
 
-export async function liveOperations(client: TargetClient, schemaPath: string) {
+/**
+ * An HTTP status that proves an authorization decision. Server errors, rate limits and transport
+ * failures (status 0) say nothing about access control, so probes that see them are inconclusive.
+ */
+export const conclusive = (status: number) => status > 0 && status < 500 && status !== 429;
+
+/** A request whose transport failure becomes status 0 instead of aborting the whole engine. Policy refusals and aborts still throw. */
+export async function tryRequest(client: TargetClient, method: string, path: string, opts: Parameters<TargetClient['request']>[2] = {}) {
+  try {
+    return await client.request(method, path, opts);
+  } catch (e: any) {
+    if (e instanceof PolicyRefusal || e instanceof LeaseExpiredError || e?.message === 'Job aborted' || e?.name === 'AbortError') throw e;
+    return {status: 0, headers: {} as Record<string, string>, text: '', json: undefined as any, error: String(e?.cause?.code || e?.message || e).slice(0, 120)};
+  }
+}
+
+export async function liveOperations(client: TargetClient, schemaPath: string, opts: {undeclaredSecurity?: 'public' | 'protected'} = {}) {
   const r = await client.request('GET', schemaPath + (schemaPath.includes('?') ? '&' : '?') + 'format=json', {timeoutMs: 60000});
   if (r.status !== 200) throw Error(`Live schema unavailable (HTTP ${r.status})`);
   const spec = parseSpec(r.text);
-  return {spec, ops: operations(spec)};
+  return {spec, ops: operations(spec, opts)};
 }
 
 /** Tokens for requested roles; missing accounts are reported, never guessed. */

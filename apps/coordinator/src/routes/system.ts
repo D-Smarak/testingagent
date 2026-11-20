@@ -4,7 +4,7 @@ import {digest, equal, redact, runtime} from '../config.ts';
 import {admin} from '../auth/guards.ts';
 import {setting} from '../db/settings.ts';
 import {modelsCatalog} from '../models.ts';
-import {baoStatus} from '../secrets/bao.ts';
+import {baoSealed, baoStatus} from '../secrets/bao.ts';
 import type {Deps} from './types.ts';
 
 export async function systemRoutes(app: FastifyInstance, {db}: Deps) {
@@ -30,6 +30,8 @@ export async function systemRoutes(app: FastifyInstance, {db}: Deps) {
       `testingagent_process_rss_bytes ${process.memoryUsage().rss}`,
     ];
     if (baoStatus.ttlSeconds !== null) lines.push(`testingagent_bao_token_ttl_seconds ${baoStatus.ttlSeconds}`);
+    const sealed = await baoSealed();
+    if (sealed !== null) lines.push('# HELP testingagent_bao_sealed 1 when OpenBao is sealed (credentials and model calls unavailable)', `testingagent_bao_sealed ${sealed ? 1 : 0}`);
     return reply.type('text/plain; version=0.0.4').send(lines.join('\n') + '\n');
   });
 

@@ -27,6 +27,9 @@ export function flutterErrorCounts(log: string, since: number) {
     'layout-error': /RenderBox was not laid out/i,
     'disposed-state': /setState\(\) called after dispose/i,
     'uncaught-exception': /Unhandled Exception|FATAL EXCEPTION|PlatformDispatcher.*error/i,
+    // Errors the framework caught (red error widgets in debug builds, gesture/image/service failures).
+    // Overflows are already counted above, so they are excluded here.
+    'framework-exception': /EXCEPTION CAUGHT BY (?!RENDERING LIBRARY)[A-Z ]+LIBRARY|Another exception was thrown: (?!A RenderFlex overflowed|RenderBox was not laid out)/,
   };
   const counts = Object.fromEntries(Object.keys(patterns).map(key => [key, 0]));
   for (const line of log.split('\n')) {

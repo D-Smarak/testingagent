@@ -19,10 +19,10 @@ export async function androidDevices() {
 
 export async function deviceReady(broker: DeviceBroker) {
   const r = await broker.adb(['get-state'], {timeout: 5000});
-  if (r.stdout.trim() !== 'device') throw Error('Authorized Android device is disconnected');
+  if (r.stdout.trim() !== 'device') throw Object.assign(Error('Authorized Android device is disconnected'), {deviceUnavailable: true});
   const battery = await broker.adb(['shell', 'dumpsys', 'battery'], {timeout: 5000});
   const level = Number(battery.stdout.match(/level:\s*(\d+)/)?.[1] || 0);
-  if (level < 5) throw Error('Android battery below 5%; device testing postponed');
+  if (level < 5) throw Object.assign(Error('Android battery below 5%; device testing postponed'), {deviceUnavailable: true});
   return {level, charging: /powered: true/.test(battery.stdout)};
 }
 
@@ -61,4 +61,14 @@ export async function androidCapture(broker: DeviceBroker, dir: string, name = '
     });
   });
   return evidence(file, 'image/png');
+}
+
+/** True when the device is no longer attached and authorized (USB drop, revoked authorization, adb restart). */
+export async function deviceGone(broker: DeviceBroker) {
+  try {
+    const r = await run(adb, ['-s', broker.serial, 'get-state'], {timeout: 5000});
+    return r.code !== 0 || r.stdout.trim() !== 'device';
+  } catch {
+    return true;
+  }
 }

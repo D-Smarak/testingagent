@@ -35,7 +35,7 @@ const job = (kind: 'local' | 'production', safety: any = {}) => {
   return {
     id, input: {},
     project: {targets: [{kind: 'api', id: 'fx-api', environment: 'local', schemaPath: '/api/schema/', adminBasePath: '/superadmin/',
-      idor: [{list: '/api/v1/me/notes/', detail: '/api/v1/me/notes/{id}/', writeMethod: 'PATCH'}],
+      idor: [{list: '/api/v1/me/notes/', detail: '/api/v1/me/notes/{id}/', writeMethod: 'PATCH'}, {list: '/api/v1/me/drafts/', detail: '/api/v1/me/drafts/{id}/', writeMethod: 'PATCH'}],
       raceProbes: [{method: 'POST', path: '/api/v1/coins/claim/', role: 'userA', parallel: 8, maxSuccesses: 1}],
       wsAuthEndpoints: [{name: 'private', path: '/ws/private/'}, {name: 'secure', path: '/ws/secure/'}]}]},
     environment: {name: 'local', kind, safety: {maxRequestsPerMinute: 6000, ...safety}, config: {origin: `http://127.0.0.1:${fx.port}`, tls: {}, accounts: {userA: 'bao:testingagent/targets/fx/user-a', userB: 'bao:testingagent/targets/fx/user-b', admin: 'bao:testingagent/targets/fx/admin', bruteforce: 'bao:testingagent/targets/fx/brute'}}},
@@ -53,6 +53,37 @@ test('authz matrix flags the exposed admin route, anonymous leak and IDOR; prote
   assert.ok(!f.some((x: string) => x.includes('/api/v1/administrator/users/') || x.includes('/api/v1/public/feed/')), 'correctly protected routes must pass');
   const evidenceText = r.evidence.map((e: any) => fs.readFileSync(e.path, 'utf8')).join('\n');
   for (const pw of ['"pa"', 'padmin', 'pbrute']) assert.ok(!evidenceText.includes(pw), 'passwords never in evidence');
+});
+
+test('5xx, 429 and a failed owner baseline are inconclusive (blocked), never an authorization pass', async () => {
+  const r: any = await apiAuthz(job('local', {allowMutatingHttp: true}));
+  const status = (cls: string, loc: string, profile?: string) => r.assertions.filter((a: any) => a.probe.defectClass === cls && a.probe.location === loc && (!profile || a.probe.deviceProfile === profile)).map((a: any) => a.status);
+  assert.deepEqual(status('authn-missing', 'GET /api/v1/flaky/'), ['blocked']);
+  assert.ok(r.assertions.some((a: any) => a.status === 'failed' && a.probe.defectClass === 'http-5xx' && a.probe.location === 'GET /api/v1/flaky/'), 'the 503 itself is still reported');
+  assert.deepEqual(status('authn-missing', 'GET /api/v1/administrator/limited/'), ['blocked']);
+  assert.deepEqual(status('authz-admin-exposed', 'GET /api/v1/administrator/limited/'), ['blocked']);
+  assert.deepEqual(status('authz-admin-denied', 'GET /api/v1/administrator/limited/'), ['blocked']);
+  assert.deepEqual(status('idor-read', 'GET /api/v1/me/drafts/{id}/'), ['blocked']);
+  assert.deepEqual(status('idor-write-suspect', 'PATCH /api/v1/me/drafts/{id}/'), ['blocked']);
+  // Conclusive probes keep their verdicts.
+  assert.deepEqual(status('idor-read', 'GET /api/v1/me/notes/{id}/'), ['failed']);
+  assert.deepEqual(status('authz-admin-exposed', 'GET /api/v1/administrator/users/'), ['passed']);
+});
+
+test('a transport failure makes probes blocked instead of aborting the engine or passing', async () => {
+  const j: any = job('local');
+  const {TargetClient} = await import('../../packages/worker/src/shared/http-client.ts');
+  const original = TargetClient.prototype.request;
+  TargetClient.prototype.request = async function (this: any, method: string, p: string, opts: any = {}) {
+    if (p === '/api/v1/leaky/') throw Object.assign(new TypeError('fetch failed'), {cause: {code: 'ECONNRESET'}});
+    return original.call(this, method, p, opts);
+  };
+  try {
+    const r: any = await apiAuthz(j);
+    assert.deepEqual(r.assertions.filter((a: any) => a.probe.location === 'GET /api/v1/leaky/' && a.probe.defectClass === 'authn-missing').map((a: any) => a.status), ['blocked']);
+  } finally {
+    TargetClient.prototype.request = original;
+  }
 });
 
 test('without mutation permission no write probe is sent', async () => {

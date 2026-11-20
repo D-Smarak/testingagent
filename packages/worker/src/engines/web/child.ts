@@ -146,21 +146,37 @@ async function probeRoute(page: Page, events: any, route: string, viewportId: st
   outcome.coverage.push({surface: 'web', location, deviceProfile: viewportId, contentHash: crypto.createHash('sha256').update(await page.locator('body').ariaSnapshot().catch(() => '')).digest('hex').slice(0, 16)});
 }
 
+const matrixViewports = spec.mode === 'explore' ? spec.viewports.slice(1) : spec.viewports;
+const matrix: NonNullable<WebOutcome['matrix']> = outcome.matrix = {
+  requestedViewports: matrixViewports.length, requestedProbes: matrixViewports.length * spec.routes.length,
+  completedViewports: [], completedProbes: 0, truncated: false, skipped: [],
+};
 try {
   const state = await ensureLogin(spec.viewports[0]);
   for (const viewportId of spec.viewports) {
+    const isMatrix = !(spec.mode === 'explore' && viewportId === spec.viewports[0]);
     if (Date.now() > deadline) {
       outcome.notes.push('time budget reached before viewport ' + viewportId);
-      break;
+      if (isMatrix) matrix.skipped.push({viewport: viewportId, routes: spec.routes.length});
+      continue;
     }
     const {context, harPath, events} = await newContext(viewportId, state);
     const page = await context.newPage();
     attach(page, events);
-    if (spec.mode === 'explore' && viewportId === spec.viewports[0])
-      await explore(page, events, {spec, secrets, url, routeOf, add, outcome, deadline});
-    else for (const route of spec.routes) {
-      if (Date.now() > deadline) break;
-      await probeRoute(page, events, route, viewportId);
+    if (!isMatrix) await explore(page, events, {spec, secrets, url, routeOf, add, outcome, deadline});
+    else {
+      let done = 0;
+      for (const route of spec.routes) {
+        if (Date.now() > deadline) break;
+        await probeRoute(page, events, route, viewportId);
+        done++;
+      }
+      matrix.completedProbes += done;
+      if (done === spec.routes.length) matrix.completedViewports.push(viewportId);
+      else {
+        matrix.skipped.push({viewport: viewportId, routes: spec.routes.length - done});
+        outcome.notes.push(`time budget reached after ${done}/${spec.routes.length} routes at ${viewportId}`);
+      }
     }
     await context.close();
     const redacted = path.join(spec.outDir, `har-${viewportId}.json`);
@@ -172,6 +188,7 @@ try {
   outcome.notes.push('runner error: ' + redactText(String(e)).slice(0, 500));
   outcome.fatal = true;
 } finally {
+  matrix.truncated = matrix.completedProbes < matrix.requestedProbes;
   await browser.close();
   fs.writeFileSync(path.join(spec.outDir, 'outcome.json'), JSON.stringify(outcome));
 }

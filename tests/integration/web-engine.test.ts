@@ -56,3 +56,23 @@ test('explorer without a model finds the dead button and never presses the denie
   assert.ok(r.details.explorer.steps <= 8);
   assert.equal(r.details.explorer.modelChoices, 0);
 });
+
+test('a matrix cut short by the time budget is blocked (never passed) and reports completed/requested', async () => {
+  // ~0.6 s budget: the first route finishes (settle alone is 1.5 s), everything after the deadline is skipped.
+  const r: any = await web(job({routes: ['/clean', '/clean?second', '/clean?third'], viewports: ['web-desktop', 'web-mobile'], maxMinutes: 0.01}));
+  assert.equal(r.status, 'blocked', r.summary);
+  assert.match(r.summary, /INCOMPLETE/);
+  const m = r.details.matrix;
+  assert.equal(m.requestedProbes, 6);
+  assert.equal(m.requestedViewports, 2);
+  assert.ok(m.completedProbes >= 1 && m.completedProbes < 6, JSON.stringify(m));
+  assert.equal(m.truncated, true);
+  assert.ok(!m.completedViewports.includes('web-mobile'));
+  assert.match(r.summary, new RegExp(`${m.completedProbes}/6 route×viewport probes completed in ${m.completedViewports.length}/2 viewport`));
+});
+
+test('a complete matrix reports full completion', async () => {
+  const r: any = await web(job({routes: ['/clean'], viewports: ['web-desktop']}));
+  assert.equal(r.status, 'passed', r.summary);
+  assert.deepEqual([r.details.matrix.completedProbes, r.details.matrix.requestedProbes, r.details.matrix.truncated], [1, 1, false]);
+});

@@ -1,6 +1,6 @@
 import YAML from 'yaml';
 
-export type Operation = {method: string; path: string; operationId?: string; tags: string[]; public: boolean; params: string[]};
+export type Operation = {method: string; path: string; operationId?: string; tags: string[]; public: boolean; securityDeclared: boolean; params: string[]};
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 
 export function parseSpec(text: string): any {
@@ -9,15 +9,17 @@ export function parseSpec(text: string): any {
 }
 
 /** Operations of an OpenAPI document. `public` = security explicitly allows anonymous ({} entry or empty list). */
-export function operations(spec: any): Operation[] {
+export function operations(spec: any, opts: {undeclaredSecurity?: 'public' | 'protected'} = {}): Operation[] {
   const global = spec.security;
   const out: Operation[] = [];
   for (const [p, item] of Object.entries<any>(spec.paths ?? {}))
     for (const m of METHODS) {
       const op = item?.[m];
       if (!op) continue;
+      const declared = Array.isArray(op.security) || Array.isArray(global);
       const security = op.security ?? global ?? [];
-      out.push({method: m.toUpperCase(), path: p, operationId: op.operationId, tags: op.tags ?? [], public: !security.length || security.some((s: any) => !Object.keys(s).length), params: [...p.matchAll(/\{([^}]+)\}/g)].map(x => x[1])});
+      const isPublic = declared ? !security.length || security.some((s: any) => !Object.keys(s).length) : (opts.undeclaredSecurity ?? 'public') === 'public';
+      out.push({method: m.toUpperCase(), path: p, operationId: op.operationId, tags: op.tags ?? [], public: isPublic, securityDeclared: declared, params: [...p.matchAll(/\{([^}]+)\}/g)].map(x => x[1])});
     }
   return out;
 }

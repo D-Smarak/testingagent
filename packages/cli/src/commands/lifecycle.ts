@@ -59,6 +59,8 @@ export function register(program: Command) {
       const metrics = await (await fetch(server + '/metrics')).text();
       const ttl = Number(metrics.match(/testingagent_bao_token_ttl_seconds (\d+)/)?.[1]);
       if (Number.isFinite(ttl)) checks.push({name: 'openbao-token-ttl', available: ttl > 48 * 3600, detail: Math.round(ttl / 3600) + ' h remaining'});
+      const sealed = metrics.match(/testingagent_bao_sealed (\d)/)?.[1];
+      if (sealed !== undefined) checks.push({name: 'openbao-unsealed', available: sealed === '0', detail: sealed === '0' ? 'unsealed' : 'OpenBao is sealed; run testingagent up to unseal'});
     } catch {}
     show({root, sdk, checks});
     if (checks.some(c => !c.available)) process.exitCode = 1;

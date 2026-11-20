@@ -57,3 +57,34 @@ test('Flutter summaries distinguish missing cases from passing cases and use tim
   assert.deepEqual(flutterFrameStats('130.222 flutter: TA_FRAME_TIMING_US 100000\n150.225 flutter: TA_FRAME_TIMING_US 8000,18000', 140),
     {frames: 2, over16ms: 1, p95Ms: 18});
 });
+
+test('Flutter framework exceptions are counted once, separately from overflow and layout errors', () => {
+  const log = [
+    '30.0 E/flutter: ══╡ EXCEPTION CAUGHT BY WIDGETS LIBRARY ╞════',
+    '30.1 E/flutter: Another exception was thrown: Null check operator used on a null value',
+    '30.2 E/flutter: ══╡ EXCEPTION CAUGHT BY RENDERING LIBRARY ╞════',
+    '30.3 E/flutter: A RenderFlex overflowed by 42 pixels on the bottom.',
+    '30.4 E/flutter: Another exception was thrown: A RenderFlex overflowed by 12 pixels on the right.',
+    '30.5 E/flutter: Another exception was thrown: RenderBox was not laid out: RenderRepaintBoundary',
+    '10.0 E/flutter: ══╡ EXCEPTION CAUGHT BY GESTURE LIBRARY ╞════',
+  ].join('\n');
+  const counts = flutterErrorCounts(log, 20);
+  assert.equal(counts['framework-exception'], 2);
+  assert.equal(counts.overflow, 2);
+  assert.equal(counts['layout-error'], 1);
+});
+
+test('the broker refuses to install an APK whose manifest package is not the granted package', async () => {
+  const {DeviceBroker, apkPackageReader} = await import('../../packages/worker/src/android/broker.ts');
+  const original = apkPackageReader.read;
+  apkPackageReader.read = async () => 'com.nepolive.nepo_live';
+  try {
+    const broker = new DeviceBroker('serial-that-does-not-exist', dev);
+    await assert.rejects(() => broker.adb(['install', '-r', '/tmp/prod.apk']), (e: any) => e.deviceCommandRefused === true && e.policyBlocked === true);
+    apkPackageReader.read = async () => undefined;
+    await assert.rejects(() => broker.adb(['install', '-r', '/tmp/unknown.apk']), /not the granted package/);
+    await assert.rejects(() => new DeviceBroker('serial', null).adb(['install', '-r', '/tmp/x.apk']), /not the granted package/);
+  } finally {
+    apkPackageReader.read = original;
+  }
+});

@@ -62,6 +62,11 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
   deny('command not allowlisted');
 }
 
+/** Reads an APK's manifest package. Replaceable in tests; resolved lazily to avoid an import cycle with the install engine. */
+export const apkPackageReader = {
+  read: async (file: string, signal?: AbortSignal): Promise<string | undefined> => (await import('../engines/install.ts')).apkPackage(file, signal),
+};
+
 export class DeviceBroker {
   readonly pkg: string | null;
   constructor(readonly serial: string, pkg: string | null, private readonly guard?: LeaseGuard, private readonly signal?: AbortSignal) {
@@ -71,6 +76,14 @@ export class DeviceBroker {
     checkAdbCommand(args, this.pkg);
     this.guard?.assertValid();
     if (this.signal?.aborted) throw Error('Job aborted');
+    if (args[0] === 'install') {
+      // The allowlist above checks flags only; the APK itself must declare the broker's granted package.
+      const declared = this.pkg ? await apkPackageReader.read(args.at(-1)!, this.signal) : undefined;
+      if (!this.pkg || declared !== this.pkg) {
+        throw Object.assign(Error(`Device command refused (APK package ${declared ?? 'unknown'} is not the granted package)`), {deviceCommandRefused: true, policyBlocked: true});
+      }
+      this.guard?.assertValid();
+    }
     if (hierarchyDump(args) || (args[0] === 'shell' && args[1] === 'input')) {
       await this.assertForeground();
       this.guard?.assertValid();

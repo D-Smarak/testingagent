@@ -55,6 +55,9 @@
         "-master.volumeSizeLimitMB=256",
         "-volume.max=16"
       ],
+      "environment": {
+        "GOMEMLIMIT": "240MiB"
+      },
       "ports": [
         "127.0.0.1:18333:8333"
       ],

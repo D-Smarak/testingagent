@@ -4,7 +4,7 @@ import path from 'node:path';
 import tls from 'node:tls';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {Assertion} from '../../../../contracts/src/index.ts';
-import {deviceReady} from '../../android/adb.ts';
+import {deviceGone, deviceReady} from '../../android/adb.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, type Bounds} from '../../android/diagnostics.ts';
 import {compileFlow} from '../../android/flow.ts';
@@ -112,9 +112,13 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
     occlusion?: {control: Bounds; keyboard: Bounds}}[] = [];
   let currentStep: string | undefined;
   try {
-    return await executeFlow(verifiedApk);
+    const result = await executeFlow(verifiedApk);
+    // A step that "failed" because the USB link dropped mid-flow is an interruption, not an app defect.
+    if (result.status !== 'passed' && await deviceGone(broker)) return interrupted(result.evidence);
+    return result;
   } catch (error) {
     if (!(error instanceof AndroidObservationError)) throw error;
+    if (await deviceGone(broker)) return interrupted([]);
     const summary = error.message;
     return {status: 'blocked' as const, summary, evidence: [await logEvidence(dir, 'android-flow.json',
       JSON.stringify({steps: report, blockedAt: currentStep, reason: summary}, null, 2))], details: {blockedAt: currentStep}};
@@ -123,6 +127,12 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
     if (!existing && !signal?.aborted && (!ctx.guard || ctx.guard.valid())) {
       await broker.adb(['reverse', '--remove', portSpec]);
     }
+  }
+
+  async function interrupted(previous: any[]) {
+    return {status: 'blocked' as const, summary: 'Android device disconnected during the flow; no app outcome recorded',
+      evidence: [...previous, await logEvidence(dir, 'android-interrupted.json', JSON.stringify({steps: report, interruptedAt: currentStep}, null, 2))],
+      details: {interrupted: true, recoverableDevice: true, interruptedAt: currentStep}};
   }
 
   async function executeFlow(candidate: string) {

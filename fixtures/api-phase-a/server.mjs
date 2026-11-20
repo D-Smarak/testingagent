@@ -18,6 +18,10 @@ export function start() {
     '/api/v1/public/feed/': {get: op([{}])},
     '/api/v1/leaky/': {get: op(auth)},
     '/api/v1/coins/claim/': {post: op(auth)},
+    '/api/v1/flaky/': {get: op(auth)},
+    '/api/v1/administrator/limited/': {get: op(auth)},
+    '/api/v1/me/drafts/': {get: op(auth)},
+    '/api/v1/me/drafts/{id}/': {get: op(auth), patch: op(auth)},
   }};
   const who = req => tokens.get((req.headers.authorization || '').replace('Bearer ', ''));
   const json = (res, status, body, headers = {}) => res.writeHead(status, {'content-type': 'application/json', ...headers}).end(JSON.stringify(body));
@@ -52,6 +56,11 @@ export function start() {
       return req.method === 'PATCH' ? json(res, 200, n) : json(res, 200, n); // bug: no ownership check
     }
     if (p === '/api/v1/public/feed/') return json(res, 200, []);
+    // Inconclusive answers: none of these proves an authorization decision.
+    if (p === '/api/v1/flaky/') return json(res, 503, {error: 'upstream unavailable'});
+    if (p === '/api/v1/administrator/limited/') return json(res, 429, {error: 'slow down'});
+    if (p === '/api/v1/me/drafts/') return u ? json(res, 200, {results: [{id: 7}]}) : json(res, 401, {});
+    if (/^\/api\/v1\/me\/drafts\/\d+\/$/.test(p)) return !u ? json(res, 401, {}) : u.id === 1 ? json(res, 500, {}) : json(res, 404, {}); // owner baseline fails
     if (p === '/api/v1/leaky/') return json(res, 200, {secret: 'leak'}); // bug: no auth
     if (p === '/api/v1/coins/claim/' && req.method === 'POST') {
       if (!u) return json(res, 401, {});
