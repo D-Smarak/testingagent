@@ -37,6 +37,8 @@ test('the diff guard rejects new external URLs and process execution, but not ex
   assert.equal(guardDiff(diff('src/api.ts', ["fetch('https://api.app.test/v2')", "fetch('http://127.0.0.1:8080/x')"]), {original: () => "const base = 'https://api.app.test/v1';"}).ok, true);
   assert.deepEqual(rules(guardDiff(diff('src/util.ts', ["import {execSync} from 'node:child_process';"]), {original: () => ''})), ['new-process-execution']);
   assert.deepEqual(rules(guardDiff(diff('app/views.py', ['subprocess.run(cmd, shell=True)']), {original: () => ''})), ['new-process-execution']);
+  assert.deepEqual(rules(guardDiff(diff('src/x.js', ['eval(userInput)'], []), {original: () => ''})), ['new-process-execution']);
+  assert.equal(guardDiff(diff('src/parse.ts', ['const m = /(\\d+)/.exec(text);', 'await page.evaluate(() => 1);']), {original: () => ''}).ok, true, 'ordinary .exec()/.evaluate() calls are not process execution');
 });
 
 test('the diff guard rejects oversized diffs', () => {

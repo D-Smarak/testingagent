@@ -32,6 +32,7 @@ function insideRepo(root, rel) {
   const real = fs.realpathSync(path.join(root, rel));
   const base = fs.realpathSync(root);
   if (real !== base && !real.startsWith(base + path.sep)) throw Error('Path escapes the repository');
+  if (FORBIDDEN.test(path.relative(base, real).split(path.sep).join('/'))) throw Error('Path not allowed');
   return real;
 }
 

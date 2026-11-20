@@ -21,7 +21,8 @@ const TEST_FILE = /(^|\/)([^/]+\.(test|spec|e2e)\.[a-z0-9]+|test_[^/]+\.py|[^/]+
 const CONFIG_FILE = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb|tsconfig[^/]*\.json|[^/]*\.config\.(js|cjs|mjs|ts)|\.babelrc|\.eslintrc[^/]*|pubspec\.(yaml|lock)|analysis_options\.yaml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle\.properties|AndroidManifest\.xml|Info\.plist|Podfile(\.lock)?|requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg)|poetry\.lock|Pipfile(\.lock)?|tox\.ini|pytest\.ini|Makefile|Dockerfile[^/]*|Containerfile[^/]*|docker-compose[^/]*\.ya?ml|compose[^/]*\.ya?ml|\.gitignore|\.gitattributes|\.env[^/]*|[^/]*\.(pem|key|jks|keystore|p12)|go\.(mod|sum)|Cargo\.(toml|lock))$/i;
 const CI_PATH = /(^|\/)(\.github|\.gitlab|\.circleci|\.buildkite|\.husky)\//;
 const ALLOWLIST = /(allow|deny|white|black|block)[-_]?list|permissions?\.(json|ya?ml)|policy\.(json|ya?ml|rego)/i;
-const EXEC = /\b(child_process|execSync|execFile|spawnSync|spawn\(|exec\(|subprocess\.|os\.system|os\.popen|Runtime\.getRuntime\(\)\.exec|ProcessBuilder|Process\.(run|start)\(|shell\s*=\s*True|eval\(|new Function\(|vm\.runIn|`[^`]*\$\([^)]*\)[^`]*`)/;
+// Standalone exec/spawn/eval calls only: `regex.exec(...)` or `page.evaluate(...)` are ordinary code.
+const EXEC = /\b(child_process|execSync|execFile|spawnSync|subprocess\.|os\.system|os\.popen|Runtime\.getRuntime\(\)\.exec|ProcessBuilder|Process\.(run|start)\(|shell\s*=\s*True|new Function\(|vm\.runIn)|(?<![\w.])(exec|spawn|eval)\(|`[^`]*\$\([^)]*\)[^`]*`/;
 const URL = /\b(?:https?|wss?|ftp):\/\/([a-z0-9.-]+)(?::\d+)?/gi;
 const LOOPBACK = /^(localhost|127(?:\.\d+){3}|\[?::1\]?|0\.0\.0\.0|[a-z0-9-]+\.(?:test|invalid|example|localhost))$/i;
 

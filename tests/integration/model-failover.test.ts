@@ -187,3 +187,16 @@ test('golden benchmark: frozen suite, deterministic scoring, metered as tier ben
   assert.equal(scoreCase({expected: {accept: ['false']}}, {accept: 'false'}), true);
   assert.equal(scoreCase({expected: {accept: ['false']}}, undefined), false);
 });
+
+test('a provider key failure is not a model outage: no cooldown, no failover rows', async () => {
+  const before = (await h.db.query('SELECT count(*)::int AS n FROM model_usage')).rows[0].n;
+  const key = gateway.key;
+  gateway.key = async () => { throw Error('OpenRouter key must be imported into OpenBao first'); };
+  try {
+    await assert.rejects(() => request('acme/primary:free'), /OpenBao/);
+  } finally {
+    gateway.key = key;
+  }
+  assert.equal(cooldowns.size, 0);
+  assert.equal((await h.db.query('SELECT count(*)::int AS n FROM model_usage')).rows[0].n, before);
+});

@@ -109,6 +109,9 @@ async function attempt(pool: pg.Pool, jobId: string | null, body: any, model: an
   if (!Number.isFinite(promptRate) || !Number.isFinite(completionRate)) throw Error('Unknown model pricing');
   // Deliberately conservative: count text bytes as tokens and reserve image allowance.
   const reservation = (encoded.length + imageCount * 20000) * promptRate + maxTokens * completionRate + Number(model.pricing?.request || 0);
+  // Resolve the provider key before metering: a sealed or unreachable secret store is not a model outage and must
+  // never cool candidates down or be recorded as a provider failure.
+  const key = await gateway.key();
   const id = crypto.randomUUID();
   const client = await pool.connect();
   try {
@@ -130,7 +133,7 @@ async function attempt(pool: pg.Pool, jobId: string | null, body: any, model: an
   try {
     r = await gateway.send(config.openrouterUrl + '/chat/completions', {
       method: 'POST',
-      headers: {Authorization: 'Bearer ' + (await gateway.key()), 'Content-Type': 'application/json', 'X-Title': 'TestingAgent internal pilot'},
+      headers: {Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'TestingAgent internal pilot'},
       body: JSON.stringify({...body, model: model.id, stream: false, max_tokens: maxTokens, usage: {include: true}}),
       signal: AbortSignal.timeout(budget.requestTimeoutSeconds * 1000),
     });
