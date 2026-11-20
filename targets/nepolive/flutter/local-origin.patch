@@ -1,0 +1,45 @@
+--- a/lib/api/endpoints.dart
++++ b/lib/api/endpoints.dart
+@@ -0,0 +1,3 @@
++const taOrigin = String.fromEnvironment('TA_ORIGIN');
++const taWebsocketOrigin = String.fromEnvironment('TA_WS_ORIGIN');
++
+@@ -6,3 +9,3 @@
+-const kUrlBase = 'https://dev.nepolive.com/api/v1';
+-const kUrlBaseDev = 'https://dev.nepolive.com/api/v1';
+-const kUrlBaseStg = 'https://dev.nepolive.com/api/v1';
++const kUrlBase = '$taOrigin/api/v1';
++const kUrlBaseDev = '$taOrigin/api/v1';
++const kUrlBaseStg = '$taOrigin/api/v1';
+@@ -16 +19 @@
+-const kUrlSocketBase = "https://dev.nepolive.com";
++const kUrlSocketBase = '$taOrigin';
+@@ -18 +21 @@
+-    "wss://dev.nepolive.com/msg/ws/chat/"; // Private messaging WebSocket (Nepolive-Private-Messaging)
++    "$taWebsocketOrigin/msg/ws/chat/"; // Private messaging WebSocket (Nepolive-Private-Messaging)
+@@ -20 +23 @@
+-    "wss://dev.nepolive.com/ws/stream/"; // Live stream chat WebSocket (Nepo-Live-Chat)
++    "$taWebsocketOrigin/ws/stream/"; // Live stream chat WebSocket (Nepo-Live-Chat)
+@@ -22 +25 @@
+-    "wss://dev.nepolive.com/ws/stream-list/"; // Stream list WebSocket (Nepo-Live-Chat)
++    "$taWebsocketOrigin/ws/stream-list/"; // Stream list WebSocket (Nepo-Live-Chat)
+--- a/lib/main_dev.dart
++++ b/lib/main_dev.dart
+@@ -1,0 +2 @@
++import 'testingagent_transport.dart';
+@@ -4 +5,4 @@
+-void main() => AppBootstrap(AppFlavor.dev);
++void main() {
++  installLocalTransport();
++  AppBootstrap(AppFlavor.dev);
++}
+--- a/lib/others/app_bootstrap.dart
++++ b/lib/others/app_bootstrap.dart
+@@ -84,2 +84 @@
+-          await _initializeFirebase();
+-          unawaited(_initializeAppServicesAfterStartup());
++          // TestingAgent local builds omit Firebase and native startup providers.
+--- a/lib/api/dio_instance.dart
++++ b/lib/api/dio_instance.dart
+@@ -42,0 +43 @@
++    ..options.headers['X-TestingAgent-Run'] = const String.fromEnvironment('TA_RUN_ID')

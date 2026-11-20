@@ -1,0 +1,8 @@
+appId: com.nepolive.nepo_live.dev
+name: Signed-out dev startup
+---
+- launchApp
+- runFlow:
+    commands:
+      - tapOn: Skip intro
+      - assertVisible: Apply

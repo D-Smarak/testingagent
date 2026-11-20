@@ -54,10 +54,12 @@ export const websocketTargetSchema = z.object({
 });
 export const flutterTargetSchema = z.object({
   kind: z.literal('flutter'), id, environment: z.string(), repo: z.string(),
+  sdkVersion: z.string().regex(/^\d+\.\d+\.\d+$/).optional(),
+  androidPlatforms: z.array(z.enum(['android-arm', 'android-arm64', 'android-x64'])).min(1).optional(),
   flavors: z.partialRecord(z.enum(['dev', 'stg']), z.object({packageName, entrypoint: z.string()})).refine(f => Object.keys(f).length > 0, 'At least one flavor is required'),
   buildOverlay: z.object({patch: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/)}).optional(),
   dotenv: z.object({mode: z.enum(['synthetic', 'synthetic+overlay']).default('synthetic'), overlayRef: z.string().optional()}).default({mode: 'synthetic'}),
-  matrix: z.object({profiles: z.array(z.string()).default([]), textScales: z.array(z.number().min(0.5).max(3)).default([1, 1.3]), keyboard: z.boolean().default(true)}).optional(),
+  matrix: z.object({profiles: z.array(z.string()).default([]), textScales: z.array(z.number().min(0.5).max(3)).default([1, 1.3]), keyboard: z.boolean().default(true), harness: z.string().optional()}).optional(),
   screenRegistry: z.string().optional(),
   maestroFlowsDir: z.string().optional(),
   deepLinks: z.object({schemes: z.array(z.string()), hosts: z.array(z.string())}).default({schemes: [], hosts: []}),

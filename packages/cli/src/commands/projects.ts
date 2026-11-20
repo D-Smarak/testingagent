@@ -24,11 +24,18 @@ export function register(program: Command) {
     .option('--device <serial>')
     .option('--env <name>', 'Environment (Phase A projects)')
     .option('--package <name>', 'Allowlisted Android package for device engines')
+    .option('--target <id>', 'Target id from the project manifest')
+    .option('--scenario <id>', 'Reviewed Android flow id')
+    .option('--build-job <id>', 'Local Flutter build job to install')
+    .option('--build-sha256 <digest>', 'Expected SHA-256 of that local APK')
+    .option('--certificate-sha256 <digest>', 'Loopback HTTPS certificate SHA-256 for a dev build')
     .option('--wait')
     .action(async (name, opts) => {
       const p = await projectByName(name);
       const device = opts.device || (p.config.packageName || opts.package ? attachedSerial() : undefined);
-      const job = await adminApi('/jobs', {projectId: p.id, engine: opts.engine || (p.config.packageName ? 'maestro' : 'playwright'), deviceId: device, environment: opts.env, packageName: opts.package, input: {}});
+      const input = {buildJobId: opts.buildJob, buildSha256: opts.buildSha256, pinnedSha256: opts.certificateSha256};
+      const job = await adminApi('/jobs', {projectId: p.id, engine: opts.engine || (p.config.packageName ? 'maestro' : 'playwright'),
+        deviceId: device, environment: opts.env, packageName: opts.package, targetId: opts.target, scenarioId: opts.scenario, input});
       if (opts.wait) await waitJob(job.id);
       else show(job);
     });

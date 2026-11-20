@@ -1,0 +1,7 @@
+appId: com.nepolive.nepo_live.dev
+name: Signed-out invitation deep link
+---
+- launchApp
+- assertVisible: Skip intro
+- openLink: nepolive:/invite/TA-A3-UNSEEDED
+- assertVisible: Try again

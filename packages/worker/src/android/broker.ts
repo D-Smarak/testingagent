@@ -8,6 +8,9 @@ import type {LeaseGuard} from '../lease.ts';
  */
 const LOGCAT_FORBIDDEN = /^(-c|--clear|-G|--buffer-size|-P|--prune|-L)/;
 const TCP = /^tcp:\d{2,5}$/;
+const point = (v: string) => /^\d{1,5}$/.test(v);
+const hierarchyDump = (args: string[]) => args.length === 5 &&
+  args[0] === 'shell' && args[1] === '-tt' && args[2] === 'uiautomator' && args[3] === 'dump' && args[4] === '/dev/tty';
 
 export function checkAdbCommand(args: string[], pkg: string | null): void {
   const deny = (why: string) => {
@@ -23,6 +26,8 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
     return;
   }
   if (a0 === 'reverse') {
+    if (args.length === 2 && a1 === '--list') return;
+    if (args.length === 4 && a1 === '--no-rebind' && TCP.test(a2) && TCP.test(a3)) return;
     if (args.length === 3 && TCP.test(a1) && TCP.test(a2)) return;
     if (args.length === 3 && a1 === '--remove' && TCP.test(a2)) return;
     deny('only explicit tcp reverse mappings may be added or removed');
@@ -40,9 +45,18 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
     if (a1 === 'pidof' && own(a2) && args.length === 3) return;
     if (a1 === 'date' && args.length <= 3) return;
     if (a1 === 'am' && a2 === 'start' && a3 === '-n' && args.length === 5 && pkg && args[4].startsWith(pkg + '/')) return;
+    if (a1 === 'am' && a2 === 'start' && a3 === '-a' && args.length === 9 &&
+        args[4] === 'android.intent.action.VIEW' && args[5] === '-d' && /^[a-z0-9:/._-]+$/i.test(args[6]) &&
+        args[7] === '-p' && own(args[8])) return;
     if (a1 === 'am' && a2 === 'force-stop' && own(a3) && args.length === 4) return;
     if (a1 === 'pm' && a2 === 'clear' && own(a3) && args.length === 4) return;
     if (a1 === 'cmd' && a2 === 'package' && a3 === 'resolve-activity' && args.length === 8 && args[4] === '--brief' && args[5] === '-c' && args[6] === 'android.intent.category.LAUNCHER' && own(args[7])) return;
+    if (pkg && hierarchyDump(args)) return;
+    if (pkg && a1 === 'input') {
+      if (a2 === 'keyevent' && args.length === 4 && ['KEYCODE_BACK', 'KEYCODE_ENTER', 'KEYCODE_TAB'].includes(a3)) return;
+      if (a2 === 'tap' && args.length === 5 && args.slice(3).every(point)) return;
+      if (a2 === 'swipe' && args.length === 8 && args.slice(3, 7).every(point) && args[7] === '350') return;
+    }
     deny('shell command not allowlisted');
   }
   deny('command not allowlisted');
@@ -57,7 +71,19 @@ export class DeviceBroker {
     checkAdbCommand(args, this.pkg);
     this.guard?.assertValid();
     if (this.signal?.aborted) throw Error('Job aborted');
+    if (hierarchyDump(args) || (args[0] === 'shell' && args[1] === 'input')) {
+      await this.assertForeground();
+      this.guard?.assertValid();
+      this.signal?.throwIfAborted();
+    }
     return run(adb, ['-s', this.serial, ...args], {timeout: opts.timeout ?? 15000, signal: this.signal});
+  }
+  async assertForeground() {
+    const result = await this.adb(['shell', 'dumpsys', 'activity', 'activities'], {timeout: 5000});
+    const packages = [...result.stdout.matchAll(/\b(?:topResumedActivity|mResumedActivity)\s*[:=]\s*ActivityRecord\{[^\r\n]*?\bu\d+\s+([\w.]+)\//g)].map(match => match[1]);
+    if (!this.pkg || result.code !== 0 || packages.length === 0 || packages.some(pkg => pkg !== this.pkg)) {
+      throw Object.assign(Error('The granted Android package is not the only resumed app'), {policyBlocked: true});
+    }
   }
   /** Launch the app's launcher activity, resolved from the device instead of hardcoding it. */
   async launch() {

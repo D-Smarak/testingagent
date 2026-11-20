@@ -216,6 +216,35 @@
           "schemaPath": "/chat/api/schema/"
         }
       ]
+    },
+    {
+      "kind": "flutter",
+      "id": "nepolive-android",
+      "environment": "local",
+      "repo": "nepolive-flutter",
+      "sdkVersion": "3.41.8",
+      "androidPlatforms": ["android-arm64"],
+      "buildOverlay": {
+        "patch": "targets/nepolive/flutter/local-origin.patch",
+        "sha256": "3ca5aa45c4f83f937d34c67081cc66f50d8afdcffac29047f9d4c42ab1e7f6e9"
+      },
+      "flavors": {
+        "dev": {
+          "packageName": "com.nepolive.nepo_live.dev",
+          "entrypoint": "lib/main_dev.dart"
+        }
+      },
+      "matrix": {
+        "textScales": [1, 1.3],
+        "keyboard": true,
+        "harness": "targets/nepolive/flutter/matrix.dart"
+      },
+      "screenRegistry": "targets/nepolive/flutter/screens.json",
+      "maestroFlowsDir": "targets/nepolive/flutter/flows",
+      "deepLinks": {
+        "schemes": ["nepolive"],
+        "hosts": []
+      }
     }
   ],
   "suites": {},

@@ -1,0 +1,15 @@
+appId: com.nepolive.nepo_live.dev
+name: Signed-out invitation field ergonomics
+---
+- runFlow: startup.yaml
+- tapOn:
+    className: android.widget.EditText
+- assertKeyboard: visible
+- assertVisible: Apply
+- pressKey: HIDE_KEYBOARD
+- assertKeyboard: hidden
+- tapOn:
+    className: android.widget.EditText
+- assertKeyboard: visible
+- scroll: DOWN
+- assertKeyboard: hidden
