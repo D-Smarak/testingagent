@@ -1,8 +1,14 @@
-import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';import crypto from 'node:crypto';import {adminApi,server} from './admin.ts';import {runtime} from '../apps/coordinator/src/config.ts';import {db} from '../apps/coordinator/src/db.ts';import {root,state,run} from '../packages/worker/src/runtime.ts';import {assertPackage} from '../packages/worker/src/engines.ts';
-const out=path.join(state,'reports');fs.mkdirSync(out,{recursive:true});const record=(id:string,value:any)=>fs.writeFileSync(path.join(out,'acceptance-'+id+'.json'),JSON.stringify({time:new Date().toISOString(),...value},null,2));
+import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';import crypto from 'node:crypto';import {adminApi,server} from './admin.ts';import {runtime} from '../apps/coordinator/src/config.ts';import {db} from '../apps/coordinator/src/db.ts';import {state,run} from '../packages/worker/src/runtime.ts';import {assertPackage} from '../packages/worker/src/engines.ts';
+const out=process.env.TESTINGAGENT_REPORT_DIR ?? path.join(state,'reports');fs.mkdirSync(out,{recursive:true});const record=(id:string,value:any)=>fs.writeFileSync(path.join(out,'acceptance-'+id+'.json'),JSON.stringify({time:new Date().toISOString(),...value},null,2));
 try{
  for(const url of ['/api/v1/overview','/api/v1/projects','/api/v1/settings/budget'])assert.equal((await fetch(server+url)).status,401);
- const worker=JSON.parse(fs.readFileSync(path.join(root,'.secrets/worker.json'),'utf8'));assert.equal((await fetch(server+'/api/v1/settings/budget',{headers:{Authorization:'Bearer '+worker.token}})).status,403);
+ const pairing=await adminApi('/pairing',{});
+ const joined=await fetch(server+'/api/v1/worker/join',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({code:pairing.code,name:'core-worker-scope-check',capabilities:{engines:[]}})});
+ assert.equal(joined.status,200);
+ const worker=await joined.json() as {id:string;token:string};
+ try{assert.equal((await fetch(server+'/api/v1/settings/budget',{headers:{Authorization:'Bearer '+worker.token}})).status,403);}
+ finally{await adminApi('/workers/'+worker.id+'/revoke',{});}
  await assert.rejects(()=>adminApi('/projects',{name:'denied-package-'+crypto.randomUUID(),packageName:'com.android.settings'}),/Only the authorized pilot/);
  assert.throws(()=>assertPackage('com.android.settings'));assert.throws(()=>assertPackage('not.our.pilot'));
  const snap=await adminApi('/overview');/* /overview lists only the newest 100 jobs; look historical jobs up directly (same assertions). */const web=(await db.query("SELECT id FROM jobs WHERE engine='repair' AND status='passed' AND device_id IS NULL ORDER BY created_at LIMIT 1")).rows[0];assert(web);

@@ -29,10 +29,12 @@ Models enter a tier pool only after `testingagent models probe` passes ($0 price
 | Free tier pools: Nemotron 3.5 Lightning, LFM 3 1.7B, ERNIE 5.5 Flash, Nemotron 3 Ultra, Nemotron 3 Nano Omni, Nemotron 3.5 Super VL | All passed live probes on 2026-11-21. Golden suite: Nemotron 3 Ultra 8/10, ERNIE 5.5 Flash 8/10; the others are not yet scored | `wave-1/model-probe-*.json`, `final/golden-benchmark*.json` |
 | Google AI Studio free tier (`aistudio/`): Gemini 3.5 Flash, Gemini 3.5 Flash-Lite, Gemini 3.1 Flash-Lite | Second $0 provider (A4). Live free-tier attestation passed (paid-only `gemini-3.1-pro-preview` refused with a free-tier 429, limit 0). Probes with image verdicts passed. Golden suite 10/10, 10/10 and 9/10, the best scores recorded. They lead the `deep`/`vision` (Flash) and `light`/`standard` (Flash-Lite) pools; the OpenRouter models remain failover | `A4/gemini-attestation.json`, `A4/gemini-probes.json`, `A4/gemini-golden-benchmark.json`, `A4/provider-live.json` |
 | Visual UX review (`ux-review`) and grounded diagnosis (`diagnose`) | A4 model engines. Live controls passed: clean pages produced no findings, injected instructions were ignored, a hostile repository's canary was never read, and an incident with no code behind it stayed inconclusive | `A4/summary.json` |
+| TestingAgent-owned Tier 2 AVDs | Startup and keyboard on four display profiles, boot gated at 6 GiB available and one running AVD | `A5/avd-sweep.tsv`, `A5/avd-repeats.txt` |
 | APK audit (`apk-audit`) | Deterministic manifest, signing and bundled-content audit. Live on the 701 MB dev APK: 35 checks, 8 P3 findings, no values emitted | `A4/apk-audit-live.json` |
 
 ## Trial (integrated; live value still being measured)
 
+- **Scheduler and retention.** The 6.25-hour scheduled run passed with 374 samples, zero false-pass closures and $0 model spend. Scheduled-only retention removed 34 artifacts while the fingerprint for 778 protected artifacts matched. See `A5/soak-verdict.json` and `A5/retention-run.json`.
 - **Bug dossier HTML and SARIF export:** check whether developers act on it directly. Retire the HTML if SARIF in an IDE turns out to be enough.
 - **Job MCP tools:** `search_code`, `lookup_openapi`, `get_correlated_logs` and `get_incident_history`. Correlated logs stay empty until NepoLive logs `X-TestingAgent-Run`.
 - **Diff guard and taint boundary:** measure false rejects on real Pi repairs. It accepted 7 of 7 historical patches.
@@ -50,7 +52,6 @@ Models enter a tier pool only after `testingagent models probe` passes ($0 price
 
 - **Google Gemma 4 (26B/31B), Ling 3.2 Flash, Particle 1:** free and tool-capable, but rate limited during probing. Gemma 4 on AI Studio passed the live probes on 2026-11-21, including images. Its golden runs were inconclusive because of Google 503 "high demand" errors, so it has no score and no pool place yet. Benchmark again off-peak.
 - **AI Studio Gemini 3.6 Flash:** passed the probe, then answered 429 on all 10 golden cases (its free quota appears tiny). **Gemini 3.7/3.8 Flash:** probes timed out at 90 s. Look again after the next quota reset.
-- **Emulator tier (Android AVD profiles):** a second Tier 2 device source when no physical phone is attached.
 - **Biome / ESLint for TypeScript:** only if `tsc` leaves real gaps. Do not run both.
 - **Local Ollama for the `light` tier:** useful only if account quota keeps blocking triage. Measure RAM against value first.
 

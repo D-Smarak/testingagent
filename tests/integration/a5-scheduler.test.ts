@@ -20,6 +20,8 @@ const manifest = (schedules: any[]) => ({schemaVersion: 2, name: 'it-a5', enviro
 const smoke = {name: 'smoke', cadence: 'smoke', environment: 'local', intervalMinutes: 20, jitterSeconds: 0,
   jobs: [{engine: 'web', target: 'site', coverageRoutes: 2}, {engine: 'ux-review'}, {engine: 'mobile-flow', packageName: 'com.nepolive.nepo_live.dev', device: 'emulator'}]};
 const security = {name: 'security', cadence: 'security', environment: 'local', intervalMinutes: 360, jobs: [{engine: 'repo-secrets'}]};
+const smokeIntervalMs = smoke.intervalMinutes * 60_000;
+const firstTickMs = (Math.floor(Date.now() / smokeIntervalMs) + 1) * smokeIntervalMs + 5000;
 const enable = (on: boolean) => h.admin('PUT', '/api/v1/settings/scheduler', {enabled: on});
 const runs = async (name: string) => (await h.db.query('SELECT r.* FROM schedule_runs r JOIN schedules s ON s.id=r.schedule_id WHERE s.name=$1 ORDER BY r.slot_at', [name])).rows;
 
@@ -49,7 +51,7 @@ test('slots are idempotent; coverage picks unvisited routes; a missing device sk
   assert.equal((await tick(h.db, {now: Date.now()})).ran, false, 'scheduler is off by default');
   await enable(true);
   await h.db.query("INSERT INTO screen_coverage(project_id,environment_id,surface,location,device_profile,last_visited_at,visit_count,discovered_by) VALUES($1,$2,'web','/a','web-desktop',now(),1,'scenario'),($1,$2,'web','/c','web-desktop',now()-interval '1 day',1,'scenario')", [projectId, envId]);
-  const now = Date.now() + 60_000;
+  const now = firstTickMs;
   const first = await tick(h.db, {now, random: () => 0});
   const slot = first.slots.find(s => s.schedule === 'smoke')!;
   assert.ok(slot, JSON.stringify(first));
@@ -66,7 +68,7 @@ test('slots are idempotent; coverage picks unvisited routes; a missing device sk
   assert.equal((await h.db.query('SELECT count(*)::int AS n FROM jobs WHERE schedule_run_id IS NOT NULL')).rows[0].n, 2 + 1);
   // Next slot while the previous run is still active.
   await h.db.query("UPDATE schedules SET next_run_at=now() - interval '1 minute' WHERE name='smoke'");
-  const next = await tick(h.db, {now: now + 20 * 60_000, random: () => 0});
+  const next = await tick(h.db, {now: now + smokeIntervalMs, random: () => 0});
   assert.equal(next.slots.find(s => s.schedule === 'smoke')!.reason, 'previous run still active');
 });
 
@@ -93,7 +95,7 @@ test('a down target opens the environment breaker without a product incident; sl
   await h.db.query("UPDATE jobs SET status='cancelled' WHERE status IN ('queued','running')");
   await tick(h.db);
   await h.db.query("UPDATE schedules SET next_run_at=now() - interval '1 minute'");
-  const skipped = await tick(h.db, {now: Date.now() + 40 * 60_000});
+  const skipped = await tick(h.db, {now: firstTickMs + 2 * smokeIntervalMs});
   assert.ok(skipped.slots.filter(s => s.status !== 'duplicate').every(s => s.status === 'skipped' && /target down/.test(s.reason ?? '')), JSON.stringify(skipped.slots));
   assert.ok(skipped.slots.some(s => s.status === 'skipped'));
   await h.db.query("UPDATE circuit_breakers SET next_probe_at=now() - interval '1 second'");
@@ -103,7 +105,7 @@ test('an open model breaker defers model jobs while deterministic jobs still run
   await h.db.query("UPDATE schedule_runs SET status='passed'");
   await h.db.query("INSERT INTO circuit_breakers(key,state,failures,opened_at,next_probe_at,last_error) VALUES('models','open',3,now(),now()+interval '10 minutes','quota') ON CONFLICT(key) DO UPDATE SET state='open',next_probe_at=excluded.next_probe_at");
   await h.db.query("UPDATE schedules SET next_run_at=now() - interval '1 minute'");
-  const r = await tick(h.db, {now: Date.now() + 80 * 60_000});
+  const r = await tick(h.db, {now: firstTickMs + 4 * smokeIntervalMs});
   const slot = r.slots.find(s => s.schedule === 'smoke')!;
   assert.equal(slot.status, 'enqueued', JSON.stringify(slot));
   assert.match(slot.reason!, /ux-review: model breaker open/);

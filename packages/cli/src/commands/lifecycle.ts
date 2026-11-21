@@ -21,7 +21,7 @@ export async function join(name = 'fedora-local') {
 export function register(program: Command) {
   program.command('auth').description('Display the local admin token for intentional interactive login').action(() => console.log(runtime.adminToken));
 
-  program.command('doctor').option('--json').action(async () => {
+  program.command('doctor').option('--json').option('--no-android', 'Skip Android discovery').action(async opts => {
     const checks: any[] = [];
     for (const [name, cmd, args] of [
       ['podman', 'podman', ['info', '--format', '{{.Host.Security.Rootless}}']],
@@ -29,6 +29,7 @@ export function register(program: Command) {
       ['node', process.execPath, ['--version']],
       ['java', path.join(root, '.tools/jdk17/bin/java'), ['-version']],
     ] as [string, string, string[]][]) {
+      if (name === 'adb' && opts.android === false) continue;
       try {
         const r = await run(cmd, args, {timeout: 10000});
         checks.push({name, available: r.code === 0, detail: (r.stdout + r.stderr).slice(0, 500)});
@@ -50,8 +51,10 @@ export function register(program: Command) {
     } catch {
       checks.push({name: 'gemini-key', optional: true, available: false, detail: 'Optional: place .secrets/gemini.key and run testingagent up to enable Google AI Studio free tier'});
     }
-    const attached = await run(adb, ['devices'], {timeout: 5000});
-    checks.push({name: 'authorized-android', available: attached.stdout.split('\n').some(l => /\sdevice$/.test(l)), detail: 'Authorize the USB device before mobile acceptance'});
+    if (opts.android !== false) {
+      const attached = await run(adb, ['devices'], {timeout: 5000});
+      checks.push({name: 'authorized-android', available: attached.stdout.split('\n').some(l => /\sdevice$/.test(l)), detail: 'Authorize the USB device before mobile acceptance'});
+    }
     const available = availableMemoryBytes();
     checks.push({name: 'memory', available: available > 512 * 1024 ** 2, detail: Math.round(available / 1024 ** 2) + ' MiB available'});
     const disk = fs.statfsSync(root);
