@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import net from 'node:net';
 import {spawn} from 'node:child_process';
-import {devicePackage, type EngineResult} from '../../../contracts/src/index.ts';
+import {devicePackage, isSubscriptionModel, type EngineResult} from '../../../contracts/src/index.ts';
 import {root, state} from '../config.ts';
 import {run, env, api, evidence, evidenceDir, logEvidence, credentials, underWorkspace} from '../runtime.ts';
 import {DeviceBroker} from '../android/broker.ts';
@@ -21,6 +21,7 @@ import {runPi} from './pi.ts';
 import {UNTRUSTED_RULE, untrustedSnippet} from '../shared/untrusted.ts';
 import {guardDiff} from './diff-guard.ts';
 import {captureCorrelatedLogs} from '../shared/logs.ts';
+import {codexIndependentReview} from './codex-review.ts';
 
 export {allowedFile} from './paths.ts';
 export {independentChecks} from './checks.ts';
@@ -210,7 +211,18 @@ export async function repair(job: any, signal?: AbortSignal, ctx: EngineContext 
 }
 
 /** Structured verdict through a forced tool call. Missing or malformed output never counts as acceptance. */
+const REVIEW_SYSTEM = 'Independently review the source patch against the registered requirement. Respond only with JSON {"accept":true|false,"reason":"..."}. Do not infer anything beyond the patch and verified test output. ' + UNTRUSTED_RULE;
+const reviewInput = (requirement: string, patch: string, checkOutput: string) =>
+  `Requirement: ${requirement}\nPatch:\n${untrustedSnippet(patch, 'candidate-patch', 60000)}\nVerified check output:\n${untrustedSnippet(checkOutput, 'check-output', 8000)}`;
+
 async function independentReview(dir: string, items: any[], token: string, model: string, requirement: string, patch: string, checkOutput: string) {
+  if (isSubscriptionModel(model)) {
+    // Owner-approved Codex subscription reviewer, isolated in bubblewrap (repair/codex-review.ts).
+    const r = await codexIndependentReview(model, REVIEW_SYSTEM, reviewInput(requirement, patch, checkOutput));
+    items.push(await logEvidence(dir, 'independent-review.json', JSON.stringify({reviewer: r.model, ms: r.ms, tokens: r.tokens, verdict: r.value})));
+    if (typeof r.value.accept !== 'boolean' || typeof r.value.reason !== 'string') throw Error('Independent reviewer did not return a valid verdict');
+    return r.value as {accept: boolean; reason: string};
+  }
   const review = await fetch(credentials().server + '/model/v1/chat/completions', {
     method: 'POST',
     headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
@@ -219,8 +231,8 @@ async function independentReview(dir: string, items: any[], token: string, model
       tools: [{type: 'function', function: {name: 'record_verdict', description: 'Record an independent review decision after evaluating the patch and test output.', parameters: {type: 'object', properties: {accept: {type: 'boolean'}, reason: {type: 'string'}}, required: ['accept', 'reason'], additionalProperties: false}}}],
       tool_choice: {type: 'function', function: {name: 'record_verdict'}},
       messages: [
-        {role: 'system', content: 'Independently review the source patch against the registered requirement. Respond only with JSON {"accept":true|false,"reason":"..."}. Do not infer anything beyond the patch and verified test output. ' + UNTRUSTED_RULE},
-        {role: 'user', content: `Requirement: ${requirement}\nPatch:\n${untrustedSnippet(patch, 'candidate-patch', 60000)}\nVerified check output:\n${untrustedSnippet(checkOutput, 'check-output', 8000)}`},
+        {role: 'system', content: REVIEW_SYSTEM},
+        {role: 'user', content: reviewInput(requirement, patch, checkOutput)},
       ],
     }),
   });

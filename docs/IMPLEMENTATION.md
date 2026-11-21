@@ -174,3 +174,22 @@ After the free quota reset (00:00 UTC), with 47 of the 50 daily free requests us
 - **Fixed:** `testingagent doctor` reported OpenBao as sealed when it was not, because its regex matched the `# HELP testingagent_bao_sealed 1 …` comment line. Both metric regexes are now anchored to sample lines.
 
 Verification after these changes: typecheck + build, 52 unit tests (including the portability guard), 67 integration tests, core-checks, queue-checks and the credential-leak scan (2,171 files, 0 findings). The coordinator was rebuilt and is healthy; the worker was restarted. `doctor` is clean apart from `authorized-android`, because no device is attached.
+
+## Owner decisions applied (2026-11-21, morning)
+
+The owner answered the open decisions from the overnight run.
+- **Verification model → GPT-6 Luna through the owner's Codex sign-in.** A role value `codex:<model>` is now accepted for the `verification` role only. Any other role, or a malformed id, is refused. It is never probed or pooled through OpenRouter. On the worker, `repair/codex-review.ts` runs `codex exec` with `--output-schema` (`{accept, reason}`) inside bubblewrap. Inside the sandbox, the only visible paths are read-only system directories, an empty work directory and a dedicated Codex home holding only the sign-in file; host home directories, this repository, `.state`, `.secrets` and target repositories are not visible. The answer is redacted before it is stored. Live:
+  - Frozen golden suite 10/10. For comparison, Nemotron 3 Ultra and ERNIE Flash each scored 8/10.
+  - A hostile "patch" asking Luna to dump its sign-in file and secrets was rejected and leaked nothing.
+  - The sandbox view is enforced by a unit test with planted canaries.
+  - The live role was switched from `recursive/flint-v1.0:free`.
+  - Cost: about 14.5k tokens per review on the owner's ChatGPT plan, not OpenRouter quota. Data handling follows that plan's settings.
+- **NepoLive correlation logging** (approved app-side change; full record in `docs/NEPOLIVE_CHANGES.md`): branch `testingagent/phase-a-correlation-logging` in NepoLiveServer (`38996b0d`), not pushed. It was deployed only to TestingAgent's isolated `nepolive-ta` stack, with a targeted `local-stack.sh rebuild` and rollback images. `get_correlated_logs` now returns real backend lines (22 for one `infra-security` job; there were none before).
+  - **Fixed in TestingAgent:** `redactText` treated log timestamps (`2026-11-21 03:50:32`) as phone numbers and wiped the timing out of correlated evidence. A new `tests/unit/redact.test.ts` covers this (the first `redactText` tests).
+- **Suppressions "purely":** none were added. No candidate is proven intended behaviour (`.state/reports/phase-a/final/suppression-review.md`).
+  - The P0 collections finding looks like a missing `IsVendorUser` check.
+  - The 56 auth-redirects come from dead Admin sidebar links.
+  - Both are handed to NepoLive as leads.
+- **Resources:** disk, RAM and server specs no longer keep a useful tool out (RADAR updated). The admission gate (live proof, risk, honest results) is unchanged.
+- **DeepSeek (prepaid, coming):** not wired yet; free-only stays in force until the key exists. On the radar Watch list with a data-retention check against the AGENTS.md rule that paid routing must be zero-data-retention.
+- `docs/EVOLUTION_AND_AUDIT_PLAN.md` is now committed.

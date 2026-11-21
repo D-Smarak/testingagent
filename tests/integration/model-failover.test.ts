@@ -203,6 +203,26 @@ test('golden benchmark: frozen suite, deterministic scoring, metered as tier ben
   assert.equal(scoreCase({expected: {accept: ['false']}}, undefined), false);
 });
 
+test('a codex: subscription reviewer is accepted only for the verification role and never probed through the gateway', async () => {
+  const before = (await h.db.query("SELECT value FROM settings WHERE key='models'")).rows[0].value;
+  try {
+    const roles = {triage: 'acme/primary:free', coding: 'acme/primary:free', vision: 'acme/vision:free', escalation: 'acme/primary:free'};
+    const okPut = await h.admin('PUT', '/api/v1/settings/models', {...roles, verification: 'codex:gpt-6-luna'});
+    assert.equal(okPut.status, 200, JSON.stringify(okPut.body));
+    const wrongRole = await h.admin('PUT', '/api/v1/settings/models', {...roles, coding: 'codex:gpt-6-luna', verification: 'acme/primary:free'});
+    assert.equal(wrongRole.status, 400);
+    assert.match(wrongRole.body.error, /only allowed for: verification/);
+    const badId = await h.admin('PUT', '/api/v1/settings/models', {...roles, verification: 'codex:../../bin/sh'});
+    assert.notEqual(badId.status, 200);
+    sent.length = 0;
+    const probes = await h.admin('POST', '/api/v1/models/probe', {});
+    assert.ok(!JSON.stringify(probes.body).includes('codex:'), 'subscription reviewer is not probed via OpenRouter');
+    assert.ok(sent.every(b => !String(b.model).startsWith('codex:')));
+  } finally {
+    await h.db.query("UPDATE settings SET value=$1 WHERE key='models'", [before]);
+  }
+});
+
 test('a provider key failure is not a model outage: no cooldown, no failover rows', async () => {
   const before = (await h.db.query('SELECT count(*)::int AS n FROM model_usage')).rows[0].n;
   const key = gateway.key;

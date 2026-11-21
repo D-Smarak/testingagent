@@ -38,6 +38,12 @@ services:
           - nepolive_mailpit
   nepolive_api:
     container_name: nepolive_ta_api
+    # Server image source: NepoLiveServer by default, or an owner-approved testingagent/* worktree (local-stack.sh).
+    build:
+      context: ${TA_NEPOLIVE_SERVER_DIR}
+    environment:
+      # Opt-in X-TestingAgent-Run log tagging (inert unless the server build contains the middleware).
+      TESTINGAGENT_CORRELATION_LOGGING: "1"
     networks:
       nepolive_net:
         aliases:
@@ -45,18 +51,30 @@ services:
           - nepolive-api
   nepolive_celery_worker:
     container_name: nepolive_ta_celery_worker
+    build:
+      context: ${TA_NEPOLIVE_SERVER_DIR}
+    environment:
+      TESTINGAGENT_CORRELATION_LOGGING: "1"
     networks:
       nepolive_net:
         aliases:
           - nepolive_celery_worker
   nepolive_celery_beat:
     container_name: nepolive_ta_celery_beat
+    build:
+      context: ${TA_NEPOLIVE_SERVER_DIR}
+    environment:
+      TESTINGAGENT_CORRELATION_LOGGING: "1"
     networks:
       nepolive_net:
         aliases:
           - nepolive_celery_beat
   nepolive_user_data_consumer:
     container_name: nepolive_ta_user_data_consumer
+    build:
+      context: ${TA_NEPOLIVE_SERVER_DIR}
+    environment:
+      TESTINGAGENT_CORRELATION_LOGGING: "1"
     networks:
       nepolive_net:
         aliases:

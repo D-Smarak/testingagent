@@ -8,7 +8,8 @@ export function redactText(s: string): string {
     .replace(/\bsk-(?:or-v1-)?[a-zA-Z0-9_-]{12,}\b/g, '[REDACTED]')
     .replace(/((?:Bearer|Token|Basic)\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED-EMAIL]')
-    .replace(/(?<![\w/.-])\+?\d[\d -]{8,14}\d(?![\w/.-])/g, '[REDACTED-PHONE]');
+    // Phone numbers, but not ISO dates/times ("2026-11-21 03:50:32" in log lines is evidence, not PII).
+    .replace(/(?<![\w/.:-])\+?\d[\d -]{8,14}\d(?![\w/.:-])/g, m => (/^\d{4}-\d{2}-\d{2}(?:[ T]\d{2})?$/.test(m) ? m : '[REDACTED-PHONE]'));
 }
 
 export function redactHeaders(headers: Record<string, string> | {name: string; value: string}[]) {

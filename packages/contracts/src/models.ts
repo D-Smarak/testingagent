@@ -30,6 +30,15 @@ export const ROLE_TIER: Record<string, ModelTier> = {
   vision: 'vision',
 };
 
+/**
+ * Owner-approved subscription reviewer (2026-11-21): `codex:<model>` runs a role through the owner's local Codex
+ * CLI sign-in instead of the metered OpenRouter gateway. It is not pay-per-token and never part of a tier pool.
+ * Only the roles listed here may use one; the worker runs it inside a bubblewrap sandbox (see repair/codex-review.ts).
+ */
+export const SUBSCRIPTION_MODEL = /^codex:[a-z0-9][a-z0-9.-]{0,63}$/;
+export const SUBSCRIPTION_ROLES: readonly string[] = ['verification'];
+export const isSubscriptionModel = (id: unknown) => typeof id === 'string' && SUBSCRIPTION_MODEL.test(id);
+
 /** Provider-side routers pick models opaquely; they are never admissible as candidates (Reject list #7). */
 export const ROUTER_MODEL = /^openrouter\/|(^|\/)auto(:|$)/i;
 

@@ -4,10 +4,14 @@ Reads the resolved compose config on stdin. Build args are passed to podman and 
 import json, subprocess, sys
 config = json.load(sys.stdin)
 project = sys.argv[1]
+only = set(sys.argv[2:])  # optional service names: build only their images
+unknown = only - set(config['services'])
+if unknown:
+    sys.exit('unknown services: ' + ', '.join(sorted(unknown)))
 groups = {}
 for name, svc in config['services'].items():
     build = svc.get('build')
-    if not build:
+    if not build or (only and name not in only):
         continue
     key = (build['context'], build.get('dockerfile', 'Dockerfile'), json.dumps(build.get('args') or {}, sort_keys=True), build.get('target'))
     tag = svc.get('image') or f'{project}-{name}'

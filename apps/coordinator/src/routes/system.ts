@@ -3,7 +3,7 @@ import type {FastifyInstance} from 'fastify';
 import {digest, equal, redact, runtime} from '../config.ts';
 import {admin} from '../auth/guards.ts';
 import {setting} from '../db/settings.ts';
-import {accountQuota, cooldowns, modelProbes, modelsCatalog, probeFresh, tierSettings} from '../models.ts';
+import {accountQuota, cooldowns, gateway, modelProbes, modelsCatalog, probeFresh, tierSettings} from '../models.ts';
 import {benchmarkModel, probeModel} from '../services/model-probe.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +11,7 @@ import {root} from '../config.ts';
 import {buildDossier, renderDossierHtml, renderSarif} from '../services/dossier.ts';
 import {buildDigest, digestMarkdown} from '../services/digest.ts';
 import {config} from '../config.ts';
-import {MODEL_TIERS, ROLE_TIER, modelTierSchema, modelTiersSchema} from '../../../../packages/contracts/src/models.ts';
+import {MODEL_TIERS, ROLE_TIER, SUBSCRIPTION_ROLES, isSubscriptionModel, modelTierSchema, modelTiersSchema} from '../../../../packages/contracts/src/models.ts';
 import {baoSealed, baoStatus} from '../secrets/bao.ts';
 import type {Deps} from './types.ts';
 
@@ -99,8 +99,14 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     admin(req);
     const value = req.body;
     for (const role of ['triage', 'coding', 'vision', 'verification', 'escalation']) if (typeof value[role] !== 'string') throw Error('Missing model role ' + role);
-    const catalog = await modelsCatalog();
-    for (const model of Object.values(value)) if (!catalog.data.some((m: any) => m.id === model)) throw Error('Unavailable model ' + model);
+    const catalog = await gateway.catalog();
+    for (const [role, model] of Object.entries(value)) {
+      if (isSubscriptionModel(model)) {
+        if (!SUBSCRIPTION_ROLES.includes(role)) throw Object.assign(Error(`Subscription model ${model} is only allowed for: ${SUBSCRIPTION_ROLES.join(', ')}`), {statusCode: 400});
+        continue;
+      }
+      if (!catalog.data.some((m: any) => m.id === model)) throw Error('Unavailable model ' + model);
+    }
     await db.query("UPDATE settings SET value=$1 WHERE key='models'", [value]);
     return value;
   });
@@ -110,6 +116,7 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     const roles = await setting('models', db);
     const catalog = await modelsCatalog(true);
     return Object.entries(roles).map(([role, id]) => {
+      if (isSubscriptionModel(id)) return {role, id, provider: 'codex-subscription', available: null, note: 'Runs on the worker through the local Codex sign-in; not in the OpenRouter catalog'};
       const m = catalog.data.find((m: any) => m.id === id);
       return {role, id, available: !!m, inputModalities: m?.architecture?.input_modalities, toolCalling: m?.supported_parameters?.includes('tools'), pricing: m?.pricing};
     });
@@ -132,7 +139,7 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     const roles = (await setting('models', db)) ?? {};
     const tier = req.body?.tier ? modelTierSchema.parse(req.body.tier) : undefined;
     const requested: string[] = Array.isArray(req.body?.models) && req.body.models.length ? req.body.models
-      : tier ? tiers.tiers[tier] : [...new Set([...Object.values(tiers.tiers).flat(), ...Object.entries(roles).filter(([r]) => ROLE_TIER[r]).map(([, m]) => m as string)])];
+      : tier ? tiers.tiers[tier] : [...new Set([...Object.values(tiers.tiers).flat(), ...Object.entries(roles).filter(([r, m]) => ROLE_TIER[r] && !isSubscriptionModel(m)).map(([, m]) => m as string)])];
     if (requested.length > 12 || requested.some(m => typeof m !== 'string')) throw Object.assign(Error('Probe at most 12 models per call'), {statusCode: 400});
     const results = [];
     for (const model of requested) {

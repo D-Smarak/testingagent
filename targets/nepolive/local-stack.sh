@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run an isolated local NepoLive dev stack for TestingAgent (rootless Podman, loopback-only ports,
 # fresh nepolive-ta_* volumes). Compose itself reads nepolive-infra/.env.dev; this script never does.
-# Usage: targets/nepolive/local-stack.sh up|ps|logs <service>|stop|config-check
+# Usage: targets/nepolive/local-stack.sh up|rebuild <service...>|ps|logs <service>|stop|config-check
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ta_root="$(cd "$here/../.." && pwd)"
@@ -22,6 +22,11 @@ export NEPOLIVE_MAILPIT_SMTP_HOST_PORT=11035 NEPOLIVE_MAILPIT_UI_HOST_PORT=18035
 export NEPOLIVE_HTTP_HOST_PORT=127.0.0.1:8088 NEPOLIVE_HTTPS_HOST_PORT=127.0.0.1:8443
 export PUBLIC_HOST=localhost APP_HOST=app.localhost ADMIN_HOST=admin.localhost CODE_HOST=code.localhost
 export TA_NEPOLIVE_ADMIN_DIR="${TA_NEPOLIVE_ADMIN_DIR:-$(dirname "$infra")/NepoLive-Admin}"
+# NepoLiveServer build source. Owner-approved local changes live on testingagent/phase-a-<topic> branches in
+# TestingAgent-owned worktrees (see docs/NEPOLIVE_CHANGES.md); the newest such worktree is used when present.
+ta_server_worktree="$ta_root/.state/worktrees/nepolive-server-correlation"
+if [[ -z "${TA_NEPOLIVE_SERVER_DIR:-}" && -d "$ta_server_worktree/Nepolive" ]]; then TA_NEPOLIVE_SERVER_DIR="$ta_server_worktree"; fi
+export TA_NEPOLIVE_SERVER_DIR="${TA_NEPOLIVE_SERVER_DIR:-$infra/NepoLiveServer}"
 export TA_LETSENCRYPT_DIR="$ta_root/.state/targets/nepolive/letsencrypt"
 mkdir -p "$TA_LETSENCRYPT_DIR"
 # The server mounts real push credentials (Firebase, APNs) from OPS_SECRETS_DIR. Locally we mount inert
@@ -42,7 +47,13 @@ compose=(docker-compose --project-name nepolive-ta --env-file "$infra/.env.dev" 
 case "${1:-ps}" in
   # Sequential builds: parallel Podman builds of the shared Dockerfiles hit API EOFs and DNS failures.
   # Build each distinct image once with the podman CLI (heavy parallel builds through the API socket failed).
-  up) "${compose[@]}" config --format json | python3 "$here/build-images.py" nepolive-ta && "${compose[@]}" up -d --no-build ;;
+  up) echo "NepoLiveServer build source: $TA_NEPOLIVE_SERVER_DIR ($(git -C "$TA_NEPOLIVE_SERVER_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null) $(git -C "$TA_NEPOLIVE_SERVER_DIR" rev-parse --short HEAD 2>/dev/null))" >&2
+      "${compose[@]}" config --format json | python3 "$here/build-images.py" nepolive-ta && "${compose[@]}" up -d --no-build ;;
+  # Rebuild and recreate only the named services (others, and their source trees, are left alone).
+  rebuild) shift; [[ $# -gt 0 ]] || { echo "usage: $0 rebuild <service...>" >&2; exit 2; }
+      echo "NepoLiveServer build source: $TA_NEPOLIVE_SERVER_DIR ($(git -C "$TA_NEPOLIVE_SERVER_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null) $(git -C "$TA_NEPOLIVE_SERVER_DIR" rev-parse --short HEAD 2>/dev/null))" >&2
+      "${compose[@]}" config --format json | python3 "$here/build-images.py" nepolive-ta "$@" && "${compose[@]}" up -d --no-build --no-deps "$@" \
+        && { "${compose[@]}" exec -T nginx nginx -s reload >/dev/null 2>&1 || true; } ;;  # nginx caches upstream IPs
   ps) "${compose[@]}" ps ;;
   logs) "${compose[@]}" logs --no-color --tail="${3:-200}" "$2" ;;
   stop) "${compose[@]}" stop ;;
@@ -54,6 +65,8 @@ c=json.load(sys.stdin)
 print("volumes:", sorted(v.get("name") for v in c["volumes"].values()))
 for svc in c["services"].values():
     ports=[str(p.get("host_ip","0.0.0.0"))+":"+str(p.get("published")) for p in svc.get("ports",[])]
-    print(svc.get("container_name"), ports)' ;;
-  *) echo "usage: $0 up|ps|logs <service>|stop|config-check|config-summary" >&2; exit 2 ;;
+    build=svc.get("build",{}).get("context","")
+    flag=(svc.get("environment") or {}).get("TESTINGAGENT_CORRELATION_LOGGING")
+    print(svc.get("container_name"), ports, ("build=" + build.rstrip("/").split("/")[-1]) if build else "", ("correlation=" + flag) if flag else "")' ;;
+  *) echo "usage: $0 up|rebuild <service...>|ps|logs <service>|stop|config-check|config-summary" >&2; exit 2 ;;
 esac

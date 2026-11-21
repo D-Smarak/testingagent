@@ -1,14 +1,14 @@
 # TestingAgent tool and model radar
 
 Last review: 2026-11-21. Review the radar after each weekly `testingagent digest` and prune it every quarter.
-TestingAgent is an internal debugging system. The radar exists to keep it lean, not to collect tools.
+TestingAgent is an internal debugging system. The radar exists to keep its tools proven and useful, not to collect them; resource size alone is never a reason to reject one.
 
 ## Admission gate: a cloned tool is not an integrated tool
 
 An item moves from **Trial** to **Adopt** only when all five lines are recorded in `.state/reports/`:
 
 1. **Problem:** the digest gap or target need it closes.
-2. **Cost:** memory cap and operating cost. Prefer a stateless CLI over a resident daemon.
+2. **Cost:** memory cap and operating cost, recorded for awareness. The owner decided on 2026-11-21 that disk, RAM and server specs must not keep a useful tool out. Prefer a stateless CLI over a resident daemon when both are equally capable.
 3. **Risk:** policy class, egress, secret or taint exposure, and license.
 4. **Live proof:** a run against a fixture or local target with measured precision, runtime and failures.
 5. **Retirement trigger:** the condition that removes it. The default is 90 days unused or superseded.
@@ -24,6 +24,7 @@ Models enter a tier pool only after `testingagent models probe` passes ($0 price
 | Ruff 0.17.6 (E9, F), Bandit 1.9.4 | Python undefined names, injection and crypto leads | same |
 | `tsc --noEmit`, `dart analyze` (project toolchains) | Stack-native type and analyzer errors | same |
 | Gitleaks, Trivy, Schemathesis | Secrets, dependency CVEs, schema fuzzing (A2) | `A2/verification.json` |
+| GPT-6 Luna via the owner's Codex sign-in (`codex:gpt-6-luna`, verification role only) | Independent patch review; golden suite 10/10; isolated in bubblewrap | `final/codex-review-live.json` |
 | Gatus (`health`, 96 MiB) and Mailpit (`mail-test`, 64 MiB) | Health probes; local OTP and reset email flows | `wave-1/mailpit-live.json` |
 | Free tier pools: Nemotron 3.5 Lightning, LFM 3 1.7B, ERNIE 5.5 Flash, Nemotron 3 Ultra, Nemotron 3 Nano Omni, dots-3-note, Nemotron 3.5 Super VL | All passed live probes on 2026-11-21. Golden suite: Nemotron 3 Ultra 8/10, ERNIE 5.5 Flash 8/10; the others are not yet scored | `wave-1/model-probe-*.json`, `final/golden-benchmark*.json` |
 
@@ -36,6 +37,8 @@ Models enter a tier pool only after `testingagent models probe` passes ($0 price
 - **LFM 3 1.7B in `light`:** it serves live, but its golden run was 7/10 inconclusive because of upstream 429s. Benchmark it again before it moves ahead of other candidates.
 
 ## Watch (not integrated; reasons to look again)
+
+- **DeepSeek API (prepaid, direct):** the owner plans to buy it. Before it is wired in, check the data-retention terms against the AGENTS.md rule that paid routing must be zero-data-retention, and add spend caps.
 
 - **Google Gemma 4 (26B/31B), Ling 3.2 Flash, Particle 1:** free and tool-capable, but rate limited during probing. Probe and benchmark them again.
 - **Emulator tier (Android AVD profiles):** a second Tier 2 device source when no physical phone is attached.
@@ -52,7 +55,7 @@ Models enter a tier pool only after `testingagent models probe` passes ($0 price
 - Vision-only GUI agents that replace deterministic checks.
 - Provider-side model fallbacks and auto routers such as `openrouter/free` and `*/auto`. The gateway refuses them.
 - Unbounded AI pentesting, aggressive Nuclei templates, `autoRepair: true`, auto-merge and weakened assertions.
-- **Retired 2026-11-21:** `recursive/flint-v1.0:free` as a failover candidate. It lacks forced tool choice. It remains the configured verification role until the owner chooses a replacement.
+- **Retired 2026-11-21:** `recursive/flint-v1.0:free`. It lacks forced tool choice. The owner replaced it as the verification role with GPT-6 Luna through Codex.
 
 ## Quarterly pruning checklist
 
