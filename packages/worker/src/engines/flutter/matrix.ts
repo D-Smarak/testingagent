@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {z} from 'zod';
 import {DEVICE_PROFILES, assertAllowlistedPackage, type Assertion, type TargetConfig} from '../../../../contracts/src/index.ts';
 import {workerConfig} from '../../config.ts';
 import {evidence, evidenceDir, logEvidence, root, run, under} from '../../runtime.ts';
@@ -61,6 +62,40 @@ export function matrixOutcomes(output: string, expected: ReadonlySet<string>) {
 export const matrixShotName = (screen: string, profile: string, scale: string, variant: string) =>
   `shot-${profile}@${scale}x-${variant}-${screen.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'root'}.png`.replace(/[^a-zA-Z0-9._-]/g, '_');
 
+const screenId = z.string().regex(/^[a-z0-9-]{1,70}$/);
+const matrixRegistry = z.array(z.union([screenId, z.strictObject({id: screenId, keyboard: z.literal(false)})])).min(1);
+
+export function matrixScreens(registry: unknown, keyboard: boolean, selection: unknown) {
+  const registered = matrixRegistry.parse(registry);
+  const ids = registered.map(entry => typeof entry === 'string' ? entry : entry.id);
+  if (new Set(ids).size !== ids.length) throw Error('Duplicate Flutter screen in registry');
+  const selected = selection === undefined ? ids : z.array(screenId).min(1).parse(selection);
+  if (selected.some(id => !ids.includes(id))) throw Error('Unknown Flutter screen');
+  return Object.fromEntries(registered.flatMap(entry => {
+    const id = typeof entry === 'string' ? entry : entry.id;
+    return selected.includes(id) ? [[id, keyboard && typeof entry === 'string' ? ['closed', 'open'] : ['closed']]] : [];
+  }));
+}
+
+export function matrixMeasurements(output: string, expected: ReadonlySet<string>) {
+  return output.split('\n').flatMap(line => {
+    if (!line.startsWith('{')) return [];
+    try {
+      const event = JSON.parse(line);
+      if (event.type !== 'print' || !event.message?.startsWith('TA_GEOMETRY ')) return [];
+      const data = JSON.parse(event.message.slice('TA_GEOMETRY '.length));
+      const parsed = z.strictObject({
+        test: z.string(), label: z.string().regex(/^[a-z0-9-]{1,70}$/),
+        targetWidth: z.number().nonnegative(), targetHeight: z.number().nonnegative(),
+        semanticsWidth: z.number().nonnegative(), semanticsHeight: z.number().nonnegative(), minimum: z.number().positive(),
+      }).safeParse(data);
+      return parsed.success && expected.has(parsed.data.test) ? [parsed.data] : [];
+    } catch {
+      return [];
+    }
+  }).slice(0, 2000);
+}
+
 /** Copy the harness's PNGs (only names that match an expected case, only real PNGs, bounded size) into evidence. */
 async function collectShots(from: string, dir: string, expected: ReadonlySet<string>) {
   const out = [];
@@ -88,14 +123,11 @@ export async function flutterTest(job: any, signal?: AbortSignal, ctx: EngineCon
   const matrix = target.matrix;
   if (!matrix?.harness || !target.screenRegistry) throw Error('Flutter matrix harness and screen registry are required');
   const registry: unknown = JSON.parse(fs.readFileSync(under(path.join(root, 'targets'), path.resolve(root, target.screenRegistry)), 'utf8'));
-  if (!Array.isArray(registry) || !registry.length || registry.some(screen => typeof screen !== 'string' || !/^[a-z0-9-]{1,70}$/.test(screen))) {
-    throw Error('Invalid Flutter screen registry');
-  }
+  const screenVariants = matrixScreens(registry, matrix.keyboard, job.input?.screens);
   const profiles = DEVICE_PROFILES.filter(profile => !matrix.profiles.length || matrix.profiles.includes(profile.id));
   if (!profiles.length || matrix.profiles.some(id => !profiles.some(profile => profile.id === id))) throw Error('Unknown Flutter device profile');
-  const variants = matrix.keyboard ? ['closed', 'open'] : ['closed'];
   const expected = new Set(profiles.flatMap(profile => matrix.textScales.flatMap(scale =>
-    variants.flatMap(keyboard => registry.map(screen => `TA|${screen}|${profile.id}|${scale}|${keyboard}`)))));
+    Object.entries(screenVariants).flatMap(([screen, variants]) => variants.map(keyboard => `TA|${screen}|${profile.id}|${scale}|${keyboard}`)))));
   if (!expected.size || expected.size > 500) throw Error('Flutter matrix must contain 1 to 500 cases');
   const flutter = flutterExecutable(target);
   const checkout = fs.mkdtempSync(path.join(dir, 'checkout-'));
@@ -107,12 +139,14 @@ export async function flutterTest(job: any, signal?: AbortSignal, ctx: EngineCon
     ctx.guard?.assertValid();
     const deps = await run(flutter, ['pub', 'get', '--offline', '--enforce-lockfile'], {cwd: checkout, timeout: 120_000, signal, env: flutterEnv});
     if (deps.code !== 0) return {status: 'blocked' as const, summary: 'Flutter dependencies are unavailable for the locked source', evidence: [await logEvidence(dir, 'flutter-pub.log', deps.stdout + deps.stderr)], details: {sourceCommit: commit}};
-    const spec = JSON.stringify({profiles, textScales: [...new Set(matrix.textScales)], screens: [...new Set(registry)], variants});
+    const spec = JSON.stringify({profiles, textScales: [...new Set(matrix.textScales)], screens: Object.keys(screenVariants), screenVariants,
+      variants: matrix.keyboard ? ['closed', 'open'] : ['closed']});
     const shotsDir = path.join(checkout, 'ta-shots');
     if (matrix.screenshots) fs.mkdirSync(shotsDir);
     const checks = await run(flutter, ['test', '--no-pub', '--machine', '--concurrency=1', '--dart-define=TA_MATRIX=' + spec, ...(matrix.screenshots ? ['--dart-define=TA_SHOTS=' + shotsDir] : []), 'test/' + name],
       {cwd: checkout, timeout: 360_000, signal, env: flutterEnv});
     const cases = matrixOutcomes(checks.stdout, expected);
+    const measurements = matrixMeasurements(checks.stdout, expected);
     const shots = matrix.screenshots ? await collectShots(shotsDir, dir, expected) : [];
     const assertions: Assertion[] = cases.map(({name, status}) => {
       const [, screen, profile, scale, keyboard] = name.split('|');
@@ -127,9 +161,12 @@ export async function flutterTest(job: any, signal?: AbortSignal, ctx: EngineCon
     return {
       status: incomplete || (checks.code !== 0 && !failed) ? 'blocked' as const : failed ? 'failed' as const : 'passed' as const,
       summary: `Flutter matrix: ${cases.length - incomplete}/${cases.length} cases completed, ${failed} failed`,
-      evidence: [await logEvidence(dir, 'flutter-matrix.log', checks.stdout + '\n' + checks.stderr), ...shots],
-      details: {sourceCommit: commit, sdkVersion: target.sdkVersion, completed: cases.length - incomplete, failed, incomplete, screenshots: shots.length},
+      evidence: [await logEvidence(dir, 'flutter-matrix.log', checks.stdout + '\n' + checks.stderr), ...shots,
+        ...(measurements.length ? [await logEvidence(dir, 'flutter-matrix-measurements.json', JSON.stringify(measurements, null, 2))] : [])],
+      details: {sourceCommit: commit, sdkVersion: target.sdkVersion, completed: cases.length - incomplete, failed, incomplete, screenshots: shots.length, measurements: measurements.length},
       assertions,
+      coverage: assertions.filter(a => a.status === 'passed' || a.status === 'failed')
+        .map(({probe}) => ({surface: probe.surface, location: probe.location, deviceProfile: probe.deviceProfile})),
     };
   } finally {
     fs.rmSync(checkout, {recursive: true, force: true});

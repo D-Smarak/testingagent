@@ -1,0 +1,63 @@
+import {z} from 'zod';
+import {setTimeout as delay} from 'node:timers/promises';
+import {DeviceBroker} from '../../android/broker.ts';
+import {jobPackage} from '../../android/policy.ts';
+import {evidenceDir, logEvidence} from '../../runtime.ts';
+import type {EngineContext} from '../types.ts';
+
+const inputSchema = z.strictObject({seconds: z.number().int().min(1).max(30).default(5)});
+
+export function profileMetrics({logs, since, memory, top}: {logs: string; since: number; memory: string; top?: {pid: string; output: string}}) {
+  const phases = logs.split('\n').flatMap(line => {
+    const at = Number(line.trim().split(/\s+/, 1)[0]);
+    const record = /\bTA_FRAME_PHASES_US (\d+),(\d+),(\d+)\s*$/.exec(line);
+    return Number.isFinite(at) && at >= since && record ? [record.slice(1).map(Number)] : [];
+  });
+  const p95 = (i: number) => {
+    const ms = phases.map(row => row[i] / 1000).sort((a, b) => a - b);
+    return ms.length ? Number(ms[Math.ceil(ms.length * .95) - 1].toFixed(2)) : undefined;
+  };
+  const pss = /TOTAL PSS:\s*(\d+)/.exec(memory)?.[1] ?? /^\s*TOTAL\s+(\d+)\s+/m.exec(memory)?.[1];
+  let cpuColumn = -1, cpuPercent: number | undefined;
+  for (const line of top?.output.split('\n') ?? []) {
+    const fields = line.trim().split(/\s+/);
+    if (fields[0] === 'PID') cpuColumn = fields.findIndex(value => value === '%CPU' || value === 'CPU%');
+    else if (cpuColumn >= 0 && fields[0] === top?.pid && /^\d+(?:\.\d+)?%?$/.test(fields[cpuColumn] ?? ''))
+      cpuPercent = Number(fields[cpuColumn].replace('%', ''));
+  }
+  return {frames: phases.length, buildP95Ms: p95(0), rasterP95Ms: p95(1), totalP95Ms: p95(2),
+    pssKiB: pss === undefined ? undefined : Number(pss), cpuPercent};
+}
+
+/** Bounded observation of a granted package already running on a TestingAgent AVD. */
+export async function androidProfile(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
+  const {seconds} = inputSchema.parse(job.input);
+  if (job.environment?.kind !== 'local' || !/^emulator-\d+$/.test(job.device_id ?? ''))
+    return {status: 'blocked' as const, summary: 'Profiling requires a TestingAgent-owned local AVD', evidence: []};
+  const pkg = jobPackage(job);
+  const broker = new DeviceBroker(job.device_id, pkg, ctx.guard, signal);
+  const declared = await broker.adb(['emu', 'avd', 'name'], {timeout: 5000});
+  const profile = declared.stdout.trim().split('\n')[0];
+  if (declared.code !== 0 || !/^ta-[a-z0-9-]+$/.test(profile))
+    return {status: 'blocked' as const, summary: 'The running emulator is outside the TestingAgent AVD grant', evidence: []};
+  await broker.assertForeground();
+  const time = await broker.adb(['shell', 'date', '+%s'], {timeout: 5000});
+  const since = Number(time.stdout.trim());
+  if (time.code !== 0 || !Number.isFinite(since) || since < 1)
+    return {status: 'blocked' as const, summary: 'Device clock unavailable for the profile window', evidence: []};
+  await delay(seconds * 1000, undefined, {signal});
+  await broker.assertForeground();
+  const top = await broker.sampleCpu();
+  const memory = await broker.adb(['shell', 'dumpsys', 'meminfo', pkg], {timeout: 5000});
+  const found = await broker.adb(['shell', 'pidof', pkg], {timeout: 5000});
+  const pid = found.stdout.trim();
+  const logcat = found.code === 0 && /^\d{1,10}$/.test(pid)
+    ? await broker.adb(['logcat', '-d', '-v', 'epoch', '--pid=' + pid, '-s', 'flutter'], {timeout: 5000}) : undefined;
+  const metrics = profileMetrics({logs: logcat?.code === 0 ? logcat.stdout : '', since,
+    memory: memory.code === 0 ? memory.stdout : '', top: top?.pid === pid ? top : undefined});
+  const complete = metrics.frames > 0 && metrics.pssKiB !== undefined && metrics.cpuPercent !== undefined;
+  const report = {profile, packageName: pkg, windowSeconds: seconds, ...metrics,
+    boundary: complete ? undefined : 'The observation window did not contain every Flutter frame phase, memory and CPU sample'};
+  return {status: complete ? 'passed' as const : 'blocked' as const, summary: report.boundary ?? 'Captured package-scoped Android profile metrics',
+    details: report, assertions: [], evidence: [await logEvidence(evidenceDir(job.id), 'android-profile.json', JSON.stringify(report, null, 2))]};
+}

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {investigationRecipeSchema} from './investigation.ts';
 import {isAllowlistedPackage} from './android.ts';
 import {environmentSchema} from './environment.ts';
 import {engineSchema} from './engines.ts';
@@ -15,6 +16,22 @@ export const repoRefSchema = z.object({
 
 const packageName = z.string().refine(isAllowlistedPackage, 'Android package is not allowlisted');
 const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/);
+const wsField = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[A-Za-z_][A-Za-z0-9_]{0,49}$/);
+const wsEvent = z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,49}$/);
+export const websocketScenarioSchema = z.strictObject({
+  id,
+  path: z.string().regex(/^\/(?!\/)[A-Za-z0-9_/-]+$/).max(240),
+  identityClaim: wsField,
+  send: z.strictObject({type: wsEvent, recipient: wsField, text: wsField, trace: wsField})
+    .refine(s => new Set(['type', s.recipient, s.text, s.trace]).size === 4, 'Message fields must be distinct'),
+  receive: z.strictObject({
+    acknowledgement: wsEvent, message: wsEvent, delivered: wsEvent, messageId: wsField, status: wsField,
+  }),
+  heartbeat: z.strictObject({request: wsEvent, response: wsEvent, nonce: wsField.refine(s => s !== 'type')}),
+  timeoutMs: z.number().int().min(500).max(65000).default(12000),
+});
+export const websocketScenarioInputSchema = z.strictObject({scenario: id});
+export type WebsocketScenario = z.infer<typeof websocketScenarioSchema>;
 
 export const webTargetSchema = z.object({
   kind: z.literal('web'), id, environment: z.string(),
@@ -97,7 +114,19 @@ export const apiTargetSchema = z.object({
    */
   undeclaredSecurity: z.enum(['public', 'protected']).default('public'),
   fuzz: z.object({maxExamples: z.number().int().min(1).max(50).default(25), maxMinutes: z.number().int().min(1).max(30).default(10), excludePathRegex: z.string().optional()}).optional(),
-  raceProbes: z.array(z.object({method: z.enum(['POST', 'PUT', 'PATCH']), path: z.string(), role: z.enum(['userA', 'userB']).default('userA'), body: z.unknown().optional(), parallel: z.number().int().min(2).max(20).default(10), maxSuccesses: z.number().int().min(0).default(1)})).default([]),
+  raceProbes: z.array(z.object({
+    method: z.enum(['POST', 'PUT', 'PATCH']), path: z.string(), role: z.enum(['userA', 'userB']).default('userA'),
+    body: z.unknown().optional(), parallel: z.number().int().min(2).max(20).default(10), maxSuccesses: z.number().int().min(0).default(1),
+    rejectionStatuses: z.array(z.number().int().min(400).max(499).refine(n => ![401, 403, 429].includes(n))).min(1).max(8).optional(),
+    balance: z.strictObject({
+      path: z.string().regex(/^\/(?!\/)[A-Za-z0-9_/-]+$/),
+      field: z.string().regex(/^[A-Za-z_][A-Za-z0-9_.]{0,79}$/),
+      decimalPlaces: z.number().int().min(0).max(4).default(0),
+      seedMinor: z.number().int().safe(),
+      minDeltaMinor: z.number().int().safe(),
+      maxDeltaMinor: z.number().int().safe(),
+    }).refine(b => b.minDeltaMinor <= b.maxDeltaMinor, 'Balance delta bounds are reversed').optional(),
+  })).default([]),
   /** Client code whose API call sites are checked against the live schema (read-only). */
   clients: z.array(clientAnalyzerSchema).default([]),
   /** How test accounts sign in. Without a recipe, role-based probes report missing accounts instead of guessing. */
@@ -107,6 +136,8 @@ export const apiTargetSchema = z.object({
   /** Private object routes: ids come from User A's listing, then User B tries to read (and locally, empty-write) them. */
   idor: z.array(z.object({list: z.string().startsWith('/'), detail: z.string().startsWith('/'), idField: z.string().optional(), writeMethod: z.enum(['PATCH', 'PUT']).optional()})).default([]),
   wsAuthEndpoints: z.array(z.object({name: z.string(), path: z.string().startsWith('/')})).default([]),
+  websocketScenarios: z.array(websocketScenarioSchema).max(10)
+    .refine(list => new Set(list.map(s => s.id)).size === list.length, 'WebSocket scenario IDs must be unique').default([]),
   adminBasePath: z.string().startsWith('/').optional(),
   /** Additional services behind the same origin: call sites under `prefix` are checked against that schema (prefix stripped). */
   serviceSchemas: z.array(z.object({prefix: z.string().regex(/^\/[a-z0-9-]+$/), schemaPath: z.string().startsWith('/')})).default([]),
@@ -132,6 +163,9 @@ export const flutterTargetSchema = z.object({
     /** Capture one PNG per case (harness writes TA__<screen>__<profile>__<scale>__<variant>.png) for visual UX review. */
     screenshots: z.boolean().default(false)}).optional(),
   screenRegistry: z.string().optional(),
+  widgetJourneys: z.array(z.strictObject({
+    id, files: z.array(z.string().regex(/^test\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+_test\.dart$/)).min(1).max(8),
+  })).max(20).refine(rows => new Set(rows.map(r => r.id)).size === rows.length, 'Widget journey IDs must be unique').default([]),
   maestroFlowsDir: z.string().optional(),
   deepLinks: z.object({schemes: z.array(z.string()), hosts: z.array(z.string())}).default({schemes: [], hosts: []}),
 });
@@ -195,6 +229,7 @@ export const projectV2Schema = z
     stackTags: z.array(stackTagSchema).max(20).default([]),
     invariants: z.array(invariantSchema).max(100).default([]),
     suppressions: z.array(suppressionSchema).max(200).default([]),
+    investigations: z.array(investigationRecipeSchema).max(40).default([]),
     /** 24/7 cadences (A5). Runtime state lives in the coordinator's schedules table. */
     schedules: z.array(scheduleSchema).max(30).default([]),
   })
@@ -211,10 +246,15 @@ export const projectV2Schema = z
       if (!envs.has(s.environment)) ctx.addIssue({code: 'custom', message: `Unknown environment ${s.environment}`, path: ['schedules', i, 'environment']});
       for (const [j, job] of s.jobs.entries()) if (job.target && !targets.has(job.target)) ctx.addIssue({code: 'custom', message: `Unknown target ${job.target}`, path: ['schedules', i, 'jobs', j, 'target']});
     }
-    for (const key of ['invariants', 'suppressions', 'schedules'] as const) {
+    for (const key of ['invariants', 'suppressions', 'schedules', 'investigations'] as const) {
       const ids = (project[key] as {id?: string; name?: string}[]).map(x => x.id ?? x.name);
       if (new Set(ids).size !== ids.length) ctx.addIssue({code: 'custom', message: `${key} ids must be unique`, path: [key]});
     }
+    const repos = new Set(project.repos.map(r => r.id));
+    project.investigations.forEach((recipe, i) => recipe.probes.forEach((probe, j) => {
+      if ('repo' in probe && probe.repo && !repos.has(probe.repo))
+        ctx.addIssue({code: 'custom', message: 'Probe repository must be declared', path: ['investigations', i, 'probes', j, 'repo']});
+    }));
     for (const env of project.environments)
       if (!env.safety.allowedRepairPolicies.includes(project.repairPolicy) && project.repairPolicy !== 'report')
         ctx.addIssue({code: 'custom', message: `Repair policy ${project.repairPolicy} is not permitted in environment ${env.name}`, path: ['repairPolicy']});

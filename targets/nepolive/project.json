@@ -236,6 +236,28 @@
           "path": "/ws/chat/"
         }
       ],
+      "websocketScenarios": [
+        {
+          "id": "private-message-delivery",
+          "path": "/msg/ws/chat/",
+          "identityClaim": "user_id",
+          "send": {
+            "type": "send_message",
+            "recipient": "receiver_id",
+            "text": "text",
+            "trace": "client_message_id"
+          },
+          "receive": {
+            "acknowledgement": "message_confirmation",
+            "message": "message",
+            "delivered": "message_delivered",
+            "messageId": "message_id",
+            "status": "delivery_status"
+          },
+          "heartbeat": {"request": "ping", "response": "pong", "nonce": "client_ts"},
+          "timeoutMs": 65000
+        }
+      ],
       "composeRepo": "nepolive-infra",
       "composeFile": "docker-compose.dev.yaml",
       "serviceSchemas": [
@@ -264,9 +286,9 @@
         "sha256": "3ca5aa45c4f83f937d34c67081cc66f50d8afdcffac29047f9d4c42ab1e7f6e9",
         "files": [
           {
-            "from": "targets/nepolive/flutter/testingagent_transport.dart",
+            "from": "targets/nepolive/flutter/testingagent_transport-profile.dart",
             "to": "lib/testingagent_transport.dart",
-            "sha256": "c9a25a0b1e2a1375d97ca01762d160025fc15fc92e690150ef204566b6680357"
+            "sha256": "ff5b17b1bf3ad67a7acb156b0219fcd88800fe395bce117fa419cdab9a961b8f"
           },
           {
             "from": "targets/nepolive/flutter/AndroidManifest.xml",
@@ -287,10 +309,19 @@
           1.3
         ],
         "keyboard": true,
-        "harness": "targets/nepolive/flutter/matrix.dart",
+        "harness": "targets/nepolive/flutter/matrix-expanded.dart",
         "screenshots": true
       },
-      "screenRegistry": "targets/nepolive/flutter/screens.json",
+      "screenRegistry": "targets/nepolive/flutter/screens-expanded.json",
+      "widgetJourneys": [
+        {"id": "onboarding", "files": ["test/features/auth/onboarding_location_test.dart"]},
+        {"id": "reels", "files": ["test/features/tiktok_feed/reel_comments_disabled_test.dart", "test/features/tiktok_feed/reel_horizontal_swipe_test.dart"]},
+        {"id": "live-room-chat", "files": ["test/features/live_streaming/live_deep_link_screen_test.dart", "test/features/live_streaming/live_chat_connection_test.dart"]},
+        {"id": "private-messaging", "files": ["test/features/messaging/message_delivery_meta_test.dart", "test/features/messaging/chat_command_confirmation_test.dart"]},
+        {"id": "vip-virtual-purchase", "files": ["test/features/vip/vip_member_navigation_test.dart", "test/features/e_store/estore_purchase_contract_test.dart"]},
+        {"id": "checkout", "files": ["test/features/ecom/checkout_recovery_widget_test.dart", "test/features/e_store/estore_checkout_flow_test.dart"]},
+        {"id": "profile", "files": ["test/features/profile_visit/profile_reel_feed_test.dart"]}
+      ],
       "maestroFlowsDir": "targets/nepolive/flutter/flows",
       "deepLinks": {
         "schemes": [
@@ -366,6 +397,158 @@
   ],
   "suppressions": [],
   "suites": {
+    "schema-read-shards": [
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/ecommerce/vendors/",
+          "shard": "commerce-vendors"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/ecom/vendors/",
+          "shard": "legacy-commerce-vendors"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/ecommerce/(products|stores|reviews|product-qa)/",
+          "shard": "commerce-products"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/ecom/(products|stores|reviews|product-qa)/",
+          "shard": "legacy-commerce-products"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/ecommerce/(?!(vendors|products|stores|reviews|product-qa)/)",
+          "shard": "commerce-other"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/ecom/(?!(vendors|products|stores|reviews|product-qa)/)",
+          "shard": "legacy-commerce-other"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/usermanagement/(virtualstore|follow)/",
+          "shard": "profiles-virtual-store"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/usermanagement/(?!(virtualstore|follow)/)",
+          "shard": "profiles-other"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/agent/",
+          "shard": "agent"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/live/",
+          "shard": "live"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/(scrollreels|reels|music)/",
+          "shard": "reels-and-music"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/(affiliate|admin|vendor)/",
+          "shard": "commerce-affiliates"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "includePathRegex": "^/api/v1/(notifications|gaming|rewards|host-ranking|gift-ranking|honor-ranking|rich-ranking|ads|search)/",
+          "shard": "other"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "servicePrefix": "/msg",
+          "shard": "msg"
+        }
+      },
+      {
+        "engine": "api-fuzz",
+        "target": "backend-api",
+        "environment": "local",
+        "input": {
+          "readOnly": true,
+          "servicePrefix": "/chat",
+          "shard": "chat"
+        }
+      }
+    ],
     "ci-gate": [
       {
         "engine": "api-contract",
@@ -552,6 +735,766 @@
           }
         }
       ]
+    }
+  ],
+  "investigations": [
+    {
+      "id": "reel-latency",
+      "question": "Why does a reel take so long to load?",
+      "match": [
+        [
+          "reel",
+          "load"
+        ],
+        [
+          "reels",
+          "latency"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "backend-feed",
+          "kind": "source-read",
+          "repo": "nepolive-server",
+          "file": "apps/ScrollReels/submodules/reel/views.py",
+          "to": 921,
+          "from": 891
+        },
+        {
+          "id": "flutter-init",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/features/tiktok_feed/provider/video_player_provider.dart",
+          "to": 84,
+          "from": 55
+        },
+        {
+          "id": "feed",
+          "kind": "http",
+          "path": "/api/v1/scrollreels/reels/feed/?page_size=10",
+          "method": "GET",
+          "samples": 8,
+          "role": "userA",
+          "arrayAt": "results",
+          "media": {
+            "field": "video_url",
+            "pathPrefixes": [
+              "/media/"
+            ]
+          }
+        },
+        {
+          "id": "feed-anonymous",
+          "kind": "http",
+          "path": "/api/v1/scrollreels/reels/feed/?page_size=10",
+          "method": "GET",
+          "samples": 3,
+          "expectedStatuses": [
+            401
+          ]
+        },
+        {
+          "id": "api-history",
+          "kind": "history",
+          "surface": "api"
+        }
+      ],
+      "boundaries": [
+        "Capture a seeded playable reel through nginx and MinIO plus an Android profile build’s request-to-first-frame interval with the same run marker. The existing October performance baseline came from a different deployment."
+      ],
+      "references": []
+    },
+    {
+      "id": "comment-tap",
+      "question": "Why is the comment button hard to tap?",
+      "match": [
+        [
+          "comment",
+          "tap"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "profile-footer",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/features/tiktok_feed/view/widgets/reel_comment_entry.dart",
+          "to": 38,
+          "from": 19
+        },
+        {
+          "id": "comment-audit",
+          "kind": "source-read",
+          "repo": "nepolive-infra",
+          "file": "BRD/BRD-AGENT/audits/2026-10-27__CR-20261027-003__reel-comments.md",
+          "to": 20,
+          "from": 1
+        },
+        {
+          "id": "flutter-history",
+          "kind": "history",
+          "surface": "flutter"
+        }
+      ],
+      "boundaries": [
+        "The profile footer and Home reel actions use different controls. Confirm which action is hard to tap and capture actual Flutter semantics and hit-test geometry on the affected screen."
+      ],
+      "references": [
+        {
+          "label": "Material touch target guidance",
+          "url": "https://m3.material.io/foundations/designing/structure",
+          "scope": "Material recommends at least 48 × 48 dp for most platforms."
+        },
+        {
+          "label": "Apple HIG button guidance",
+          "url": "https://developer.apple.com/design/human-interface-guidelines/buttons",
+          "scope": "Apple generally recommends a 44 × 44 pt hit region."
+        }
+      ]
+    },
+    {
+      "id": "vip-ux",
+      "question": "Why does the VIP subscription page look weak vs. Poppo, and how should it be improved?",
+      "match": [
+        [
+          "vip",
+          "poppo"
+        ],
+        [
+          "vip",
+          "subscription"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "vip-design",
+          "kind": "source-read",
+          "repo": "nepolive-infra",
+          "file": "BRD/BRD-AGENT/audits/vip-experience-design/design.md",
+          "to": 85,
+          "from": 55
+        },
+        {
+          "id": "vip-ui",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/features/vip/views/widgets/vip_plan_bottom_sheet.dart",
+          "to": 80,
+          "from": 35
+        },
+        {
+          "id": "vip-levels",
+          "kind": "http",
+          "path": "/api/v1/usermanagement/vip/levels/",
+          "method": "GET",
+          "samples": 3,
+          "role": "userA"
+        },
+        {
+          "id": "flutter-history",
+          "kind": "history",
+          "surface": "flutter"
+        }
+      ],
+      "boundaries": [
+        "Compare reviewed screenshots before rating visual hierarchy. A public first-party Poppo tier-by-tier screen reference was unavailable."
+      ],
+      "references": [
+        {
+          "label": "Poppo Live official listing",
+          "url": "https://play.google.com/store/apps/details/Poppo_live?id=com.baitu.qingshu&hl=en_GB",
+          "scope": "Public screenshots and gifting context. The listing does not document exact VIP tier eligibility."
+        },
+        {
+          "label": "LootBar VIP overview",
+          "url": "https://lootbar.gg/blog/en/poppo-live-vip-system-explained-benefits-perks-and-how-to-unlock-them.html",
+          "scope": "Commercial third-party description of VIP tier perks. Treat as a comparison lead pending a verified reference."
+        }
+      ]
+    },
+    {
+      "id": "checkout-delivery",
+      "question": "Why do checkout and delivery timelines differ from standard apps and confuse users?",
+      "match": [
+        [
+          "checkout",
+          "delivery"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "checkout-step",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/features/ecom/cart/enums/checkout_step.dart",
+          "to": 27,
+          "from": 1
+        },
+        {
+          "id": "checkout-design",
+          "kind": "source-read",
+          "repo": "nepolive-infra",
+          "file": "Design/Checkout.md",
+          "to": 55,
+          "from": 24
+        },
+        {
+          "id": "checkout-rules",
+          "kind": "source-read",
+          "repo": "nepolive-infra",
+          "file": "BRD/00_MASTER_BRD.md",
+          "to": 561,
+          "from": 543
+        },
+        {
+          "id": "cart-summary",
+          "kind": "http",
+          "path": "/api/v1/ecommerce/cart/summary/",
+          "method": "GET",
+          "samples": 3,
+          "role": "userA"
+        },
+        {
+          "id": "cart-anonymous",
+          "kind": "http",
+          "path": "/api/v1/ecommerce/cart/summary/",
+          "method": "GET",
+          "samples": 3,
+          "expectedStatuses": [
+            401
+          ]
+        }
+      ],
+      "boundaries": [
+        "Measure buyer-visible steps and dates with seeded cart, address and carrier ETA inputs. State count in source cannot establish customer confusion."
+      ],
+      "references": [
+        {
+          "label": "Baymard checkout research",
+          "url": "https://baymard.com/research-articles/current-state-of-checkout-ux",
+          "scope": "Progression and accessible summaries of completed checkout steps."
+        },
+        {
+          "label": "Baymard delivery date research",
+          "url": "https://baymard.com/research-articles/shipping-speed-vs-delivery-date",
+          "scope": "Show an estimated arrival date or date range for each option."
+        },
+        {
+          "label": "Baymard returns research",
+          "url": "https://baymard.com/research-articles/order-returns-ecommerce-ux",
+          "scope": "Make return completion, status and next actions explicit."
+        }
+      ]
+    },
+    {
+      "id": "vat",
+      "question": "Why is there a VAT error?",
+      "match": [
+        [
+          "vat"
+        ],
+        [
+          "tax",
+          "checkout"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "vat-computation",
+          "kind": "source-read",
+          "repo": "nepolive-server",
+          "file": "apps/Ecommerce/common/vat.py",
+          "to": 76,
+          "from": 18
+        },
+        {
+          "id": "vat-design",
+          "kind": "source-read",
+          "repo": "nepolive-infra",
+          "file": "Design/Checkout.md",
+          "to": 57,
+          "from": 48
+        },
+        {
+          "id": "cart-totals",
+          "kind": "http",
+          "path": "/api/v1/ecommerce/cart/summary/",
+          "method": "GET",
+          "samples": 3,
+          "role": "userA"
+        },
+        {
+          "id": "cart-anonymous",
+          "kind": "http",
+          "path": "/api/v1/ecommerce/cart/summary/",
+          "method": "GET",
+          "samples": 3,
+          "expectedStatuses": [
+            401
+          ]
+        },
+        {
+          "id": "vat-reference",
+          "kind": "offline",
+          "cases": [
+            {
+              "kind": "basis-points",
+              "name": "registered",
+              "baseMinor": 10000,
+              "basisPoints": 1300,
+              "expectedMinor": 1300
+            },
+            {
+              "kind": "basis-points",
+              "name": "half-up",
+              "baseMinor": 50,
+              "basisPoints": 1300,
+              "expectedMinor": 7
+            },
+            {
+              "kind": "basis-points",
+              "name": "nonregistered",
+              "baseMinor": 10000,
+              "basisPoints": 0,
+              "expectedMinor": 0
+            }
+          ]
+        },
+        {
+          "id": "cart-tax-base",
+          "kind": "source-read",
+          "repo": "nepolive-server",
+          "file": "apps/Ecommerce/submodules/cart/views.py",
+          "from": 1003,
+          "to": 1013
+        },
+        {
+          "id": "display-tax-label",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/features/ecom/cart/views/widgets/checkout/checkout_order_summary.dart",
+          "from": 101,
+          "to": 112
+        }
+      ],
+      "boundaries": [
+        "Identify the affected order/cart and vendor registration state on synthetic data. The offline calculator is a reference oracle. It does not call the product or establish a checkout/invoice defect."
+      ],
+      "references": []
+    },
+    {
+      "id": "streaming-cost",
+      "question": "Why is live streaming laggy or resource-hungry?",
+      "match": [
+        [
+          "streaming",
+          "laggy"
+        ],
+        [
+          "streaming",
+          "resource hungry"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "rtc-contract",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "docs/NEPO_LIVE_TENCENT_FUNCTIONAL_SPEC.md",
+          "to": 996,
+          "from": 977
+        },
+        {
+          "id": "live-requirements",
+          "kind": "source-read",
+          "repo": "nepolive-infra",
+          "file": "BRD/derived/31_LiveEntertainment_TencentIntegration_BRD.md",
+          "to": 53,
+          "from": 12
+        },
+        {
+          "id": "edge-health",
+          "kind": "http",
+          "path": "/nginx-health",
+          "method": "GET",
+          "samples": 3
+        },
+        {
+          "id": "android-history",
+          "kind": "history",
+          "surface": "android"
+        },
+        {
+          "id": "device-profile",
+          "kind": "android-profile",
+          "maxAgeMinutes": 240
+        }
+      ],
+      "boundaries": [
+        "Join a licensed Tencent TRTC sandbox with an SDKAppID and short-lived UserSig for each synthetic user, then measure publish/receive jitter, first frame, room recovery, frame rendering, RSS and CPU. The local nginx health path does not exercise media transport."
+      ],
+      "references": [
+        {
+          "label": "Tencent TRTC UserSig documentation",
+          "url": "https://trtc.io/document/38104",
+          "scope": "Tencent requires SDKAppID, UserID and UserSig to initialize or log in to the service."
+        },
+        {
+          "label": "W3C WebRTC statistics",
+          "url": "https://www.w3.org/TR/webrtc-stats/",
+          "scope": "Metric definitions for RTT, jitter and packet loss. Review separate product SLOs."
+        }
+      ]
+    },
+    {
+      "id": "websocket-reconnect",
+      "question": "Why do private-messaging WebSockets drop or take ~1 minute to connect, and WebRTC too?",
+      "match": [
+        [
+          "websockets",
+          "connect"
+        ],
+        [
+          "websocket",
+          "drop"
+        ],
+        [
+          "webrtc",
+          "connect"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "nginx-upgrade",
+          "kind": "source-read",
+          "repo": "nepolive-infra",
+          "file": "nginx/dev.conf",
+          "to": 286,
+          "from": 273
+        },
+        {
+          "id": "consumer-connect",
+          "kind": "source-read",
+          "repo": "nepolive-private-messaging",
+          "file": "chat/consumers.py",
+          "to": 169,
+          "from": 124
+        },
+        {
+          "id": "consumer-heartbeat",
+          "kind": "source-read",
+          "repo": "nepolive-private-messaging",
+          "file": "chat/consumers.py",
+          "to": 525,
+          "from": 500
+        },
+        {
+          "id": "messaging-sockets",
+          "kind": "websocket",
+          "path": "/msg/ws/chat/",
+          "holdMs": 65000,
+          "roles": [
+            "userA",
+            "userB"
+          ]
+        },
+        {
+          "id": "anonymous-websocket",
+          "kind": "websocket",
+          "path": "/msg/ws/chat/",
+          "holdMs": 500
+        },
+        {
+          "id": "ws-history",
+          "kind": "history",
+          "surface": "websocket"
+        },
+        {
+          "id": "client-backoff",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/websocket/service/websocket_service.dart",
+          "from": 375,
+          "to": 388
+        },
+        {
+          "id": "client-heartbeat",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/websocket/service/websocket_service.dart",
+          "from": 637,
+          "to": 655
+        }
+      ],
+      "boundaries": [
+        "The read-only socket probe connects, observes application frames and reconnects. It does not send application heartbeats or messages. Reproduce authenticated calls with both peers and scoped ICE/TURN test credentials or a local TURN fixture."
+      ],
+      "references": [
+        {
+          "label": "WebSocket protocol RFC 6455",
+          "url": "https://www.rfc-editor.org/rfc/rfc6455",
+          "scope": "Protocol ping and pong differ from application-level heartbeat messages."
+        },
+        {
+          "label": "W3C WebRTC statistics",
+          "url": "https://www.w3.org/TR/webrtc-stats/",
+          "scope": "Record candidate pair and RTT to distinguish signalling delays from ICE or relay delays."
+        }
+      ]
+    },
+    {
+      "id": "message-status",
+      "question": "Why does a sent message flip sent → delivered → sent?",
+      "match": [
+        [
+          "message",
+          "delivered"
+        ],
+        [
+          "message",
+          "status"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "client-ws-events",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/features/messaging/provider/chat_room_provider.dart",
+          "to": 219,
+          "from": 185
+        },
+        {
+          "id": "client-delivery-handler",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/features/messaging/provider/chat_room_provider.dart",
+          "to": 1246,
+          "from": 1205
+        },
+        {
+          "id": "delivery-consumer",
+          "kind": "source-search",
+          "repo": "nepolive-private-messaging",
+          "query": "message_delivered"
+        },
+        {
+          "id": "status-fixtures",
+          "kind": "offline",
+          "cases": [
+            {
+              "kind": "monotonic-status",
+              "name": "stale-update",
+              "order": [
+                "sent",
+                "delivered",
+                "read"
+              ],
+              "observed": [
+                "sent",
+                "delivered",
+                "sent"
+              ],
+              "expectedRegressions": 1
+            },
+            {
+              "kind": "monotonic-status",
+              "name": "duplicate-delivery",
+              "order": [
+                "sent",
+                "delivered",
+                "read"
+              ],
+              "observed": [
+                "sent",
+                "delivered",
+                "delivered",
+                "read"
+              ],
+              "expectedRegressions": 0
+            }
+          ]
+        },
+        {
+          "id": "ws-history",
+          "kind": "history",
+          "surface": "websocket"
+        },
+        {
+          "id": "client-confirmation",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/features/messaging/provider/chat_room_provider.dart",
+          "from": 1130,
+          "to": 1146
+        },
+        {
+          "id": "status-merge",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/features/messaging/provider/chat_room_provider.dart",
+          "from": 1414,
+          "to": 1431
+        }
+      ],
+      "boundaries": [
+        "The seeded regression count validates the checker. Reproduction requires an approved two-user message-send scenario plus matching backend, outbox and client delivery events for one synthetic message."
+      ],
+      "references": []
+    },
+    {
+      "id": "images-permissions",
+      "question": "Do image loading and device permissions work?",
+      "match": [
+        [
+          "image",
+          "permissions"
+        ],
+        [
+          "images",
+          "permissions"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "permission-flows",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/utils/permission_manager.dart",
+          "to": 111,
+          "from": 52
+        },
+        {
+          "id": "permission-verification",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/utils/permission_manager.dart",
+          "to": 228,
+          "from": 192
+        },
+        {
+          "id": "web-login-waterfall",
+          "kind": "web-performance",
+          "route": "/superadmin/login",
+          "viewport": "web-mobile"
+        },
+        {
+          "id": "android-history",
+          "kind": "history",
+          "surface": "android"
+        }
+      ],
+      "boundaries": [
+        "The anonymous web probe measures a route, not mobile image decoding. Camera, mic, media and notifications require a granted ta-* AVD, a fixture with broken and slow images, and independent grant/deny/relaunch scenarios."
+      ],
+      "references": []
+    },
+    {
+      "id": "recommendations",
+      "question": "Why is the recommendation engine weak?",
+      "match": [
+        [
+          "recommendation"
+        ],
+        [
+          "recommendations"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "scoring",
+          "kind": "source-read",
+          "repo": "nepolive-server",
+          "file": "apps/ScrollReels/recommendation/service.py",
+          "to": 640,
+          "from": 590
+        },
+        {
+          "id": "pool-quota",
+          "kind": "source-read",
+          "repo": "nepolive-server",
+          "file": "apps/ScrollReels/recommendation/service.py",
+          "to": 521,
+          "from": 484
+        },
+        {
+          "id": "discover",
+          "kind": "http",
+          "path": "/api/v1/scrollreels/reels/feed/?page_size=10&feed_type=discover",
+          "method": "GET",
+          "samples": 4,
+          "role": "userA",
+          "arrayAt": "results"
+        },
+        {
+          "id": "following",
+          "kind": "http",
+          "path": "/api/v1/scrollreels/reels/feed/?page_size=10&feed_type=following",
+          "method": "GET",
+          "samples": 4,
+          "role": "userA",
+          "arrayAt": "results"
+        }
+      ],
+      "boundaries": [
+        "Evaluate ranking on a labelled seeded cohort and compare cold-start, diversity, repeats and following. Estimating recommendation quality requires de-identified impressions, qualified views, search/dislike signals and known exposure history."
+      ],
+      "references": []
+    },
+    {
+      "id": "brd-alignment",
+      "question": "Why does app logic not align with the BRD?",
+      "match": [
+        [
+          "brd"
+        ],
+        [
+          "business",
+          "requirements"
+        ]
+      ],
+      "probes": [
+        {
+          "id": "brd-vip",
+          "kind": "source-read",
+          "repo": "nepolive-infra",
+          "file": "BRD/00_MASTER_BRD.md",
+          "to": 267,
+          "from": 244
+        },
+        {
+          "id": "brd-checkout",
+          "kind": "source-read",
+          "repo": "nepolive-infra",
+          "file": "BRD/00_MASTER_BRD.md",
+          "to": 561,
+          "from": 543
+        },
+        {
+          "id": "checkout-route",
+          "kind": "source-read",
+          "repo": "nepolive-server",
+          "file": "apps/Ecommerce/submodules/order/urls.py",
+          "to": 137,
+          "from": 119
+        },
+        {
+          "id": "flutter-checkout-step",
+          "kind": "source-read",
+          "repo": "nepolive-flutter",
+          "file": "lib/features/ecom/cart/enums/checkout_step.dart",
+          "to": 27,
+          "from": 1
+        },
+        {
+          "id": "coverage",
+          "kind": "history"
+        }
+      ],
+      "boundaries": [
+        "The master BRD and owner decision workbook exist locally. Resolve the precedence and sign-off for contradictions between the master BRD, derived audits and Design/Checkout.md before filing implementation drift as confirmed."
+      ],
+      "references": []
     }
   ]
 }

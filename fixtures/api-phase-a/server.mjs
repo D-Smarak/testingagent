@@ -2,10 +2,43 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 
+function jsonFrames(socket, receive) {
+  let pending = Buffer.alloc(0);
+  socket.on('data', next => {
+    pending = Buffer.concat([pending, next]);
+    while (pending.length >= 6) {
+      const opcode = pending[0] & 15;
+      const isMasked = (pending[1] & 128) !== 0;
+      let size = pending[1] & 127, offset = 2;
+      if (!isMasked || size === 127) { socket.destroy(); return; }
+      if (size === 126) { size = pending.readUInt16BE(2); offset += 2; }
+      if (pending.length < offset + 4 + size) return;
+      const mask = pending.subarray(offset, offset + 4);
+      const body = pending.subarray(offset + 4, offset + 4 + size).map((b, i) => b ^ mask[i % 4]);
+      pending = pending.subarray(offset + 4 + size);
+      if (opcode === 8) { socket.end(Buffer.from([0x88, 0])); return; }
+      if (opcode === 1) receive(JSON.parse(body.toString()));
+    }
+  });
+  return data => {
+    const body = Buffer.from(JSON.stringify(data));
+    const header = body.length <= 125 ? Buffer.from([0x81, body.length])
+      : Buffer.from([0x81, 126, body.length >> 8, body.length & 255]);
+    socket.write(Buffer.concat([header, body]));
+  };
+}
+
 export function start() {
   const users = {'a@ta.test': {pw: 'pa', id: 1}, 'b@ta.test': {pw: 'pb', id: 2}, 'admin@ta.test': {pw: 'padmin', id: 3, admin: true}, 'brute@ta.test': {pw: 'pbrute', id: 4}};
   const tokens = new Map();
   const notes = {101: {id: 101, owner: 1, text: 'A private'}, 201: {id: 201, owner: 2, text: 'B private'}};
+  const connections = new Map();
+  let scenarioMessages = 0;
+  const handshake = (req, socket) => {
+    const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    socket.on('error', () => {});
+  };
   let coins = 0;
   const op = (security, extra = {}) => ({security, responses: {200: {description: 'ok'}}, ...extra});
   const auth = [{jwtAuth: []}];
@@ -37,11 +70,12 @@ export function start() {
     const u = who(req);
     if (p === '/api/schema/') return json(res, 200, spec);
     if (p === '/docs/' || p === '/api/schema/') return res.writeHead(200).end('docs');
-    if (p === '/api/v1/usermanagement/auth/signin/' && req.method === 'POST') {
+    if ((p === '/api/v1/usermanagement/auth/signin/' || p === '/fixture/signin/') && req.method === 'POST') {
       const {email, password} = JSON.parse(body || '{}');
       if (!users[email]) return json(res, 404, {error: 'Please signup first to continue.'}, cors);
       if (users[email].pw !== password) return json(res, 401, {error: 'Invalid credentials'}, cors);
-      const t = crypto.randomBytes(16).toString('hex');
+      const key = crypto.randomBytes(16).toString('hex');
+      const t = p === '/fixture/signin/' ? `fixture.${Buffer.from(JSON.stringify({user_id: users[email].id})).toString('base64url')}.${key}` : key;
       tokens.set(t, users[email]);
       return json(res, 200, {tokens: {access: t}}, cors);
     }
@@ -62,6 +96,7 @@ export function start() {
     if (p === '/api/v1/me/drafts/') return u ? json(res, 200, {results: [{id: 7}]}) : json(res, 401, {});
     if (/^\/api\/v1\/me\/drafts\/\d+\/$/.test(p)) return !u ? json(res, 401, {}) : u.id === 1 ? json(res, 500, {}) : json(res, 404, {}); // owner baseline fails
     if (p === '/api/v1/leaky/') return json(res, 200, {secret: 'leak'}); // bug: no auth
+    if (p === '/fixture/coins/balance/') return u ? json(res, 200, {balance: String(coins)}) : json(res, 401, {});
     if (p === '/api/v1/coins/claim/' && req.method === 'POST') {
       if (!u) return json(res, 401, {});
       if (coins >= 1) return json(res, 409, {error: 'already claimed'});
@@ -81,9 +116,24 @@ export function start() {
   server.on('upgrade', (req, socket) => {
     upgraded.add(socket);
     if (req.url.startsWith('/ws/private/')) {
-      const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-      socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`); // bug: no auth
-      socket.on('error', () => {});
+      handshake(req, socket); // bug: no auth
+      return;
+    }
+    const owner = who(req);
+    if (req.url === '/ws/scenario/' && owner) {
+      handshake(req, socket);
+      const send = jsonFrames(socket, data => {
+        if (data.type === 'ping') send({type: 'pong', nonce: data.nonce});
+        if (data.type === 'send' && connections.has(data.recipient)) {
+          const frame = {mid: ++scenarioMessages, trace: data.trace, status: 'sent'};
+          send({type: 'ack', ...frame});
+          connections.get(data.recipient)({type: 'message', ...frame});
+          send({type: 'receipt', mid: frame.mid, status: 'delivered'});
+          send({type: 'message', ...frame}); // A stale echo arrives after delivery.
+        }
+      });
+      connections.set(owner.id, send);
+      socket.on('close', () => { if (connections.get(owner.id) === send) connections.delete(owner.id); });
       return;
     }
     socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
@@ -94,5 +144,5 @@ export function start() {
     server.closeAllConnections();
     server.close();
   };
-  return new Promise(r => server.listen(0, '127.0.0.1', () => r({server, close, port: server.address().port, coins: () => coins})));
+  return new Promise(r => server.listen(0, '127.0.0.1', () => r({server, close, port: server.address().port, coins: () => coins, scenarioMessages: () => scenarioMessages})));
 }

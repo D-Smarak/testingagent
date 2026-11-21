@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
-import {ENGINE_POLICY, jobSchema, laneOf} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, investigationInputSchema, investigationPlan, jobSchema, laneOf, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
 import {audit} from './audit.ts';
 import {assertDevicePackage, isDeviceEngine, jobPackage} from './devices.ts';
 import {decideJob, resolveEnvironment} from './policy.ts';
@@ -19,10 +19,28 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
     await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, environment: env.name, kind: env.kind, code: decision.code});
     return {denied: {error: decision.reason, code: decision.code}};
   }
+  if (job.engine === 'investigate') {
+    const input = investigationInputSchema.parse(job.input);
+    if (job.deviceId || job.targetId || !investigationPlan(project.config?.investigations ?? [], input))
+      throw Object.assign(Error('Select an unambiguous reviewed investigation recipe without a device or target override'), {statusCode: 400});
+    job.input = input;
+  }
+  if (job.engine === 'ws-scenario') {
+    const {scenario} = websocketScenarioInputSchema.parse(job.input);
+    const targets = (project.config?.targets ?? []).filter((t: any) => t.kind === 'api' && t.environment === env.name &&
+      (!job.targetId || t.id === job.targetId) && t.websocketScenarios?.some((s: any) => s.id === scenario));
+    if (job.deviceId || targets.length !== 1)
+      throw Object.assign(Error('Select one reviewed WebSocket scenario in this local environment'), {statusCode: 400});
+    job.targetId = targets[0].id;
+    job.maxAttempts = 1;
+  }
   let packageName: string | undefined;
   if (isDeviceEngine(job.engine)) {
     try {
       packageName = await assertDevicePackage(db, job.deviceId, jobPackage(job.engine, job.packageName, project.config));
+      if (job.engine === 'android-profile' && !(await db.query(
+        "SELECT id FROM devices WHERE id=$1 AND kind='emulator' AND avd_name LIKE 'ta-%'", [job.deviceId])).rowCount)
+        throw Object.assign(Error('Android profiling requires a TestingAgent-owned emulator'), {statusCode: 403});
     } catch (e: any) {
       await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, deviceId: job.deviceId, packageName: job.packageName ?? project.config?.packageName, code: e.code || 'package-denied'});
       throw e;

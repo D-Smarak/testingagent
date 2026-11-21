@@ -1,0 +1,7 @@
+[
+  "signin-phone",
+  "signin-email",
+  {"id": "welcome", "keyboard": false},
+  {"id": "feature-unavailable", "keyboard": false},
+  {"id": "reel-profile-comment-entry", "keyboard": false}
+]

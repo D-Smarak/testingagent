@@ -11,3 +11,4 @@ export * from './models.ts';
 export * from './engine-manifest.ts';
 export * from './analysis.ts';
 export * from './schedule.ts';
+export * from './investigation.ts';

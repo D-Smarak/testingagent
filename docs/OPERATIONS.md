@@ -83,3 +83,21 @@ For a failed/interrupted job with attempts remaining, `testingagent retry JOB_ID
   - evidence pending upload
 - **CI.** `testingagent run <project> --suite <name> --json` prints `testingagent.run.v1`. Exit codes: 0 means no new P0/P1, 1 means new P0/P1, 2 means blocked or timed out, 3 is a policy refusal, 4 is a usage error. Existing findings do not fail the gate.
 - **Tier 2 emulators.** `testingagent device avd create|start|stop|list` manages TestingAgent-owned `ta-*` AVDs (android-35 google_apis x86_64). Only one runs at a time, and a start is refused unless 6 GiB is available (`TESTINGAGENT_AVD_MIN_FREE_MIB`). Grant the dev package with `device grant emulator-5554 --package com.nepolive.nepo_live.dev`; emulator grants count only while a `ta-*` AVD runs. ARM-only Flutter builds are installed with `--abi arm64-v8a` and run through the image's ARM translation. Rendering is `-gpu guest`; `swiftshader_indirect` crashed QEMU on this host.
+
+## Local investigations and focused coverage
+
+Use the new commands after the coordinator and worker have been updated and the local project manifest has been registered.
+
+```bash
+bin/testingagent investigate nepolive "Why does a sent message flip sent → delivered → sent?" --recipe message-status --wait
+bin/testingagent investigate nepolive "Why does a reel take so long to load?" --recipe reel-latency --deterministic-only --wait
+bin/testingagent test nepolive --engine flutter-test --target nepolive-android --input '{"mode":"widget-journeys"}' --wait
+bin/testingagent test nepolive --engine ws-scenario --target backend-api --input '{"scenario":"private-message-delivery"}' --wait
+bin/testingagent run nepolive --suite schema-read-shards --json
+```
+
+Investigation jobs persist `investigation-probes.json` before synthesis. An exit code for a blocked job is compatible with useful deterministic measurements. The dossier event has its own product verdict and probe boundaries. The WebSocket scenario sends exactly one synthetic message using the approved local roles and disables queue retries. The schema read suite runs GET-only shards with the existing examples, rate and operation exclusions.
+
+Choose `{"mode":"profile"}` on an explicitly queued `flutter-build` to stage the profile APK. The existing build command accepts the loopback HTTPS certificate fingerprint. Run an approved flow on a TestingAgent-owned AVD with the profile APK hash, then observe the granted package in the foreground with `android-profile` and `{"seconds":5}`. The profile result needs frame activity, proportional set size and a CPU sample. A stationary screen can produce a partial sample. The scheduled latest-build selector continues to use debug builds.
+
+The handoff fixture verifier uses three disposable loopback containers and a fresh runtime credential set. It opens no live credential files. Use `python3 -B scripts/phase-a/verify-isolated.py <new-report.log>` for integration, or add `--unit-only` for the unit suite. The live core and queue checks have their own operating scope.

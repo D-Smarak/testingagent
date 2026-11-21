@@ -13,12 +13,16 @@ import {apiFuzz} from './api/fuzz.ts';
 import {apiRace} from './api/race.ts';
 import {infraSecurity} from './api/infra.ts';
 import {wsAuth} from './api/ws.ts';
+import {wsScenario} from './api/ws-scenario.ts';
 import {repoSecrets, imageScan} from './security/scans.ts';
 import {flutterTest} from './flutter/matrix.ts';
+import {flutterJourneys} from './flutter/journeys.ts';
 import {flutterBuild} from './flutter/build.ts';
 import {mobileFlow} from './flutter/mobile.ts';
+import {androidProfile} from './flutter/profile.ts';
 import {staticAnalysis} from './static/index.ts';
 import {diagnose} from './diagnose/index.ts';
+import {investigate} from './investigate/index.ts';
 import {uxReview} from './ux-review/index.ts';
 import {apkAudit} from './apk/index.ts';
 
@@ -45,13 +49,17 @@ export const ENGINES = registerEngines([
   [m('api-race', 'destructive', ['api'], 'Parallel identical requests against declared race probes', {timeoutMinutes: 10, memoryMiB: 256}), apiRace as EngineFn],
   [m('infra-security', 'observe', ['api'], 'Django/nginx/storage hardening and login abuse probes', {timeoutMinutes: 10, memoryMiB: 256}), infraSecurity as EngineFn],
   [m('ws-auth', 'observe', ['api', 'websocket'], 'WebSocket authentication probes', {timeoutMinutes: 5, memoryMiB: 256}), wsAuth as EngineFn],
+  [m('ws-scenario', 'mutating', ['api'], 'One synthetic two-user message, delivery receipt and reconnect', {timeoutMinutes: 12, memoryMiB: 256}), wsScenario],
   [m('repo-secrets', 'observe', ['api', 'project'], 'Gitleaks over declared repositories', {timeoutMinutes: 15, memoryMiB: 768}, {containerEngine: true}), repoSecrets as EngineFn],
   [m('image-scan', 'observe', ['api', 'project'], 'Trivy over repository manifests and images', {timeoutMinutes: 20, memoryMiB: 1024}, {containerEngine: true}), imageScan as EngineFn],
-  [m('flutter-test', 'observe', ['flutter'], 'Headless Flutter multi-profile ergonomics matrix', {timeoutMinutes: 15, memoryMiB: 2048}, {flutterSdk: true}), flutterTest as EngineFn],
+  [m('flutter-test', 'observe', ['flutter'], 'Headless Flutter ergonomics matrix and reviewed widget journeys', {timeoutMinutes: 15, memoryMiB: 2048}, {flutterSdk: true}),
+    (job, signal, ctx) => job.input?.mode === 'widget-journeys' ? flutterJourneys(job, signal, ctx) : flutterTest(job, signal, ctx)],
   [m('flutter-build', 'source', ['flutter'], 'Local dev APK build with the reviewed overlay and synthetic environment', {timeoutMinutes: 20, memoryMiB: 4096}, {flutterSdk: true}), flutterBuild as EngineFn],
   [m('mobile-flow', 'device', ['flutter'], 'Reviewed Maestro subset through the package-scoped broker', {timeoutMinutes: 15, memoryMiB: 512}, {device: true}), mobileFlow as EngineFn],
+  [m('android-profile', 'device', ['flutter'], 'Frame phases, memory and CPU on a granted local emulator', {timeoutMinutes: 3, memoryMiB: 256}, {device: true}), androidProfile],
   [m('static-analysis', 'observe', ['project'], 'Semgrep plus stack-native analyzers on a private export', {timeoutMinutes: 20, memoryMiB: 2048}), staticAnalysis as EngineFn],
   [m('diagnose', 'model', ['project'], 'Read-only cross-repo diagnosis of open incidents with grounded citations', {timeoutMinutes: 30, memoryMiB: 512}, {modelGateway: true}), diagnose as EngineFn],
+  [m('investigate', 'model', ['project'], 'Reviewed local probes with separately grounded model synthesis', {timeoutMinutes: 15, memoryMiB: 1024}, {modelGateway: true}), investigate],
   [m('ux-review', 'model', ['project'], 'Two-pass visual UX review of stored web and Flutter screenshots', {timeoutMinutes: 30, memoryMiB: 1024}, {modelGateway: true}), uxReview as EngineFn],
   [m('apk-audit', 'observe', ['flutter'], 'Deterministic manifest, signing and bundled-content audit of a local APK', {timeoutMinutes: 20, memoryMiB: 2048}), apkAudit as EngineFn],
 ]);

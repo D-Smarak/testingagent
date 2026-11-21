@@ -4,7 +4,7 @@ import {digest} from '../config.ts';
 import {applyAssertions, parseAssertions, resolveDeferredPasses, resolveLegacy} from './incidents.ts';
 import {recordDiagnoses, recordUxReviews} from './analysis.ts';
 import {recordTargetHealth} from './scheduler.ts';
-import {ENGINE_POLICY} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, investigationReportSchema, liveApiInventorySchema} from '../../../../packages/contracts/src/index.ts';
 
 export const REQUIRED_REPAIR_EVIDENCE = ['repair.patch', 'before-checks.log', 'after-checks.log', 'independent-review.json', 'verified-screen.png'];
 
@@ -13,6 +13,12 @@ export const REQUIRED_REPAIR_EVIDENCE = ['repair.patch', 'before-checks.log', 'a
  * except that unrelated passing jobs can no longer resolve incidents (see services/incidents.ts).
  */
 export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence: string) {
+  // Investigations currently publish observations and interpretations. They have no incident-producing probes.
+  if (job.engine === 'investigate') {
+    const report = investigationReportSchema.safeParse(clean.details?.investigation);
+    const passed = clean.status === 'passed' && report.success && report.data.status === 'answered' && report.data.claims.length > 0;
+    clean = {...clean, status: passed ? 'passed' : 'blocked', assertions: []};
+  }
   const assertions = parseAssertions(clean.assertions);
   // Model-class engines (diagnose, ux-review) analyse existing evidence. Their own crash is not a product defect:
   // it is recorded as blocked, so it can neither open a Phase 1 incident nor queue an automatic repair.
@@ -66,6 +72,18 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   if (job.engine === 'repair') await recordRepair(c, job, clean);
   if (job.engine === 'diagnose') await recordDiagnoses(c, job, clean);
   if (job.engine === 'ux-review') await recordUxReviews(c, job, clean);
+  if (job.engine === 'api-contract' && job.environment_id) {
+    const inventory = liveApiInventorySchema.safeParse(clean.details?.inventory);
+    if (inventory.success) await c.query(
+      `INSERT INTO api_operations(project_id,environment_id,method,path_template,source,source_ref,schema_sha256)
+       SELECT DISTINCT ON (operation->>'method',operation->>'path') $1,$2,operation->>'method',operation->>'path','live-schema',
+           schema->>'schemaPath',schema->>'schemaSha256'
+       FROM jsonb_array_elements($3::jsonb) schema CROSS JOIN LATERAL jsonb_array_elements(schema->'operations') operation
+       ORDER BY operation->>'method',operation->>'path',schema->>'schemaPath'
+       ON CONFLICT (project_id,environment_id,method,path_template,source) DO UPDATE SET
+         last_seen_at=now(), source_ref=excluded.source_ref, schema_sha256=excluded.schema_sha256`,
+      [job.project_id, job.environment_id, JSON.stringify(inventory.data)]);
+  }
   if (clean.status === 'passed')
     await c.query("UPDATE incidents SET status='resolved',resolution=$2,resolved_by_job_id=$1,updated_at=now() WHERE job_id=$1 AND details->'details'->>'interrupted'='true'", [job.id, clean]);
 }
@@ -102,7 +120,7 @@ export async function finalizeEvidence(c: pg.PoolClient, job: any, candidate: an
   const updated = await c.query("UPDATE jobs SET status='passed',result=$2,updated_at=now() WHERE id=$1 AND status='blocked' RETURNING id", [job.id, candidate]);
   if (!updated.rowCount) throw Error('Result state changed');
   await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'evidence_recovered','{}')", [job.id]);
-  const assertions = parseAssertions(candidate.assertions);
+  const assertions = job.engine === 'investigate' ? [] : parseAssertions(candidate.assertions);
   if (assertions.length) await resolveDeferredPasses(c, job, assertions);
   if (job.engine === 'repair' && candidate.details?.verified && job.input.incidentId) {
     await c.query('UPDATE incidents SET status=$2,resolution=$3,updated_at=now() WHERE id=$1 AND project_id=$4', [job.input.incidentId, candidate.details.deploymentVerified ? 'resolved' : 'verified', candidate, job.project_id]);

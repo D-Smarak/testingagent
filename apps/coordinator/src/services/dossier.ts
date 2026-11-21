@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import {GetObjectCommand, type S3Client} from '@aws-sdk/client-s3';
 import {redact as redactText} from '../config.ts';
-import {ANDROID_PACKAGE_ALLOWLIST} from '../../../../packages/contracts/src/index.ts';
+import {ANDROID_PACKAGE_ALLOWLIST, investigationReportSchema, type InvestigationReport} from '../../../../packages/contracts/src/index.ts';
 
 /**
  * Engineering Bug Dossier: one self-contained view of a project's open findings with their evidence, plus a
@@ -26,9 +26,11 @@ export type Dossier = {
   engines: {engine: string; lastStatus: string; lastRun: string; runs: number}[];
   screens: {surface: string; locations: number; profiles: number}[];
   incidents: DossierIncident[];
+  investigations: DossierInvestigation[];
   dismissed: {count: number; bySource: Record<string, number>};
   resolvedLast30Days: number;
 };
+type DossierInvestigation = InvestigationReport & {jobId: string; environment: string | null; completedAt: string; evidence: DossierIncident['evidence']};
 
 const SEVERITY_ORDER = ['P0', 'P1', 'P2', 'P3'];
 const IMAGE = /\.(png|jpe?g)$/i;
@@ -68,7 +70,12 @@ export async function buildDossier(db: pg.Pool, opts: {project: string; publicUr
     `SELECT i.*, j.engine FROM incidents i LEFT JOIN jobs j ON j.id=COALESCE(i.last_job_id,i.job_id)
      WHERE i.project_id=$1 AND i.status NOT IN ('resolved','dismissed') ORDER BY i.last_seen_at DESC`, [project.id])).rows;
   rows.sort((a, b) => (SEVERITY_ORDER.indexOf(a.severity ?? 'P2') - SEVERITY_ORDER.indexOf(b.severity ?? 'P2')) || b.occurrence_count - a.occurrence_count);
-  const jobIds = [...new Set(rows.map(r => r.last_job_id ?? r.job_id).filter(Boolean))];
+  const investigations = (await db.query(
+    `SELECT id,environment_id,updated_at,result->'details'->'investigation' AS report FROM jobs
+     WHERE project_id=$1 AND engine='investigate' AND status IN ('passed','blocked')
+       AND result->'details' ? 'investigation' AND updated_at > now()-make_interval(days => $2)
+     ORDER BY updated_at DESC LIMIT 100`, [project.id, days])).rows;
+  const jobIds = [...new Set([...rows.map(r => r.last_job_id ?? r.job_id), ...investigations.map(r => r.id)].filter(Boolean))];
   const artifacts = jobIds.length ? (await db.query("SELECT id,job_id,name,sha256,size,object_key FROM artifacts WHERE job_id=ANY($1::uuid[]) AND status='available' ORDER BY created_at", [jobIds])).rows : [];
   const byJob = new Map<string, any[]>();
   for (const a of artifacts) byJob.set(a.job_id, [...(byJob.get(a.job_id) ?? []), a]);
@@ -118,6 +125,13 @@ export async function buildDossier(db: pg.Pool, opts: {project: string; publicUr
     coverage: [...bySurface.values()].sort((a, b) => a.surface.localeCompare(b.surface)),
     engines: engines.map(e => ({...e, lastRun: new Date(e.lastRun).toISOString()})),
     screens, incidents,
+    investigations: investigations.flatMap(row => {
+      const parsed = investigationReportSchema.safeParse(row.report);
+      if (!parsed.success) return [];
+      return [{...parsed.data, jobId: row.id, environment: envName.get(row.environment_id) ?? null,
+        completedAt: new Date(row.updated_at).toISOString(),
+        evidence: (byJob.get(row.id) ?? []).map(a => ({name: a.name, sha256: a.sha256, size: Number(a.size), url: `${opts.publicUrl}/api/v1/artifacts/${a.id}`}))}];
+    }),
     dismissed: {count: dismissedRows.reduce((n, r) => n + r.n, 0), bySource: Object.fromEntries(dismissedRows.map(r => [r.src, r.n]))},
     resolvedLast30Days: resolved,
   };
@@ -144,6 +158,20 @@ ${g.citations.length ? `<ul class="cites">${g.citations.map(c => `<li><code>${es
 ${g.logQuotes.length ? `<p><em>Correlated logs.</em></p><ul class="cites">${g.logQuotes.map(q => `<li><code class="q">${esc(q)}</code></li>`).join('')}</ul>` : ''}
 ${g.suggestedFix ? `<p><em>Suggested fix (not applied).</em> ${esc(g.suggestedFix)}</p>` : ''}
 <p class="meta">${g.citations.length} verified citation(s)${g.rejectedCitations ? `, ${g.rejectedCitations} rejected by grounding` : ''}${g.invariant ? ` · invariant ${esc(g.invariant)}` : ''}. ${g.verdict === 'not-a-bug' ? 'Owner review needed; nothing was dismissed.' : ''}</p></div>`;
+  const investigationHtml = (i: DossierInvestigation) => `<details class="inc"><summary>${esc(i.question)} <span class="meta">${esc(i.status)} · ${esc(i.environment ?? '')}</span></summary>
+<p class="meta">Job <code>${esc(i.jobId)}</code> · recipe <code>${esc(i.recipe)}</code></p>
+<p>Deterministic reproduction <code>${esc(['testingagent investigate', d.project.name, i.question].map((word, n) => n ? "'" + word.replace(/'/g, "'\"'\"'") + "'" : word).join(' '))} --recipe ${esc(i.recipe)} --deterministic-only --wait</code></p>
+${i.synthesisReason ? `<p>${esc(i.synthesisReason)}</p>` : ''}
+<ul>${i.probes.map(p => `<li>${esc(p.id)} · ${esc(p.status)}${p.reason ? ' · ' + esc(p.reason) : ''}</li>`).join('')}</ul>
+${i.claims.map(c => `<p>${esc(c.interpretation)} <small>(${esc(c.confidence)} confidence · ${esc(c.observationIds.join(', '))})</small></p>
+<p><em>Verification.</em> ${esc(c.verification)}</p>${c.proposal ? `<p><em>Proposal.</em> ${esc(c.proposal)}</p>` : ''}`).join('')}
+<details><summary>Verified observations (${i.observations.length})</summary><ul>${i.observations.map(o =>
+    o.kind === 'metric' ? `<li><code>${esc(o.id)}</code> · ${esc(o.label)} · ${esc(o.value)} ${esc(o.unit)}</li>`
+      : o.kind === 'source' ? `<li><code>${esc(o.id)}</code> · <code>${esc(o.repo)}/${esc(o.file)}:${o.line}</code> · ${esc(o.quote)}</li>`
+        : `<li><code>${esc(o.id)}</code> · ${esc(o.quote)}</li>`).join('')}</ul></details>
+${i.boundaries.length ? `<p><strong>Local boundaries</strong></p><ul>${i.boundaries.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
+${i.references.length ? `<p><strong>External references</strong></p><ul>${i.references.map(r => `<li>${esc(r.scope)} <a href="${esc(r.url)}">${esc(r.label)}</a></li>`).join('')}</ul>` : ''}
+${i.evidence.map(e => `<p><a href="${esc(e.url)}">${esc(e.name)}</a></p>`).join('')}</details>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bug Dossier — ${esc(d.project.name)}</title><style>
 :root{--bg:#fbfbfa;--fg:#1d1d1b;--muted:#6b6b66;--line:#e2e1dc;--p0:#a4161a;--p1:#d9480f;--p2:#b08900;--p3:#5c7080}
@@ -172,6 +200,7 @@ ${d.engines.map(e => `<tr><td>${esc(e.engine)}</td><td>${esc(e.lastStatus)}</td>
 ${d.screens.length ? `<h2>Screens and routes visited</h2><table><tr><th>Surface</th><th>Locations</th><th>Device profiles</th></tr>${d.screens.map(s => `<tr><td>${esc(s.surface)}</td><td>${s.locations}</td><td>${s.profiles}</td></tr>`).join('')}</table>` : ''}
 ${d.project.invariants.length ? `<h2>Spec Sheet invariants</h2><ul>${d.project.invariants.map(i => `<li><strong>${esc(i.severity)}</strong> ${esc(i.statement)} <small>(${esc(i.id)})</small></li>`).join('')}</ul>` : ''}
 <h2>Open findings (${d.incidents.length})</h2>${d.incidents.map(card).join('\n')}
+${d.investigations?.length ? `<h2>Investigations (${d.investigations.length})</h2>${d.investigations.map(investigationHtml).join('\n')}` : ''}
 </body></html>`;
 }
 
@@ -186,6 +215,7 @@ export function renderSarif(d: Dossier, version = '0.2.0') {
     runs: [{
       tool: {driver: {name: 'TestingAgent', version, informationUri: 'https://localhost/testingagent', rules: classes.map(id => ({id, name: id, shortDescription: {text: id.replace(/-/g, ' ')}}))}},
       automationDetails: {id: `${d.project.name}/${d.generatedAt}`},
+      properties: {investigations: d.investigations ?? []},
       results: d.incidents.map(i => {
         const [file, line] = i.location.split(':');
         return {

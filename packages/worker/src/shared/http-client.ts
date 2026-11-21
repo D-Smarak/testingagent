@@ -1,4 +1,5 @@
 import {Agent, fetch as undiciFetch} from 'undici';
+import {setTimeout as delay} from 'node:timers/promises';
 import {correlationHeaders} from './correlation.ts';
 import {redactBody, redactUrl} from './redact.ts';
 import type {LeaseGuard} from '../lease.ts';
@@ -32,16 +33,19 @@ export class TargetClient {
   get mutatingAllowed() {
     return this.job.environment?.safety?.allowMutatingHttp === true;
   }
-  async request(method: string, path: string, opts: {body?: unknown; token?: string; identity?: string; headers?: Record<string, string>; auth?: boolean; raw?: boolean; timeoutMs?: number; parallel?: boolean} = {}) {
+  async request(method: string, path: string, opts: {body?: unknown; token?: string; identity?: string; headers?: Record<string, string>; auth?: boolean; raw?: boolean; timeoutMs?: number; parallel?: boolean; maxResponseBytes?: number} = {}) {
     method = method.toUpperCase();
     if (!SAFE.has(method) && !opts.auth && !this.mutatingAllowed) throw new PolicyRefusal(`Mutating ${method} refused by environment policy`);
     this.opts.guard?.assertValid();
     if (this.opts.signal?.aborted) throw Error('Job aborted');
     if (!opts.parallel) {
       const wait = this.last + this.minGapMs - Date.now();
-      if (wait > 0) await new Promise(r => setTimeout(r, wait));
+      if (wait > 0) await delay(wait, undefined, {signal: this.opts.signal});
       this.last = Date.now();
     }
+    const signal = AbortSignal.any([AbortSignal.timeout(opts.timeoutMs ?? 20000), ...(this.opts.signal ? [this.opts.signal] : [])]);
+    signal.throwIfAborted();
+    this.opts.guard?.assertValid();
     const url = /^https?:/.test(path) ? path : this.origin + path;
     if (new URL(url).origin !== new URL(this.origin).origin) throw new PolicyRefusal('Request outside the target origin refused');
     const headers: Record<string, string> = {accept: 'application/json', ...correlationHeaders(this.job.id), ...(opts.headers ?? {})};
@@ -52,18 +56,34 @@ export class TargetClient {
       body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
       headers['content-type'] ??= 'application/json';
     }
-    const started = Date.now();
-    const r = await undiciFetch(url, {method, headers, body, dispatcher: this.dispatcher, redirect: 'manual', signal: AbortSignal.timeout(opts.timeoutMs ?? 20000)});
-    const text = await r.text();
-    const exchange: Exchange = {method, url: redactUrl(url), status: r.status, ms: Date.now() - started, identity: opts.identity, bodySnippet: r.status >= 400 ? redactBody(text, 600) : undefined};
+    const started = performance.now();
+    const r = await undiciFetch(url, {method, headers, body, dispatcher: this.dispatcher, redirect: 'manual', signal});
+    const headerMs = Math.round(performance.now() - started);
+    const limited = opts.maxResponseBytes === undefined ? undefined : await boundedText(r.body, opts.maxResponseBytes);
+    const text = limited?.text ?? await r.text();
+    const ms = Math.round(performance.now() - started);
+    const exchange: Exchange = {method, url: redactUrl(url), status: r.status, ms, identity: opts.identity,
+      bodySnippet: r.status >= 400 && opts.maxResponseBytes === undefined ? redactBody(text, 600) : undefined};
     this.exchanges.push(exchange);
     let json: any;
     try {
       json = JSON.parse(text);
     } catch {}
-    return {status: r.status, headers: Object.fromEntries(r.headers), text, json};
+    return {status: r.status, headers: Object.fromEntries(r.headers), text, json, headerMs, ms,
+      bytes: limited?.bytes ?? Buffer.byteLength(text), truncated: limited?.truncated ?? false};
   }
   async close() {
     await this.dispatcher.close();
   }
+}
+
+async function boundedText(body: AsyncIterable<Uint8Array> | null, limit: number) {
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  if (body) for await (const chunk of body) {
+    if (bytes + chunk.byteLength > limit) return {text: '', bytes: bytes + chunk.byteLength, truncated: true};
+    chunks.push(chunk);
+    bytes += chunk.byteLength;
+  }
+  return {text: Buffer.concat(chunks).toString('utf8'), bytes, truncated: false};
 }

@@ -19,7 +19,7 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
   const dir = evidenceDir(job.id);
   const mode: 'matrix' | 'explore' = job.input?.mode === 'explore' ? 'explore' : 'matrix';
   const routes: string[] = job.input?.routes ?? target.routeSeeds;
-  const viewports: string[] = job.input?.viewports ?? (mode === 'explore' ? [target.viewports[0]] : target.viewports);
+  const viewports: string[] = [...new Set<string>(job.input?.viewports ?? (mode === 'explore' ? [target.viewports[0]] : target.viewports))];
   const secrets: Record<string, unknown> = {};
   let login: WebSpec['login'];
   let storageStatePath: string | undefined;
@@ -44,14 +44,14 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
     ignoreHTTPSErrors: env.kind === 'local' && env.config.tls?.allowSelfSigned === true,
     allowedThirdParty: target.explorer?.allowedThirdPartyOrigins ?? [], forbiddenExternalHosts: env.config.forbiddenExternalHosts ?? [], outDir: dir,
     maxMinutes: Number(job.input?.maxMinutes ?? (mode === 'explore' ? target.explorer.maxMinutes : 25)), settleMs: 1500,
-    login, storageStatePath, storageTtlMinutes: 25,
+    login, storageStatePath, storageTtlMinutes: 25, maxParallelViewports: job.input?.maxParallelViewports === 1 ? 1 : 2,
     quality: {...(target.quality ?? {}), ...(job.input?.quality ?? {})},
     explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: job.modelRoles?.explorer ?? job.modelRoles?.escalation} : undefined,
   };
   const specPath = path.join(dir, 'web-spec.json');
   fs.writeFileSync(specPath, JSON.stringify(spec, null, 2));
   ctx.guard?.assertValid();
-  const r = await runNodeChild(path.join(here, 'child.ts'), [specPath], {jobDir: dir, timeoutMs: (spec.maxMinutes + 3) * 60_000, signal, stdin: JSON.stringify(secrets), nodeArgs: ['--import', 'tsx']});
+  const r = await runNodeChild(path.join(here, 'matrix-child.ts'), [specPath], {jobDir: dir, timeoutMs: (spec.maxMinutes + 3) * 60_000, signal, stdin: JSON.stringify(secrets), nodeArgs: ['--import', 'tsx']});
   const outcomeFile = path.join(dir, 'outcome.json');
   if (!fs.existsSync(outcomeFile)) return {status: 'blocked' as const, summary: 'Web runner did not finish', evidence: [await logEvidence(dir, 'runner.log', r.stdout + '\n' + r.stderr)], details: {exitCode: r.code}};
   const outcome: WebOutcome = JSON.parse(fs.readFileSync(outcomeFile, 'utf8'));

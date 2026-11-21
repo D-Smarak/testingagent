@@ -7,8 +7,10 @@ import {migrate} from '../../apps/coordinator/src/db/migrate.ts';
 import {createS3, ensureBucket} from '../../apps/coordinator/src/storage.ts';
 import {buildApp} from '../../apps/coordinator/src/app.ts';
 
+const integrationPostgres = process.env.TESTINGAGENT_TEST_POSTGRES_CONTAINER ?? 'testingagent-postgres-1';
+const integrationPostgresPort = Number(process.env.TESTINGAGENT_TEST_POSTGRES_PORT ?? 15432);
 const pg = (args: string[]) => {
-  const r = spawnSync('podman', ['exec', 'testingagent-postgres-1', ...args]);
+  const r = spawnSync('podman', ['exec', integrationPostgres, ...args]);
   if (r.status !== 0) throw Error(args.join(' ') + ': ' + r.stderr.toString().slice(0, 300));
 };
 
@@ -17,7 +19,7 @@ export async function setup(opts: {artifactMaxBytes?: number} = {}) {
   const suffix = crypto.randomBytes(5).toString('hex');
   const database = 'testingagent_it_' + suffix, bucket = 'testingagent-it-' + suffix;
   pg(['createdb', '-U', 'testingagent', database]);
-  const db = createPool(`postgresql://testingagent:${runtime.databasePassword}@127.0.0.1:15432/${database}`, 4);
+  const db = createPool(`postgresql://testingagent:${runtime.databasePassword}@127.0.0.1:${integrationPostgresPort}/${database}`, 4);
   await migrate(db);
   const s3 = createS3();
   await ensureBucket(bucket, s3);

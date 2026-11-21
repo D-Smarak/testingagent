@@ -22,6 +22,7 @@ export const ENGINE_POLICY = {
   'api-contract': 'observe',
   'api-authz': 'mutating',
   'ws-auth': 'observe',
+  'ws-scenario': 'mutating',
   'infra-security': 'observe',
   'repo-secrets': 'observe',
   'image-scan': 'observe',
@@ -32,10 +33,12 @@ export const ENGINE_POLICY = {
   'flutter-build': 'source',
   'flutter-test': 'observe',
   'mobile-flow': 'device',
+  'android-profile': 'device',
   'mobile-explore': 'device',
   'apk-audit': 'observe',
   'static-analysis': 'observe',
   diagnose: 'model',
+  investigate: 'model',
   'ux-review': 'model',
 } as const;
 

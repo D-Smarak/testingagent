@@ -18,7 +18,7 @@ const capabilities = {engines: Object.keys(ENGINE_REGISTRY), lanes: [...LANES], 
 /** Memory admission per lane (MiB of available memory before a new job is leased). */
 const ADMIT_MIB: Record<Lane, number> = {heavy: Number(process.env.TESTINGAGENT_HEAVY_MIN_MIB || 4096), light: Number(process.env.TESTINGAGENT_LIGHT_MIN_MIB || 1536)};
 /** Engines that talk to the target environment: a declared health path is checked first (down ⇒ blocked, not a product failure). */
-const TARGET_ENGINES = new Set(['web', 'api-contract', 'api-authz', 'api-fuzz', 'api-race', 'infra-security', 'ws-auth', 'mobile-flow', 'mobile-explore', 'load', 'fault-injection']);
+const TARGET_ENGINES = new Set(['web', 'api-contract', 'api-authz', 'api-fuzz', 'api-race', 'infra-security', 'ws-auth', 'ws-scenario', 'mobile-flow', 'mobile-explore', 'load', 'fault-injection']);
 
 /** Heartbeat renews the coordinator lease; only a successful response moves the local deadline (from request send time). */
 async function heartbeat() {
@@ -90,7 +90,8 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
         disconnected = true;
       }
     }
-    const files = fs.readdirSync(dir).filter(n => /\.(log|patch|png|zip)$/.test(n));
+    const files = fs.readdirSync(dir).filter(n => /\.(log|patch|png|zip)$/.test(n) ||
+      (job.engine === 'investigate' && n === 'investigation-probes.json') || (job.engine === 'ws-scenario' && n === 'ws-scenario.json'));
     result = {
       status: abort.signal.aborted || disconnected || e?.policyBlocked || e?.deviceUnavailable ? 'blocked' : 'failed',
       summary: safeText(String(e)).slice(0, 500),

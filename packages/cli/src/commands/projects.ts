@@ -43,6 +43,19 @@ export function register(program: Command) {
       else show(job);
     });
 
+  program.command('investigate').argument('<project>').argument('<question>')
+    .option('--recipe <id>', 'Select a reviewed recipe explicitly')
+    .option('--env <name>', 'Select the local environment')
+    .option('--deterministic-only', 'Record probe evidence without a model call')
+    .option('--wait', 'Wait for the investigation result')
+    .action(async (name, question, opts) => {
+      const project = await projectByName(name);
+      const job = await adminApi('/jobs', {projectId: project.id, engine: 'investigate', environment: opts.env,
+        input: {question, recipe: opts.recipe, deterministicOnly: opts.deterministicOnly === true}});
+      if (opts.wait) await waitJob(job.id);
+      else show({jobId: job.id, status: job.status});
+    });
+
   program.command('retry').argument('<job>').option('--wait').action(async (id, opts) => {
     await adminApi('/jobs/' + id + '/retry', {reason: 'Retry after recoverable interruption'});
     if (opts.wait) await waitJob(id);

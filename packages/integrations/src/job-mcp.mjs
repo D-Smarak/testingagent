@@ -46,12 +46,13 @@ function searchCode({query, regex = false, repo, glob, maxResults = 30}) {
   if (!selected.length) throw Error('Unknown repository');
   const hits = [];
   for (const r of selected) {
-    const rg = spawnSync('rg', ['--line-number', '--no-heading', '--color', 'never', '--max-count', '5', '--max-filesize', '1M', '--hidden', '--no-ignore-vcs',
+    const rg = spawnSync('rg', ['--line-number', '--no-heading', '--color', 'never', '--sort', 'path', '--max-count', '5', '--max-filesize', '1M', '--hidden', '--no-ignore-vcs',
       ...(regex ? ['--regexp', query] : ['--fixed-strings', '--regexp', query]),
+      ...(typeof glob === 'string' && /^[\w*./{},-]{1,80}$/.test(glob) ? ['--glob', glob] : []),
       '--glob', '!**/.env*', '--glob', '!**/.git/**', '--glob', '!**/.secrets/**', '--glob', '!**/node_modules/**', '--glob', '!**/build/**', '--glob', '!*.{pem,key,jks,keystore,p12,p8,pfx}',
-      ...(typeof glob === 'string' && /^[\w*./{},-]{1,80}$/.test(glob) ? ['--glob', glob] : []), '.'], {cwd: r.root, encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 * 1024});
+      '--glob', '!**/{google-services.json,GoogleService-Info.plist,key.properties,local.properties,keystore.properties}', '.'], {cwd: r.root, encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 * 1024});
     let lines;
-    if (rg.error) {
+    if (rg.error?.code === 'ENOENT' && !glob) {
       // Portable fallback when ripgrep is absent: bounded JS walk.
       lines = [];
       const re = regex ? new RegExp(query) : null;
@@ -65,7 +66,10 @@ function searchCode({query, regex = false, repo, glob, maxResults = 30}) {
         fs.readFileSync(abs, 'utf8').split('\n').forEach((l, i) => { if (re ? re.test(l) : l.includes(query)) lines.push(`${rel}:${i + 1}:${l}`); });
       };
       walk('');
-    } else lines = rg.stdout.split('\n').filter(Boolean).map(l => l.replace(/^\.\//, ''));
+    } else {
+      if (rg.error || (rg.status !== 0 && rg.status !== 1)) throw Error('Source search did not complete');
+      lines = rg.stdout.split('\n').filter(Boolean).map(l => l.replace(/^\.\//, ''));
+    }
     for (const l of lines) {
       const file = l.split(':', 1)[0];
       if (!FORBIDDEN.test(file) && hits.length < limit) hits.push(`${r.id}/${l.slice(0, 300)}`);

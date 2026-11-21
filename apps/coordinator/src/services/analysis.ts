@@ -13,6 +13,34 @@ const SEVERITY = ['P0', 'P1', 'P2', 'P3'];
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Math.trunc(Number(v)))) : d);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+export async function investigationHistory(db: Q, projectId: string, environmentId: string) {
+  const {rows} = await db.query(
+    `WITH surfaces(surface) AS (VALUES ('web'),('api'),('websocket'),('flutter'),('android'),('all')),
+      open AS (SELECT id,surface FROM incidents WHERE project_id=$1 AND environment_id=$2 AND status NOT IN ('dismissed','resolved')),
+      visits AS (SELECT DISTINCT surface,location FROM screen_coverage WHERE project_id=$1 AND environment_id=$2 AND visit_count>0)
+      SELECT s.surface,
+        (SELECT count(*)::int FROM open o WHERE s.surface='all' OR o.surface=s.surface) AS open,
+        (SELECT count(*)::int FROM open o WHERE (s.surface='all' OR o.surface=s.surface) AND EXISTS
+          (SELECT 1 FROM incident_diagnoses d WHERE d.incident_id=o.id AND d.status='grounded')) AS diagnosed,
+        (SELECT count(*)::int FROM visits v WHERE s.surface='all' OR v.surface=s.surface) AS visited
+      FROM surfaces s`, [projectId, environmentId]);
+  return Object.fromEntries(rows.map(({surface, ...counts}) => [surface, counts]));
+}
+
+export async function investigationProfiles(db: Q, projectId: string, environmentId: string) {
+  const {rows} = await db.query(
+    `SELECT id,updated_at AS "measuredAt",status,
+      result->'details'->>'profile' AS profile, result->'details'->'frames' AS frames,
+      result->'details'->'buildP95Ms' AS "buildP95Ms", result->'details'->'rasterP95Ms' AS "rasterP95Ms",
+      result->'details'->'totalP95Ms' AS "totalP95Ms", result->'details'->'pssKiB' AS "pssKiB",
+      result->'details'->'cpuPercent' AS "cpuPercent"
+    FROM jobs WHERE project_id=$1 AND environment_id=$2 AND engine='android-profile'
+      AND status IN ('passed','blocked') AND updated_at>now()-interval '24 hours'
+      AND result->'details'->>'profile' LIKE 'ta-%'
+    ORDER BY updated_at DESC LIMIT 12`, [projectId, environmentId]);
+  return rows;
+}
+
 /** Bounded history for one incident: the incident, its recent occurrences and sibling incidents on the same probe. */
 export async function incidentHistory(db: Q, projectId: string, incidentId: string) {
   const incident = (await db.query('SELECT id,probe_key,location,defect_class,device_profile,severity,status,title,occurrence_count,reopen_count,first_seen_at,last_seen_at,resolution FROM incidents WHERE id=$1 AND project_id=$2', [incidentId, projectId])).rows[0];

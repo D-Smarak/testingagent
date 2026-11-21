@@ -1,12 +1,12 @@
 import type {FastifyInstance} from 'fastify';
-import {credentialRefSchema} from '../../../../packages/contracts/src/index.ts';
+import {credentialRefSchema, investigationInputSchema, investigationPlan} from '../../../../packages/contracts/src/index.ts';
 import {admin, ownsJob} from '../auth/guards.ts';
 import {audit} from '../services/audit.ts';
 import {readSecret, secretExists, writeSecret, assertTargetPath} from '../secrets/bao.ts';
 import type {Deps} from './types.ts';
 
 /** Engines that may resolve test-account credentials, and for which purposes. */
-const CREDENTIAL_ENGINES = new Set(['web', 'api-authz', 'api-contract', 'api-fuzz', 'api-race', 'ws-auth', 'infra-security', 'mobile-flow', 'flutter-build']);
+const CREDENTIAL_ENGINES = new Set(['web', 'api-authz', 'api-contract', 'api-fuzz', 'api-race', 'ws-auth', 'infra-security', 'mobile-flow', 'flutter-build', 'investigate', 'ws-scenario']);
 
 export async function credentialRoutes(app: FastifyInstance, {db}: Deps) {
   // Admin writes a target secret (e.g. a synthetic account). Values are never returned or logged.
@@ -40,6 +40,20 @@ export async function credentialRoutes(app: FastifyInstance, {db}: Deps) {
     if (!CREDENTIAL_ENGINES.has(job.engine)) throw Object.assign(Error('Engine may not resolve credentials'), {statusCode: 403});
     const env = job.environment_id ? (await db.query('SELECT config FROM environments WHERE id=$1', [job.environment_id])).rows[0]?.config : null;
     const declared = new Set<string>([...Object.values(env?.accounts ?? {}), ...(env?.extraCredentialRefs ?? [])] as string[]);
+    if (job.engine === 'investigate') {
+      declared.clear();
+      const config = (await db.query('SELECT config FROM projects WHERE id=$1', [job.project_id])).rows[0]?.config;
+      const input = investigationInputSchema.parse(job.input);
+      const recipe = investigationPlan(config?.investigations ?? [], input);
+      for (const probe of recipe?.probes ?? []) {
+        const roles = probe.kind === 'http' && probe.role ? [probe.role] : probe.kind === 'websocket' ? probe.roles ?? [] : [];
+        for (const role of roles) if (env?.accounts?.[role]) declared.add(env.accounts[role]);
+      }
+    }
+    if (job.engine === 'ws-scenario') {
+      declared.clear();
+      for (const role of ['userA', 'userB']) if (env?.accounts?.[role]) declared.add(env.accounts[role]);
+    }
     if (!declared.has(ref)) {
       await audit(db, 'worker:' + req.identity.workerId, 'credential.denied', job.id, {ref});
       return reply.code(403).send({error: 'Credential is not declared for this job environment'});

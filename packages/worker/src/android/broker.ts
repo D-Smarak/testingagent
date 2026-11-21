@@ -19,6 +19,7 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
   const [a0, a1, a2, a3] = args;
   const own = (value: string | undefined) => !!pkg && value === pkg;
   if (args.length === 1 && a0 === 'get-state') return;
+  if (args.length === 3 && a0 === 'emu' && a1 === 'avd' && a2 === 'name') return;
   if (a0 === 'exec-out' && a1 === 'screencap' && a2 === '-p' && args.length === 3) return;
   if (a0 === 'logcat') {
     if (args.slice(1).some(x => LOGCAT_FORBIDDEN.test(x))) deny('log buffer changes are global');
@@ -43,6 +44,7 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
     if (a1 === 'dumpsys' && a2 === 'activity' && a3 === 'activities' && args.length === 4) return;
     if (a1 === 'dumpsys' && a2 === 'window' && args.length <= 4) return;
     if (a1 === 'dumpsys' && a2 === 'gfxinfo' && own(a3) && (args.length === 4 || (args.length === 5 && ['reset', 'framestats'].includes(args[4])))) return;
+    if (a1 === 'dumpsys' && a2 === 'meminfo' && own(a3) && args.length === 4) return;
     if (a1 === 'pidof' && own(a2) && args.length === 3) return;
     if (a1 === 'date' && args.length <= 3) return;
     if (a1 === 'am' && a2 === 'start' && a3 === '-n' && args.length === 5 && pkg && args[4].startsWith(pkg + '/')) return;
@@ -75,6 +77,8 @@ export class DeviceBroker {
   }
   async adb(args: string[], opts: {timeout?: number} = {}) {
     checkAdbCommand(args, this.pkg);
+    if (args[0] === 'emu' && !/^emulator-\d+$/.test(this.serial))
+      throw Object.assign(Error('Emulator control refused for a non-emulator serial'), {policyBlocked: true});
     this.guard?.assertValid();
     if (this.signal?.aborted) throw Error('Job aborted');
     if (args[0] === 'install') {
@@ -91,6 +95,20 @@ export class DeviceBroker {
       this.signal?.throwIfAborted();
     }
     return run(adb, ['-s', this.serial, ...args], {timeout: opts.timeout ?? 15000, signal: this.signal});
+  }
+  /** Resolve the foreground app PID and sample only that process. No externally supplied PID or command. */
+  async sampleCpu() {
+    if (!this.pkg) throw Error('No package bound to this broker');
+    await this.assertForeground();
+    const found = await this.adb(['shell', 'pidof', this.pkg], {timeout: 5000});
+    const pid = found.stdout.trim();
+    if (found.code !== 0 || !/^\d{1,10}$/.test(pid)) return undefined;
+    this.guard?.assertValid();
+    this.signal?.throwIfAborted();
+    const result = await run(adb, ['-s', this.serial, 'shell', 'top', '-b', '-n', '2', '-d', '1', '-p', pid],
+      {timeout: 5000, signal: this.signal});
+    const verified = await this.adb(['shell', 'pidof', this.pkg], {timeout: 5000});
+    return result.code === 0 && verified.code === 0 && verified.stdout.trim() === pid ? {pid, output: result.stdout} : undefined;
   }
   async assertForeground() {
     const result = await this.adb(['shell', 'dumpsys', 'activity', 'activities'], {timeout: 5000});

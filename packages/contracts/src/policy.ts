@@ -36,6 +36,12 @@ export function decide(kind: EnvironmentKind, declared: SafetyPolicy, request: P
   const policy = effectivePolicy(kind, declared);
   const cls = ENGINE_POLICY[request.engine];
   if (!cls) return deny('unknown-engine', 'Unknown engine');
+  if (request.engine === 'investigate' && (kind !== 'local' || request.mutatingHttp || request.clearState))
+    return deny('investigation-scope', 'Investigations require a local environment and read-only probes');
+  if (request.engine === 'ws-scenario' && (kind !== 'local' || !policy.allowMutatingHttp))
+    return deny('websocket-scenario-scope', 'WebSocket scenarios require an approved mutating local environment');
+  if (request.engine === 'android-profile' && (kind !== 'local' || request.clearState))
+    return deny('android-profile-scope', 'Android profiling requires a local granted emulator');
   if (cls === 'destructive') {
     const flag = {'api-fuzz': policy.allowFuzz, 'api-race': policy.allowRace, load: policy.allowLoad, 'fault-injection': policy.allowFaultInjection}[request.engine as string];
     if (!flag) return deny('destructive-engine-blocked', `Engine ${request.engine} is not permitted in a ${kind} environment`);

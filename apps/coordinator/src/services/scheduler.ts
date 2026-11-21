@@ -64,7 +64,7 @@ async function breakerOpen(db: Q, key: string) {
 
 /** Latest passed flutter-build of the project (for `buildJobId: "latest"`). */
 async function latestBuild(db: Q, projectId: string) {
-  const r = (await db.query("SELECT id, result->'details'->>'sha256' AS sha FROM jobs WHERE project_id=$1 AND engine='flutter-build' AND status='passed' AND result->'details'->>'sha256' IS NOT NULL ORDER BY created_at DESC LIMIT 1", [projectId])).rows[0];
+  const r = (await db.query("SELECT id, result->'details'->>'sha256' AS sha FROM jobs WHERE project_id=$1 AND engine='flutter-build' AND status='passed' AND result->'details'->>'sha256' IS NOT NULL AND COALESCE(result->'details'->>'mode','debug')='debug' ORDER BY created_at DESC LIMIT 1", [projectId])).rows[0];
   return r ? {buildJobId: r.id as string, buildSha256: r.sha as string} : undefined;
 }
 

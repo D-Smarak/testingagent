@@ -7,8 +7,10 @@ import {state} from '../../packages/worker/src/config.ts';
 import {credentialResolver} from '../../packages/worker/src/shared/credentials.ts';
 import {apiAuthz} from '../../packages/worker/src/engines/api/authz.ts';
 import {apiRace} from '../../packages/worker/src/engines/api/race.ts';
+import {apiFuzz} from '../../packages/worker/src/engines/api/fuzz.ts';
 import {infraSecurity} from '../../packages/worker/src/engines/api/infra.ts';
 import {wsAuth} from '../../packages/worker/src/engines/api/ws.ts';
+import {wsScenario} from '../../packages/worker/src/engines/api/ws-scenario.ts';
 // @ts-ignore plain JS fixture
 import {start} from '../../fixtures/api-phase-a/server.mjs';
 
@@ -44,6 +46,30 @@ const job = (kind: 'local' | 'production', safety: any = {}) => {
   };
 };
 const failedClasses = (r: any) => r.assertions.filter((a: any) => a.status === 'failed').map((a: any) => `${a.probe.defectClass} ${a.probe.location}`).sort();
+
+test('two synthetic peers exercise heartbeat, delivery, stale echoes and reconnection with an approved local scenario', async () => {
+  const j: any = job('local', {allowMutatingHttp: true});
+  j.input.scenario = 'delivery';
+  const target = j.project.targets[0];
+  target.auth.loginPath = '/fixture/signin/';
+  target.websocketScenarios = [{
+    id: 'delivery', path: '/ws/scenario/', identityClaim: 'user_id', timeoutMs: 2000,
+    send: {type: 'send', recipient: 'recipient', text: 'text', trace: 'trace'},
+    receive: {acknowledgement: 'ack', message: 'message', delivered: 'receipt', messageId: 'mid', status: 'status'},
+    heartbeat: {request: 'ping', response: 'pong', nonce: 'nonce'},
+  }];
+  const before = fx.scenarioMessages();
+  const result = await wsScenario(j);
+  assert.equal(result.status, 'passed', result.summary);
+  assert.equal(fx.scenarioMessages(), before + 1);
+  assert.ok(result.details.stats.reconnectHeartbeatMs >= 0);
+  assert.deepEqual(result.details.trace.filter(e => e.peer === 'sender').map(e => e.status), ['sent', 'delivered', 'sent']);
+  const evidence = fs.readFileSync(result.evidence[0].path!, 'utf8');
+  assert.doesNotMatch(evidence, /fixture\.[a-zA-Z0-9_-]+|Synthetic delivery check|password/);
+  j.environment.kind = 'production';
+  assert.equal((await wsScenario(j)).status, 'blocked');
+  assert.equal(fx.scenarioMessages(), before + 1);
+});
 
 test('authz matrix flags the exposed admin route, anonymous leak and IDOR; protected routes pass', async () => {
   const r: any = await apiAuthz(job('local', {allowMutatingHttp: true}));
@@ -95,9 +121,40 @@ test('without mutation permission no write probe is sent', async () => {
 });
 
 test('race probe detects the non-atomic coin claim', async () => {
-  const r: any = await apiRace(job('local', {allowMutatingHttp: true, allowRace: true}));
+  const seeded: any = job('local', {allowMutatingHttp: true, allowRace: true});
+  seeded.project.targets[0].raceProbes[0].balance = {
+    path: '/fixture/coins/balance/', field: 'balance', decimalPlaces: 0, seedMinor: 0, minDeltaMinor: 1, maxDeltaMinor: 1,
+  };
+  const r: any = await apiRace(seeded);
   assert.ok(failedClasses(r).includes('race-double-submit POST /api/v1/coins/claim/'), JSON.stringify(r.assertions));
+  assert.ok(failedClasses(r).includes('race-balance-delta POST /api/v1/coins/claim/'), JSON.stringify(r.assertions));
   assert.ok(fx.coins() > 1);
+  const after = fx.coins();
+  assert.equal((await apiRace(seeded)).status, 'blocked', 'a changed starting balance cannot be raced again');
+  assert.equal(fx.coins(), after);
+});
+
+test('a race against an unavailable endpoint is blocked', async () => {
+  const j: any = job('local', {allowMutatingHttp: true, allowRace: true});
+  j.project.targets[0].raceProbes[0].path = '/api/v1/flaky/';
+  const r = await apiRace(j);
+  assert.equal(r.status, 'blocked');
+  assert.equal(r.assertions.length, 1);
+  assert.equal(r.assertions[0].status, 'blocked');
+});
+
+test('read-only schema shards exercise GET operations and treat empty shards as blocked', async () => {
+  const j: any = job('local', {allowFuzz: true});
+  j.input = {readOnly: true, includePathRegex: '^/api/v1/public/feed/$', maxExamples: 2};
+  const result = await apiFuzz(j);
+  assert.ok(result.assertions.some(a => a.status === 'passed' && a.probe.location.includes('GET /api/v1/public/feed/')), result.summary);
+  assert.ok(result.assertions.every(a => a.probe.location.startsWith('GET /api/v1/public/feed/')));
+  assert.ok('readOnly' in result.details && result.details.readOnly === true);
+  const empty: any = job('local', {allowFuzz: true});
+  empty.input = {readOnly: true, includePathRegex: '^/api/v1/coins/claim/$', maxExamples: 2};
+  const before = fx.coins();
+  assert.equal((await apiFuzz(empty)).status, 'blocked');
+  assert.equal(fx.coins(), before);
 });
 
 test('infra probes flag debug page, CORS, public listing, source maps and user enumeration', async () => {

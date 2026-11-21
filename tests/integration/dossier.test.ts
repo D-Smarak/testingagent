@@ -48,3 +48,72 @@ test('SARIF 2.1.0 export: one rule per defect class, physical locations for file
   assert.equal(run.results.find((x: any) => x.ruleId === 'http-5xx').level, 'error');
   assert.equal((await h.admin('GET', '/api/v1/projects/missing/dossier')).status, 404);
 });
+
+test('blocked investigations are exported without opening incidents and history stays project-scoped', async () => {
+  const question = 'Why is the fixture slow?';
+  const p = await h.admin('POST', '/api/v1/projects', {
+    schemaVersion: 2, name: 'it-investigations', environments: [localEnv],
+    investigations: [{id: 'speed', question, match: [['fixture', 'slow']], probes: [{id: 'history', kind: 'history'}]}],
+  });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  const profileId = (await h.db.query(`INSERT INTO jobs(id,project_id,environment_id,engine,input,status,result)
+    VALUES(gen_random_uuid(),$1,$2,'android-profile','{}','passed',$3) RETURNING id`, [
+    p.body.id, p.body.environments[0].id, {details: {profile: 'ta-fixture', frames: 12, buildP95Ms: 9.25, pssKiB: 31000}},
+  ])).rows[0].id;
+  const iw = await h.worker(['investigate']);
+  const job = await h.admin('POST', '/api/v1/jobs', {projectId: p.body.id, engine: 'investigate', environment: 'local', input: {question}});
+  assert.equal(job.status, 200);
+  const lease = await iw.call('POST', '/api/v1/worker/lease', {});
+  assert.equal(lease.status, 200, JSON.stringify(lease.body));
+  assert.deepEqual(lease.body.job.investigationHistory.all, {open: 0, diagnosed: 0, visited: 0});
+  assert.deepEqual(lease.body.job.investigationProfiles.map((r: any) => [r.id, r.profile, r.frames, r.buildP95Ms]),
+    [[profileId, 'ta-fixture', 12, 9.25]]);
+  const data = {
+    question, recipe: 'speed', status: 'blocked', synthesisReason: 'Fixture quota unavailable',
+    probes: [{id: 'history', kind: 'history', status: 'measured'}],
+    observations: [{id: 'history.fixture', kind: 'metric', label: 'Fixture count', value: 3, unit: 'count'}],
+    claims: [], rejectedClaims: 0, boundaries: [], references: [],
+  };
+  const completion = await iw.call('POST', '/api/v1/worker/result', {jobId: job.body.id, fence: lease.body.job.fence, result: {
+    status: 'passed', summary: 'synthetic', evidence: [], details: {investigation: data},
+    assertions: [{probe: {surface: 'api', location: '/test', deviceProfile: 'any', defectClass: 'synthetic'}, status: 'failed', severity: 'P1'}],
+  }});
+  assert.equal(completion.status, 200, JSON.stringify(completion.body));
+  const stored = await h.admin('GET', '/api/v1/jobs/' + job.body.id);
+  assert.equal(stored.body.status, 'blocked');
+  assert.equal(stored.body.assertions.length, 0);
+  const json = await h.admin('GET', '/api/v1/projects/it-investigations/dossier?format=json');
+  assert.deepEqual(json.body.incidents, []);
+  assert.equal(json.body.investigations[0].observations[0].value, 3);
+  const response = await h.app.inject({method: 'GET', url: '/api/v1/projects/it-investigations/dossier?format=html',
+    headers: {authorization: 'Bearer ' + (await import('../../apps/coordinator/src/config.ts')).runtime.adminToken}});
+  assert.match(response.body, /Deterministic reproduction/);
+  assert.match(response.body, /Fixture quota unavailable/);
+  const sarif = await h.admin('GET', '/api/v1/projects/it-investigations/dossier?format=sarif');
+  assert.equal(sarif.body.runs[0].results.length, 0);
+  assert.equal(sarif.body.runs[0].properties.investigations[0].status, 'blocked');
+});
+
+test('contract jobs persist a deduplicated inventory in their own environment', async () => {
+  const p = await h.admin('POST', '/api/v1/projects', {schemaVersion: 2, name: 'it-inventory', environments: [localEnv]});
+  const contractWorker = await h.worker(['api-contract']);
+  const sha = 'a'.repeat(64);
+  for (let i = 0; i < 2; i++) {
+    const j = await h.admin('POST', '/api/v1/jobs', {projectId: p.body.id, engine: 'api-contract', environment: 'local'});
+    const lease = await contractWorker.call('POST', '/api/v1/worker/lease', {});
+    assert.equal(lease.body.job.id, j.body.id);
+    const r = await contractWorker.call('POST', '/api/v1/worker/result', {
+      jobId: j.body.id, fence: lease.body.job.fence,
+      result: {status: 'passed', summary: 'inventory fixture', evidence: [], details: {inventory: [
+        {schemaPath: '/schema', schemaSha256: sha, operations: [{method: 'GET', path: '/items/{id}'}, {method: 'GET', path: '/items/{id}'}]},
+        {schemaPath: '/sub/schema', schemaSha256: sha, operations: [{method: 'GET', path: '/sub/items/'}]},
+      ]}},
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  }
+  const rows = (await h.db.query('SELECT method,path_template,source_ref FROM api_operations WHERE project_id=$1 ORDER BY path_template', [p.body.id])).rows;
+  assert.deepEqual(rows, [
+    {method: 'GET', path_template: '/items/{id}', source_ref: '/schema'},
+    {method: 'GET', path_template: '/sub/items/', source_ref: '/sub/schema'},
+  ]);
+});
