@@ -7,12 +7,18 @@ import {codexAuthFile, codexBinary} from '../repair/codex-review.ts';
 import {redactText} from '../shared/redact.ts';
 import {UNTRUSTED_RULE, untrustedSnippet} from '../shared/untrusted.ts';
 
-export const MOBILE_ACTIONS = ['tap', 'tap_xy', 'type_text', 'type_secret', 'fetch_otp', 'swipe', 'key', 'open_link', 'wait', 'done'] as const;
+export const MOBILE_ACTIONS = ['tap', 'tap_xy', 'long_press', 'type_text', 'type_secret', 'fetch_otp', 'swipe', 'key', 'open_link', 'wait', 'done'] as const;
 export const MOBILE_DEFECT_CLASSES = [
   'broken-flow', 'unresponsive-control', 'error-toast-or-banner', 'layout-overlap',
   'clipping-truncation', 'contrast-unreadable', 'infinite-loading', 'broken-back-nav',
-  'empty-or-broken-state', 'auth-blocker', 'debug-artifact-visible',
+  'empty-or-broken-state', 'auth-blocker', 'debug-artifact-visible', 'raw-error-shown', 'keyboard-occlusion',
+  // Not an app defect: the local environment lacks data/services the screen needs (reported as blocked, never failed).
+  'missing-test-data',
+  // Not an app defect: a documented limitation of this environment (declared in the target manifest).
+  'environment-limitation',
 ] as const;
+/** Defect classes describing the test environment rather than the app; they block a run instead of failing it. */
+export const ENVIRONMENT_DEFECT_CLASSES: ReadonlySet<string> = new Set(['missing-test-data', 'environment-limitation']);
 
 export const mobileFindingSchema = z.object({
   defectClass: z.enum(MOBILE_DEFECT_CLASSES),
@@ -60,9 +66,9 @@ export const MOBILE_DECISION_JSON_SCHEMA = {
     technique: {type: 'string', enum: ['auth', 'navigation', 'form-ergonomics', 'edge-case', 'back-resilience', 'visual-audit', 'goal-task']},
     thought: {type: 'string', description: 'Concise reasoning for this step and what you observe on screen.'},
     action: {type: 'string', enum: [...MOBILE_ACTIONS]},
-    elementId: {type: ['integer', 'null'], description: 'Numbered Set-of-Mark box ID from the screenshot/element list (for tap, type_text, type_secret, fetch_otp).'},
-    x: {type: ['integer', 'null'], description: 'Normalized 0-1000 X coordinate on screen (used only when action is tap_xy).'},
-    y: {type: ['integer', 'null'], description: 'Normalized 0-1000 Y coordinate on screen (used only when action is tap_xy).'},
+    elementId: {type: ['integer', 'null'], description: 'Numbered Set-of-Mark box ID from the screenshot/element list (for tap, long_press, type_text, type_secret, fetch_otp; for swipe it scopes the gesture to that scrollable/carousel).'},
+    x: {type: ['integer', 'null'], description: 'Normalized 0-1000 X coordinate on screen (tap_xy, or long_press without elementId).'},
+    y: {type: ['integer', 'null'], description: 'Normalized 0-1000 Y coordinate on screen (tap_xy, or long_press without elementId).'},
     text: {type: ['string', 'null'], description: 'Non-secret literal text to type (when action is type_text). Never guess or type real passwords here; use type_secret.'},
     secretField: {type: ['string', 'null'], enum: ['email', 'password', 'username', null], description: 'Which credential field to inject securely from OpenBao or synthetic signup state (when action is type_secret).'},
     clearFirst: {type: ['boolean', 'null'], description: 'Clear existing text in the focused field before typing.'},
@@ -111,6 +117,8 @@ export type BrainTurnInput = {
   techniquesUsed: string[];
   stuckWarning?: string;
   recentLogErrors?: string;
+  /** Deterministic coverage hints: controls already exercised here, unvisited navigation targets, unused techniques. */
+  coverageHints?: string;
   annotatedPng: Buffer;
 };
 
@@ -134,6 +142,10 @@ const SYSTEM_PROMPT = [
   '3. NEVER tap destructive actions matching the deny pattern (deleting account, real payments/payouts, logging out unless testing auth).',
   '4. Report ONLY concrete, observable bugs in findings (crashes, error banners/toasts, dead controls that fail to respond, clipped/overlapping UI, infinite spinners, broken empty states, broken back navigation). Do not suggest subjective aesthetic redesigns.',
   '5. Do not repeat an action that just left the screen unchanged; try a different element, tap_xy on the exact visual target, dismiss the keyboard, scroll, or press BACK.',
+  '6. Separate app defects from environment gaps. This is an isolated LOCAL test stack: if a screen is empty or a picker has no options because the environment lacks seed data or a service (e.g. "no options available yet", empty feed, Firebase/[core/no-app]), report defectClass="missing-test-data" (P3) and move on. Only report an app defect when the app handles that situation badly (crash, raw exception text, red error screen, dead end with no message, no retry/back path).',
+  '7. Breadth: prefer controls listed as untried in COVERAGE HINTS; visit every bottom tab at least once; use swipe with elementId to scroll inside carousels/lists; long_press items that may expose context menus; test Back from deep screens.',
+  '8. Edge cases must stay safe: empty submit, over-long text (up to 160 chars), whitespace-only, emoji-free punctuation like .,-@:+/ only. Never submit destructive, payment or account-deleting forms.',
+  '9. For a GOAL, first state a short plan of sub-steps in `thought`, keep track of which sub-steps are done, and finish with action="done" plus goalAchieved and a doneSummary listing what was verified and what was blocked.',
   UNTRUSTED_RULE,
 ].join('\n');
 
@@ -161,7 +173,8 @@ export function buildTurnPrompt(input: BrainTurnInput): string {
     `Techniques used so far: ${input.techniquesUsed.join(', ') || '(none)'}`,
     input.stuckWarning ? `STUCK WARNING: ${input.stuckWarning}` : '',
     input.recentHistory.length ? `Recent steps:\n${input.recentHistory.slice(-8).join('\n')}` : '',
-    input.recentLogErrors ? `Recent scoped Flutter/app log errors:\n${untrustedSnippet(input.recentLogErrors, 'logcat:flutter', 1800)}` : '',
+    input.coverageHints ? `COVERAGE HINTS:\n${untrustedSnippet(input.coverageHints, 'testingagent:coverage', 1500)}` : '',
+    input.recentLogErrors ? `Recent scoped Flutter/app log errors (new since the previous step):\n${untrustedSnippet(input.recentLogErrors, 'logcat:flutter', 1800)}` : '',
     `Current screen accessibility & numbered Set-of-Mark elements:\n${untrustedSnippet(input.elementSummary, 'android:ui-tree', 8000)}`,
     'Inspect the attached annotated screenshot together with the element list above, then output your single next decision matching the required schema.',
   ].filter(Boolean);

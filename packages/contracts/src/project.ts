@@ -120,7 +120,17 @@ export const flutterTargetSchema = z.object({
   kind: z.literal('flutter'), id, environment: z.string(), repo: z.string(),
   sdkVersion: z.string().regex(/^\d+\.\d+\.\d+$/).optional(),
   androidPlatforms: z.array(z.enum(['android-arm', 'android-arm64', 'android-x64'])).min(1).optional(),
-  flavors: z.partialRecord(z.enum(['dev', 'stg']), z.object({packageName, entrypoint: z.string()})).refine(f => Object.keys(f).length > 0, 'At least one flavor is required'),
+  /**
+   * Build flavors. `phase1` builds the product's prod_phase1 FEATURE SET (Dart entrypoint) under an allowlisted test
+   * package: `androidFlavor` names the Gradle flavor (only dev/stg; never prod or prod_phase1, whose application id is
+   * the production package) and `packageName` must still be on the exact allowlist.
+   */
+  flavors: z.partialRecord(z.enum(['dev', 'stg', 'phase1']), z.object({
+    packageName,
+    entrypoint: z.string(),
+    androidFlavor: z.enum(['dev', 'stg']).optional(),
+  })).refine(f => Object.keys(f).length > 0, 'At least one flavor is required')
+    .refine(f => !f.phase1 || Boolean(f.phase1.androidFlavor), 'The phase1 flavor must name its Gradle androidFlavor (dev or stg)'),
   buildOverlay: z.object({
     patch: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
     /** Reviewed files copied into the staged checkout; `{flavor}` in `to` is replaced. Sources must live under targets/. */
@@ -145,6 +155,17 @@ export const flutterTargetSchema = z.object({
     maxMinutes: z.number().int().min(1).max(30).default(12),
     denyActionPattern: z.string().default('delete account|permanently delete|deactivate account|pay now|confirm payment|withdraw|payout|purchase|buy now|real money'),
     focusAreas: z.array(z.string().max(120)).max(20).default([]),
+    /**
+     * Known, documented limitations of an environment (e.g. a local build overlay that omits a cloud SDK). Runtime
+     * errors whose excerpts match `pattern` in the listed environment kinds are recorded as environment limitations
+     * (blocked, with the reason) instead of app defects. Keep patterns narrow; they never hide crashes of the process.
+     */
+    environmentLimitations: z.array(z.object({
+      id: z.string().regex(/^[a-z0-9-]{2,40}$/),
+      pattern: z.string().min(4).max(200).refine(p => { try { new RegExp(p); return true; } catch { return false; } }, 'invalid regex'),
+      environments: z.array(z.enum(['local', 'staging', 'production'])).min(1).default(['local']),
+      reason: z.string().min(4).max(300),
+    })).max(20).default([]),
   }).optional(),
 });
 export const targetSchema = z.discriminatedUnion('kind', [webTargetSchema, apiTargetSchema, websocketTargetSchema, flutterTargetSchema]);

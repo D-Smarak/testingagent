@@ -249,3 +249,124 @@ test('executeDecision enforces denyActionPattern on tap and tap_xy, injects secr
   const r5 = await executeDecision({...baseDecision, action: 'open_link', url: 'https://evil.example/steal'}, screen, envBase);
   assert.match(r5.note ?? '', /Refused deep link/);
 });
+
+test('broker allows only bounded batches of editing keys in one keyevent call', () => {
+  assert.doesNotThrow(() => checkAdbCommand(['shell', 'input', 'keyevent', ...Array(64).fill('KEYCODE_DEL')], dev));
+  assert.throws(() => checkAdbCommand(['shell', 'input', 'keyevent', ...Array(65).fill('KEYCODE_DEL')], dev));
+  assert.throws(() => checkAdbCommand(['shell', 'input', 'keyevent', 'KEYCODE_DEL', 'KEYCODE_ENTER'], dev));
+  assert.throws(() => checkAdbCommand(['shell', 'input', 'keyevent', 'KEYCODE_DEL', 'KEYCODE_BACK'], dev));
+  assert.throws(() => checkAdbCommand(['shell', 'input', 'keyevent', 'KEYCODE_DEL', 'KEYCODE_DEL'], null));
+});
+
+test('ui-map keeps navigation chrome when a long feed exceeds the element cap and uses the real frame size', async () => {
+  const {MAX_ELEMENTS, pngSize} = await import('../../packages/worker/src/android/ui-map.ts');
+  const rows = Array.from({length: 80}, (_, i) =>
+    `<node package="${dev}" class="android.widget.Button" bounds="[0,${300 + i * 20}][1080,${318 + i * 20}]" clickable="true" enabled="true" text="Item ${i}" />`);
+  const tabs = ['Home', 'Shop', 'Chats', 'Profile'].map((t, i) =>
+    `<node package="${dev}" class="android.view.View" bounds="[${i * 270},2250][${i * 270 + 270},2392]" clickable="true" enabled="true" content-desc="${t}" />`);
+  const offscreen = `<node package="${dev}" class="android.widget.Button" bounds="[0,2600][1080,2700]" clickable="true" enabled="true" text="Below fold" />`;
+  const state = extractScreenState(parseHierarchy(`<hierarchy>${rows.join('')}${tabs.join('')}${offscreen}</hierarchy>`, dev), {width: 1080, height: 2392});
+  assert.equal(state.elements.length, MAX_ELEMENTS);
+  for (const t of ['Home', 'Shop', 'Chats', 'Profile']) assert.ok(state.elements.some(e => e.label === t), `${t} tab kept`);
+  assert.ok(!state.elements.some(e => e.label === 'Below fold'));
+  assert.equal(state.height, 2392);
+  // Elements stay numbered in reading order.
+  assert.ok(state.elements.every((e, i, a) => i === 0 || e.box.top >= a[i - 1].box.top - 24));
+  assert.deepEqual(pngSize(makePng(12, 34, [0, 0, 0])), {width: 12, height: 34});
+  assert.equal(pngSize(Buffer.from('not a png at all, definitely not')), undefined);
+});
+
+test('typed text is sanitized to the ADB alphabet and typing failures never escape executeDecision', async () => {
+  const {executeDecision, sanitizeTypedText} = await import('../../packages/worker/src/engines/flutter/explore.ts');
+  assert.deepEqual(sanitizeTypedText('Hello, world!? it\'s "fine" #1 😀'), {text: 'Hello, world its fine 1 ', altered: true});
+  assert.deepEqual(sanitizeTypedText('plain text'), {text: 'plain text', altered: false});
+  const calls: string[][] = [];
+  const broker: any = {
+    pkg: dev,
+    adb: async (args: string[]) => { calls.push(args); return {code: 0, stdout: '', stderr: ''}; },
+    typeText: async () => { throw Error('Android text input failed'); },
+    eraseChars: async () => {},
+  };
+  const screen: any = {
+    width: 1080, height: 2392, screenHash: 'h', visibleText: [], nodes: [{box: {left: 40, top: 1500, right: 1040, bottom: 1640}, labels: ['Continue with Google']}],
+    elements: [
+      {id: 1, kind: 'input', label: 'Search', hint: '', resourceId: '', box: {left: 0, top: 200, right: 1080, bottom: 320}, center: [540, 260]},
+      {id: 2, kind: 'button', label: 'Continue with Google', hint: '', resourceId: '', box: {left: 40, top: 1500, right: 1040, bottom: 1640}, center: [540, 1570]},
+      {id: 3, kind: 'scroll', label: 'Carousel', hint: '', resourceId: '', box: {left: 0, top: 600, right: 1080, bottom: 900}, center: [540, 750]},
+    ],
+  };
+  const base = {
+    screenLabel: 's', authState: 'signed_out' as const, technique: 'edge-case' as const, thought: 't',
+    elementId: null, x: null, y: null, text: null, secretField: null, clearFirst: null, submit: null,
+    direction: null, key: null, url: null, waitMs: null, goalAchieved: null, doneSummary: null, findings: [],
+  };
+  const env = {broker, denyRe: /delete account/i, target: {deepLinks: {schemes: [], hosts: []}} as any, activeCreds: {}, onSignupEmailTyped: () => {},
+    syntheticEmail: 'x@testingagent.invalid', signupStartedAt: new Date(), unavailableProviders: ['google-oauth']};
+  const typed = await executeDecision({...base, action: 'type_text', elementId: 1, text: 'weird #$ text'}, screen, env);
+  assert.match(typed.note ?? '', /text input failed/);
+  const google = await executeDecision({...base, action: 'tap', elementId: 2}, screen, env);
+  assert.match(google.note ?? '', /Refused google-oauth/);
+  const googleXy = await executeDecision({...base, action: 'tap_xy', x: 500, y: 656}, screen, env);
+  assert.match(googleXy.note ?? '', /Refused google-oauth/);
+  assert.ok(!calls.some(c => c[2] === 'tap' && c[4] === '1570'));
+  calls.length = 0;
+  await executeDecision({...base, action: 'long_press', elementId: 3}, screen, env);
+  assert.deepEqual(calls.at(-1), ['shell', 'input', 'swipe', '540', '750', '540', '750', '800']);
+  await executeDecision({...base, action: 'swipe', elementId: 3, direction: 'LEFT'}, screen, env);
+  assert.deepEqual(calls.at(-1), ['shell', 'input', 'swipe', '918', '750', '162', '750', '350']);
+  for (const c of calls) assert.doesNotThrow(() => checkAdbCommand(c, dev));
+});
+
+test('Flutter error excerpts are scoped by timestamp, de-duplicated, and environment limitations validate', async () => {
+  const {flutterErrorExcerpts, latestLogTimestamp} = await import('../../packages/worker/src/android/diagnostics.ts');
+  const log = [
+    ' 1700000000.100  4242  4242 I flutter : ══╡ EXCEPTION CAUGHT BY WIDGETS LIBRARY ╞══',
+    ' 1700000000.101  4242  4242 I flutter : The following ProviderException was thrown building EcomHomeScreen:',
+    ' 1700000000.102  4242  4242 I flutter : [core/no-app] No Firebase App \'[DEFAULT]\' has been created',
+    ' 1700000005.000  4242  4242 I flutter : A RenderFlex overflowed by 42 pixels on the bottom.',
+    ' 1700000005.001  4242  4242 I flutter : The relevant error-causing widget was: Column',
+  ].join('\n');
+  const all = flutterErrorExcerpts(log, 1700000000);
+  assert.equal(all.length, 2);
+  assert.match(all[0], /EXCEPTION CAUGHT BY WIDGETS LIBRARY.*core\/no-app/);
+  assert.ok(!all[0].includes('4242'));
+  assert.deepEqual(flutterErrorExcerpts(log, 1700000001).length, 1);
+  assert.equal(latestLogTimestamp(log), 1700000005.001);
+  const nepolive: any = parseProject(JSON.parse(fs.readFileSync('targets/nepolive/project.json', 'utf8')));
+  const flutter = nepolive.value.targets.find((t: any) => t.kind === 'flutter');
+  const lim = flutter.mobileExplore.environmentLimitations[0];
+  assert.deepEqual(lim.environments, ['local']);
+  assert.ok(new RegExp(lim.pattern, 'i').test(all[0]));
+  assert.ok(!new RegExp(lim.pattern, 'i').test(all[1]));
+  assert.throws(() => parseProject({...JSON.parse(fs.readFileSync('targets/nepolive/project.json', 'utf8')),
+    targets: [{...flutter, mobileExplore: {...flutter.mobileExplore, environmentLimitations: [{id: 'x1', pattern: '([', reason: 'broken regex'}]}}]}));
+});
+
+test('phase1 flavor builds the prod_phase1 feature set only under an allowlisted package and a dev/stg Gradle flavor', () => {
+  const raw = JSON.parse(fs.readFileSync('targets/nepolive/project.json', 'utf8'));
+  const parsed: any = parseProject(raw);
+  const flutter = parsed.value.targets.find((t: any) => t.kind === 'flutter');
+  assert.deepEqual(flutter.flavors.phase1, {packageName: dev, entrypoint: 'lib/testingagent_main_prod_phase1.dart', androidFlavor: 'dev'});
+  const overlay = flutter.buildOverlay.files.find((f: any) => f.to === 'lib/testingagent_main_prod_phase1.dart');
+  assert.ok(overlay);
+  const entry = fs.readFileSync(overlay.from, 'utf8');
+  assert.match(entry, /installLocalTransport\(\);\s*AppBootstrap\(AppFlavor\.prodPhase1\)/);
+  const rawFlutter = raw.targets.find((t: any) => t.kind === 'flutter');
+  const withPhase1 = (phase1: unknown) => ({...raw, targets: raw.targets.map((t: any) => (t === rawFlutter ? {...t, flavors: {dev: t.flavors.dev, phase1}} : t))});
+  for (const bad of [
+    {packageName: 'com.nepolive.nepo_live', entrypoint: 'lib/main_prod_phase1.dart', androidFlavor: 'dev'}, // production package
+    {packageName: dev, entrypoint: 'lib/main_prod_phase1.dart'}, // Gradle flavor must be explicit
+    {packageName: dev, entrypoint: 'lib/main_prod_phase1.dart', androidFlavor: 'prod_phase1'}, // production application id
+    {packageName: dev, entrypoint: 'lib/main_prod_phase1.dart', androidFlavor: 'prod'},
+  ]) {
+    assert.throws(() => parseProject(withPhase1(bad)), JSON.stringify(bad));
+  }
+});
+
+test('signed-out screen detection needs a strong marker or two distinct weak ones', async () => {
+  const {looksSignedOut} = await import('../../packages/worker/src/engines/flutter/explore.ts');
+  assert.equal(looksSignedOut(['Nepolive', 'Skip intro', 'It starts with a hello.', 'Next']), true);
+  assert.equal(looksSignedOut(['Sign in with Email', 'Email', 'Password', 'Sign In', 'Sign Up']), true);
+  assert.equal(looksSignedOut(['Settings', 'Security', 'Sign in', 'Notifications']), false);
+  assert.equal(looksSignedOut(['Home', 'Shop', 'Chats', 'Profile', 'Follow']), false);
+});

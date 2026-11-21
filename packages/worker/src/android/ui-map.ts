@@ -134,10 +134,23 @@ function priority(kind: InteractiveElement['kind'], label: string): number {
   return base + (label ? 5 : 0);
 }
 
-/** Extract deduplicated interactive targets, visible text and a stable screen fingerprint. */
-export function extractScreenState(nodes: UiNode[]): ScreenState {
-  const width = nodes.reduce((m, n) => Math.max(m, n.box.right), 0) || 1080;
-  const height = nodes.reduce((m, n) => Math.max(m, n.box.bottom), 0) || 2400;
+/** Maximum numbered Set-of-Mark targets offered to the model per screen. */
+export const MAX_ELEMENTS = 45;
+
+/** Width/height from a PNG IHDR header (the real screenshot frame), or undefined for non-PNG input. */
+export function pngSize(buf: Buffer): {width: number; height: number} | undefined {
+  if (buf.length < 24 || buf.readUInt32BE(0) !== 0x89504e47 || buf.toString('ascii', 12, 16) !== 'IHDR') return;
+  const width = buf.readUInt32BE(16), height = buf.readUInt32BE(20);
+  return width > 0 && height > 0 && width < 20000 && height < 20000 ? {width, height} : undefined;
+}
+
+/**
+ * Extract deduplicated interactive targets, visible text and a stable screen fingerprint.
+ * `frame` is the real screenshot size; without it the size is inferred from node bounds (vision-only fallback).
+ */
+export function extractScreenState(nodes: UiNode[], frame?: {width: number; height: number}): ScreenState {
+  const width = frame?.width || nodes.reduce((m, n) => Math.max(m, n.box.right), 0) || 1080;
+  const height = frame?.height || nodes.reduce((m, n) => Math.max(m, n.box.bottom), 0) || 2400;
   const viewportArea = width * height;
 
   const visibleText: string[] = [];
@@ -154,6 +167,8 @@ export function extractScreenState(nodes: UiNode[]): ScreenState {
   const byBox = new Map<string, {node: UiNode; kind: InteractiveElement['kind']; label: string; score: number}>();
   for (const node of nodes) {
     if (!node.enabled) continue;
+    // Ignore nodes entirely outside the visible frame (off-screen list items cannot be tapped).
+    if (node.box.right <= 0 || node.box.bottom <= 0 || node.box.left >= width || node.box.top >= height) continue;
     const area = boxArea(node.box);
     if (area < 144) continue; // Ignore tiny invisible <12x12 px nodes
     const isInput = node.className.includes('EditText') || node.password;
@@ -170,9 +185,14 @@ export function extractScreenState(nodes: UiNode[]): ScreenState {
     if (!prev || score > prev.score) byBox.set(key, {node, kind, label, score});
   }
 
+  // Cap by importance first, so long feeds never push the top app bar or bottom navigation out of the list, then
+  // number the survivors in reading order. Navigation chrome (top 12% / bottom 14% of the frame) gets a bonus.
+  const chrome = (box: Bounds) => box.bottom <= height * 0.12 || box.top >= height * 0.86;
   const ordered = [...byBox.values()]
-    .sort((a, b) => (Math.abs(a.node.box.top - b.node.box.top) > 24 ? a.node.box.top - b.node.box.top : a.node.box.left - b.node.box.left))
-    .slice(0, 45);
+    .map(item => ({...item, rank: item.score + (chrome(item.node.box) ? 25 : 0)}))
+    .sort((a, b) => b.rank - a.rank || a.node.box.top - b.node.box.top)
+    .slice(0, MAX_ELEMENTS)
+    .sort((a, b) => (Math.abs(a.node.box.top - b.node.box.top) > 24 ? a.node.box.top - b.node.box.top : a.node.box.left - b.node.box.left));
 
   const elements: InteractiveElement[] = ordered.map((item, idx) => ({
     id: idx + 1,
@@ -182,7 +202,9 @@ export function extractScreenState(nodes: UiNode[]): ScreenState {
     className: item.node.className.split('.').at(-1) || item.node.className,
     resourceId: item.node.id.includes(':id/') ? item.node.id.split(':id/')[1] : item.node.id,
     box: item.node.box,
-    center: item.node.center,
+    // Tap the centre of the VISIBLE part of the node (partially scrolled-off items keep a reachable tap point).
+    center: boxCenter({left: Math.max(0, item.node.box.left), top: Math.max(0, item.node.box.top),
+      right: Math.min(width, item.node.box.right), bottom: Math.min(height, item.node.box.bottom)}),
     focused: item.node.focused,
     checked: item.node.checked,
     password: item.node.password,

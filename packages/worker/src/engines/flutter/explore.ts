@@ -4,11 +4,11 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {Assertion, EngineResult} from '../../../../contracts/src/index.ts';
 import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
-import {createCodexMobileBrain, createGatewayMobileBrain, type MobileBrain, type MobileDecision} from '../../android/brain.ts';
+import {createCodexMobileBrain, createGatewayMobileBrain, ENVIRONMENT_DEFECT_CLASSES, type MobileBrain, type MobileDecision} from '../../android/brain.ts';
 import {DeviceBroker} from '../../android/broker.ts';
-import {flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, type Bounds} from '../../android/diagnostics.ts';
+import {flutterErrorCounts, flutterErrorExcerpts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, latestLogTimestamp, type Bounds} from '../../android/diagnostics.ts';
 import {jobPackage} from '../../android/policy.ts';
-import {AndroidObservationError, annotateScreenshot, captureHierarchy, extractScreenState, formatElementSummary, type InteractiveElement, type ScreenState} from '../../android/ui-map.ts';
+import {AndroidObservationError, annotateScreenshot, captureHierarchy, extractScreenState, formatElementSummary, pngSize, type InteractiveElement, type ScreenState} from '../../android/ui-map.ts';
 import {api, credentials, evidenceDir, hashFile, logEvidence, state, under} from '../../runtime.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
 import {captureCorrelatedLogs} from '../../shared/logs.ts';
@@ -65,6 +65,35 @@ function isSignupScreen(decision: MobileDecision, screen: ScreenState): boolean 
   if (/sign\s*in\s+with\s+email|log\s*in/i.test(hay) && !/sign\s*up\s+with\s+email/i.test(hay)) return false;
   return /sign[- ]?up[- ]?with[- ]?email|create[- ]?account|register|sign[- ]?up[- ]?form/i.test(hay);
 }
+
+/** Label patterns for sign-in providers that a given environment cannot complete (e.g. OAuth in local dev builds). */
+const PROVIDER_LABELS: Record<string, RegExp> = {
+  'google-oauth': /\bgoogle\b/i,
+  'facebook-oauth': /\bfacebook\b/i,
+  'apple-oauth': /\bapple\b/i,
+  'phone-otp': /\b(phone|mobile)\s*(number|login|sign)/i,
+};
+
+/** Keep only characters the shell-inert ADB text alphabet can carry; report whether anything was dropped. */
+export function sanitizeTypedText(raw: string): {text: string; altered: boolean} {
+  const text = raw.normalize('NFKD').replace(/[^A-Za-z0-9@._:+/,\- ]/g, '').replace(/ {2,}/g, ' ').slice(0, 160);
+  return {text, altered: text !== raw};
+}
+
+/** Visible text typical of signed-out entry screens (welcome carousels, sign-in/sign-up forms, provider pickers). */
+const STRONG_SIGNED_OUT = /\b(skip intro|forgot (your )?password|already have an account|don'?t have an account|continue with (google|facebook|apple|email|phone))\b/i;
+const WEAK_SIGNED_OUT = /^(sign ?in|log ?in|sign ?up|register|create (an )?account|sign in with email|sign up with email)$/i;
+/** One strong marker, or two distinct weak ones (a lone "Sign in" may appear on signed-in settings screens). */
+export const looksSignedOut = (visibleText: string[]) => {
+  const texts = visibleText.slice(0, 40).map(t => t.trim());
+  if (texts.some(t => STRONG_SIGNED_OUT.test(t))) return true;
+  return new Set(texts.filter(t => WEAK_SIGNED_OUT.test(t)).map(t => t.toLowerCase().replace(/\s+/g, ''))).size >= 2;
+};
+
+/** Bottom/top navigation chrome with a visible label (tabs, app-bar actions). */
+const navTargets = (screen: ScreenState) => screen.elements
+  .filter(e => e.label && e.kind === 'button' && (e.box.top >= screen.height * 0.86 || e.box.bottom <= screen.height * 0.12))
+  .map(e => e.label.slice(0, 40));
 
 /**
  * AI-driven, multi-technique mobile exploration and goal-directed testing engine (`mobile-explore`).
@@ -151,7 +180,15 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
     const resolved = await resolveAccounts(job, [accountRole]);
     seededCreds = resolved.found[accountRole];
   }
+  if (authMode === 'signin' && !seededCreds) {
+    return {status: 'blocked', summary: `authMode=signin requires the declared account role "${accountRole}", which could not be resolved`, evidence: []};
+  }
   const synthetic = generateSyntheticAccount(target.mobileAuth?.syntheticEmailDomain);
+  const envKind: string = job.environment?.kind ?? 'local';
+  const limitations = (target.mobileExplore?.environmentLimitations ?? [])
+    .filter((l: {environments: string[]}) => l.environments.includes(envKind))
+    .map((l: {id: string; pattern: string; reason: string}) => ({...l, re: new RegExp(l.pattern, 'i')}));
+  const unavailableProviders: string[] = job.environment?.kind === 'local' ? (target.mobileAuth?.unavailableInLocal ?? ['google-oauth', 'facebook-oauth', 'apple-oauth']) : [];
   const mailpitUrl: string | undefined = input.mailpitUrl || job.environment?.config?.mailpitUrl;
   const mailpit = deps.mailpit ?? (mailpitUrl ? new Mailpit(mailpitUrl) : undefined);
 
@@ -169,7 +206,7 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
   const maxSteps = Math.max(3, Math.min(60, Number(input.maxSteps ?? target.mobileExplore?.maxSteps ?? 25)));
   const maxMinutes = Math.max(1, Math.min(30, Number(input.maxMinutes ?? target.mobileExplore?.maxMinutes ?? 12)));
   const deadline = Date.now() + maxMinutes * 60_000;
-  const denyRe = new RegExp(input.denyActionPattern || target.mobileExplore?.denyActionPattern || 'delete account|permanently delete|deactivate account|pay now|confirm payment|withdraw|payout|purchase|buy now', 'i');
+  const denyRe = new RegExp(input.denyActionPattern || target.mobileExplore?.denyActionPattern || 'delete account|permanently delete|deactivate account|pay now|confirm payment|withdraw|payout|purchase|buy now|log\\s?out|sign\\s?out', 'i');
   const clearState = input.clearState === true;
   if (clearState && !job.environment?.safety?.allowClearState) {
     return {status: 'blocked', summary: 'clearState is disabled by environment policy', evidence: []};
@@ -181,7 +218,14 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
   const seenAssertionKeys = new Set<string>();
   const deviceProfile = 'android-' + crypto.createHash('sha256').update(job.device_id).digest('hex').slice(0, 12);
 
+  const environmentGaps: {screen: string; title: string}[] = [];
   const addAssertion = (location: string, defectClass: string, status: 'passed' | 'failed' | 'blocked', severity: 'P0' | 'P1' | 'P2' | 'P3', title?: string, detail?: string) => {
+    // Environment gaps (missing local seed data/services) block a run; they are never reported as app defects.
+    if (ENVIRONMENT_DEFECT_CLASSES.has(defectClass) && status === 'failed') {
+      status = 'blocked';
+      severity = 'P3';
+      if (!environmentGaps.some(g => g.screen === location)) environmentGaps.push({screen: location, title: redactText(title ?? defectClass).slice(0, 160)});
+    }
     const key = `${location}|${defectClass}|${status}`;
     if (seenAssertionKeys.has(key)) return;
     seenAssertionKeys.add(key);
@@ -233,8 +277,22 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
     let consecutiveNoChange = 0;
     let stuckWarning: string | undefined;
     let authReached = authMode === 'none';
-    let usingSyntheticSignup = authMode === 'signup' || !seededCreds;
+    let syntheticEmailTyped = false;
     let signupStartedAt = new Date();
+    let escapes = 0;
+    const labelByHash = new Map<string, string>();
+    const triedByScreen = new Map<string, Set<string>>();
+    const navSeen = new Set<string>();
+    const navOpened = new Set<string>();
+    let stepsSinceNav = 0;
+    let lastRelaunchStep = 0; // steps where TestingAgent itself restarted/relaunched the app
+    let sessionLostReported = false;
+    let sawOnboarding = false; // depth budget: autonomous runs should not spend the whole budget in one sub-area
+    const errorExcerptsSeen = new Set<string>();
+    let logCursor = 0; // device epoch seconds; excerpts are taken only from lines newer than the previous step
+    const limitedCounts: Record<string, number> = {};
+    const limitationsHit = new Map<string, {reason: string; screens: Set<string>}>();
+    const ALL_TECHNIQUES = ['auth', 'navigation', 'form-ergonomics', 'edge-case', 'back-resilience', 'visual-audit', 'goal-task'];
     let crashCount = 0;
     let lastErrorCounts: Record<string, number> = {};
     let brainFailures = 0;
@@ -247,6 +305,7 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
 
       // Ensure app is alive and foregrounded; recover cleanly from transient OS sheets or crashes.
       const fg = await ensureAppForeground(broker, pids, signal);
+      if (fg !== 'ok') lastRelaunchStep = step;
       if (fg === 'crashed') {
         crashCount++;
         addAssertion('app-runtime', 'app-crash', 'failed', 'P1', 'App process exited unexpectedly during exploration', `Crash detected before step ${step}`);
@@ -289,7 +348,7 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
         }
         // Keep going with vision-only coordinates if UIAutomator transiently cannot dump.
       }
-      const screen = extractScreenState(nodes);
+      const screen = extractScreenState(nodes, pngSize(rawPng));
       const ime = await keyboardState(broker).catch(() => ({shown: false as const, frame: undefined as Bounds | undefined}));
 
       // Detect stuck / no-op after previous step.
@@ -321,14 +380,29 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
         }
       }
       lastErrorCounts = curCounts;
+      const newExcerpts = newErrorLines.length
+        ? flutterErrorExcerpts(logTail, Math.max(since, logCursor)).map(x => redactText(x)).filter(x => !errorExcerptsSeen.has(x))
+        : [];
+      for (const x of newExcerpts) errorExcerptsSeen.add(x);
+      logCursor = Math.max(logCursor, latestLogTimestamp(logTail) + 0.001);
+      // Errors explained entirely by a declared environment limitation are not app defects.
+      const limitation = newExcerpts.length ? limitations.find((l: {re: RegExp}) => newExcerpts.some(x => l.re.test(x))) : undefined;
+      const limitedHere = Boolean(limitation) && newExcerpts.every(x => limitations.some((l: {re: RegExp}) => l.re.test(x)));
 
       // Render Set-of-Mark annotated screenshot for the AI brain (never overwrites clean raw screenshot).
       const annotatedPng = annotateScreenshot(rawPng, screen.elements, {maxWidth: 540});
 
       // Deterministic escape if stuck 3 times in a row so we never burn all steps looping.
       if (consecutiveNoChange >= 3) {
-        const escapeNote = ime.shown ? 'Deterministic escape: HIDE_KEYBOARD after 3 no-op steps' : 'Deterministic escape: BACK after 3 no-op steps';
-        await broker.adb(['shell', 'input', 'keyevent', 'KEYCODE_BACK']).catch(() => {});
+        // Alternate escapes: BACK first (closes dialogs/sheets/keyboard), then a scroll (BACK on a root screen would
+        // only background the app, which the foreground guard then has to undo).
+        const scroll = !ime.shown && escapes++ % 2 === 1;
+        const escapeNote = ime.shown ? 'Deterministic escape: HIDE_KEYBOARD after 3 no-op steps'
+          : scroll ? 'Deterministic escape: scroll after 3 no-op steps' : 'Deterministic escape: BACK after 3 no-op steps';
+        const cmd = scroll
+          ? ['shell', 'input', 'swipe', ...[screen.width / 2, screen.height * 0.7, screen.width / 2, screen.height * 0.35].map(v => String(Math.round(v))), '400']
+          : ['shell', 'input', 'keyevent', 'KEYCODE_BACK'];
+        await broker.adb(cmd).catch(() => {});
         await delay(700, undefined, {signal});
         recentHistory.push(`Step ${step}: ${escapeNote}`);
         consecutiveNoChange = 0;
@@ -336,6 +410,22 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
         prevPngHash = rawPngHash;
         continue;
       }
+
+      // Deterministic coverage hints so autonomous runs spread across controls, tabs and techniques.
+      const knownLabel = labelByHash.get(screen.screenHash) ?? (!changed ? trace.at(-1)?.screenLabel : undefined);
+      for (const t of navTargets(screen)) navSeen.add(t);
+      const tried = knownLabel ? [...(triedByScreen.get(knownLabel) ?? [])] : [];
+      const unopenedNav = authReached ? [...navSeen].filter(t => !navOpened.has(t)) : [];
+      const unusedTechniques = authReached && !input.goal ? ALL_TECHNIQUES.filter(t => t !== 'auth' && t !== 'goal-task' && !techniquesUsed.has(t)) : [];
+      const coverageHints = [
+        tried.length ? `Already exercised on this screen (${knownLabel}): ${tried.slice(-12).join(', ')}` : '',
+        unopenedNav.length ? `Navigation targets seen but never opened: ${unopenedNav.slice(0, 10).join(', ')}` : '',
+        unusedTechniques.length ? `Techniques not yet used this session: ${unusedTechniques.join(', ')}` : '',
+        authReached && !input.goal && stepsSinceNav >= 6
+          ? `Depth budget reached: ${stepsSinceNav} steps since the last top-level navigation. Wrap up this area, go back to the main navigation and open a different tab, top bar action or feature.`
+          : '',
+        environmentGaps.length ? `Known environment gaps (do not re-investigate): ${environmentGaps.map(g => g.screen).join(', ')}` : '',
+      ].filter(Boolean).join('\n') || undefined;
 
       // Ask the AI brain for the next structured step.
       let brainRes;
@@ -348,7 +438,7 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
           hasSeededAccount: Boolean(seededCreds),
           canSignupWithMailpit: Boolean(mailpit),
           signupIdentityHint: {firstName: synthetic.firstName, lastName: synthetic.lastName, age: synthetic.age},
-          unavailableAuthProviders: job.environment?.kind === 'local' ? (target.mobileAuth?.unavailableInLocal ?? ['google-oauth', 'facebook-oauth', 'apple-oauth']) : [],
+          unavailableAuthProviders: unavailableProviders,
           authNotes: target.mobileAuth?.notes,
           allowedDeepLinks: target.deepLinks?.schemes ?? [],
           focusAreas: target.mobileExplore?.focusAreas ?? [],
@@ -359,7 +449,8 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
           visitedScreens,
           techniquesUsed: [...techniquesUsed],
           stuckWarning,
-          recentLogErrors: newErrorLines.length ? newErrorLines.join(', ') : undefined,
+          recentLogErrors: newErrorLines.length ? [newErrorLines.join(', '), ...newExcerpts].join('\n') : undefined,
+          coverageHints,
           annotatedPng,
         }, signal);
         brainFailures = 0;
@@ -384,17 +475,54 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
       const label = slug(d.screenLabel);
       visitedScreens[label] = (visitedScreens[label] ?? 0) + 1;
       techniquesUsed.add(d.technique);
-      if (d.authState === 'signed_in') authReached = true;
-      if (isSignupScreen(d, screen)) usingSyntheticSignup = true;
+      // The model's auth claim is corroborated by the screen: a welcome/sign-in screen is never "signed in".
+      const signedOutScreen = looksSignedOut(screen.visibleText);
+      if (d.authState === 'signed_in' && !signedOutScreen) authReached = true;
+      if (d.authState === 'onboarding' && !signedOutScreen) sawOnboarding = true;
+      // A signed-in session that falls back to welcome/sign-in screens, without TestingAgent restarting the app, is a defect.
+      if ((authReached || sawOnboarding) && signedOutScreen && !sessionLostReported && lastRelaunchStep < step - 1 && authMode !== 'none') {
+        sessionLostReported = true;
+        addAssertion(slug(d.screenLabel), 'broken-flow', 'failed', 'P1',
+          authReached ? 'Signed-in session fell back to the welcome/sign-in screens' : 'Completed sign-up/onboarding fell back to the welcome/sign-in screens',
+          `Previous steps: ${recentHistory.slice(-3).join(' / ')}`);
+      }
+      labelByHash.set(screen.screenHash, label);
+      const onSignupScreen = isSignupScreen(d, screen);
 
-      // Attribute any newly surfaced Flutter errors to this screen.
+      // Attribute any newly surfaced Flutter errors to this screen, with redacted excerpts as evidence.
       for (const errTag of newErrorLines) {
         const kind = errTag.split(' ')[0];
-        addAssertion(label, kind, 'failed', 'P1', `Flutter ${kind} occurred on ${label}`);
+        if (limitedHere && limitation) {
+          limitedCounts[kind] = (limitedCounts[kind] ?? 0) + Number(errTag.match(/\+(\d+)/)?.[1] ?? 1);
+          const hit = limitationsHit.get(limitation.id) ?? {reason: limitation.reason, screens: new Set<string>()};
+          hit.screens.add(label);
+          limitationsHit.set(limitation.id, hit);
+          addAssertion(label, 'environment-limitation', 'failed', 'P3', `${limitation.id}: ${kind} on ${label}`, `${limitation.reason} || ${newExcerpts.join(' || ')}`);
+        } else {
+          addAssertion(label, kind, 'failed', 'P1', `Flutter ${kind} occurred on ${label}`, newExcerpts.join(' || ') || undefined);
+        }
       }
-      // Record AI-identified concrete defects as v2 assertions.
+      // Record AI-identified concrete defects as v2 assertions. When the model attributes the same screen to an
+      // environment gap, its blocker/empty-state findings on that screen are environment consequences, not app bugs.
+      // A screen also counts as limited when its visible text shows the limitation (e.g. Flutter's error widget) or when
+      // it was already attributed to one earlier (revisits surface no new log lines).
+      // Log capture is not reliable on every device (logd prunes chatty apps), so a limitation may also be recognised
+      // from what the model transcribed off the screen (e.g. the text of Flutter's red error widget).
+      const findingLimitation = limitations.find((l: {re: RegExp}) => d.findings.some(f => l.re.test(`${f.title} ${f.detail}`)));
+      if (findingLimitation) {
+        const hit = limitationsHit.get(findingLimitation.id) ?? {reason: findingLimitation.reason, screens: new Set<string>()};
+        hit.screens.add(label);
+        limitationsHit.set(findingLimitation.id, hit);
+      }
+      const screenLimited = limitedHere || Boolean(findingLimitation) ||
+        limitations.some((l: {re: RegExp}) => screen.visibleText.some(t => l.re.test(t))) ||
+        [...limitationsHit.values()].some(h => h.screens.has(label));
+      const envGapHere = screenLimited || d.findings.some(f => ENVIRONMENT_DEFECT_CLASSES.has(f.defectClass));
       for (const f of d.findings) {
-        addAssertion(label, f.defectClass, 'failed', f.severity, f.title, f.detail);
+        const consequence = envGapHere && ['auth-blocker', 'empty-or-broken-state', 'broken-flow', 'raw-error-shown', 'error-toast-or-banner'].includes(f.defectClass);
+        const reason = screenLimited ? [...limitationsHit.values()].find(h => h.screens.has(label))?.reason : undefined;
+        addAssertion(label, consequence ? (screenLimited ? 'environment-limitation' : 'missing-test-data') : f.defectClass, 'failed', f.severity, f.title,
+          consequence && reason ? `${reason} || ${f.detail}` : f.detail);
       }
 
       // Keep clean screenshots for every newly discovered screen and every step with findings.
@@ -426,9 +554,12 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
       try {
         exec = await executeDecision(d, screen, {
           broker, denyRe, target, signal,
-          activeCreds: usingSyntheticSignup ? synthetic : (seededCreds ?? synthetic),
-          onSignupEmailTyped: () => { usingSyntheticSignup = true; signupStartedAt = new Date(); },
+          // Seeded credentials on sign-in screens; synthetic ones for signup, and for everything after a synthetic
+          // email was submitted (OTP, onboarding, signing back in with the fresh account).
+          activeCreds: authMode === 'signup' || !seededCreds || syntheticEmailTyped || onSignupScreen ? synthetic : seededCreds,
+          onSignupEmailTyped: () => { syntheticEmailTyped = true; signupStartedAt = new Date(); },
           mailpit, syntheticEmail: synthetic.email, signupStartedAt,
+          unavailableProviders: ['signed_out', 'authenticating', 'unknown'].includes(d.authState) ? unavailableProviders : [],
         });
       } catch (e: any) {
         if (await deviceGone(broker)) {
@@ -446,6 +577,18 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
         }
       }
 
+      if (['tap', 'tap_xy', 'long_press', 'type_text', 'swipe'].includes(d.action)) {
+        const set = triedByScreen.get(label) ?? new Set<string>();
+        set.add(`${d.action === 'tap' ? '' : d.action + ' '}${exec.targetDesc}`.slice(0, 60));
+        triedByScreen.set(label, set);
+      }
+      const tappedLabel = d.action === 'tap' ? screen.elements.find(e => e.id === d.elementId)?.label.slice(0, 40) : undefined;
+      if (tappedLabel && navSeen.has(tappedLabel)) {
+        navOpened.add(tappedLabel);
+        stepsSinceNav = 0;
+      } else if (authReached) {
+        stepsSinceNav++;
+      }
       const actionKey = `${screen.screenHash}:${d.action}:${exec.targetDesc}`;
       const repeats = (seenActionCounts.get(actionKey) ?? 0) + 1;
       seenActionCounts.set(actionKey, repeats);
@@ -479,14 +622,19 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
     const timing = flutter.frames ? flutter : gfx;
     const timingSource = flutter.frames ? 'flutter' : gfx.frames ? 'gfxinfo' : null;
     const diagnosticsComplete = since > 0 && pids.size > 0 && timing.frames > 0;
-    for (const [kind, count] of Object.entries(errors)) {
+    for (const [kind, total] of Object.entries(errors)) {
+      // Errors already attributed to a declared environment limitation are not counted against the app.
+      const count = Math.max(0, total - (limitedCounts[kind] ?? 0));
       if (!count && !diagnosticsComplete) continue;
-      addAssertion('session-summary', kind, count ? 'failed' : 'passed', 'P1');
+      addAssertion('session-summary', kind, count ? 'failed' : 'passed', 'P1', count ? `${count} unexplained ${kind} log event(s) during the session` : undefined);
     }
 
-    // If authentication was expected and never succeeded, do not quietly mark the run passed.
+    // If authentication was expected and never succeeded, do not quietly mark the run passed. When an environment gap
+    // was recorded on the way (e.g. empty onboarding pickers), the run is blocked by the environment, not failed.
     if (authMode !== 'none' && !authReached) {
-      addAssertion('auth', 'auth-blocker', 'failed', 'P1', `Mobile exploration did not reach a signed-in state (authMode=${authMode})`, `Visited screens: ${Object.keys(visitedScreens).join(', ')}`);
+      const why = `Visited screens: ${Object.keys(visitedScreens).join(', ')}`;
+      if (environmentGaps.length) addAssertion('auth', 'auth-blocker', 'blocked', 'P2', `Sign-in/onboarding stopped at an environment gap (${environmentGaps.map(g => g.screen).join(', ')})`, why);
+      else addAssertion('auth', 'auth-blocker', 'failed', 'P1', `Mobile exploration did not reach a signed-in state (authMode=${authMode})`, why);
     }
 
     let correlatedLines = 0;
@@ -505,7 +653,12 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
       goal: input.goal ?? null,
       authMode,
       authReached,
-      usedSyntheticSignup: usingSyntheticSignup,
+      usedSyntheticSignup: syntheticEmailTyped,
+      environmentGaps,
+      environmentLimitations: Object.fromEntries([...limitationsHit].map(([id, v]) => [id, {reason: v.reason, screens: [...v.screens]}])),
+      navigationTargetsSeen: [...navSeen],
+      navigationTargetsOpened: [...navOpened],
+      errorExcerpts: [...errorExcerptsSeen],
       stepsExecuted: trace.length,
       visitedScreens,
       techniquesUsed: [...techniquesUsed],
@@ -521,12 +674,23 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
     const traceEv = await logEvidence(dir, 'exploration-trace.json', JSON.stringify(summaryPayload, null, 2));
     evidenceItems.unshift(traceEv);
 
+    // A goal run only passes when the model completed the goal. Running out of budget is inconclusive (blocked); a
+    // reported failure is a finding unless the environment explains it.
+    if (input.goal) {
+      if (!doneSummary) addAssertion('goal', 'goal-incomplete', 'blocked', 'P3', 'Goal not completed within the step/time budget');
+      else if (!goalDone) addAssertion('goal', 'goal-not-achieved', environmentGaps.length ? 'blocked' : 'failed', 'P2', 'Goal not achieved', doneSummary);
+    }
     const hasFailures = assertions.some(a => a.status === 'failed');
+    const goalBlocked = assertions.some(a => a.probe.location === 'goal' && a.status === 'blocked');
+    const visited = `visited ${Object.keys(visitedScreens).length} screens in ${trace.length} steps (authReached=${authReached})`;
+    const gapNote = environmentGaps.length ? `; environment gaps: ${environmentGaps.map(g => g.screen).join(', ')}` : '';
     return {
-      status: hasFailures ? 'failed' : diagnosticsComplete ? 'passed' : 'blocked',
+      status: hasFailures ? 'failed' : environmentGaps.length || goalBlocked || !diagnosticsComplete ? 'blocked' : 'passed',
       summary: hasFailures
-        ? `Mobile exploration visited ${Object.keys(visitedScreens).length} screens in ${trace.length} steps (authReached=${authReached}) and found defects`
-        : `Mobile exploration visited ${Object.keys(visitedScreens).length} screens in ${trace.length} steps (authReached=${authReached}) cleanly`,
+        ? `Mobile exploration ${visited} and found defects${gapNote}`
+        : environmentGaps.length ? `Mobile exploration ${visited} without app defects but was limited by the environment${gapNote}`
+          : goalBlocked ? `Mobile exploration ${visited} but did not complete the goal within its budget`
+          : `Mobile exploration ${visited} cleanly`,
       evidence: evidenceItems,
       assertions,
       details: {
@@ -539,6 +703,8 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
         timingSource,
         correlatedBackendLines: correlatedLines,
         model: brain.label,
+        environmentGaps,
+        goalDone,
       },
     };
   } finally {
@@ -561,6 +727,8 @@ export async function executeDecision(
     mailpit?: Mailpit;
     syntheticEmail: string;
     signupStartedAt: Date;
+    /** Providers this environment cannot complete; taps on their buttons are refused during auth. */
+    unavailableProviders?: string[];
   },
 ): Promise<{targetDesc: string; note?: string; settleMs: number}> {
   const byId = (id: number | null) => (id ? screen.elements.find(e => e.id === id) : undefined);
@@ -575,7 +743,24 @@ export async function executeDecision(
       }
     }
     const hit = texts.find(t => t && env.denyRe.test(t));
-    return hit ? `Refused destructive control matching denyActionPattern ("${hit.slice(0, 40)}")` : undefined;
+    if (hit) return `Refused destructive control matching denyActionPattern ("${hit.slice(0, 40)}")`;
+    const provider = (env.unavailableProviders ?? []).find(p => PROVIDER_LABELS[p] && texts.some(t => t && PROVIDER_LABELS[p].test(t)));
+    return provider ? `Refused ${provider}: not available in this environment (use email sign-in or signup)` : undefined;
+  };
+  const toPx = (nx: number | null, ny: number | null): [number, number] => [
+    Math.max(1, Math.min(screen.width - 1, Math.round((Math.max(1, Math.min(999, nx ?? 500)) / 1000) * screen.width))),
+    Math.max(1, Math.min(screen.height - 1, Math.round((Math.max(1, Math.min(999, ny ?? 500)) / 1000) * screen.height))),
+  ];
+  /** Typing failures (unsupported characters, IME refusal) are reported to the model, never thrown out of the loop. */
+  const typeSafely = async (value: string, secret: boolean) => {
+    try {
+      await env.broker.typeText(value, {secret});
+      return undefined;
+    } catch (e: any) {
+      // Lost foreground is handled by the main loop (restore app / device-gone check); anything else is reported.
+      if (e?.policyBlocked) throw e;
+      return secret ? 'Secret input could not be typed' : redactText(String(e?.message ?? e)).slice(0, 120);
+    }
   };
 
   if (d.action === 'tap') {
@@ -588,14 +773,21 @@ export async function executeDecision(
   }
 
   if (d.action === 'tap_xy') {
-    const nx = Math.max(1, Math.min(999, d.x ?? 500));
-    const ny = Math.max(1, Math.min(999, d.y ?? 500));
-    const px = Math.max(1, Math.min(screen.width - 1, Math.round((nx / 1000) * screen.width)));
-    const py = Math.max(1, Math.min(screen.height - 1, Math.round((ny / 1000) * screen.height)));
+    const [px, py] = toPx(d.x, d.y);
     const blocked = checkDeny(undefined, [px, py]);
-    if (blocked) return {targetDesc: `(${nx},${ny})`, note: blocked, settleMs: 300};
+    if (blocked) return {targetDesc: `(${d.x},${d.y})`, note: blocked, settleMs: 300};
     await env.broker.adb(['shell', 'input', 'tap', String(px), String(py)]);
-    return {targetDesc: `xy(${nx},${ny})->[${px},${py}]`, settleMs: 1100};
+    return {targetDesc: `xy(${d.x},${d.y})->[${px},${py}]`, settleMs: 1100};
+  }
+
+  if (d.action === 'long_press') {
+    const el = byId(d.elementId);
+    const [px, py] = el ? el.center : toPx(d.x, d.y);
+    const blocked = el ? checkDeny(el) : checkDeny(undefined, [px, py]);
+    if (blocked) return {targetDesc: el ? `#${el.id} "${el.label}"` : `(${d.x},${d.y})`, note: blocked, settleMs: 300};
+    // A zero-distance swipe held for 800 ms is Android's long-press gesture.
+    await env.broker.adb(['shell', 'input', 'swipe', String(px), String(py), String(px), String(py), '800']);
+    return {targetDesc: el ? `long_press #${el.id} "${el.label || el.kind}"` : `long_press xy[${px},${py}]`, settleMs: 1100};
   }
 
   if (d.action === 'type_text') {
@@ -605,11 +797,18 @@ export async function executeDecision(
       await delay(400, undefined, {signal: env.signal});
     }
     if (d.clearFirst) await env.broker.eraseChars(40);
-    const val = (d.text ?? '').trim();
-    if (!val) return {targetDesc: `#${d.elementId ?? 'focused'}`, note: 'Empty text skipped', settleMs: 300};
-    await env.broker.typeText(val);
+    const {text: val, altered} = sanitizeTypedText(d.text ?? '');
+    const targetDesc = `#${el?.id ?? 'focused'} text="${redactText(val).slice(0, 40)}"`;
+    const alteredNote = altered ? 'Characters outside the safe ADB alphabet [A-Za-z0-9 @._:+/,-] were dropped' : undefined;
+    if (!val.trim()) {
+      // An intentionally empty value is a legitimate edge case: submit the empty field.
+      if (d.submit) await env.broker.adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
+      return {targetDesc: `#${el?.id ?? 'focused'} (empty)`, note: alteredNote ?? 'Empty text: nothing typed', settleMs: 500};
+    }
+    const failed = await typeSafely(val, false);
+    if (failed) return {targetDesc, note: failed, settleMs: 400};
     if (d.submit) await env.broker.adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
-    return {targetDesc: `#${el?.id ?? 'focused'} text="${redactText(val).slice(0, 40)}"`, settleMs: 900};
+    return {targetDesc, note: alteredNote, settleMs: 900};
   }
 
   if (d.action === 'type_secret') {
@@ -623,7 +822,8 @@ export async function executeDecision(
     const secretVal = env.activeCreds[field] ?? (field === 'username' ? env.activeCreds.email : undefined);
     if (!secretVal) return {targetDesc: `secret:${field}`, note: `No ${field} credential available`, settleMs: 300};
     if (field === 'email' && secretVal === env.syntheticEmail) env.onSignupEmailTyped();
-    await env.broker.typeText(secretVal, {secret: true});
+    const failed = await typeSafely(secretVal, true);
+    if (failed) return {targetDesc: `#${el?.id ?? 'focused'} secret:${field} (redacted)`, note: failed, settleMs: 400};
     if (d.submit) await env.broker.adb(['shell', 'input', 'keyevent', 'KEYCODE_ENTER']);
     return {targetDesc: `#${el?.id ?? 'focused'} secret:${field} (redacted)`, settleMs: 900};
   }
@@ -640,7 +840,8 @@ export async function executeDecision(
       const extracted = extractOtpOrLink(msg, {digits: 6});
       const code = extracted.otp ?? extractOtpOrLink(msg).otp;
       if (!code) return {targetDesc: 'mailpit-otp', note: 'Verification email arrived but no OTP digits were found', settleMs: 500};
-      await env.broker.typeText(code, {secret: true});
+      const failed = await typeSafely(code, true);
+      if (failed) return {targetDesc: 'mailpit-otp', note: failed, settleMs: 400};
       return {targetDesc: `mailpit-otp (${code.length} digits injected)`, settleMs: 1200};
     } catch (e: any) {
       return {targetDesc: 'mailpit-otp', note: redactText(String(e?.message ?? e)).slice(0, 140), settleMs: 500};
@@ -649,15 +850,19 @@ export async function executeDecision(
 
   if (d.action === 'swipe') {
     const dir = d.direction ?? 'UP';
-    const w = screen.width, h = screen.height;
-    const cx = Math.round(w * 0.5), cy = Math.round(h * 0.5);
+    // Scope the gesture to an element (carousel, nested list) when given; otherwise use the full screen.
+    const el = byId(d.elementId);
+    const area = el
+      ? {left: Math.max(0, el.box.left), top: Math.max(0, el.box.top), right: Math.min(screen.width, el.box.right), bottom: Math.min(screen.height, el.box.bottom)}
+      : {left: 0, top: 0, right: screen.width, bottom: screen.height};
+    const at = (fx: number, fy: number) => [Math.round(area.left + (area.right - area.left) * fx), Math.round(area.top + (area.bottom - area.top) * fy)];
     const coords =
-      dir === 'UP' ? [cx, Math.round(h * 0.72), cx, Math.round(h * 0.28)] :
-      dir === 'DOWN' ? [cx, Math.round(h * 0.28), cx, Math.round(h * 0.72)] :
-      dir === 'LEFT' ? [Math.round(w * 0.8), cy, Math.round(w * 0.2), cy] :
-      [Math.round(w * 0.2), cy, Math.round(w * 0.8), cy];
-    await env.broker.adb(['shell', 'input', 'swipe', ...coords.map(String), '350']);
-    return {targetDesc: `swipe ${dir}`, settleMs: 900};
+      dir === 'UP' ? [...at(0.5, 0.72), ...at(0.5, 0.28)] :
+      dir === 'DOWN' ? [...at(0.5, 0.28), ...at(0.5, 0.72)] :
+      dir === 'LEFT' ? [...at(0.85, 0.5), ...at(0.15, 0.5)] :
+      [...at(0.15, 0.5), ...at(0.85, 0.5)];
+    await env.broker.adb(['shell', 'input', 'swipe', ...coords.map(v => String(Math.max(0, v))), '350']);
+    return {targetDesc: el ? `swipe ${dir} in #${el.id}` : `swipe ${dir}`, settleMs: 900};
   }
 
   if (d.action === 'key') {

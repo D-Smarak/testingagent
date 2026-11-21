@@ -8,8 +8,12 @@ import {flutterEnv, flutterExecutable, flutterTarget, stageFlutter} from './matr
 
 export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const target = flutterTarget(job);
-  const flavorName = (job.input?.flavor ?? 'dev') as 'dev' | 'stg';
+  const flavorName = (job.input?.flavor ?? 'dev') as 'dev' | 'stg' | 'phase1';
+  if (!['dev', 'stg', 'phase1'].includes(flavorName)) throw Error('Unknown Flutter flavor');
   const flavor = target.flavors[flavorName];
+  // The Gradle flavor is dev or stg only: prod/prod_phase1 build the production application id.
+  const androidFlavor = flavor?.androidFlavor ?? flavorName;
+  if (androidFlavor !== 'dev' && androidFlavor !== 'stg') throw Error('Flutter builds may only use the dev or stg Gradle flavor');
   const overlay = target.buildOverlay;
   // Package, entrypoint and overlay come from the reviewed manifest; the package must still be on the exact allowlist.
   if (!flavor || !overlay) throw Error(`Build requires a manifest flavor '${flavorName}' and a reviewed build overlay`);
@@ -41,7 +45,7 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
     for (const file of overlay.files) {
       const source = under(path.join(root, 'targets'), path.resolve(root, file.from));
       if (file.sha256 && (await hashFile(source)).sha256 !== file.sha256) throw Error('Overlay file SHA-256 does not match the manifest: ' + file.from);
-      const destination = path.join(checkout, file.to.replaceAll('{flavor}', flavorName));
+      const destination = path.join(checkout, file.to.replaceAll('{flavor}', androidFlavor));
       fs.mkdirSync(path.dirname(destination), {recursive: true});
       // The destination may not exist yet: confine its (real) parent directory to the checkout.
       under(checkout, path.dirname(destination));
@@ -56,7 +60,7 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
       configuration_version: '1',
     };
     // A synthetic Firebase config keeps the Gradle plugin happy without any real project credentials.
-    const servicesDir = path.join(checkout, 'android/app/src', flavorName);
+    const servicesDir = path.join(checkout, 'android/app/src', androidFlavor);
     fs.mkdirSync(servicesDir, {recursive: true});
     fs.writeFileSync(path.join(servicesDir, 'google-services.json'), JSON.stringify(googleServices));
     ctx.guard?.assertValid();
@@ -73,13 +77,13 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
     fs.chmodSync(gradlew, 0o700);
     const webSocket = origin.origin.replace(/^https:/, 'wss:');
     ctx.guard?.assertValid();
-    const result = await run(flutter, ['build', 'apk', '--debug', '--flavor', flavorName, '--no-pub', '-t', flavor.entrypoint,
+    const result = await run(flutter, ['build', 'apk', '--debug', '--flavor', androidFlavor, '--no-pub', '-t', flavor.entrypoint,
       ...(target.androidPlatforms ? ['--target-platform', target.androidPlatforms.join(',')] : []),
       '--dart-define=TA_ORIGIN=' + origin.origin, '--dart-define=TA_WS_ORIGIN=' + webSocket, '--dart-define=TA_CERT_SHA256=' + certificate,
       '--dart-define=TA_RUN_ID=' + job.id], {cwd: checkout, timeout: 720_000, signal, env: flutterEnv});
     const log = await logEvidence(dir, 'flutter-build.log', result.stdout + '\n' + result.stderr);
     if (result.code) return {status: 'blocked' as const, summary: 'Flutter could not compile the local dev APK', evidence: [log], details: {sourceCommit: commit}};
-    const apk = path.join(checkout, `build/app/outputs/flutter-apk/app-${flavorName}-debug.apk`);
+    const apk = path.join(checkout, `build/app/outputs/flutter-apk/app-${androidFlavor}-debug.apk`);
     if (await apkPackage(apk, signal) !== flavor.packageName) throw Error('Built APK package does not match the manifest flavor package');
     const audit = await run('python3', [path.join(root, 'scripts/phase-a/apk-environment.py'), apk, flavor.packageName], {timeout: 15000, signal});
     if (audit.code) throw Error('The local APK failed synthetic environment verification');
@@ -88,9 +92,9 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
     const apkFile = `${target.id.replace(/[^a-z0-9-]/gi, '-')}-${flavorName}.apk`;
     const destination = path.join(dir, apkFile);
     fs.copyFileSync(apk, destination, fs.constants.COPYFILE_EXCL);
-    const details = {sourceCommit: commit, sha256: digest.sha256, bytes: digest.size, packageName: flavor.packageName, flavor: flavorName, apkFile,
+    const details = {sourceCommit: commit, sha256: digest.sha256, bytes: digest.size, packageName: flavor.packageName, flavor: flavorName, androidFlavor, entrypoint: flavor.entrypoint, apkFile,
       origin: origin.origin, pinnedSha256: certificate, syntheticEnvironmentVerified: true};
-    return {status: 'passed' as const, summary: `Built and verified the local ${flavorName} APK for ${flavor.packageName}`, evidence: [log, await logEvidence(dir, 'build-identity.json', JSON.stringify(details))], details};
+    return {status: 'passed' as const, summary: `Built and verified the local ${flavorName} APK (Gradle ${androidFlavor}, ${flavor.entrypoint}) for ${flavor.packageName}`, evidence: [log, await logEvidence(dir, 'build-identity.json', JSON.stringify(details))], details};
   } finally {
     fs.rmSync(checkout, {recursive: true, force: true});
   }

@@ -6,8 +6,9 @@
  *
  * Usage:
  *   TESTINGAGENT_ROOT=/path/to/testingagent npx tsx scripts/phase-a/mobile-explore-live.ts \
- *     [--mode auto|signin|signup|none] [--goal "..."] [--steps 20] [--model codex:gpt-6-luna] \
+ *     [--mode auto|signin|signup|none] [--goal "..."] [--steps 20] [--minutes 12] [--model codex:gpt-6-luna] \
  *     [--clear-state] [--install] [--seed-ephemeral] [--label run-name]
+ *     [--flavor dev|phase1] [--build-job <id> --build-sha <sha256>]   (verified local build from flutter-build-live.ts)
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -29,6 +30,7 @@ const has = (name: string) => argv.includes(name);
 const mode = (flag('--mode') ?? 'auto') as 'auto' | 'signin' | 'signup' | 'none';
 const goal = flag('--goal');
 const maxSteps = Number(flag('--steps') ?? 18);
+const maxMinutes = Number(flag('--minutes') ?? 12);
 const model = flag('--model') ?? 'codex:gpt-6-luna';
 const clearState = has('--clear-state');
 const doInstall = has('--install');
@@ -42,8 +44,9 @@ const project = parsed.value;
 const envCfg = project.environments.find(e => e.name === 'local');
 const target = project.targets.find(t => t.kind === 'flutter');
 if (!envCfg || !target || target.kind !== 'flutter') throw Error('Missing local Flutter target in manifest');
-const pkg = target.flavors.dev?.packageName;
-if (!pkg) throw Error('Missing dev flavor package');
+const flavorName = flag('--flavor') ?? 'dev';
+const pkg = (target.flavors as Record<string, {packageName: string} | undefined>)[flavorName]?.packageName;
+if (!pkg) throw Error(`Missing ${flavorName} flavor package`);
 
 const devices = await androidDevices();
 const deviceId = flag('--device') ?? devices[0]?.id;
@@ -85,10 +88,10 @@ credentialResolver.resolve = async (_job, ref) => {
 };
 
 // Locate latest verified local APK metadata (used for --install verification and TA_RUN_ID log correlation).
-let buildJobId: string | undefined;
-let buildSha256: string | undefined;
+let buildJobId: string | undefined = flag('--build-job');
+let buildSha256: string | undefined = flag('--build-sha');
 const liveRunFile = path.join(state, 'reports/phase-a/A3/live-run.json');
-if (fs.existsSync(liveRunFile)) {
+if (!buildJobId && fs.existsSync(liveRunFile)) {
   const a3 = JSON.parse(fs.readFileSync(liveRunFile, 'utf8'));
   buildJobId = a3.timingBuildJobId ?? a3.buildJobId;
   buildSha256 = a3.timingBuild?.details?.sha256 ?? a3.build?.details?.sha256;
@@ -110,7 +113,7 @@ const job = {
     authMode: mode,
     goal,
     maxSteps,
-    maxMinutes: 12,
+    maxMinutes,
     model,
     clearState,
     skipInstall: !doInstall,
@@ -119,7 +122,7 @@ const job = {
   },
 };
 
-console.log(JSON.stringify({jobId, deviceId, pkg, mode, goal: goal ?? '(autonomous)', maxSteps, model, clearState, doInstall}, null, 2));
+console.log(JSON.stringify({jobId, deviceId, pkg, flavor: flavorName, buildJobId, mode, goal: goal ?? '(autonomous)', maxSteps, model, clearState, doInstall}, null, 2));
 
 try {
   const result = await mobileExplore(job);
@@ -135,7 +138,7 @@ try {
   }
   const report = {
     time: new Date().toISOString(),
-    jobId, deviceId, pkg, mode, goal: goal ?? null, model, clearState, doInstall,
+    jobId, deviceId, pkg, flavor: flavorName, buildJobId: buildJobId ?? null, mode, goal: goal ?? null, model, clearState, doInstall,
     status: result.status,
     summary: result.summary,
     details: result.details,

@@ -20,6 +20,9 @@ const ALLOWED_KEYEVENTS = new Set([
   'KEYCODE_MOVE_END', 'KEYCODE_MOVE_HOME', 'KEYCODE_DPAD_UP', 'KEYCODE_DPAD_DOWN',
   'KEYCODE_DPAD_LEFT', 'KEYCODE_DPAD_RIGHT', 'KEYCODE_ESCAPE', 'KEYCODE_SPACE',
 ]);
+/** Keys that may be repeated in one `input keyevent` call: caret moves and deletes, nothing that submits or navigates. */
+const BATCH_KEYEVENTS = new Set(['KEYCODE_DEL', 'KEYCODE_FORWARD_DEL', 'KEYCODE_MOVE_END', 'KEYCODE_MOVE_HOME']);
+export const MAX_KEY_BATCH = 64;
 /** Standard app-scoped media/camera/notification/location runtime permissions safe to pre-grant on dev/stg builds. */
 export const ALLOWED_RUNTIME_PERMISSIONS = [
   'android.permission.CAMERA',
@@ -103,6 +106,8 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
     if (pkg && hierarchyDump(args)) return;
     if (pkg && a1 === 'input') {
       if (a2 === 'keyevent' && args.length === 4 && ALLOWED_KEYEVENTS.has(a3)) return;
+      // Bounded batch of editing keys only (used to clear a field in one round trip).
+      if (a2 === 'keyevent' && args.length > 4 && args.length <= 3 + MAX_KEY_BATCH && args.slice(3).every(k => BATCH_KEYEVENTS.has(k))) return;
       if (a2 === 'tap' && args.length === 5 && args.slice(3).every(point)) return;
       if (a2 === 'swipe' && args.length === 8 && args.slice(3, 7).every(point) && swipeDuration(args[7])) return;
       if (a2 === 'text' && args.length === 4 && SAFE_ADB_TEXT.test(a3)) return;
@@ -173,11 +178,13 @@ export class DeviceBroker {
   }
   /** Erase up to `count` characters from the currently focused input field (bounded 1-120). */
   async eraseChars(count: number) {
-    const n = Math.max(1, Math.min(120, Math.round(count)));
+    let remaining = Math.max(1, Math.min(120, Math.round(count)));
     await this.adb(['shell', 'input', 'keyevent', 'KEYCODE_MOVE_END']);
-    for (let i = 0; i < n; i++) {
-      const res = await this.adb(['shell', 'input', 'keyevent', 'KEYCODE_DEL']);
+    while (remaining > 0) {
+      const n = Math.min(MAX_KEY_BATCH, remaining);
+      const res = await this.adb(['shell', 'input', 'keyevent', ...Array(n).fill('KEYCODE_DEL')]);
       if (res.code !== 0) throw Error('Android erase command failed');
+      remaining -= n;
     }
   }
   /** Pre-grant standard runtime permissions scoped strictly to this granted package (pm clear revokes them). */

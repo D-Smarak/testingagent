@@ -246,13 +246,19 @@
         "sha256": "3ca5aa45c4f83f937d34c67081cc66f50d8afdcffac29047f9d4c42ab1e7f6e9",
         "files": [
           {"from": "targets/nepolive/flutter/testingagent_transport.dart", "to": "lib/testingagent_transport.dart", "sha256": "c9a25a0b1e2a1375d97ca01762d160025fc15fc92e690150ef204566b6680357"},
-          {"from": "targets/nepolive/flutter/AndroidManifest.xml", "to": "android/app/src/{flavor}/AndroidManifest.xml", "sha256": "7f93d7e4aef5a5693ece23161e31c876b96639c04b142e89896dfa6bd5d6070b"}
+          {"from": "targets/nepolive/flutter/AndroidManifest.xml", "to": "android/app/src/{flavor}/AndroidManifest.xml", "sha256": "7f93d7e4aef5a5693ece23161e31c876b96639c04b142e89896dfa6bd5d6070b"},
+          {"from": "targets/nepolive/flutter/testingagent_main_prod_phase1.dart", "to": "lib/testingagent_main_prod_phase1.dart", "sha256": "9d7c6411250c7a83486cdb64afe148ce7f0c6e40c00b519027ad30361a2abe16"}
         ]
       },
       "flavors": {
         "dev": {
           "packageName": "com.nepolive.nepo_live.dev",
           "entrypoint": "lib/main_dev.dart"
+        },
+        "phase1": {
+          "packageName": "com.nepolive.nepo_live.dev",
+          "androidFlavor": "dev",
+          "entrypoint": "lib/testingagent_main_prod_phase1.dart"
         }
       },
       "matrix": {
@@ -278,7 +284,15 @@
         "maxSteps": 25,
         "maxMinutes": 12,
         "denyActionPattern": "delete account|permanently delete|deactivate account|pay now|confirm payment|withdraw|payout|purchase|buy now|log\\s?out|sign\\s?out",
-        "focusAreas": ["Home/Reels feed", "Live streams", "E-commerce shop & cart", "Messages/Chat", "Profile & Settings", "Search & filters"]
+        "focusAreas": ["Home/Reels feed", "Live streams", "E-commerce shop & cart", "Messages/Chat", "Profile & Settings", "Search & filters"],
+        "environmentLimitations": [
+          {
+            "id": "local-overlay-no-firebase",
+            "pattern": "\\[core/no-app\\]|No Firebase App '\\[DEFAULT\\]'",
+            "environments": ["local"],
+            "reason": "The TestingAgent local build overlay (local-origin.patch) skips _initializeFirebase(), so Firestore-backed live-stream lists cannot work locally. Real dev/stg builds initialise Firebase."
+          }
+        ]
       }
     }
   ],
