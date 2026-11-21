@@ -46,11 +46,12 @@ export const ROUTER_MODEL = /^openrouter\/|(^|\/)auto(:|$)/i;
  * Model providers. The id prefix selects the provider: `aistudio/<model>` is Google AI Studio (OpenAI-compatible
  * endpoint, free tier); every other id is an OpenRouter catalog id. Pools, roles and tiers stay provider-agnostic.
  */
-export const MODEL_PROVIDERS = ['openrouter', 'aistudio'] as const;
+export const MODEL_PROVIDERS = ['openrouter', 'aistudio', 'deepseek'] as const;
 export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
-export const providerOf = (model: string): ModelProvider => (/^aistudio\//.test(model) ? 'aistudio' : 'openrouter');
+const PREFIX: Partial<Record<ModelProvider, string>> = {aistudio: 'aistudio/', deepseek: 'deepseek-api/'};
+export const providerOf = (model: string): ModelProvider => (Object.entries(PREFIX).find(([, p]) => model.startsWith(p!))?.[0] as ModelProvider | undefined) ?? 'openrouter';
 /** The provider's own model name (prefix removed). */
-export const providerModelName = (model: string) => (providerOf(model) === 'aistudio' ? model.slice('aistudio/'.length) : model);
+export const providerModelName = (model: string) => model.slice((PREFIX[providerOf(model)] ?? '').length);
 /** AI Studio models that can be served on the free tier. Paid-only families (pro, ultra) are never admissible under free-only. */
 export const AISTUDIO_PAID_ONLY = /(^|[-/])(pro|ultra)([-.]|$)/i;
 
@@ -72,6 +73,22 @@ export const modelProvidersSchema = z.object({
   }).default({enabled: false, billing: 'unknown', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', attestationModel: 'gemini-3.1-pro-preview', attestationMaxAgeHours: 24, models: {}}),
 });
 export type ModelProviders = z.infer<typeof modelProvidersSchema>;
+
+/**
+ * Paid direct providers (A5, prepared but inactive). They are never used under free-only. Paid calls also require
+ * owner-declared spend caps and, while `requireZdrForPaid`, an owner-declared zero-data-retention contract.
+ * DeepSeek's public API is not zero-data-retention, so it is registered with `zdr: false` and refused.
+ */
+export const paidProviderSchema = z.object({
+  enabled: z.boolean().default(false),
+  baseUrl: z.url(),
+  zdr: z.boolean().default(false),
+  /** USD per token, as published by the provider; required for budget reservations. */
+  models: z.record(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/), z.object({prompt: z.number().min(0), completion: z.number().min(0), tools: z.boolean(), image: z.boolean()})).default({}),
+});
+export const paidProvidersSchema = z.object({
+  deepseek: paidProviderSchema.default({enabled: false, baseUrl: 'https://api.deepseek.com', zdr: false, models: {}}),
+});
 
 const modelId = z.string().regex(/^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:-]*$/i).refine(id => !ROUTER_MODEL.test(id), 'Auto routers are not admissible');
 

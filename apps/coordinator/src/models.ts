@@ -4,7 +4,7 @@ import path from 'node:path';
 import type pg from 'pg';
 import {db, setting} from './db.ts';
 import {config, secretDir, digest, redact} from './config.ts';
-import {AISTUDIO_PAID_ONLY, FAILOVER_STATUSES, MODEL_PROVIDERS, ROUTER_MODEL, TIER_REQUIREMENTS, modelProvidersSchema, modelTierSchema, modelTiersSchema, providerModelName, providerOf, tierOf, type ModelProbe, type ModelProvider, type ModelProviders, type ModelTier, type ModelTiers} from '../../../packages/contracts/src/models.ts';
+import {AISTUDIO_PAID_ONLY, FAILOVER_STATUSES, MODEL_PROVIDERS, ROUTER_MODEL, TIER_REQUIREMENTS, modelProvidersSchema, paidProvidersSchema, modelTierSchema, modelTiersSchema, providerModelName, providerOf, tierOf, type ModelProbe, type ModelProvider, type ModelProviders, type ModelTier, type ModelTiers} from '../../../packages/contracts/src/models.ts';
 
 let catalog: {data: any[]} | undefined;
 export async function modelsCatalog(refresh = false) {
@@ -16,8 +16,8 @@ export async function modelsCatalog(refresh = false) {
   return catalog!;
 }
 
-const PROVIDER_SECRET: Record<ModelProvider, string> = {openrouter: 'providers/openrouter', aistudio: 'providers/gemini'};
-const PROVIDER_LABEL: Record<ModelProvider, string> = {openrouter: 'OpenRouter', aistudio: 'Google AI Studio (Gemini)'};
+const PROVIDER_SECRET: Record<ModelProvider, string> = {openrouter: 'providers/openrouter', aistudio: 'providers/gemini', deepseek: 'providers/deepseek'};
+const PROVIDER_LABEL: Record<ModelProvider, string> = {openrouter: 'OpenRouter', aistudio: 'Google AI Studio (Gemini)', deepseek: 'DeepSeek API'};
 
 /** Provider API key from OpenBao (scoped app token). Never logged, never placed in a URL. */
 export async function providerKey(provider: ModelProvider = 'openrouter') {
@@ -65,9 +65,56 @@ export const cooldowns = new Map<string, {until: number; reason: string}>();
  * Account-wide quotas per provider (e.g. OpenRouter's free-models-per-day): every candidate of that provider
  * shares it, so its other candidates are skipped until the reset time; other providers keep serving.
  */
-export const quotas: Record<ModelProvider, {until: number; limit?: number; reason?: string}> = {openrouter: {until: 0}, aistudio: {until: 0}};
+export const quotas: Record<ModelProvider, {until: number; limit?: number; reason?: string}> = {openrouter: {until: 0}, aistudio: {until: 0}, deepseek: {until: 0}};
 /** OpenRouter's account quota (kept as a named export for existing callers). */
 export const accountQuota = quotas.openrouter;
+
+/**
+ * Breakers survive coordinator restarts: cooldowns (`model:<id>`), provider account quotas (`quota:<provider>`) and
+ * the scheduler-facing model availability breaker (`models`) are written through to circuit_breakers.
+ */
+function persist(key: string, state: 'open' | 'closed', until: number | null, reason: string | null, pool: Pool = db) {
+  pool.query(`INSERT INTO circuit_breakers(key,state,failures,opened_at,next_probe_at,last_error,updated_at) VALUES($1,$2,CASE WHEN $2='open' THEN 1 ELSE 0 END,CASE WHEN $2='open' THEN now() END,$3,$4,now())
+    ON CONFLICT(key) DO UPDATE SET state=excluded.state,failures=CASE WHEN excluded.state='open' THEN circuit_breakers.failures+1 ELSE 0 END,opened_at=COALESCE(excluded.opened_at,circuit_breakers.opened_at),next_probe_at=excluded.next_probe_at,last_error=excluded.last_error,updated_at=now()`,
+  [key, state, until ? new Date(until) : null, reason ? redact(reason).slice(0, 300) : null]).catch(() => {});
+}
+export function setCooldown(model: string, value: {until: number; reason: string}, pool?: Pool) {
+  cooldowns.set(model, value);
+  persist('model:' + model, 'open', value.until, value.reason, pool);
+}
+export function setQuota(provider: ModelProvider, value: {until: number; limit?: number; reason?: string}, pool?: Pool) {
+  Object.assign(quotas[provider], value);
+  persist('quota:' + provider, 'open', value.until, value.reason ?? 'account quota', pool);
+}
+/** Restore unexpired cooldowns and quotas at startup. */
+export async function loadBreakers(pool: Pool = db) {
+  const rows = (await pool.query("SELECT key,next_probe_at,last_error FROM circuit_breakers WHERE state='open' AND next_probe_at > now() AND (key LIKE 'model:%' OR key LIKE 'quota:%')")).rows;
+  for (const r of rows) {
+    const until = new Date(r.next_probe_at).getTime();
+    if (r.key.startsWith('model:')) cooldowns.set(r.key.slice(6), {until, reason: r.last_error ?? 'restored'});
+    else if ((MODEL_PROVIDERS as readonly string[]).includes(r.key.slice(6))) Object.assign(quotas[r.key.slice(6) as ModelProvider], {until, reason: r.last_error ?? 'restored'});
+  }
+  return rows.length;
+}
+
+/**
+ * Scheduler-facing availability: three consecutive requests that found no free candidate open the `models` breaker for
+ * 15 minutes, so model-driven jobs are deferred while deterministic jobs keep running. A served request closes it.
+ */
+export const MODEL_BREAKER = {threshold: 3, openMs: 15 * 60_000};
+let consecutiveUnavailable = 0;
+export async function recordModelAvailability(ok: boolean, reason: string | null, pool: Pool = db) {
+  if (ok) {
+    if (consecutiveUnavailable) await pool.query("UPDATE circuit_breakers SET state='closed',failures=0,updated_at=now() WHERE key='models'").catch(() => {});
+    consecutiveUnavailable = 0;
+    return;
+  }
+  consecutiveUnavailable++;
+  if (consecutiveUnavailable >= MODEL_BREAKER.threshold)
+    await pool.query(`INSERT INTO circuit_breakers(key,state,failures,opened_at,next_probe_at,last_error) VALUES('models','open',$1,now(),now()+make_interval(secs => $2),$3)
+      ON CONFLICT(key) DO UPDATE SET state='open',failures=$1,opened_at=now(),next_probe_at=excluded.next_probe_at,last_error=excluded.last_error,updated_at=now()`,
+      [consecutiveUnavailable, MODEL_BREAKER.openMs / 1000, redact(reason ?? '').slice(0, 300)]).catch(() => {});
+}
 
 /** Recognize an account-wide quota 429 and its reset time (epoch ms), from the provider's error metadata. */
 export function accountQuotaExhausted(response: any, now = Date.now()) {
@@ -138,6 +185,9 @@ export function restoreSignatures(jobId: string | null, messages: any[]) {
 export async function providerSettings(pool: Pool = db): Promise<ModelProviders> {
   return modelProvidersSchema.parse((await setting('modelProviders', pool)) ?? {});
 }
+export async function paidProviderSettings(pool: Pool = db) {
+  return paidProvidersSchema.parse((await setting('paidProviders', pool)) ?? {});
+}
 export function attestationFresh(p: ModelProviders['aistudio'], now = Date.now()) {
   return !!p.attestation?.freeTier && now - Date.parse(p.attestation.at) <= p.attestationMaxAgeHours * 3600_000;
 }
@@ -155,6 +205,18 @@ export async function catalogEntry(model: string, opts: {pool?: Pool; freeOnly: 
     } catch {
       return {reason: 'catalog-unavailable'};
     }
+  }
+  if (providerOf(model) === 'deepseek') {
+    // Paid direct provider: never under free-only, never without an owner-declared zero-data-retention contract.
+    if (opts.freeOnly) return {reason: 'paid-provider-under-free-only'};
+    const paid = (await paidProviderSettings(opts.pool)).deepseek;
+    const budget = await setting('budget', opts.pool ?? db);
+    if (!paid.enabled) return {reason: 'provider-disabled'};
+    if (budget?.requireZdrForPaid !== false && !paid.zdr) return {reason: 'not-zero-data-retention'};
+    const m = paid.models[providerModelName(model)];
+    if (!m) return {reason: 'pricing-not-declared'};
+    return {entry: {id: model, provider: 'deepseek', pricing: {prompt: String(m.prompt), completion: String(m.completion), request: '0', image: '0'},
+      supported_parameters: m.tools ? ['tools', 'tool_choice'] : [], architecture: {input_modalities: m.image ? ['text', 'image'] : ['text']}}};
   }
   const settings = (await providerSettings(opts.pool)).aistudio;
   const name = providerModelName(model);
@@ -179,15 +241,25 @@ const AISTUDIO_FIELDS = ['messages', 'tools', 'tool_choice', 'temperature', 'top
  * One provider HTTP call with provider-specific URL, headers and body shaping. AI Studio gets an explicit field
  * allowlist (no OpenRouter-only fields) and restored thought signatures; the key always travels in a header.
  */
-export async function providerSend(model: string, body: any, opts: {jobId: string | null; maxTokens: number; timeoutMs: number; pool?: Pool; title?: string}) {
+export async function providerSend(model: string, body: any, opts: {jobId: string | null; maxTokens: number; timeoutMs: number; pool?: Pool; title?: string; paid?: boolean; requireZdr?: boolean}) {
   const provider = providerOf(model);
   const key = await gateway.key(provider);
   if (provider === 'openrouter') {
+    // Paid OpenRouter calls are pinned to zero-data-retention endpoints that do not collect prompts.
+    const zdr = opts.paid && opts.requireZdr !== false ? {provider: {...(body.provider ?? {}), zdr: true, data_collection: 'deny'}} : {};
     return gateway.send(config.openrouterUrl + '/chat/completions', {
       method: 'POST',
       headers: {Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': opts.title ?? 'TestingAgent internal pilot'},
-      body: JSON.stringify({...body, model, stream: false, max_tokens: opts.maxTokens, usage: {include: true}}),
+      body: JSON.stringify({...body, ...zdr, model, stream: false, max_tokens: opts.maxTokens, usage: {include: true}}),
       signal: AbortSignal.timeout(opts.timeoutMs),
+    });
+  }
+  if (provider === 'deepseek') {
+    const paid = (await paidProviderSettings(opts.pool)).deepseek;
+    const clean: any = Object.fromEntries(AISTUDIO_FIELDS.filter(k => body[k] !== undefined).map(k => [k, body[k]]));
+    return gateway.send(paid.baseUrl + '/chat/completions', {
+      method: 'POST', headers: {Authorization: 'Bearer ' + key, 'Content-Type': 'application/json'},
+      body: JSON.stringify({...clean, model: providerModelName(model), stream: false, max_tokens: opts.maxTokens}), signal: AbortSignal.timeout(opts.timeoutMs),
     });
   }
   const settings = (await providerSettings(opts.pool)).aistudio;
@@ -292,6 +364,16 @@ async function attempt(pool: pg.Pool, jobId: string | null, body: any, model: an
     const active = Number((await client.query("SELECT COUNT(*) AS n FROM model_usage WHERE status='reserved'")).rows[0].n);
     if (active >= budget.maxParallel) throw Error('Model concurrency limit reached');
     if (reservation > 0 && total + reservation > budget.limitUsd) throw Error('Application model budget exhausted');
+    // Paid spend needs explicit owner caps (0 = no paid spend) for the UTC day, the UTC month and this job.
+    if (reservation > 0) {
+      const spent = (await client.query(`SELECT
+          COALESCE(SUM(COALESCE(actual_usd,reserved_usd)) FILTER (WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc'),0) AS day,
+          COALESCE(SUM(COALESCE(actual_usd,reserved_usd)) FILTER (WHERE created_at >= date_trunc('month', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc'),0) AS month,
+          COALESCE(SUM(COALESCE(actual_usd,reserved_usd)) FILTER (WHERE job_id IS NOT DISTINCT FROM $1::uuid),0) AS job
+        FROM model_usage`, [jobId])).rows[0];
+      for (const [cap, used, label] of [[budget.dailyUsd, spent.day, 'Daily'], [budget.monthlyUsd, spent.month, 'Monthly'], [budget.perJobUsd, spent.job, 'Per-job']] as const)
+        if (!(Number(cap) > 0) || Number(used) + reservation > Number(cap)) throw Object.assign(Error(`${label} model budget cap reached (paid spend requires an owner cap)`), {statusCode: 402});
+    }
     await client.query("INSERT INTO model_usage(id,job_id,model,status,reserved_usd,tier,attempt) VALUES($1,$2,$3,'reserved',$4,$5,$6)", [id, jobId, model.id, reservation, tier, rank]);
     await client.query('COMMIT');
   } catch (e) {
@@ -302,7 +384,7 @@ async function attempt(pool: pg.Pool, jobId: string | null, body: any, model: an
   }
   let r: Response;
   try {
-    r = await providerSend(model.id, body, {jobId, maxTokens, timeoutMs: budget.requestTimeoutSeconds * 1000, pool});
+    r = await providerSend(model.id, body, {jobId, maxTokens, timeoutMs: budget.requestTimeoutSeconds * 1000, pool, paid: reservation > 0, requireZdr: budget.requireZdrForPaid !== false});
   } catch (e: any) {
     // Timeouts and transport failures are availability problems: fail over, never bill.
     const reason = e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'transport';
@@ -319,7 +401,7 @@ async function attempt(pool: pg.Pool, jobId: string | null, body: any, model: an
     const error = 'Provider request failed (' + r.status + '): ' + redact(JSON.stringify(providerError(response))).slice(0, 300);
     const quota = provider === 'openrouter' && r.status === 429 ? accountQuotaExhausted(response, gateway.now()) : undefined;
     if (quota) {
-      Object.assign(quotas.openrouter, quota);
+      setQuota('openrouter', quota, pool);
       await pool.query("UPDATE model_usage SET status='failed',actual_usd=0,outcome='quota:account',error=$2 WHERE id=$1", [id, error]);
       return {transient: true as const, reason: 'account-quota', status: r.status, quota};
     }
@@ -448,7 +530,7 @@ export async function modelRequest(jobId: string, body: any, deps: {pool?: pg.Po
     }
     if (result.transient) {
       const cooldown = 'cooldown' in result && result.cooldown ? result.cooldown : {until: gateway.now() + tiers.cooldownSeconds * 1000, reason: result.reason};
-      cooldowns.set(id, cooldown);
+      setCooldown(id, cooldown, pool);
       attempts.push({model: id, outcome: 'failover:' + result.reason, status: result.status});
       continue;
     }
@@ -460,11 +542,13 @@ export async function modelRequest(jobId: string, body: any, deps: {pool?: pg.Po
       continue;
     }
     attempts.push({model: id, outcome: 'ok'});
+    await recordModelAvailability(true, null, pool);
     return {...result.response, testingagent: {tier: tier ?? null, servedBy: id, provider, attempts}};
   }
   if (lastStructuralMiss) return {...lastStructuralMiss, testingagent: {tier: tier ?? null, servedBy: attempts.findLast(a => a.outcome === 'no-structured-verdict')?.model, attempts, structuredVerdict: false}};
   // Nothing reached a provider and at least one provider key is unavailable: surface the key error, not an outage.
   if (keyErrors.size && attempts.every(a => a.outcome.startsWith('skipped:'))) throw keyErrors.values().next().value;
+  await recordModelAvailability(false, quotaSkipped ? 'account quota' : 'no candidate available', pool);
   if (quotaSkipped) throw quotaError();
   throw Object.assign(Error(`No free model candidate is available for ${tier ? 'tier ' + tier : requested}: ` + attempts.map(a => `${a.model} ${a.outcome}`).join('; ')), {statusCode: 503, attempts});
 }

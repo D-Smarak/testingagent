@@ -5,8 +5,13 @@ type Querier = pg.Pool | pg.PoolClient;
 
 export const isDeviceEngine = (engine: string) => (DEVICE_ENGINES as string[]).includes(engine);
 
+/**
+ * A grant counts only for a physical device, or for an emulator running a TestingAgent-owned `ta-*` AVD: emulator
+ * serials (emulator-5554) are reused by any AVD, so the AVD name reported by the worker is part of the check.
+ */
 export async function hasGrant(q: Querier, deviceId: string, packageName: string) {
-  return !!(await q.query('SELECT 1 FROM device_package_grants WHERE device_id=$1 AND package_name=$2', [deviceId, packageName])).rowCount;
+  return !!(await q.query(`SELECT 1 FROM device_package_grants g JOIN devices d ON d.id=g.device_id
+    WHERE g.device_id=$1 AND g.package_name=$2 AND (d.kind <> 'emulator' OR d.avd_name LIKE 'ta-%')`, [deviceId, packageName])).rowCount;
 }
 
 /** Resolve the package a device job will touch: explicit job value first, then the legacy project field. */

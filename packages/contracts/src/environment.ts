@@ -67,6 +67,8 @@ export const environmentSchema = z
      * Matches the host itself and its subdomains. A blocked request to one is reported as an env-leak.
      */
     forbiddenExternalHosts: z.array(z.string().regex(/^[a-z0-9.-]+$/i)).max(20).default([]),
+    /** Origin-relative health check the scheduler probes before enqueueing (target down ⇒ breaker, not product incidents). */
+    healthPath: z.string().startsWith('/').max(200).optional(),
     /** Other declared secrets (e.g. the Flutter .env overlay) a job in this environment may resolve. */
     extraCredentialRefs: z.array(credentialRefSchema).default([]),
     safety: safetyPolicySchema.default(safetyPolicySchema.parse({})),

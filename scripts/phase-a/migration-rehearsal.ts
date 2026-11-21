@@ -32,11 +32,19 @@ try {
   const snapshot = async () => (await pool.query("SELECT md5(string_agg(id::text||status||coalesce(result::text,''),',' ORDER BY id)) AS h FROM jobs")).rows[0].h;
   report.before = await counts();
   const jobsHash = await snapshot();
+  const settingsBefore = Object.fromEntries((await pool.query('SELECT key,value FROM settings')).rows.map(r => [r.key, r.value]));
   report.appliedFirst = await migrate(pool);
   report.appliedSecond = await migrate(pool);
   report.after = await counts();
-  // The only intended row addition is the `execution` settings key (production kill switch).
-  assert.deepEqual(report.after, {...report.before, settings: report.before.settings + 1}, 'Phase 1 row counts changed');
+  // Migrations are additive: no row of any other table appears or disappears; settings may only gain keys, and every
+  // pre-existing setting must survive as a subset of its new value (e.g. budget gaining cap fields, never losing one).
+  const {settings: sb, ...restBefore} = report.before, {settings: sa, ...restAfter} = report.after;
+  assert.deepEqual(restAfter, restBefore, 'Phase 1 row counts changed');
+  assert.ok(sa >= sb, 'settings rows were removed');
+  const subset = (a: any, b: any): boolean => (a && typeof a === 'object' && !Array.isArray(a) ? b && typeof b === 'object' && Object.keys(a).every(k => subset(a[k], b[k])) : JSON.stringify(a) === JSON.stringify(b));
+  const settingsAfter = Object.fromEntries((await pool.query('SELECT key,value FROM settings')).rows.map(r => [r.key, r.value]));
+  for (const [key, value] of Object.entries(settingsBefore)) assert.ok(subset(value, settingsAfter[key]), `setting ${key} lost or changed an existing value`);
+  report.settingsAdded = Object.keys(settingsAfter).filter(k => !(k in settingsBefore));
   assert.deepEqual((await pool.query("SELECT value FROM settings WHERE key='execution'")).rows[0].value, {productionEnabled: false});
   assert.equal(await snapshot(), jobsHash, 'Phase 1 job rows changed');
   assert.deepEqual(report.appliedSecond, [], 'Re-running migrations must be a no-op');

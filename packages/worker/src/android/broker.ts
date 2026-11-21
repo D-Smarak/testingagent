@@ -33,7 +33,8 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
     deny('only explicit tcp reverse mappings may be added or removed');
   }
   if (a0 === 'install') {
-    const flags = args.slice(1, -1);
+    // `--abi arm64-v8a` (exact pair) lets an ARM-only Flutter build run through an x86_64 emulator's ARM translation.
+    const flags = args.slice(1, -1).join(' ').replace(/(^| )--abi arm64-v8a( |$)/, ' ').trim().split(' ').filter(Boolean);
     if (args.length >= 2 && flags.every(f => ['-r', '-t', '-g'].includes(f)) && args.at(-1)!.endsWith('.apk')) return;
     deny('install flags');
   }

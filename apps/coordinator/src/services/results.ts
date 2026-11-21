@@ -3,6 +3,7 @@ import type pg from 'pg';
 import {digest} from '../config.ts';
 import {applyAssertions, parseAssertions, resolveDeferredPasses, resolveLegacy} from './incidents.ts';
 import {recordDiagnoses, recordUxReviews} from './analysis.ts';
+import {recordTargetHealth} from './scheduler.ts';
 import {ENGINE_POLICY} from '../../../../packages/contracts/src/index.ts';
 
 export const REQUIRED_REPAIR_EVIDENCE = ['repair.patch', 'before-checks.log', 'after-checks.log', 'independent-review.json', 'verified-screen.png'];
@@ -49,7 +50,10 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
 
   // Phase 1: one incident per failing job without assertions.
   const modelEngine = (ENGINE_POLICY as Record<string, string>)[job.engine] === 'model';
-  if (clean.status !== 'passed' && job.engine !== 'repair' && !modelEngine && !assertions.length) {
+  // A worker-side precheck that found the target down is infrastructure, not a product defect: breaker, no incident.
+  const targetDown = clean.details?.targetDown === true;
+  if (job.environment_id && (targetDown || clean.details?.targetChecked === true)) await recordTargetHealth(c, job.environment_id, targetDown, clean.summary);
+  if (clean.status !== 'passed' && job.engine !== 'repair' && !modelEngine && !targetDown && !assertions.length) {
     const fingerprint = digest(job.project_id + ':' + job.engine + ':' + String(job.input.case || clean.summary).slice(0, 200) + (job.environment_id ? ':' + job.environment_id : ''));
     await c.query(
       "INSERT INTO incidents(id,project_id,job_id,fingerprint,title,status,details,environment_id,last_job_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$3) ON CONFLICT(fingerprint) DO UPDATE SET job_id=excluded.job_id,last_job_id=excluded.last_job_id,details=excluded.details,occurrence_count=incidents.occurrence_count+1,last_seen_at=now(),status=CASE WHEN incidents.status='resolved' THEN 'detected' ELSE incidents.status END,updated_at=now()",

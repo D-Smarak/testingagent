@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
-import {ENGINE_POLICY} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, LANES, laneOf, type Lane} from '../../../../packages/contracts/src/index.ts';
 import {digest, redact} from '../config.ts';
 import {admin, ownsJob, transaction} from '../auth/guards.ts';
 import {setting, executionSettings} from '../db/settings.ts';
@@ -50,23 +50,37 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket}: Deps)
       const platform = device.platform === 'ios' ? 'ios' : 'android';
       const kind = ['physical', 'emulator', 'simulator'].includes(device.kind) ? device.kind : 'physical';
       await db.query(
-        'INSERT INTO devices(id,worker_id,info,platform,kind,avd_name) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET worker_id=excluded.worker_id,info=excluded.info,platform=excluded.platform,kind=excluded.kind,avd_name=COALESCE(excluded.avd_name,devices.avd_name),last_seen=now()',
+        `INSERT INTO devices(id,worker_id,info,platform,kind,avd_name) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO UPDATE SET worker_id=excluded.worker_id,info=excluded.info,platform=excluded.platform,kind=excluded.kind,avd_name=CASE WHEN excluded.kind='emulator' THEN excluded.avd_name ELSE COALESCE(excluded.avd_name,devices.avd_name) END,last_seen=now()`,
         [device.id, id, device.info, platform, kind, typeof device.avdName === 'string' ? device.avdName : null],
       );
     }
-    if (req.body?.jobId) {
-      const r = await db.query(`UPDATE jobs SET lease_until=now()+${LEASE},updated_at=now() WHERE id=$1 AND worker_id=$2 AND fence=$3 AND status='running' RETURNING id`, [req.body.jobId, id, req.body.fence]);
-      if (!r.rowCount) return {ok: true, jobActive: false};
-      await db.query(`UPDATE resource_leases SET expires_at=now()+${LEASE} WHERE job_id=$1 AND fence=$2`, [req.body.jobId, req.body.fence]);
+    // Lane workers renew several jobs per heartbeat; older single-job workers send jobId/fence.
+    const held: {jobId: string; fence: string}[] = Array.isArray(req.body?.jobs) ? req.body.jobs.slice(0, 8) : req.body?.jobId ? [{jobId: req.body.jobId, fence: req.body.fence}] : [];
+    const jobs: Record<string, {active: boolean; leaseSeconds?: number}> = {};
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    for (const h of held) {
+      // A malformed id or fence is simply not an active lease; it must not fail the heartbeat for the other jobs.
+      if (!uuid.test(String(h?.jobId)) || !uuid.test(String(h?.fence))) {
+        if (typeof h?.jobId === 'string') jobs[h.jobId] = {active: false};
+        continue;
+      }
+      const r = await db.query(`UPDATE jobs SET lease_until=now()+${LEASE},updated_at=now() WHERE id=$1 AND worker_id=$2 AND fence=$3 AND status='running' RETURNING id`, [h.jobId, id, h.fence]);
+      if (!r.rowCount) jobs[h.jobId] = {active: false};
+      else {
+        await db.query(`UPDATE resource_leases SET expires_at=now()+${LEASE} WHERE job_id=$1 AND fence=$2`, [h.jobId, h.fence]);
+        jobs[h.jobId] = {active: true, leaseSeconds: LEASE_SECONDS};
+      }
     }
-    return {ok: true, jobActive: true, leaseSeconds: LEASE_SECONDS};
+    if (!Array.isArray(req.body?.jobs) && req.body?.jobId && !jobs[req.body.jobId]?.active) return {ok: true, jobActive: false};
+    return {ok: true, jobActive: true, leaseSeconds: LEASE_SECONDS, jobs};
   });
 
   app.post('/api/v1/worker/lease', async (req: any) => {
     const workerId = req.identity.workerId;
     if (!workerId) throw Error('Worker required');
     const worker = (await db.query('SELECT capabilities FROM workers WHERE id=$1', [workerId])).rows[0];
-    const engines = worker.capabilities.engines || [];
+    const lane = LANES.includes(req.body?.lane) ? (req.body.lane as Lane) : undefined;
+    const engines = (worker.capabilities.engines || []).filter((e: string) => !lane || laneOf(e) === lane);
     const c = await db.connect();
     try {
       await c.query('BEGIN');

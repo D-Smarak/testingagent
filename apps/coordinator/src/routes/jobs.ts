@@ -5,8 +5,7 @@ import {artifactSchema, ENGINE_POLICY, jobSchema} from '../../../../packages/con
 import {config, redact} from '../config.ts';
 import {admin, ownsJob, transaction} from '../auth/guards.ts';
 import {audit} from '../services/audit.ts';
-import {assertDevicePackage, isDeviceEngine, jobPackage} from '../services/devices.ts';
-import {decideJob, resolveEnvironment} from '../services/policy.ts';
+import {createJob} from '../services/job-create.ts';
 import {getEvidence, putEvidenceStream, ArtifactStreamError} from '../storage.ts';
 import {scopedToken} from '../models.ts';
 import type {Deps} from './types.ts';
@@ -16,34 +15,9 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
 
   app.post('/api/v1/jobs', async (req: any, reply) => {
     admin(req);
-    const job = jobSchema.parse(req.body);
-    const project = (await db.query('SELECT * FROM projects WHERE id=$1', [job.projectId])).rows[0];
-    if (!project) throw Error('Unknown project');
-    const env = await resolveEnvironment(db, project, job.environment);
-    const decision = await decideJob(db, env, job.engine, project, job.input);
-    if (!decision.allowed) {
-      await audit(db, 'admin', 'policy.denied', project.name, {engine: job.engine, environment: env.name, kind: env.kind, code: decision.code});
-      return reply.code(403).send({error: decision.reason, code: decision.code});
-    }
-    let packageName: string | undefined;
-    if (isDeviceEngine(job.engine)) {
-      try {
-        packageName = await assertDevicePackage(db, job.deviceId, jobPackage(job.engine, job.packageName, project.config));
-      } catch (e: any) {
-        await audit(db, 'admin', 'policy.denied', project.name, {engine: job.engine, deviceId: job.deviceId, packageName: job.packageName ?? project.config?.packageName, code: e.code || 'package-denied'});
-        throw e;
-      }
-    }
-    const snapshot = {environment: env.name, kind: env.kind, engineClass: ENGINE_POLICY[job.engine], packageName, decidedAt: new Date().toISOString()};
-    const id = crypto.randomUUID();
-    const inserted = await db.query(
-      `INSERT INTO jobs(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-       ON CONFLICT (project_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING *`,
-      [id, job.projectId, job.engine, job.input, job.deviceId || null, job.maxAttempts, env.id, job.targetId ?? null, job.scenarioId ?? null, job.idempotencyKey ?? null, snapshot],
-    );
-    if (inserted.rowCount) return inserted.rows[0];
-    return {...(await db.query('SELECT * FROM jobs WHERE project_id=$1 AND idempotency_key=$2', [job.projectId, job.idempotencyKey])).rows[0], deduplicated: true};
+    const r = await createJob(db, req.body, 'admin');
+    if (r.denied) return reply.code(403).send(r.denied);
+    return r.job;
   });
 
   app.get('/api/v1/jobs/:id', async (req: any) => {

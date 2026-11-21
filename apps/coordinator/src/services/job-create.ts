@@ -1,0 +1,41 @@
+import crypto from 'node:crypto';
+import type pg from 'pg';
+import {ENGINE_POLICY, jobSchema, laneOf} from '../../../../packages/contracts/src/index.ts';
+import {audit} from './audit.ts';
+import {assertDevicePackage, isDeviceEngine, jobPackage} from './devices.ts';
+import {decideJob, resolveEnvironment} from './policy.ts';
+
+/**
+ * The single job-creation path (admin API, CI runs and the scheduler): schema, environment policy, device package
+ * and grant checks, a policy snapshot and the worker lane. A denial is audited and returned, never thrown past it.
+ */
+export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, actor: string, extra: {scheduleRunId?: string} = {}) {
+  const job = jobSchema.parse(body);
+  const project = (await db.query('SELECT * FROM projects WHERE id=$1', [job.projectId])).rows[0];
+  if (!project) throw Object.assign(Error('Unknown project'), {statusCode: 400});
+  const env = await resolveEnvironment(db, project, job.environment);
+  const decision = await decideJob(db, env, job.engine, project, job.input);
+  if (!decision.allowed) {
+    await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, environment: env.name, kind: env.kind, code: decision.code});
+    return {denied: {error: decision.reason, code: decision.code}};
+  }
+  let packageName: string | undefined;
+  if (isDeviceEngine(job.engine)) {
+    try {
+      packageName = await assertDevicePackage(db, job.deviceId, jobPackage(job.engine, job.packageName, project.config));
+    } catch (e: any) {
+      await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, deviceId: job.deviceId, packageName: job.packageName ?? project.config?.packageName, code: e.code || 'package-denied'});
+      throw e;
+    }
+  }
+  const snapshot = {environment: env.name, kind: env.kind, engineClass: ENGINE_POLICY[job.engine], packageName, decidedAt: new Date().toISOString(), actor};
+  const id = crypto.randomUUID();
+  const inserted = await db.query(
+    `INSERT INTO jobs(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+     ON CONFLICT (project_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING *`,
+    [id, job.projectId, job.engine, job.input, job.deviceId || null, job.maxAttempts, env.id, job.targetId ?? null, job.scenarioId ?? null, job.idempotencyKey ?? null, snapshot, laneOf(job.engine), extra.scheduleRunId ?? null],
+  );
+  if (inserted.rowCount) return {job: inserted.rows[0]};
+  return {job: {...(await db.query('SELECT * FROM jobs WHERE project_id=$1 AND idempotency_key=$2', [job.projectId, job.idempotencyKey])).rows[0], deduplicated: true}};
+}

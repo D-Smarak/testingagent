@@ -6,6 +6,8 @@ import {migrate} from './db/migrate.ts';
 import {reconcile} from './db/reconcile.ts';
 import {ensureBucket} from './storage.ts';
 import {startBaoRenewal} from './secrets/bao.ts';
+import {loadBreakers} from './models.ts';
+import {startScheduler} from './services/scheduler.ts';
 
 const deps = await defaultDeps();
 const app = await buildApp(deps);
@@ -26,6 +28,8 @@ await reconcile(deps.db);
 const interval = setInterval(() => reconcile(deps.db).catch(e => app.log.warn(redact(String(e)))), 15000);
 interval.unref();
 const stopRenewal = startBaoRenewal(message => app.log.warn(message));
+console.log(`Restored ${await loadBreakers(deps.db)} model cooldown/quota breaker(s)`);
+const stopScheduler = startScheduler(deps.db, message => console.log(new Date().toISOString(), message));
 
 await app.listen({port: config.port, host: config.host});
 fs.writeFileSync(path.join(state, 'coordinator.pid'), String(process.pid));
@@ -34,6 +38,7 @@ console.log(`TestingAgent coordinator listening on ${config.host}:${config.port}
 async function close() {
   clearInterval(interval);
   stopRenewal();
+  stopScheduler();
   await app.close();
   await deps.db.end();
   process.exit(0);

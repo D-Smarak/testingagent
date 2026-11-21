@@ -7,14 +7,20 @@ import type {DeviceBroker} from './broker.ts';
 /** Devices visible to the local ADB server. Emulators report kind 'emulator' (AVD names resolved in A3). */
 export async function androidDevices() {
   const r = await run(adb, ['devices', '-l'], {timeout: 5000});
-  return r.stdout
+  const devices = r.stdout
     .split('\n')
     .slice(1)
     .filter(l => /\sdevice\s/.test(l))
     .map(l => {
       const id = l.split(/\s/)[0];
-      return {id, platform: 'android', kind: id.startsWith('emulator-') ? 'emulator' : 'physical', info: {status: 'connected', description: l.split(/\s/).slice(2).join(' ')}};
+      return {id, platform: 'android', kind: id.startsWith('emulator-') ? 'emulator' : 'physical', avdName: undefined as string | undefined, info: {status: 'connected', description: l.split(/\s/).slice(2).join(' ')}};
     });
+  // Emulators identify their AVD (read-only console query); grants on emulators only count for TestingAgent's ta-* AVDs.
+  for (const d of devices.filter(d => d.kind === 'emulator')) {
+    const name = (await run(adb, ['-s', d.id, 'emu', 'avd', 'name'], {timeout: 5000})).stdout.split('\n')[0]?.trim();
+    if (name && /^[A-Za-z0-9._-]{1,60}$/.test(name)) d.avdName = name;
+  }
+  return devices;
 }
 
 export async function deviceReady(broker: DeviceBroker) {

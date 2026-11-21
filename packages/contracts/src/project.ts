@@ -4,6 +4,7 @@ import {environmentSchema} from './environment.ts';
 import {engineSchema} from './engines.ts';
 import {projectSchema} from './legacy.ts';
 import {severitySchema, surfaceSchema} from './incident.ts';
+import {scheduleSchema} from './schedule.ts';
 
 /** Repository reference: a named workspace root (worker config) plus a relative path. Never absolute in Git. */
 export const repoRefSchema = z.object({
@@ -194,6 +195,8 @@ export const projectV2Schema = z
     stackTags: z.array(stackTagSchema).max(20).default([]),
     invariants: z.array(invariantSchema).max(100).default([]),
     suppressions: z.array(suppressionSchema).max(200).default([]),
+    /** 24/7 cadences (A5). Runtime state lives in the coordinator's schedules table. */
+    schedules: z.array(scheduleSchema).max(30).default([]),
   })
   .superRefine((project, ctx) => {
     const envs = new Set(project.environments.map(e => e.name));
@@ -204,8 +207,12 @@ export const projectV2Schema = z
       targets.add(t.id);
       if (!envs.has(t.environment)) ctx.addIssue({code: 'custom', message: `Unknown environment ${t.environment}`, path: ['targets', i, 'environment']});
     }
-    for (const key of ['invariants', 'suppressions'] as const) {
-      const ids = project[key].map(x => x.id);
+    for (const [i, s] of project.schedules.entries()) {
+      if (!envs.has(s.environment)) ctx.addIssue({code: 'custom', message: `Unknown environment ${s.environment}`, path: ['schedules', i, 'environment']});
+      for (const [j, job] of s.jobs.entries()) if (job.target && !targets.has(job.target)) ctx.addIssue({code: 'custom', message: `Unknown target ${job.target}`, path: ['schedules', i, 'jobs', j, 'target']});
+    }
+    for (const key of ['invariants', 'suppressions', 'schedules'] as const) {
+      const ids = (project[key] as {id?: string; name?: string}[]).map(x => x.id ?? x.name);
       if (new Set(ids).size !== ids.length) ctx.addIssue({code: 'custom', message: `${key} ids must be unique`, path: [key]});
     }
     for (const env of project.environments)

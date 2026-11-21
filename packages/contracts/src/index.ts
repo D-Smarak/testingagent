@@ -10,3 +10,4 @@ export * from './engine-result.ts';
 export * from './models.ts';
 export * from './engine-manifest.ts';
 export * from './analysis.ts';
+export * from './schedule.ts';

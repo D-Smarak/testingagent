@@ -6,42 +6,64 @@ import {assertJobPolicy} from './android/policy.ts';
 import {ENGINE_REGISTRY, ENGINES, admitJob} from './engines/index.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
-import {ENGINE_POLICY, type EngineResult} from '../../contracts/src/index.ts';
+import {ENGINE_POLICY, LANES, type EngineResult, type Lane} from '../../contracts/src/index.ts';
 import {captureCorrelatedLogs} from './shared/logs.ts';
+import {TargetClient} from './shared/http-client.ts';
+import {availableMemoryBytes} from './platform/memory.ts';
 
 let stopping = false;
-let active: {job: any; abort: AbortController; guard: LeaseGuard} | null = null;
-const capabilities = {engines: Object.keys(ENGINE_REGISTRY), platform: process.platform, architecture: process.arch, version: '0.2.0-phase-a'};
+/** One running job per lane: `heavy` (device, builds, SDKs, containers, source) and `light` (browser, HTTP, model analysis). */
+const active = new Map<Lane, {job: any; abort: AbortController; guard: LeaseGuard}>();
+const capabilities = {engines: Object.keys(ENGINE_REGISTRY), lanes: [...LANES], platform: process.platform, architecture: process.arch, version: '0.3.0-phase-a'};
+/** Memory admission per lane (MiB of available memory before a new job is leased). */
+const ADMIT_MIB: Record<Lane, number> = {heavy: Number(process.env.TESTINGAGENT_HEAVY_MIN_MIB || 4096), light: Number(process.env.TESTINGAGENT_LIGHT_MIN_MIB || 1536)};
+/** Engines that talk to the target environment: a declared health path is checked first (down ⇒ blocked, not a product failure). */
+const TARGET_ENGINES = new Set(['web', 'api-contract', 'api-authz', 'api-fuzz', 'api-race', 'infra-security', 'ws-auth', 'mobile-flow', 'mobile-explore', 'load', 'fault-injection']);
 
 /** Heartbeat renews the coordinator lease; only a successful response moves the local deadline (from request send time). */
 async function heartbeat() {
   const started = performance.now();
   const devices = await androidDevices().catch(() => []);
-  const current = active;
+  const current = [...active.values()];
   const sentAt = performance.now();
   // Slow or failing heartbeats are what expire leases under host load: make them visible with timings.
   const log = (outcome: string) => {
     const deviceMs = Math.round(sentAt - started), apiMs = Math.round(performance.now() - sentAt);
-    if (outcome !== 'ok' || deviceMs + apiMs > 5000) console.error(new Date().toISOString(), `Heartbeat ${outcome}: devices ${deviceMs} ms, api ${apiMs} ms, lease remaining ${current ? Math.round(current.guard.remainingMs()) : '-'} ms`);
+    if (outcome !== 'ok' || deviceMs + apiMs > 5000) console.error(new Date().toISOString(), `Heartbeat ${outcome}: devices ${deviceMs} ms, api ${apiMs} ms, lease remaining ${current.map(c => Math.round(c.guard.remainingMs())).join('/') || '-'} ms`);
   };
   let r: any;
   try {
-    r = await api('/api/v1/worker/heartbeat', {capabilities, devices, jobId: current?.job.id, fence: current?.job.fence});
+    r = await api('/api/v1/worker/heartbeat', {capabilities, devices, jobs: current.map(c => ({jobId: c.job.id, fence: c.job.fence}))});
   } catch (e) {
     log('failed (' + safeText(String((e as any)?.cause ?? e)).slice(0, 120) + ')');
     throw e;
   }
-  log(!current ? 'ok' : r.jobActive === false ? 'job-inactive' : r.leaseSeconds ? 'ok' : 'no-lease-seconds');
-  if (!current) return;
-  if (r.jobActive === false) current.abort.abort(Error('Coordinator reports the job is no longer active'));
-  else if (r.leaseSeconds) current.guard.renewed(sentAt, r.leaseSeconds);
+  log(current.some(c => r.jobs?.[c.job.id]?.active === false) ? 'job-inactive' : 'ok');
+  for (const c of current) {
+    const state = r.jobs?.[c.job.id];
+    if (state?.active === false) c.abort.abort(Error('Coordinator reports the job is no longer active'));
+    else if (state?.leaseSeconds) c.guard.renewed(sentAt, state.leaseSeconds);
+  }
 }
 
-async function execute(job: any, leaseSentAt: number) {
+/** Worker-side target precheck (the coordinator container cannot reach host-loopback targets). */
+async function targetDown(job: any, signal: AbortSignal) {
+  const env = job.environment;
+  if (!env?.config?.healthPath || !TARGET_ENGINES.has(job.engine)) return undefined;
+  try {
+    const r = await new TargetClient(env.config.origin, job, {signal}).request('GET', env.config.healthPath, {timeoutMs: 10_000});
+    return r.status >= 200 && r.status < 400 ? false : `health ${env.config.healthPath} answered HTTP ${r.status}`;
+  } catch (e: any) {
+    if (signal.aborted) throw e;
+    return `health ${env.config.healthPath} unreachable: ${safeText(String(e?.cause?.code ?? e?.message ?? e)).slice(0, 120)}`;
+  }
+}
+
+async function execute(job: any, leaseSentAt: number, lane: Lane) {
   const abort = new AbortController();
   const guard = new LeaseGuard(leaseSentAt, job.leaseSeconds || 90);
   const stopWatchdog = startWatchdog(guard, abort);
-  active = {job, abort, guard};
+  active.set(lane, {job, abort, guard});
   setAttempt(job.id, job.fence);
   const dir = evidenceDir(job.id);
   let result: EngineResult;
@@ -49,7 +71,12 @@ async function execute(job: any, leaseSentAt: number) {
     assertJobPolicy(job);
     await api(`/api/v1/jobs/${job.id}/events`, {kind: 'started', data: {engine: job.engine}}, job);
     const engine = admitJob(ENGINES, job);
-    result = await engine.run(job, abort.signal, {guard});
+    const down = await targetDown(job, abort.signal);
+    if (down) result = {status: 'blocked', summary: 'Target unavailable; job not run: ' + down, evidence: [], details: {targetDown: true, targetChecked: true}};
+    else {
+      result = await engine.run(job, abort.signal, {guard});
+      if (down === false) result.details = {...result.details, targetChecked: true};
+    }
     // A killed subprocess makes engines return normally; an aborted attempt is never a product outcome.
     if (abort.signal.aborted) throw abort.signal.reason ?? Error('Job aborted');
   } catch (e: any) {
@@ -112,34 +139,48 @@ async function execute(job: any, leaseSentAt: number) {
   }
   console.log(new Date().toISOString(), job.engine, job.id, result.status, result.summary);
   clearAttempt(job.id);
-  active = null;
+  active.delete(lane);
 }
 
-process.on('SIGTERM', () => {
-  stopping = true;
-  active?.abort.abort(Error('Worker stopping'));
-});
-process.on('SIGINT', () => {
-  stopping = true;
-  active?.abort.abort(Error('Worker stopping'));
-});
+for (const sig of ['SIGTERM', 'SIGINT'] as const)
+  process.on(sig, () => {
+    stopping = true;
+    for (const c of active.values()) c.abort.abort(Error('Worker stopping'));
+  });
 fs.mkdirSync(state, {recursive: true});
 credentials();
 fs.writeFileSync(path.join(state, 'worker.pid'), String(process.pid));
 console.log('TestingAgent worker started; outbound polling only');
 const timer = setInterval(() => heartbeat().catch(e => console.error(new Date().toISOString(), 'Heartbeat:', safeText(String(e?.cause ?? e)))), 15000);
 timer.unref();
-while (!stopping) {
-  try {
-    await heartbeat();
-    await flushSpool();
-    const sentAt = performance.now();
-    const {job} = await api('/api/v1/worker/lease', {});
-    if (job) await execute(job, sentAt);
-    else await new Promise(r => setTimeout(r, 2000));
-  } catch (e) {
-    console.error(new Date().toISOString(), 'Worker reconnect:', safeText(String((e as any)?.cause ?? e)));
-    await new Promise(r => setTimeout(r, 5000));
+let flushing = false;
+async function laneLoop(lane: Lane) {
+  let admissionLogged = false;
+  while (!stopping) {
+    try {
+      if (!flushing) {
+        flushing = true;
+        await heartbeat().finally(() => {});
+        await flushSpool().finally(() => (flushing = false));
+      }
+      const availableMiB = availableMemoryBytes() / 1024 / 1024;
+      if (availableMiB < ADMIT_MIB[lane]) {
+        if (!admissionLogged) console.error(new Date().toISOString(), `Lane ${lane}: ${Math.round(availableMiB)} MiB available < ${ADMIT_MIB[lane]} MiB; postponing new jobs`);
+        admissionLogged = true;
+        await new Promise(r => setTimeout(r, 15000));
+        continue;
+      }
+      admissionLogged = false;
+      const sentAt = performance.now();
+      const {job} = await api('/api/v1/worker/lease', {lane});
+      if (job) await execute(job, sentAt, lane);
+      else await new Promise(r => setTimeout(r, 2000));
+    } catch (e) {
+      flushing = false;
+      console.error(new Date().toISOString(), `Worker ${lane} lane reconnect:`, safeText(String((e as any)?.cause ?? e)));
+      await new Promise(r => setTimeout(r, 5000));
+    }
   }
 }
+await Promise.all(LANES.map(laneLoop));
 clearInterval(timer);

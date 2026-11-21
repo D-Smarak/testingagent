@@ -22,6 +22,14 @@ export function register(program: Command) {
     .argument('<deviceId>')
     .requiredOption('--package <name>', `One of: ${ANDROID_PACKAGE_ALLOWLIST.join(', ')}`)
     .action(async (deviceId, opts) => show(await adminApi(`/devices/${encodeURIComponent(deviceId)}/grants`, {packageName: assertAllowlistedPackage(opts.package)})));
+  const avd = device.command('avd').description('TestingAgent-owned emulators (ta-* AVDs; one runs at a time)');
+  avd.command('list').action(async () => {
+    const {avdList, AVD_PROFILES} = await import('../../../worker/src/android/avd.ts');
+    show({profiles: AVD_PROFILES, avds: await avdList()});
+  });
+  avd.command('create').argument('<name>', 'ta-small-phone | ta-large-phone | ta-foldable | ta-tablet').action(async name => show(await (await import('../../../worker/src/android/avd.ts')).avdCreate(name)));
+  avd.command('start').argument('<name>').action(async name => show(await (await import('../../../worker/src/android/avd.ts')).avdStart(name)));
+  avd.command('stop').argument('<name>').action(async name => show(await (await import('../../../worker/src/android/avd.ts')).avdStop(name)));
   device
     .command('revoke-grant')
     .argument('<deviceId>')

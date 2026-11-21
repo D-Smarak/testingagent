@@ -3,7 +3,7 @@ import zlib from 'node:zlib';
 import type pg from 'pg';
 import {redact} from '../config.ts';
 import {setting} from '../db/settings.ts';
-import {accountQuotaExhausted, catalogEntry, gateway, providerError, providerSend, quotas, rememberSignatures} from '../models.ts';
+import {accountQuotaExhausted, catalogEntry, providerError, providerSend, quotas, rememberSignatures, setQuota} from '../models.ts';
 import {ROUTER_MODEL, providerOf, type ModelProbe} from '../../../../packages/contracts/src/models.ts';
 
 /** A solid-colour PNG generated in memory, so the vision probe needs no file and leaks nothing. */
@@ -55,7 +55,7 @@ async function call(pool: pg.Pool, model: string, content: any[], timeoutMs: num
       r.ok ? 'probe' : 'probe:' + r.status, r.ok ? null : redact(JSON.stringify(providerError(json))).slice(0, 300),
     ]);
     const quota = provider === 'openrouter' && r.status === 429 ? accountQuotaExhausted(json) : undefined;
-    if (quota) Object.assign(quotas.openrouter, quota);
+    if (quota) setQuota('openrouter', quota, pool);
     if (r.ok && provider === 'aistudio') rememberSignatures(null, json);
     if (!r.ok) return {ok: false as const, error: quota ? `account quota exhausted until ${new Date(quota.until).toISOString()}` : `HTTP ${r.status}: ` + redact(JSON.stringify(providerError(json))).slice(0, 200), ms: Date.now() - started, args: undefined, value: undefined};
     const args = json.choices?.[0]?.message?.tool_calls?.find((t: any) => t.function?.name === tool.function.name)?.function?.arguments;

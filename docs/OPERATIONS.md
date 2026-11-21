@@ -66,3 +66,20 @@ For a failed/interrupted job with attempts remaining, `testingagent retry JOB_ID
 - The OpenBao app token is periodic (7-day period) and renewed every 12 h by the coordinator; `doctor` reports the remaining TTL.
 - The worker stops side effects ~15 s before its lease could expire if the coordinator is unreachable; such attempts are reported as blocked, never as test outcomes.
 - Tests: `npm test` (unit, no services), `npm run test:integration` (throwaway database and bucket on the running core).
+
+## 24/7 operation (Phase A, A5)
+
+- **Schedules** are declared in the project manifest (`schedules`: `smoke` 5–120 min, `regression` 1–12 h, `exploration` 6–48 h, `security` 6 h–7 days). Registering the project syncs them; dropped ones are disabled, not deleted. `testingagent scheduler on|off` switches the coordinator scheduler (off by default). Other commands: `testingagent schedule list|runs <id>|enable|disable|run-now <name>`.
+- **Breakers** are listed by `testingagent breakers`:
+  - `target:<env>` opens when the worker's health precheck (`environment.healthPath`) finds the target down. The scheduler skips the environment and backs off 1→60 min; no product incident is filed.
+  - `models` opens after 3 consecutive "no free model" outcomes. Model-driven jobs are deferred while deterministic jobs continue.
+  - `model:<id>` and `quota:<provider>` hold gateway cooldowns and account quotas. They survive coordinator restarts.
+- **Lanes.** The host worker runs one `heavy` job (devices, builds, Flutter SDK, containers, source) and one `light` job (browser, HTTP, model analysis) at a time. A lane leases only while enough memory is available (defaults: 4096 MiB heavy, 1536 MiB light; `TESTINGAGENT_HEAVY_MIN_MIB` / `TESTINGAGENT_LIGHT_MIN_MIB`). Job processes and emulators run with `oom_score_adj=1000`, so under memory pressure the kernel kills test processes before desktop applications.
+- **Retention.** Run `testingagent retention plan [--project] [--days N] [--scheduled-only]` first as a dry run, then `retention run …`. Passing, non-incident evidence older than 7 days is pruned: the object is deleted and the row is kept as `pruned`. These are never pruned:
+  - evidence of open incidents (kept until the incident closes, plus 30 days)
+  - `phase1-preserved` artifacts
+  - the newest finished job per engine
+  - flutter-build outputs
+  - evidence pending upload
+- **CI.** `testingagent run <project> --suite <name> --json` prints `testingagent.run.v1`. Exit codes: 0 means no new P0/P1, 1 means new P0/P1, 2 means blocked or timed out, 3 is a policy refusal, 4 is a usage error. Existing findings do not fail the gate.
+- **Tier 2 emulators.** `testingagent device avd create|start|stop|list` manages TestingAgent-owned `ta-*` AVDs (android-35 google_apis x86_64). Only one runs at a time, and a start is refused unless 6 GiB is available (`TESTINGAGENT_AVD_MIN_FREE_MIB`). Grant the dev package with `device grant emulator-5554 --package com.nepolive.nepo_live.dev`; emulator grants count only while a `ta-*` AVD runs. ARM-only Flutter builds are installed with `--abi arm64-v8a` and run through the image's ARM translation. Rendering is `-gpu guest`; `swiftshader_indirect` crashed QEMU on this host.

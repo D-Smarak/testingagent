@@ -4,13 +4,14 @@ import path from 'node:path';
 import tls from 'node:tls';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {Assertion} from '../../../../contracts/src/index.ts';
-import {deviceGone, deviceReady} from '../../android/adb.ts';
+import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, type Bounds} from '../../android/diagnostics.ts';
 import {compileFlow} from '../../android/flow.ts';
 import {jobPackage} from '../../android/policy.ts';
 import {evidenceDir, hashFile, logEvidence, root, state, under} from '../../runtime.ts';
 import {apkPackage} from '../install.ts';
+import {flutterEngineAbis} from './build-artifact.ts';
 import type {EngineContext} from '../types.ts';
 import {flutterTarget} from './matrix.ts';
 
@@ -40,7 +41,10 @@ class AndroidObservationError extends Error {}
 async function nodes(broker: DeviceBroker, signal?: AbortSignal) {
   let xml = '';
   let reason = 'missing XML';
-  for (let attempt = 0; attempt < 3; attempt++) {
+  // Bounded backoff (≈15 s): an emulator running an ARM Flutter build through translation publishes its accessibility
+  // tree much later than a physical phone. Assertions and flow timeouts are unchanged; only observation waits longer.
+  const waits = [400, 800, 1600, 3200, 4000, 4000];
+  for (let attempt = 0; attempt <= waits.length; attempt++) {
     const dump = await broker.adb(['shell', '-tt', 'uiautomator', 'dump', '/dev/tty'], {timeout: 14000});
     if (dump.code === 0 && dump.stdout.includes('</hierarchy>')) {
       xml = dump.stdout;
@@ -49,7 +53,7 @@ async function nodes(broker: DeviceBroker, signal?: AbortSignal) {
     const output = dump.stdout + dump.stderr;
     reason = /could not get idle state/i.test(output) ? 'Android UI remained busy'
       : /null root/i.test(output) ? 'Android accessibility root was absent' : dump.code ? `ADB exit ${dump.code}` : 'missing XML';
-    if (attempt < 2) await delay(400, undefined, {signal});
+    if (attempt < waits.length) await delay(waits[attempt], undefined, {signal});
   }
   if (!xml) throw new AndroidObservationError('Android app hierarchy is unavailable (' + reason + ')');
   return [...xml.matchAll(/<node\s+([^>]+)>/g)].flatMap(([, source]) => {
@@ -111,6 +115,7 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
   const existing = mappings.stdout.trim().split('\n').map(line => line.trim().split(/\s+/)).find(parts => parts.at(-2) === portSpec);
   if (existing && existing.at(-1) !== portSpec) throw Error('Android loopback port is already mapped');
   if (!existing && (await broker.adb(['reverse', '--no-rebind', portSpec, portSpec])).code) throw Error('Could not forward the local target HTTPS port');
+  let failureShot: Awaited<ReturnType<typeof androidCapture>> | undefined;
   const report: {command: string; status: string; keyboardShown?: boolean; keyboardFrameKnown?: boolean;
     occlusion?: {control: Bounds; keyboard: Bounds}}[] = [];
   let currentStep: string | undefined;
@@ -139,7 +144,10 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
   }
 
   async function executeFlow(candidate: string) {
-    const install = await broker.adb(['install', '-r', candidate], {timeout: 180000});
+    // An ARM-only Flutter engine on an x86_64 emulator: install as arm64 so the image's ARM translation runs the whole app.
+    const engineAbis = flutterEngineAbis(candidate);
+    const forceArm = job.device_id?.startsWith('emulator-') && engineAbis.includes('arm64-v8a') && !engineAbis.includes('x86_64');
+    const install = await broker.adb(['install', '-r', ...(forceArm ? ['--abi', 'arm64-v8a'] : []), candidate], {timeout: 180000});
     if (install.code) {
       const reason = (install.stdout + install.stderr).match(/\bINSTALL_[A-Z0-9_]+\b/)?.[0];
       throw Error('Could not install the verified local dev APK' + (reason ? ' (' + reason + ')' : ''));
@@ -254,6 +262,12 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
         ...(occlusion ? {occlusion} : {})});
       if (defect) {
         assertions.push({probe: {surface: 'android', location: flowName, deviceProfile, defectClass: defect}, status: 'failed', severity: 'P2'});
+        // Evidence of what was on screen, on TestingAgent-owned emulators only: a physical phone's status bar can show the
+        // owner's notifications and must be cropped first, which this runner does not do yet.
+        if (!failureShot && job.device_id?.startsWith('emulator-')) {
+          const name = `shot-${deviceProfile}-${flowName.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'root'}.png`.replace(/[^a-zA-Z0-9._-]/g, '_');
+          failureShot = await androidCapture(broker, dir, name).catch(() => undefined);
+        }
         if (!continueAfterFinding) break;
       }
     }
@@ -275,7 +289,7 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
     const evidence = await logEvidence(dir, 'android-flow.json', JSON.stringify({steps: report, errors, timing, timingSource, diagnosticsComplete}, null, 2));
     return {status: failed ? 'failed' as const : diagnosticsComplete ? 'passed' as const : 'blocked' as const,
       summary: failed ? 'Android flow found a defect' : diagnosticsComplete ? 'Android flow completed with scoped diagnostics' : 'Android flow diagnostics are incomplete',
-      evidence: [evidence], assertions, details: {deviceProfile, steps: report.length, timing, timingSource}};
+      evidence: [evidence, ...(failureShot ? [failureShot] : [])], assertions, details: {deviceProfile, steps: report.length, timing, timingSource}};
   }
 
   async function waitForKeyboard(shown: boolean) {

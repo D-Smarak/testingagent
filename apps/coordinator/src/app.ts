@@ -12,6 +12,7 @@ import {deviceRoutes} from './routes/devices.ts';
 import {workerRoutes} from './routes/workers.ts';
 import {modelGatewayRoutes} from './routes/model-gateway.ts';
 import {credentialRoutes} from './routes/credentials.ts';
+import {operationsRoutes} from './routes/operations.ts';
 import type {Deps} from './routes/types.ts';
 
 /** Build the HTTP application. Tests inject a throwaway database and bucket through `deps`. */
@@ -28,7 +29,7 @@ export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?
     reply.code(status).send({error: redact(e.message || String(e)).slice(0, 800), ...(e.code && typeof e.code === 'string' && !e.code.startsWith('FST_') ? {code: e.code} : {})});
   });
   registerAuth(app, deps.db, deps.allowedOrigins);
-  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes]) await routes(app, deps);
+  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, operationsRoutes]) await routes(app, deps);
 
   const dashboard = path.join(root, 'apps/dashboard/dist');
   if (opts.dashboard !== false && fs.existsSync(dashboard)) {
