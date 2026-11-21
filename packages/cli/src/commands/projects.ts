@@ -29,11 +29,14 @@ export function register(program: Command) {
     .option('--build-job <id>', 'Local Flutter build job to install')
     .option('--build-sha256 <digest>', 'Expected SHA-256 of that local APK')
     .option('--certificate-sha256 <digest>', 'Loopback HTTPS certificate SHA-256 for a dev build')
+    .option('--input <json>', 'Extra engine input as JSON, e.g. {"incidentIds":[...]} (diagnose) or {"sourceJobIds":[...],"maxImages":12} (ux-review)')
     .option('--wait')
     .action(async (name, opts) => {
       const p = await projectByName(name);
       const device = opts.device || (p.config.packageName || opts.package ? attachedSerial() : undefined);
-      const input = {buildJobId: opts.buildJob, buildSha256: opts.buildSha256, pinnedSha256: opts.certificateSha256};
+      const extra = opts.input ? JSON.parse(opts.input) : {};
+      if (!extra || typeof extra !== 'object' || Array.isArray(extra)) throw Error('--input must be a JSON object');
+      const input = {...extra, buildJobId: opts.buildJob ?? extra.buildJobId, buildSha256: opts.buildSha256 ?? extra.buildSha256, pinnedSha256: opts.certificateSha256 ?? extra.pinnedSha256};
       const job = await adminApi('/jobs', {projectId: p.id, engine: opts.engine || (p.config.packageName ? 'maestro' : 'playwright'),
         deviceId: device, environment: opts.env, packageName: opts.package, targetId: opts.target, scenarioId: opts.scenario, input});
       if (opts.wait) await waitJob(job.id);

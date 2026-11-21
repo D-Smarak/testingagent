@@ -3,7 +3,7 @@ import type {FastifyInstance} from 'fastify';
 import {digest, equal, redact, runtime} from '../config.ts';
 import {admin} from '../auth/guards.ts';
 import {setting} from '../db/settings.ts';
-import {accountQuota, cooldowns, gateway, modelProbes, modelsCatalog, probeFresh, tierSettings} from '../models.ts';
+import {accountQuota, attestFreeTier, catalogEntry, cooldowns, gateway, modelProbes, modelsCatalog, probeFresh, providerSettings, quotas, tierSettings} from '../models.ts';
 import {benchmarkModel, probeModel} from '../services/model-probe.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,9 +11,10 @@ import {root} from '../config.ts';
 import {buildDossier, renderDossierHtml, renderSarif} from '../services/dossier.ts';
 import {buildDigest, digestMarkdown} from '../services/digest.ts';
 import {config} from '../config.ts';
-import {MODEL_TIERS, ROLE_TIER, SUBSCRIPTION_ROLES, isSubscriptionModel, modelTierSchema, modelTiersSchema} from '../../../../packages/contracts/src/models.ts';
+import {MODEL_PROVIDERS, MODEL_TIERS, ROLE_TIER, SUBSCRIPTION_ROLES, isSubscriptionModel, modelProvidersSchema, modelTierSchema, modelTiersSchema, providerOf} from '../../../../packages/contracts/src/models.ts';
 import {baoSealed, baoStatus} from '../secrets/bao.ts';
 import type {Deps} from './types.ts';
+import {audit} from '../services/audit.ts';
 
 export async function systemRoutes(app: FastifyInstance, deps: Deps) {
   const {db} = deps;
@@ -99,13 +100,14 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     admin(req);
     const value = req.body;
     for (const role of ['triage', 'coding', 'vision', 'verification', 'escalation']) if (typeof value[role] !== 'string') throw Error('Missing model role ' + role);
-    const catalog = await gateway.catalog();
+    const budget = await setting('budget', db);
     for (const [role, model] of Object.entries(value)) {
       if (isSubscriptionModel(model)) {
         if (!SUBSCRIPTION_ROLES.includes(role)) throw Object.assign(Error(`Subscription model ${model} is only allowed for: ${SUBSCRIPTION_ROLES.join(', ')}`), {statusCode: 400});
         continue;
       }
-      if (!catalog.data.some((m: any) => m.id === model)) throw Error('Unavailable model ' + model);
+      const {entry, reason} = await catalogEntry(String(model), {pool: db, freeOnly: !!budget?.freeOnly});
+      if (!entry) throw Error('Unavailable model ' + model + (reason && reason !== 'not-in-catalog' ? ` (${reason})` : ''));
     }
     await db.query("UPDATE settings SET value=$1 WHERE key='models'", [value]);
     return value;
@@ -117,8 +119,8 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     const catalog = await modelsCatalog(true);
     return Object.entries(roles).map(([role, id]) => {
       if (isSubscriptionModel(id)) return {role, id, provider: 'codex-subscription', available: null, note: 'Runs on the worker through the local Codex sign-in; not in the OpenRouter catalog'};
-      const m = catalog.data.find((m: any) => m.id === id);
-      return {role, id, available: !!m, inputModalities: m?.architecture?.input_modalities, toolCalling: m?.supported_parameters?.includes('tools'), pricing: m?.pricing};
+      const m = providerOf(String(id)) === 'openrouter' ? catalog.data.find((m: any) => m.id === id) : undefined;
+      return {role, id, provider: providerOf(String(id)), available: providerOf(String(id)) === 'openrouter' ? !!m : null, inputModalities: m?.architecture?.input_modalities, toolCalling: m?.supported_parameters?.includes('tools'), pricing: m?.pricing};
     });
   });
 
@@ -129,6 +131,8 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
       ...(await tierSettings(db)), probes: await modelProbes(db),
       cooldowns: Object.fromEntries([...cooldowns].filter(([, c]) => c.until > now).map(([m, c]) => [m, {reason: c.reason, secondsLeft: Math.round((c.until - now) / 1000)}])),
       accountQuota: accountQuota.until > now ? {exhausted: true, resetsAt: new Date(accountQuota.until).toISOString(), limitPerDay: accountQuota.limit, reason: accountQuota.reason} : {exhausted: false},
+      providerQuotas: Object.fromEntries(MODEL_PROVIDERS.map(p => [p, quotas[p].until > now ? {exhausted: true, resetsAt: new Date(quotas[p].until).toISOString(), reason: quotas[p].reason} : {exhausted: false}])),
+      providers: await providerSettings(db),
     };
   });
 
@@ -170,20 +174,46 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     const budget = await setting('budget', db);
     const roles: Record<string, string> = (await setting('models', db)) ?? {};
     const probes = await modelProbes(db);
-    const catalog = await modelsCatalog(true);
+    const current = await tierSettings(db);
+    const benchmarks: Record<string, any> = (await setting('modelBenchmarks', db)) ?? {};
     for (const tier of MODEL_TIERS)
       for (const model of value.tiers[tier]) {
-        const entry = catalog.data.find((m: any) => m.id === model);
-        if (!entry) throw Object.assign(Error('Unavailable model ' + model), {statusCode: 400});
+        const {entry, reason} = await catalogEntry(model, {pool: db, freeOnly: !!budget?.freeOnly, refresh: true});
+        if (!entry) throw Object.assign(Error('Unavailable model ' + model + (reason && reason !== 'not-in-catalog' ? ` (${reason})` : '')), {statusCode: 400});
         const zero = [entry.pricing?.prompt, entry.pricing?.completion, entry.pricing?.request || 0, entry.pricing?.image || 0].every((v: any) => Number(v) === 0);
         if (budget?.freeOnly && !zero) throw Object.assign(Error('Free-only policy rejects nonzero pricing for ' + model), {statusCode: 400});
         const configured = Object.entries(roles).some(([role, id]) => id === model && ROLE_TIER[role] === tier);
         const probe = probes[model];
         if (!configured && (!probeFresh(probe, value.probeMaxAgeDays) || (tier === 'vision' && probe?.imageVerdict !== true)))
           throw Object.assign(Error(`${model} has no fresh passing probe${tier === 'vision' ? ' with an image verdict' : ''}; run testingagent models probe first`), {statusCode: 400});
+        // New admissions also need a complete frozen golden-suite score; members already pooled are grandfathered.
+        const alreadyPooled = MODEL_TIERS.some(t => current.tiers[t].includes(model));
+        const bench = benchmarks[model];
+        if (!configured && !alreadyPooled && !(bench?.complete === true && Number(bench.score) >= value.minBenchmarkScore))
+          throw Object.assign(Error(`${model} needs a complete golden benchmark score of at least ${value.minBenchmarkScore} before pooling (testingagent models benchmark ${model})`), {statusCode: 400});
       }
     await db.query("INSERT INTO settings(key,value) VALUES('modelTiers',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [value]);
     return value;
+  });
+
+  /**
+   * Owner declaration for a second free provider. Enabling AI Studio never makes it usable by itself: under
+   * free-only the gateway also needs `billing: free-tier` and a fresh live attestation (POST .../attest).
+   */
+  app.put('/api/v1/settings/model-providers', async (req: any) => {
+    admin(req);
+    const current = await providerSettings(db);
+    const body = req.body ?? {};
+    const next = modelProvidersSchema.parse({...current, aistudio: {...current.aistudio, ...(body.aistudio ?? {}), attestation: current.aistudio.attestation, models: current.aistudio.models}});
+    await db.query("INSERT INTO settings(key,value) VALUES('modelProviders',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [next]);
+    await audit(db, 'admin', 'model-providers.update', 'aistudio', {enabled: next.aistudio.enabled, billing: next.aistudio.billing});
+    return next;
+  });
+  app.post('/api/v1/models/providers/aistudio/attest', async (req: any) => {
+    admin(req);
+    const result = await attestFreeTier(db);
+    await audit(db, 'admin', 'model-providers.attest', 'aistudio', result);
+    return result;
   });
 
   /** Engineering Bug Dossier for one project: `format=html` (self-contained), `sarif` (2.1.0) or `json`. Admin only. */

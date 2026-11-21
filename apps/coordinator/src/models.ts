@@ -4,7 +4,7 @@ import path from 'node:path';
 import type pg from 'pg';
 import {db, setting} from './db.ts';
 import {config, secretDir, digest, redact} from './config.ts';
-import {FAILOVER_STATUSES, ROUTER_MODEL, TIER_REQUIREMENTS, modelTierSchema, modelTiersSchema, tierOf, type ModelProbe, type ModelTier, type ModelTiers} from '../../../packages/contracts/src/models.ts';
+import {AISTUDIO_PAID_ONLY, FAILOVER_STATUSES, MODEL_PROVIDERS, ROUTER_MODEL, TIER_REQUIREMENTS, modelProvidersSchema, modelTierSchema, modelTiersSchema, providerModelName, providerOf, tierOf, type ModelProbe, type ModelProvider, type ModelProviders, type ModelTier, type ModelTiers} from '../../../packages/contracts/src/models.ts';
 
 let catalog: {data: any[]} | undefined;
 export async function modelsCatalog(refresh = false) {
@@ -16,16 +16,20 @@ export async function modelsCatalog(refresh = false) {
   return catalog!;
 }
 
-export async function providerKey() {
+const PROVIDER_SECRET: Record<ModelProvider, string> = {openrouter: 'providers/openrouter', aistudio: 'providers/gemini'};
+const PROVIDER_LABEL: Record<ModelProvider, string> = {openrouter: 'OpenRouter', aistudio: 'Google AI Studio (Gemini)'};
+
+/** Provider API key from OpenBao (scoped app token). Never logged, never placed in a URL. */
+export async function providerKey(provider: ModelProvider = 'openrouter') {
   const bao = path.join(secretDir, 'bao-app-token');
   if (fs.existsSync(bao)) {
-    const r = await fetch(config.baoUrl + '/v1/secret/data/providers/openrouter', {headers: {'X-Vault-Token': fs.readFileSync(bao, 'utf8').trim()}, signal: AbortSignal.timeout(5000)});
+    const r = await fetch(config.baoUrl + '/v1/secret/data/' + PROVIDER_SECRET[provider], {headers: {'X-Vault-Token': fs.readFileSync(bao, 'utf8').trim()}, signal: AbortSignal.timeout(5000)});
     if (r.ok) {
       const j: any = await r.json();
       return j.data.data.apiKey as string;
     }
   }
-  throw Error('OpenRouter key must be imported into OpenBao first');
+  throw Error(`${PROVIDER_LABEL[provider]} key must be imported into OpenBao first`);
 }
 
 export async function scopedToken(jobId: string, pool: {query: (...a: any[]) => Promise<any>} = db) {
@@ -34,21 +38,36 @@ export async function scopedToken(jobId: string, pool: {query: (...a: any[]) => 
   return token;
 }
 
+let aistudioList: {at: number; ids: Set<string>} | undefined;
+/** Live AI Studio model list (OpenAI-compatible `/models`), cached for an hour. Ids are returned without `models/`. */
+export async function aistudioModels(baseUrl: string, refresh = false) {
+  if (!aistudioList || refresh || Date.now() - aistudioList.at > 3600_000) {
+    const r = await gateway.send(baseUrl + '/models', {headers: {Authorization: 'Bearer ' + (await gateway.key('aistudio'))}, signal: AbortSignal.timeout(20000)});
+    if (!r.ok) throw Error('AI Studio model list unavailable: ' + r.status);
+    const j: any = await r.json();
+    aistudioList = {at: Date.now(), ids: new Set((j.data ?? []).map((m: any) => String(m.id).replace(/^models\//, '')))};
+  }
+  return aistudioList.ids;
+}
+
 /** Provider transport. Replaceable in tests so failover can be exercised without the real key or network. */
 export const gateway = {
   send: (url: string, init: RequestInit) => fetch(url, init),
-  key: () => providerKey(),
+  key: (provider: ModelProvider = 'openrouter') => providerKey(provider),
   catalog: (refresh?: boolean) => modelsCatalog(refresh),
+  aistudioModels: (baseUrl: string, refresh?: boolean) => aistudioModels(baseUrl, refresh),
   now: () => Date.now(),
 };
 
 /** In-memory circuit breaker: a candidate that answered 429/502/503/504 or timed out is skipped until `until`. */
 export const cooldowns = new Map<string, {until: number; reason: string}>();
 /**
- * Account-wide quota (e.g. OpenRouter's free-models-per-day): every free candidate shares it, so failing over
- * only burns attempts. Held until the provider's reset time; requests fail fast without a provider call.
+ * Account-wide quotas per provider (e.g. OpenRouter's free-models-per-day): every candidate of that provider
+ * shares it, so its other candidates are skipped until the reset time; other providers keep serving.
  */
-export const accountQuota: {until: number; limit?: number; reason?: string} = {until: 0};
+export const quotas: Record<ModelProvider, {until: number; limit?: number; reason?: string}> = {openrouter: {until: 0}, aistudio: {until: 0}};
+/** OpenRouter's account quota (kept as a named export for existing callers). */
+export const accountQuota = quotas.openrouter;
 
 /** Recognize an account-wide quota 429 and its reset time (epoch ms), from the provider's error metadata. */
 export function accountQuotaExhausted(response: any, now = Date.now()) {
@@ -59,6 +78,160 @@ export function accountQuotaExhausted(response: any, now = Date.now()) {
   const midnight = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
   const until = Number.isFinite(reset) && reset > now && reset < now + 2 * 86400_000 ? reset : midnight;
   return {until, limit: Number(headers['X-RateLimit-Limit']) || undefined, reason: message.split('.')[0].slice(0, 120)};
+}
+
+/** AI Studio errors may be array-wrapped (`[{error: ...}]`); normalize to the error object. */
+export function providerError(response: any) {
+  return (Array.isArray(response) ? response[0]?.error : response?.error) ?? {};
+}
+
+/** Next midnight in America/Los_Angeles (when AI Studio's per-day quotas reset), as epoch ms. */
+export function nextPacificMidnight(now = Date.now()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {timeZone: 'America/Los_Angeles', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'})
+    .formatToParts(new Date(now)).map(p => [p.type, p.value]));
+  const elapsed = (Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second)) * 1000;
+  return now - elapsed + 86400_000 - (now % 1000);
+}
+
+/**
+ * How long an AI Studio 429 cools that model down: RetryInfo.retryDelay for per-minute limits, the next Pacific
+ * midnight for per-day quotas. AI Studio quotas are per model and project, so only that model cools down.
+ */
+export function aistudioCooldown(response: any, now = Date.now(), fallbackSeconds = 600) {
+  const err = providerError(response);
+  const text = JSON.stringify(err);
+  if (/PerDay|per[ _-]?day|daily/i.test(text)) return {until: nextPacificMidnight(now), reason: 'aistudio:per-day-quota'};
+  const delay = (err.details ?? []).find((d: any) => /RetryInfo/.test(String(d?.['@type'])))?.retryDelay;
+  const seconds = typeof delay === 'string' ? Number.parseFloat(delay) : NaN;
+  return {until: now + Math.max(30, Number.isFinite(seconds) ? Math.ceil(seconds) : fallbackSeconds) * 1000, reason: 'aistudio:rate-limit'};
+}
+
+/**
+ * Gemini 3 returns an opaque `thought_signature` on tool calls that must accompany them in later turns. OpenAI-style
+ * clients (Pi, the diagnose loop) may drop unknown fields, so the gateway keeps them per job and restores them.
+ * Tool calls that no Gemini model produced (cross-provider failover) get Google's documented validator-skip marker.
+ */
+export const SKIP_SIGNATURE = 'skip_thought_signature_validator';
+const signatures = new Map<string, {value: any; at: number}>();
+const callKey = (jobId: string | null, call: any) => `${jobId ?? '-'}\u0000${call?.id || crypto.createHash('sha256').update(String(call?.function?.name) + '\u0000' + String(call?.function?.arguments)).digest('hex')}`;
+export function rememberSignatures(jobId: string | null, response: any) {
+  for (const choice of response?.choices ?? [])
+    for (const call of choice?.message?.tool_calls ?? [])
+      if (call?.extra_content?.google?.thought_signature) signatures.set(callKey(jobId, call), {value: call.extra_content, at: Date.now()});
+  if (signatures.size > 5000) for (const [k, v] of signatures) if (Date.now() - v.at > 3600_000 || signatures.size > 4000) signatures.delete(k);
+}
+export function restoreSignatures(jobId: string | null, messages: any[]) {
+  let restored = 0, skipped = 0;
+  const out = messages.map(m => {
+    if (m?.role !== 'assistant' || !Array.isArray(m.tool_calls)) return m;
+    return {...m, tool_calls: m.tool_calls.map((call: any) => {
+      if (call?.extra_content?.google?.thought_signature) return call;
+      const known = signatures.get(callKey(jobId, call));
+      if (known) restored++;
+      else skipped++;
+      return {...call, extra_content: known?.value ?? {google: {thought_signature: SKIP_SIGNATURE}}};
+    })};
+  });
+  return {messages: out, restored, skipped};
+}
+
+export async function providerSettings(pool: Pool = db): Promise<ModelProviders> {
+  return modelProvidersSchema.parse((await setting('modelProviders', pool)) ?? {});
+}
+export function attestationFresh(p: ModelProviders['aistudio'], now = Date.now()) {
+  return !!p.attestation?.freeTier && now - Date.parse(p.attestation.at) <= p.attestationMaxAgeHours * 3600_000;
+}
+
+/**
+ * Normalized catalog entry for one candidate (OpenRouter's shape), or why it cannot be used. For AI Studio the
+ * entry exists only when the provider is enabled, declared free-tier by the owner, attested free-tier recently,
+ * the model is not a paid-only family, it is in the live model list and its capabilities are pinned.
+ */
+export async function catalogEntry(model: string, opts: {pool?: Pool; freeOnly: boolean; refresh?: boolean; forProbe?: {image: boolean}}): Promise<{entry?: any; reason?: string}> {
+  if (providerOf(model) === 'openrouter') {
+    try {
+      const entry = (await gateway.catalog(opts.refresh)).data.find((m: any) => m.id === model);
+      return entry ? {entry} : {reason: 'not-in-catalog'};
+    } catch {
+      return {reason: 'catalog-unavailable'};
+    }
+  }
+  const settings = (await providerSettings(opts.pool)).aistudio;
+  const name = providerModelName(model);
+  if (!settings.enabled) return {reason: 'provider-disabled'};
+  if (opts.freeOnly && (settings.billing !== 'free-tier' || !attestationFresh(settings, gateway.now()))) return {reason: 'free-tier-unverified'};
+  if (opts.freeOnly && AISTUDIO_PAID_ONLY.test(name)) return {reason: 'paid-only-model'};
+  try {
+    if (!(await gateway.aistudioModels(settings.baseUrl, opts.refresh)).has(name)) return {reason: 'not-in-catalog'};
+  } catch {
+    return {reason: 'catalog-unavailable'};
+  }
+  const caps = settings.models[name] ?? (opts.forProbe ? {tools: true, toolChoice: true, image: opts.forProbe.image} : undefined);
+  if (!caps) return {reason: 'capabilities-not-pinned'};
+  const zero = {prompt: '0', completion: '0', request: '0', image: '0'};
+  return {entry: {id: model, provider: 'aistudio', pricing: zero, supported_parameters: [...(caps.tools ? ['tools'] : []), ...(caps.toolChoice ? ['tool_choice'] : [])],
+    architecture: {input_modalities: caps.image ? ['text', 'image'] : ['text']}}};
+}
+
+const AISTUDIO_FIELDS = ['messages', 'tools', 'tool_choice', 'temperature', 'top_p', 'stop', 'response_format', 'reasoning_effort', 'seed'];
+
+/**
+ * One provider HTTP call with provider-specific URL, headers and body shaping. AI Studio gets an explicit field
+ * allowlist (no OpenRouter-only fields) and restored thought signatures; the key always travels in a header.
+ */
+export async function providerSend(model: string, body: any, opts: {jobId: string | null; maxTokens: number; timeoutMs: number; pool?: Pool; title?: string}) {
+  const provider = providerOf(model);
+  const key = await gateway.key(provider);
+  if (provider === 'openrouter') {
+    return gateway.send(config.openrouterUrl + '/chat/completions', {
+      method: 'POST',
+      headers: {Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': opts.title ?? 'TestingAgent internal pilot'},
+      body: JSON.stringify({...body, model, stream: false, max_tokens: opts.maxTokens, usage: {include: true}}),
+      signal: AbortSignal.timeout(opts.timeoutMs),
+    });
+  }
+  const settings = (await providerSettings(opts.pool)).aistudio;
+  const clean: any = Object.fromEntries(AISTUDIO_FIELDS.filter(k => body[k] !== undefined).map(k => [k, body[k]]));
+  clean.messages = restoreSignatures(opts.jobId, clean.messages ?? []).messages;
+  return gateway.send(settings.baseUrl + '/chat/completions', {
+    method: 'POST',
+    headers: {Authorization: 'Bearer ' + key, 'Content-Type': 'application/json'},
+    body: JSON.stringify({...clean, model: providerModelName(model), stream: false, max_tokens: opts.maxTokens}),
+    signal: AbortSignal.timeout(opts.timeoutMs),
+  });
+}
+
+/**
+ * Fail-closed free-tier attestation for AI Studio: ask a paid-only model for one token. A key without billing gets
+ * HTTP 429 with a free-tier quota (limit 0); any answer, or any other error, means the key may be billed, so the
+ * provider stays unusable under free-only. The call is metered (tier 'attestation') like every provider attempt.
+ */
+export async function attestFreeTier(pool: pg.Pool) {
+  const providers = await providerSettings(pool);
+  const p = providers.aistudio;
+  const id = crypto.randomUUID();
+  const model = 'aistudio/' + p.attestationModel;
+  await pool.query("INSERT INTO model_usage(id,job_id,model,status,reserved_usd,tier,attempt) VALUES($1,NULL,$2,'reserved',0,'attestation',0)", [id, model]);
+  let freeTier = false, detail = '';
+  try {
+    const r = await gateway.send(p.baseUrl + '/chat/completions', {
+      method: 'POST', headers: {Authorization: 'Bearer ' + (await gateway.key('aistudio')), 'Content-Type': 'application/json'},
+      body: JSON.stringify({model: p.attestationModel, max_tokens: 1, messages: [{role: 'user', content: 'ok'}]}), signal: AbortSignal.timeout(30000),
+    });
+    const json: any = await r.json().catch(() => ({}));
+    const text = JSON.stringify(providerError(json));
+    freeTier = r.status === 429 && /free[_ -]?tier/i.test(text) && /limit:\s*0\b|"limit":\s*"?0"?/i.test(text);
+    detail = r.ok ? 'Paid-only model answered: billing appears enabled; provider refused under free-only'
+      : `HTTP ${r.status}: ` + redact(text).slice(0, 220);
+    await pool.query('UPDATE model_usage SET status=$2,actual_usd=$3,outcome=$4,error=$5 WHERE id=$1', [id, r.ok ? 'uncertain' : 'failed', r.ok ? null : 0, freeTier ? 'attestation:free-tier' : 'attestation:refused', redact(detail).slice(0, 400)]);
+  } catch (e) {
+    detail = 'Attestation call failed: ' + redact(String(e)).slice(0, 200);
+    await pool.query("UPDATE model_usage SET status='failed',actual_usd=0,outcome='attestation:error',error=$2 WHERE id=$1", [id, detail]);
+  }
+  const attestation = {at: new Date(gateway.now()).toISOString(), freeTier, detail: detail.slice(0, 300)};
+  await pool.query("INSERT INTO settings(key,value) VALUES('modelProviders','{}') ON CONFLICT DO NOTHING");
+  await pool.query("UPDATE settings SET value=jsonb_set(COALESCE(value,'{}'::jsonb),'{aistudio}',COALESCE(value->'aistudio','{}'::jsonb)||jsonb_build_object('attestation',$1::jsonb)) WHERE key='modelProviders'", [JSON.stringify(attestation)]);
+  return attestation;
 }
 
 type Pool = pg.Pool | pg.PoolClient;
@@ -104,14 +277,12 @@ function incapable(model: any, need: {tools: boolean; toolChoice: boolean; image
  * global budget lock) and always settled: settled, failover (transient provider failure) or uncertain.
  */
 async function attempt(pool: pg.Pool, jobId: string | null, body: any, model: any, tier: string | null, rank: number, maxTokens: number, imageCount: number, budget: any) {
+  const provider = providerOf(model.id);
   const encoded = JSON.stringify(body);
   const promptRate = Number(model.pricing?.prompt), completionRate = Number(model.pricing?.completion);
   if (!Number.isFinite(promptRate) || !Number.isFinite(completionRate)) throw Error('Unknown model pricing');
   // Deliberately conservative: count text bytes as tokens and reserve image allowance.
   const reservation = (encoded.length + imageCount * 20000) * promptRate + maxTokens * completionRate + Number(model.pricing?.request || 0);
-  // Resolve the provider key before metering: a sealed or unreachable secret store is not a model outage and must
-  // never cool candidates down or be recorded as a provider failure.
-  const key = await gateway.key();
   const id = crypto.randomUUID();
   const client = await pool.connect();
   try {
@@ -131,12 +302,7 @@ async function attempt(pool: pg.Pool, jobId: string | null, body: any, model: an
   }
   let r: Response;
   try {
-    r = await gateway.send(config.openrouterUrl + '/chat/completions', {
-      method: 'POST',
-      headers: {Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'TestingAgent internal pilot'},
-      body: JSON.stringify({...body, model: model.id, stream: false, max_tokens: maxTokens, usage: {include: true}}),
-      signal: AbortSignal.timeout(budget.requestTimeoutSeconds * 1000),
-    });
+    r = await providerSend(model.id, body, {jobId, maxTokens, timeoutMs: budget.requestTimeoutSeconds * 1000, pool});
   } catch (e: any) {
     // Timeouts and transport failures are availability problems: fail over, never bill.
     const reason = e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'transport';
@@ -150,16 +316,16 @@ async function attempt(pool: pg.Pool, jobId: string | null, body: any, model: an
     response = {};
   }
   if (!r.ok) {
-    const error = 'Provider request failed (' + r.status + '): ' + redact(JSON.stringify(response.error || {})).slice(0, 300);
-    const quota = r.status === 429 ? accountQuotaExhausted(response, gateway.now()) : undefined;
+    const error = 'Provider request failed (' + r.status + '): ' + redact(JSON.stringify(providerError(response))).slice(0, 300);
+    const quota = provider === 'openrouter' && r.status === 429 ? accountQuotaExhausted(response, gateway.now()) : undefined;
     if (quota) {
-      Object.assign(accountQuota, quota);
+      Object.assign(quotas.openrouter, quota);
       await pool.query("UPDATE model_usage SET status='failed',actual_usd=0,outcome='quota:account',error=$2 WHERE id=$1", [id, error]);
       return {transient: true as const, reason: 'account-quota', status: r.status, quota};
     }
     if (FAILOVER_STATUSES.has(r.status)) {
       await pool.query("UPDATE model_usage SET status='failed',actual_usd=0,outcome=$2,error=$3 WHERE id=$1", [id, 'failover:' + r.status, error]);
-      return {transient: true as const, reason: String(r.status), status: r.status};
+      return {transient: true as const, reason: String(r.status), status: r.status, ...(provider === 'aistudio' && r.status === 429 ? {cooldown: aistudioCooldown(response, gateway.now())} : {})};
     }
     await pool.query("UPDATE model_usage SET status='uncertain',outcome='error',error=$2 WHERE id=$1", [id, error.slice(0, 400)]);
     throw Object.assign(Error(error), {statusCode: r.status});
@@ -167,18 +333,23 @@ async function attempt(pool: pg.Pool, jobId: string | null, body: any, model: an
   const usage = response.usage || {};
   let actual = Number(usage.cost);
   if (!Number.isFinite(actual)) actual = Number(usage.prompt_tokens || 0) * promptRate + Number(usage.completion_tokens || 0) * completionRate;
-  // Missing usage remains conservatively reserved rather than silently billed as zero.
+  // Missing usage remains conservatively reserved rather than silently billed as zero (an attested free tier is $0).
   if (!usage.prompt_tokens && !usage.completion_tokens && !Number.isFinite(Number(usage.cost))) actual = reservation;
-  await pool.query("UPDATE model_usage SET status='settled',actual_usd=$2,input_tokens=$3,output_tokens=$4,generation_id=$5,outcome='ok' WHERE id=$1", [id, actual, usage.prompt_tokens || 0, usage.completion_tokens || 0, response.id]);
+  if (provider === 'aistudio') {
+    actual = 0;
+    rememberSignatures(jobId, response);
+  }
+  await pool.query("UPDATE model_usage SET status='settled',actual_usd=$2,input_tokens=$3,output_tokens=$4,generation_id=$5,outcome='ok' WHERE id=$1", [id, actual, usage.prompt_tokens || 0, usage.completion_tokens || 0, response.id ?? null]);
   return {transient: false as const, response, usageId: id};
 }
 
 /**
  * Gateway entry point. `body.model` is either a configured role model or `tier:<light|standard|deep|vision>`.
  * The coordinator walks the tier's ordered candidate pool: the requested model first, then probed free
- * alternates, skipping cooled-down ones. Every candidate is re-checked against the live catalog ($0 when
- * free-only, required capabilities) and every provider attempt is a model_usage row. There is no paid
- * fallback and no provider-side model list: a free-only request either finds a free candidate or fails.
+ * alternates, skipping cooled-down ones and providers whose account quota is exhausted. Every candidate is
+ * re-checked against its provider's live catalog ($0 or an attested free tier when free-only, required
+ * capabilities) and every provider attempt is a model_usage row. There is no paid fallback and no provider-side
+ * model list: a free-only request either finds a free candidate or fails.
  */
 export async function modelRequest(jobId: string, body: any, deps: {pool?: pg.Pool} = {}) {
   const pool = deps.pool ?? db;
@@ -203,13 +374,19 @@ export async function modelRequest(jobId: string, body: any, deps: {pool?: pg.Po
   const maxTokens = Math.min(Number(body.max_tokens || body.max_completion_tokens || budget.maxOutputTokens), budget.maxOutputTokens);
   if (!Number.isFinite(maxTokens) || maxTokens < 1) throw Error('Invalid token limit');
   const shaped = budget.freeOnly ? freeOnlyBody(body) : body;
-  const quotaError = () => Object.assign(Error(`Free model quota exhausted for this provider account (${accountQuota.reason ?? 'daily limit'}${accountQuota.limit ? ', ' + accountQuota.limit + '/day' : ''}); resets ${new Date(accountQuota.until).toISOString()}. No paid fallback.`), {statusCode: 429, quotaResetAt: new Date(accountQuota.until).toISOString()});
-  if (budget.freeOnly && accountQuota.until > gateway.now()) throw quotaError();
-  const catalogData = (await gateway.catalog()).data;
+  const exhausted = (p: ModelProvider) => quotas[p].until > gateway.now();
+  const quotaError = () => {
+    const hit = MODEL_PROVIDERS.filter(exhausted);
+    const q = quotas[hit[0] ?? 'openrouter'];
+    const others = attempts.filter(a => !/account-quota|quota:account/.test(a.outcome)).map(a => `${a.model} ${a.outcome}`);
+    return Object.assign(Error(`Free model quota exhausted for ${hit.map(p => PROVIDER_LABEL[p]).join(' and ') || 'this provider account'} (${q.reason ?? 'daily limit'}${q.limit ? ', ' + q.limit + '/day' : ''}); resets ${new Date(q.until).toISOString()}. No paid fallback.${others.length ? ' Other candidates: ' + others.join('; ') : ''}`), {statusCode: 429, quotaResetAt: new Date(q.until).toISOString(), attempts});
+  };
   const attempts: Attempt[] = [];
-  let lastStructuralMiss: any;
+  const keyErrors = new Map<ModelProvider, unknown>();
+  let lastStructuralMiss: any, quotaSkipped = false;
   for (const [rank, id] of candidates.entries()) {
     const isPrimary = id === primary;
+    const provider = providerOf(id);
     const skip = (outcome: string) => attempts.push({model: id, outcome});
     if (ROUTER_MODEL.test(id)) {
       if (isPrimary) throw Error('Auto routers are not admissible model candidates');
@@ -226,10 +403,19 @@ export async function modelRequest(jobId: string, body: any, deps: {pool?: pg.Po
       skip('skipped:cooldown');
       continue;
     }
-    const model = catalogData.find((m: any) => m.id === id);
+    if (budget.freeOnly && exhausted(provider)) {
+      quotaSkipped = true;
+      skip('skipped:account-quota');
+      continue;
+    }
+    if (keyErrors.has(provider)) {
+      skip('skipped:key-unavailable');
+      continue;
+    }
+    const {entry: model, reason} = await catalogEntry(id, {pool, freeOnly: !!budget.freeOnly});
     if (!model) {
-      if (isPrimary && candidates.length === 1) throw Error('Configured model unavailable');
-      skip('skipped:not-in-catalog');
+      if (isPrimary && candidates.length === 1) throw Error(reason === 'not-in-catalog' ? 'Configured model unavailable' : `Configured model unavailable (${reason})`);
+      skip('skipped:' + reason);
       continue;
     }
     if (budget.freeOnly && !zeroPriced(model)) {
@@ -245,10 +431,24 @@ export async function modelRequest(jobId: string, body: any, deps: {pool?: pg.Po
       skip('skipped:' + gap.toLowerCase().replace(/\s+/g, '-'));
       continue;
     }
+    // Resolve the provider key before metering: a sealed or unreachable secret store is not a model outage and must
+    // never cool candidates down or be recorded as a provider failure.
+    try {
+      await gateway.key(provider);
+    } catch (e) {
+      keyErrors.set(provider, e);
+      skip('skipped:key-unavailable');
+      continue;
+    }
     const result = await attempt(pool, jobId, shaped, model, tier ?? null, rank, maxTokens, images.length, budget);
-    if (result.transient && 'quota' in result && result.quota) throw quotaError();
+    if (result.transient && 'quota' in result && result.quota) {
+      quotaSkipped = true;
+      attempts.push({model: id, outcome: 'quota:account', status: result.status});
+      continue;
+    }
     if (result.transient) {
-      cooldowns.set(id, {until: gateway.now() + tiers.cooldownSeconds * 1000, reason: result.reason});
+      const cooldown = 'cooldown' in result && result.cooldown ? result.cooldown : {until: gateway.now() + tiers.cooldownSeconds * 1000, reason: result.reason};
+      cooldowns.set(id, cooldown);
       attempts.push({model: id, outcome: 'failover:' + result.reason, status: result.status});
       continue;
     }
@@ -260,8 +460,11 @@ export async function modelRequest(jobId: string, body: any, deps: {pool?: pg.Po
       continue;
     }
     attempts.push({model: id, outcome: 'ok'});
-    return {...result.response, testingagent: {tier: tier ?? null, servedBy: id, attempts}};
+    return {...result.response, testingagent: {tier: tier ?? null, servedBy: id, provider, attempts}};
   }
   if (lastStructuralMiss) return {...lastStructuralMiss, testingagent: {tier: tier ?? null, servedBy: attempts.findLast(a => a.outcome === 'no-structured-verdict')?.model, attempts, structuredVerdict: false}};
+  // Nothing reached a provider and at least one provider key is unavailable: surface the key error, not an outage.
+  if (keyErrors.size && attempts.every(a => a.outcome.startsWith('skipped:'))) throw keyErrors.values().next().value;
+  if (quotaSkipped) throw quotaError();
   throw Object.assign(Error(`No free model candidate is available for ${tier ? 'tier ' + tier : requested}: ` + attempts.map(a => `${a.model} ${a.outcome}`).join('; ')), {statusCode: 503, attempts});
 }

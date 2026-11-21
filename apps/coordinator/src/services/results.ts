@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import type pg from 'pg';
 import {digest} from '../config.ts';
 import {applyAssertions, parseAssertions, resolveDeferredPasses, resolveLegacy} from './incidents.ts';
+import {recordDiagnoses, recordUxReviews} from './analysis.ts';
+import {ENGINE_POLICY} from '../../../../packages/contracts/src/index.ts';
 
 export const REQUIRED_REPAIR_EVIDENCE = ['repair.patch', 'before-checks.log', 'after-checks.log', 'independent-review.json', 'verified-screen.png'];
 
@@ -11,6 +13,10 @@ export const REQUIRED_REPAIR_EVIDENCE = ['repair.patch', 'before-checks.log', 'a
  */
 export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence: string) {
   const assertions = parseAssertions(clean.assertions);
+  // Model-class engines (diagnose, ux-review) analyse existing evidence. Their own crash is not a product defect:
+  // it is recorded as blocked, so it can neither open a Phase 1 incident nor queue an automatic repair.
+  if ((ENGINE_POLICY as Record<string, string>)[job.engine] === 'model' && clean.status === 'failed' && !assertions.length)
+    clean = {...clean, status: 'blocked', details: {...clean.details, engineError: true}};
   const recoverable = clean.details?.recoverableDevice && job.attempts < job.max_attempts;
   const completed = await c.query(
     "UPDATE jobs SET status=$2,result=$3,lease_until=NULL,updated_at=now() WHERE id=$1 AND fence=$4 AND status='running' RETURNING id",
@@ -42,7 +48,8 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
     }
 
   // Phase 1: one incident per failing job without assertions.
-  if (clean.status !== 'passed' && job.engine !== 'repair' && !assertions.length) {
+  const modelEngine = (ENGINE_POLICY as Record<string, string>)[job.engine] === 'model';
+  if (clean.status !== 'passed' && job.engine !== 'repair' && !modelEngine && !assertions.length) {
     const fingerprint = digest(job.project_id + ':' + job.engine + ':' + String(job.input.case || clean.summary).slice(0, 200) + (job.environment_id ? ':' + job.environment_id : ''));
     await c.query(
       "INSERT INTO incidents(id,project_id,job_id,fingerprint,title,status,details,environment_id,last_job_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$3) ON CONFLICT(fingerprint) DO UPDATE SET job_id=excluded.job_id,last_job_id=excluded.last_job_id,details=excluded.details,occurrence_count=incidents.occurrence_count+1,last_seen_at=now(),status=CASE WHEN incidents.status='resolved' THEN 'detected' ELSE incidents.status END,updated_at=now()",
@@ -50,9 +57,11 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
     );
   }
 
-  if (job.engine !== 'repair' && clean.status === 'failed') await maybeQueueAutoRepair(c, job);
+  if (job.engine !== 'repair' && !modelEngine && clean.status === 'failed') await maybeQueueAutoRepair(c, job);
   if (clean.status === 'passed' && job.engine !== 'repair') await resolveLegacy(c, job, String(clean.summary));
   if (job.engine === 'repair') await recordRepair(c, job, clean);
+  if (job.engine === 'diagnose') await recordDiagnoses(c, job, clean);
+  if (job.engine === 'ux-review') await recordUxReviews(c, job, clean);
   if (clean.status === 'passed')
     await c.query("UPDATE incidents SET status='resolved',resolution=$2,resolved_by_job_id=$1,updated_at=now() WHERE job_id=$1 AND details->'details'->>'interrupted'='true'", [job.id, clean]);
 }

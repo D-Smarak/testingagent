@@ -127,7 +127,9 @@ export const flutterTargetSchema = z.object({
     files: z.array(z.object({from: z.string(), to: z.string().regex(/^(?!\/)(?!.*\.\.)[A-Za-z0-9_./{}-]+$/), sha256: z.string().regex(/^[a-f0-9]{64}$/).optional()})).max(20).default([]),
   }).optional(),
   dotenv: z.object({mode: z.enum(['synthetic', 'synthetic+overlay']).default('synthetic'), overlayRef: z.string().optional()}).default({mode: 'synthetic'}),
-  matrix: z.object({profiles: z.array(z.string()).default([]), textScales: z.array(z.number().min(0.5).max(3)).default([1, 1.3]), keyboard: z.boolean().default(true), harness: z.string().optional()}).optional(),
+  matrix: z.object({profiles: z.array(z.string()).default([]), textScales: z.array(z.number().min(0.5).max(3)).default([1, 1.3]), keyboard: z.boolean().default(true), harness: z.string().optional(),
+    /** Capture one PNG per case (harness writes TA__<screen>__<profile>__<scale>__<variant>.png) for visual UX review. */
+    screenshots: z.boolean().default(false)}).optional(),
   screenRegistry: z.string().optional(),
   maestroFlowsDir: z.string().optional(),
   deepLinks: z.object({schemes: z.array(z.string()), hosts: z.array(z.string())}).default({schemes: [], hosts: []}),
@@ -187,7 +189,7 @@ export const projectV2Schema = z
     repairPolicy: z.enum(['report', 'branch', 'integrate']).default('report'),
     autoRepair: z.literal(false).default(false),
     /** Scan tuning: regexes of vendored/binary paths excluded from secret scanning (findings are dropped, not hidden in reports). */
-    scanning: z.object({secretExcludePaths: z.array(z.string()).default([])}).default({secretExcludePaths: []}),
+    scanning: z.object({secretExcludePaths: z.array(z.string()).default([]), apkExcludePaths: z.array(z.string()).default([])}).default({secretExcludePaths: [], apkExcludePaths: []}),
     requirements: z.string().max(10000).optional(),
     stackTags: z.array(stackTagSchema).max(20).default([]),
     invariants: z.array(invariantSchema).max(100).default([]),

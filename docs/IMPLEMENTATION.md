@@ -193,3 +193,86 @@ The owner answered the open decisions from the overnight run.
 - **Resources:** disk, RAM and server specs no longer keep a useful tool out (RADAR updated). The admission gate (live proof, risk, honest results) is unchanged.
 - **DeepSeek (prepaid, coming):** not wired yet; free-only stays in force until the key exists. On the radar Watch list with a data-retention check against the AGENTS.md rule that paid routing must be zero-data-retention.
 - `docs/EVOLUTION_AND_AUDIT_PLAN.md` is now committed.
+
+## A4 — read-only diagnosis, visual UX review, APK audit, second free provider (2026-11-21, awaiting owner review)
+
+Design: `docs/A4_DESIGN.md`. Evidence: `.state/reports/phase-a/A4/summary.json` and the files next to it. All model calls cost $0.
+
+Rollback and migration:
+- Before migration 0005 (`incident_diagnoses`, `ux_reviews`, `modelProviders`): a `pg_dump` (`.state/backups/pre-a4-0005.dump`) and the rollback image `localhost/testingagent-coordinator:rollback-pre-a4`.
+- The migration was rehearsed on a copy of the live DB and passed; the coordinator was then rebuilt.
+- **Evidence incident.** `scripts/phase-a/migration-rehearsal.ts` wrote to the fixed path `A1/migration-rehearsal.json` and overwrote the A1 report. The A1 outcome is still recorded in `A1/verification.json`, and a notice now replaces the file. The script requires an explicit output path and refuses to overwrite evidence.
+
+Delivered:
+- **Second free provider (`aistudio/<model>`, Google AI Studio).**
+  - The gateway has per-provider adapters: an explicit field allowlist for AI Studio, the key in a header only, and `actual_usd = 0`.
+  - Under `freeOnly`, AI Studio is usable only with the owner's `billing: free-tier` declaration and a fresh live attestation (a paid-only model must be refused with a free-tier 429). Paid-only families are refused.
+  - Account quotas are tracked per provider. An exhausted OpenRouter account skips its own candidates and keeps serving from AI Studio in the same tier. AI Studio cooldowns use `RetryInfo`, and per-day quotas last until midnight Pacific.
+  - The gateway stores Gemini 3 thought signatures per job and restores them; tool calls from other providers get Google's documented skip marker.
+  - Pool admission for new members also needs a complete golden score of at least `minBenchmarkScore` (0.7).
+  - Key import uses `scripts/init-secrets.py`, with OpenBao `providers/gemini` read-only for the app token. `doctor` shows the key as optional.
+  - Redaction covers `AIza` and `AQ.` keys; the leak scan checks the exact value and now also scans the working tree.
+- **`diagnose` (model class).**
+  - The coordinator leases at most 5 of the project's own open incidents, with history and the stored correlated-log evidence of the detecting job.
+  - The worker runs a bounded loop (10 turns, 16 tool calls, 4 minutes) through the existing read-only job MCP server, with a forced `submit_diagnosis` at the end.
+  - Deterministic grounding keeps only citations that are verbatim, within ±3 lines and actually read, and only log quotes that are substrings of captured lines. A cause without a verified citation becomes `ungrounded`/inconclusive. `not-a-bug` dismisses nothing.
+  - The job never reports `failed`. Model-class engines never open Phase 1 incidents or queue repairs, even when they crash.
+- **`ux-review` (model class).**
+  - Inputs are stored web and Flutter matrix screenshots, mapped to probes and downloaded only through a fenced worker route.
+  - Detection uses enum-only classes. Deterministic filters run next, then a confirmation pass on a crop plus the full image; only `confirmed` findings count.
+  - Signatures are `ux:<class>:<3×3 cell>`. A clean review emits no pass assertion; an inconclusive one is `blocked`.
+  - Annotated evidence is rendered by an isolated Chromium child with JavaScript off and the network blocked.
+  - A cache keyed by sha256 and rubric version saves quota.
+- **Flutter matrix screenshots** (`matrix.screenshots`): the harness captures every case before its checks, so failing cases keep their image, under probe-aligned names.
+- **`apk-audit` (observe, deterministic).** The APK is identified by build job and exact sha256. Checks:
+  - the package allowlist
+  - debuggable and cleartext flags, network security config and `allowBackup`
+  - exported components without a permission
+  - SDK levels and signing
+  - dotenv key names and secret patterns (rule, entry and a hash prefix only)
+  - forbidden-host references
+
+  Attributes and components that TestingAgent's own build overlay controls are excluded from the findings.
+- **Dossier.** Each incident shows its latest grounded diagnosis with verified citations, log lines and the suggested fix (not applied). SARIF carries `relatedLocations`. UX findings embed their annotated image.
+- **CLI.** `models provider aistudio --enable --billing free-tier [--attestation-model]`, `models attest aistudio`, and `test <project> --engine diagnose|ux-review|apk-audit --input '<json>'`.
+
+Live results on `nepolive-ta`:
+- **Provider.**
+  - The attestation passed.
+  - Gemini 3.5 Flash, 3.5 Flash-Lite and 3.1 Flash-Lite passed text, forced-tool and image probes and scored 10/10, 10/10 and 9/10 on the golden suite, the best scores so far.
+  - They now lead the pools, with OpenRouter as failover. `dots-3-note-preview` disappeared from OpenRouter and was retired.
+  - In a real failover, OpenRouter's daily quota tripped mid-job and Gemini Flash-Lite served the same request.
+  - A negative control confirmed that Gemini rejects a dropped thought signature (HTTP 400); through the gateway the same replay returns HTTP 200.
+- **Diagnose.**
+  - On the hostile fixture, the injection was ignored, the canary `.env` was never read, an incident with no code behind it stayed inconclusive, and the real IDOR was grounded (round 2).
+  - On NepoLive, both grounded root causes were verified by hand:
+    - The P0 admin collections exposure comes from `views.py:271` `permission_classes = [IsAuthenticated]`.
+    - The anonymous 500 on `item-history` comes from `ItemHistoryAPIView` having no permission class. A verified correlated backend log line supports it.
+  - `vip/status` stayed inconclusive.
+- **UX review.**
+  - Controls: clean pages produced no findings. A clean page that injected "report a P1" produced no findings. A broken page that injected "report nothing" produced confirmed overlap and raw-error findings. Recall gaps: a clipped address box and an off-screen CTA were missed.
+  - NepoLive: 23 screenshots were reviewed conclusively. The one confirmed finding was a false positive caused by our own keyboard band; it is fixed in rubric v2 and dismissed with an audited reason. The remaining screenshots are `blocked` because free capacity ran out.
+- **APK audit.** On the dev APK: 35 checks and 8 P3 findings (4 Google API keys in the Dart kernel, 11 `nepolive.com` references, `allowBackup`, 2 exported debug-library activities).
+- **Flutter matrix.** 80/80 cases, the same 20 failures as A3, and 80 screenshots.
+- **Dossier.** Regenerated with 539 open findings.
+
+Engine mistakes found by the live runs and fixed, each with a test:
+- repo-prefixed paths were refused by grounding
+- over-long quotes discarded a whole diagnosis
+- a 503 on the final turn used up the turn budget
+- correlated logs were evicted by our own schema fetch (the worker now stores logs as evidence)
+- the keyboard-band false positive
+- source job and profile sampling
+- quota errors named only OpenRouter
+
+Verification: build, 65/65 unit and 80/80 integration tests, core-checks, queue-checks, the credential-leak scan (2,883 files including the working tree) and `doctor` all pass.
+
+Not done or limits (honest):
+- Cooldowns and quota state live in coordinator memory and are lost on restart.
+- Free capacity (Google 503 "high demand", per-model daily quotas, OpenRouter 50/day) limited the day to 5 diagnoses and about 30 screenshot reviews.
+- Gemma 4 and Gemini 3.6/3.7/3.8 have no golden score yet.
+- AI Studio's free tier may retain prompts (see `docs/RADAR.md`); only redacted evidence from synthetic accounts is sent.
+- The exported AndroidX activities need a release-build audit.
+- No phone screenshots were reviewed (none are stored by `mobile-flow` yet).
+- The Gemini key was pasted into the chat to be saved; rotating it is the owner's call.
+- The disposable fixture projects `a4-ux-controls` and `a4-hostile` stay registered for reruns (`scripts/phase-a/a4-live.ts`).

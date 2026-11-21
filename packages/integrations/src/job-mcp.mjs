@@ -14,6 +14,8 @@ const INVISIBLE = /[­᠎​-‏‪-‮⁠-⁤⁦-⁯﻿\u{E0000}-\u{E007F}]|[\u
 const redact = s => String(s)
   .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED-JWT]')
   .replace(/\bsk-(?:or-v1-)?[a-zA-Z0-9_-]{12,}\b/g, '[REDACTED]')
+  .replace(/\bAIza[0-9A-Za-z_-]{30,}/g, '[REDACTED-GOOGLE-KEY]')
+  .replace(/\bAQ\.[0-9A-Za-z_-]{30,}/g, '[REDACTED-GOOGLE-KEY]')
   .replace(/((?:Bearer|Token|Basic)\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
   .replace(/((?:password|passwd|secret|api[_-]?key|token)\s*[=:]\s*)['"]?[^\s'",;]{4,}/gi, '$1[REDACTED]')
   .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED-EMAIL]');
@@ -72,10 +74,17 @@ function searchCode({query, regex = false, repo, glob, maxResults = 30}) {
   return untrusted(hits.join('\n') || '(no matches)', 'code-search');
 }
 
+/** Search hits are printed as "<repo>/<path>"; models often pass that whole string as the path. Accept it deterministically. */
+function repoPath(r, file) {
+  const rel = String(file).replace(/^\.\//, '');
+  if (rel.startsWith(r.id + '/') && !fs.existsSync(path.join(r.root, rel))) return rel.slice(r.id.length + 1);
+  return rel;
+}
+
 function readSource({repo, file, startLine = 1, endLine}) {
   const r = repos.find(x => x.id === repo);
   if (!r) throw Error('Unknown repository');
-  const abs = insideRepo(r.root, String(file));
+  const abs = insideRepo(r.root, repoPath(r, file));
   if (fs.statSync(abs).size > 1024 * 1024) throw Error('File too large');
   const all = fs.readFileSync(abs, 'utf8').split('\n');
   const from = Math.max(1, Number(startLine) || 1), to = Math.min(all.length, Number(endLine) || from + 199, from + 399);
@@ -118,8 +127,8 @@ function incidentHistory({location, defectClass}) {
 
 const TOOLS = [
   {name: 'context', description: 'Read verified job history, acceptance requirements, stack skills and Spec Sheet invariants for this job.', inputSchema: {type: 'object', properties: {}, additionalProperties: false}, run: () => text(JSON.stringify({instructions: context.instructions, writablePaths: context.writablePaths, invariants: context.invariants ?? [], stackTags: context.stackTags ?? [], skills: context.skills ?? [], repos: repos.map(r => r.id)}))},
-  {name: 'search_code', description: 'Search the declared repositories (literal by default, regex when regex=true). Secrets and env files are never searched.', inputSchema: {type: 'object', properties: {query: {type: 'string'}, regex: {type: 'boolean'}, repo: {type: 'string'}, glob: {type: 'string'}, maxResults: {type: 'number'}}, required: ['query'], additionalProperties: false}, run: a => text(searchCode(a))},
-  {name: 'read_source', description: 'Read up to 400 lines of one file from a declared repository.', inputSchema: {type: 'object', properties: {repo: {type: 'string'}, file: {type: 'string'}, startLine: {type: 'number'}, endLine: {type: 'number'}}, required: ['repo', 'file'], additionalProperties: false}, run: a => text(readSource(a))},
+  {name: 'search_code', description: 'Search the declared repositories (literal by default, regex when regex=true). Each hit is "<repo>/<path>:<line>:<text>": pass <repo> and <path> separately to read_source. Secrets and env files are never searched.', inputSchema: {type: 'object', properties: {query: {type: 'string'}, regex: {type: 'boolean'}, repo: {type: 'string'}, glob: {type: 'string'}, maxResults: {type: 'number'}}, required: ['query'], additionalProperties: false}, run: a => text(searchCode(a))},
+  {name: 'read_source', description: 'Read up to 400 lines of one file from a declared repository. `file` is relative to that repository root (without the repo id prefix).', inputSchema: {type: 'object', properties: {repo: {type: 'string'}, file: {type: 'string'}, startLine: {type: 'number'}, endLine: {type: 'number'}}, required: ['repo', 'file'], additionalProperties: false}, run: a => text(readSource(a))},
   {name: 'lookup_openapi', description: 'Return one endpoint from the live schema snapshot and the committed specs (not the whole document).', inputSchema: {type: 'object', properties: {path: {type: 'string'}, method: {type: 'string'}}, required: ['path'], additionalProperties: false}, run: a => text(lookupOpenapi(a))},
   {name: 'get_correlated_logs', description: "Backend log lines that carry this job's X-TestingAgent-Run id (redacted).", inputSchema: {type: 'object', properties: {contains: {type: 'string'}, limit: {type: 'number'}}, additionalProperties: false}, run: a => text(correlatedLogs(a))},
   {name: 'get_incident_history', description: 'Earlier occurrences and audited dismissals for related probes.', inputSchema: {type: 'object', properties: {location: {type: 'string'}, defectClass: {type: 'string'}}, additionalProperties: false}, run: a => text(incidentHistory(a))},

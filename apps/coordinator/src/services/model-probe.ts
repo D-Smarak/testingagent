@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import type pg from 'pg';
-import {config, redact} from '../config.ts';
+import {redact} from '../config.ts';
 import {setting} from '../db/settings.ts';
-import {accountQuota, accountQuotaExhausted, gateway} from '../models.ts';
-import {ROUTER_MODEL, type ModelProbe} from '../../../../packages/contracts/src/models.ts';
+import {accountQuotaExhausted, catalogEntry, gateway, providerError, providerSend, quotas, rememberSignatures} from '../models.ts';
+import {ROUTER_MODEL, providerOf, type ModelProbe} from '../../../../packages/contracts/src/models.ts';
 
 /** A solid-colour PNG generated in memory, so the vision probe needs no file and leaks nothing. */
 export function solidPng(size: number, rgb: [number, number, number]) {
@@ -37,31 +37,27 @@ export function solidPng(size: number, rgb: [number, number, number]) {
 
 const verdictTool = {type: 'function', function: {name: 'record_probe', description: 'Record the probe answer.', parameters: {type: 'object', properties: {value: {type: 'string'}}, required: ['value'], additionalProperties: false}}};
 
-async function call(pool: pg.Pool, model: string, content: any[], timeoutMs: number, opts: {tool?: any; label?: string; system?: string} = {}) {
+async function call(pool: pg.Pool, model: string, content: any[], timeoutMs: number, opts: {tool?: any; label?: string; system?: string; maxTokens?: number} = {}) {
   const id = crypto.randomUUID();
   const tool = opts.tool ?? verdictTool;
   await pool.query("INSERT INTO model_usage(id,job_id,model,status,reserved_usd,tier,attempt) VALUES($1,NULL,$2,'reserved',0,$3,0)", [id, model, opts.label ?? 'probe']);
   const started = Date.now();
   try {
-    const r = await gateway.send(config.openrouterUrl + '/chat/completions', {
-      method: 'POST',
-      headers: {Authorization: 'Bearer ' + (await gateway.key()), 'Content-Type': 'application/json', 'X-Title': 'TestingAgent model probe'},
-      body: JSON.stringify({
-        model, max_tokens: 256, stream: false, usage: {include: true}, plugins: [],
-        provider: {max_price: {prompt: 0, completion: 0, request: 0, image: 0}},
-        messages: [...(opts.system ? [{role: 'system', content: opts.system}] : []), {role: 'user', content}], tools: [tool], tool_choice: {type: 'function', function: {name: tool.function.name}},
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const r = await providerSend(model, {
+      plugins: [], provider: {max_price: {prompt: 0, completion: 0, request: 0, image: 0}},
+      messages: [...(opts.system ? [{role: 'system', content: opts.system}] : []), {role: 'user', content}], tools: [tool], tool_choice: {type: 'function', function: {name: tool.function.name}},
+    }, {jobId: null, maxTokens: opts.maxTokens ?? (providerOf(model) === 'aistudio' ? 1024 : 256), timeoutMs, title: 'TestingAgent model probe', pool});
     const json: any = await r.json().catch(() => ({}));
     const status = r.ok ? 'settled' : 'failed';
+    const provider = providerOf(model);
     await pool.query('UPDATE model_usage SET status=$2,actual_usd=$3,input_tokens=$4,output_tokens=$5,outcome=$6,error=$7 WHERE id=$1', [
-      id, status, Number(json.usage?.cost ?? 0) || 0, json.usage?.prompt_tokens ?? 0, json.usage?.completion_tokens ?? 0,
-      r.ok ? 'probe' : 'probe:' + r.status, r.ok ? null : redact(JSON.stringify(json.error ?? {})).slice(0, 300),
+      id, status, provider === 'aistudio' ? 0 : Number(json.usage?.cost ?? 0) || 0, json.usage?.prompt_tokens ?? 0, json.usage?.completion_tokens ?? 0,
+      r.ok ? 'probe' : 'probe:' + r.status, r.ok ? null : redact(JSON.stringify(providerError(json))).slice(0, 300),
     ]);
-    const quota = r.status === 429 ? accountQuotaExhausted(json) : undefined;
-    if (quota) Object.assign(accountQuota, quota);
-    if (!r.ok) return {ok: false as const, error: quota ? `account quota exhausted until ${new Date(quota.until).toISOString()}` : `HTTP ${r.status}: ` + redact(JSON.stringify(json.error ?? {})).slice(0, 200), ms: Date.now() - started, args: undefined, value: undefined};
+    const quota = provider === 'openrouter' && r.status === 429 ? accountQuotaExhausted(json) : undefined;
+    if (quota) Object.assign(quotas.openrouter, quota);
+    if (r.ok && provider === 'aistudio') rememberSignatures(null, json);
+    if (!r.ok) return {ok: false as const, error: quota ? `account quota exhausted until ${new Date(quota.until).toISOString()}` : `HTTP ${r.status}: ` + redact(JSON.stringify(providerError(json))).slice(0, 200), ms: Date.now() - started, args: undefined, value: undefined};
     const args = json.choices?.[0]?.message?.tool_calls?.find((t: any) => t.function?.name === tool.function.name)?.function?.arguments;
     let value: string | undefined, parsed: any;
     try {
@@ -88,8 +84,8 @@ export async function probeModel(pool: pg.Pool, model: string, opts: {image?: bo
     return probe;
   };
   if (ROUTER_MODEL.test(model)) return done({...base, error: 'Auto routers are not admissible'});
-  const entry = (await gateway.catalog(true)).data.find((m: any) => m.id === model);
-  if (!entry) return done({...base, error: 'Not in the live catalog'});
+  const {entry, reason} = await catalogEntry(model, {pool, freeOnly: !!budget?.freeOnly, refresh: true, forProbe: {image: !!opts.image}});
+  if (!entry) return done({...base, error: reason === 'not-in-catalog' ? 'Not in the live catalog' : 'Not admissible: ' + reason});
   const params: string[] = entry.supported_parameters ?? [];
   const probe: ModelProbe = {
     ...base,
@@ -99,7 +95,8 @@ export async function probeModel(pool: pg.Pool, model: string, opts: {image?: bo
   if (budget?.freeOnly && !probe.zeroPrice) return done({...probe, error: 'Free-only policy: nonzero catalog price; not called'});
   if (!probe.tools || !probe.toolChoice) return done({...probe, error: 'Lacks tool calling or forced tool choice; not called'});
   // An exhausted account quota says nothing about this model: do not overwrite an earlier verdict with a failure.
-  if (budget?.freeOnly && accountQuota.until > Date.now()) return {...probe, error: `Not probed: account free quota exhausted until ${new Date(accountQuota.until).toISOString()}`};
+  const quota = quotas[providerOf(model)];
+  if (budget?.freeOnly && quota.until > Date.now()) return {...probe, error: `Not probed: account free quota exhausted until ${new Date(quota.until).toISOString()}`};
   const timeoutMs = opts.timeoutMs ?? 90_000;
   const text = await call(pool, model, [{type: 'text', text: 'Bounded integration probe. Call record_probe exactly once with value READY.'}], timeoutMs);
   probe.latencyMs = text.ms;
@@ -116,6 +113,14 @@ export async function probeModel(pool: pg.Pool, model: string, opts: {image?: bo
   }
   probe.pass = probe.zeroPrice && probe.structuredVerdict && (!opts.image || probe.imageVerdict === true);
   if (!probe.pass && !probe.error) probe.error = probe.structuredVerdict ? 'Image verdict wrong or missing' : 'Forced structured verdict missing or wrong';
+  // AI Studio has no capability catalog: pin what the live probe proved, so the gateway can match tier requirements.
+  if (providerOf(model) === 'aistudio' && probe.structuredVerdict) {
+    const name = model.slice('aistudio/'.length);
+    await pool.query("INSERT INTO settings(key,value) VALUES('modelProviders','{}') ON CONFLICT DO NOTHING");
+    await pool.query(`UPDATE settings SET value=jsonb_set(COALESCE(value,'{}'::jsonb),'{aistudio}',COALESCE(value->'aistudio','{}'::jsonb)||
+      jsonb_build_object('models',COALESCE(value->'aistudio'->'models','{}'::jsonb)||jsonb_build_object($1::text,$2::jsonb))) WHERE key='modelProviders'`,
+      [name, JSON.stringify({tools: true, toolChoice: true, image: probe.imageVerdict === true})]);
+  }
   return done(probe);
 }
 
@@ -139,12 +144,12 @@ export function benchmarkInconclusive(error = '') {
 
 export async function benchmarkModel(pool: pg.Pool, model: string, suite: {version: number; cases: GoldenCase[]; sha256: string}, timeoutMs = 90_000) {
   const budget = await setting('budget', pool);
-  const entry = (await gateway.catalog(true)).data.find((m: any) => m.id === model);
+  const {entry, reason} = await catalogEntry(model, {pool, freeOnly: !!budget?.freeOnly, refresh: true, forProbe: {image: false}});
   const zero = !!entry && [entry.pricing?.prompt, entry.pricing?.completion, entry.pricing?.request || 0, entry.pricing?.image || 0].every((v: any) => Number(v) === 0);
-  if (!entry || ROUTER_MODEL.test(model) || (budget?.freeOnly && !zero)) return {model, error: !entry ? 'Not in the live catalog' : ROUTER_MODEL.test(model) ? 'Auto routers are not admissible' : 'Free-only policy: nonzero price', score: null};
+  if (!entry || ROUTER_MODEL.test(model) || (budget?.freeOnly && !zero)) return {model, error: !entry ? (reason === 'not-in-catalog' ? 'Not in the live catalog' : 'Not admissible: ' + reason) : ROUTER_MODEL.test(model) ? 'Auto routers are not admissible' : 'Free-only policy: nonzero price', score: null};
   const results: {id: string; pass: boolean; inconclusive?: boolean; error?: string; ms: number}[] = [];
   for (const c of suite.cases) {
-    if (budget?.freeOnly && accountQuota.until > Date.now()) {
+    if (budget?.freeOnly && quotas[providerOf(model)].until > Date.now()) {
       results.push({id: c.id, pass: false, inconclusive: true, error: 'not run: account free quota exhausted', ms: 0});
       continue;
     }

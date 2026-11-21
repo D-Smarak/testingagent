@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -15,6 +17,28 @@ const screens = <String, Widget>{
 };
 
 double value(dynamic number) => (number as num).toDouble();
+
+// Optional screenshots for TestingAgent's visual UX review (set by the engine with --dart-define=TA_SHOTS=<dir>).
+const shotsDir = String.fromEnvironment('TA_SHOTS');
+
+Future<void> capture(
+  WidgetTester tester,
+  GlobalKey key,
+  String name,
+  double dpr,
+) async {
+  if (shotsDir.isEmpty) return;
+  await tester.runAsync(() async {
+    final boundary =
+        key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final image = await boundary.toImage(pixelRatio: dpr > 2 ? 2 : dpr);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    if (bytes != null) {
+      File('$shotsDir/$name.png').writeAsBytesSync(bytes.buffer.asUint8List());
+    }
+  });
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,8 +94,11 @@ void main() {
               bottom: bottom * dpr,
             );
             addTearDown(tester.view.reset);
+            final shotKey = GlobalKey();
             await tester.pumpWidget(
-              ProviderScope(
+              RepaintBoundary(
+                key: shotKey,
+                child: ProviderScope(
                 child: ScreenUtilInit(
                   designSize: const Size(390, 844),
                   minTextAdapt: true,
@@ -93,6 +120,7 @@ void main() {
                   ),
                 ),
               ),
+              ),
             );
             await tester.pumpAndSettle();
             final fields = find.byType(TextField);
@@ -104,6 +132,13 @@ void main() {
               tester.view.padding = FakeViewPadding(top: top * dpr);
               await tester.pumpAndSettle();
             }
+            // Captured before the reachability checks so failing cases keep their screenshot too.
+            await capture(
+              tester,
+              shotKey,
+              'TA__${screen}__${profile['id']}__${scale}__$variant',
+              dpr,
+            );
             final submit = find.widgetWithText(ElevatedButton, 'Sign In');
             final usable = Rect.fromLTRB(
               0,

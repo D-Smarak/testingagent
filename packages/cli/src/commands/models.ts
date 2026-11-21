@@ -41,6 +41,33 @@ export function register(program: Command) {
         failed: r.results?.filter((x: any) => !x.pass && !x.inconclusive).map((x: any) => x.id + (x.error ? ' (' + x.error.slice(0, 60) + ')' : '')),
         inconclusive: r.results?.filter((x: any) => x.inconclusive).map((x: any) => x.id + ' (' + (x.error ?? '').slice(0, 60) + ')')})));
     });
+  models
+    .command('provider')
+    .description('Declare the Google AI Studio free-tier provider (aistudio/<model>). Under free-only it also needs a fresh attestation')
+    .argument('<name>', 'aistudio')
+    .option('--enable')
+    .option('--disable')
+    .option('--billing <kind>', 'free-tier (owner declaration that the key has no billing) or unknown')
+    .option('--attestation-model <id>', 'A paid-only model id that must be refused with a free-tier 429 (e.g. gemini-3.1-pro-preview)')
+    .action(async (name, opts) => {
+      if (name !== 'aistudio') throw Error('Only the aistudio provider is configurable');
+      const aistudio: Record<string, unknown> = {};
+      if (opts.enable) aistudio.enabled = true;
+      if (opts.disable) aistudio.enabled = false;
+      if (opts.billing) aistudio.billing = opts.billing;
+      if (opts.attestationModel) aistudio.attestationModel = opts.attestationModel;
+      show(await adminApi('/settings/model-providers', {aistudio}, 'PUT'));
+    });
+  models
+    .command('attest')
+    .description('Live free-tier attestation for AI Studio: a paid-only model must be refused with a free-tier 429')
+    .argument('<name>', 'aistudio')
+    .action(async name => {
+      if (name !== 'aistudio') throw Error('Only the aistudio provider needs attestation');
+      const result = await adminApi('/models/providers/aistudio/attest', {});
+      show(result);
+      if (!result.freeTier) process.exitCode = 1;
+    });
   models.command('tiers').description('Show tier pools, probe records and active cooldowns').action(async () => show(await adminApi('/models/tiers')));
   for (const [name, add] of [['promote', true], ['demote', false]] as const)
     models
@@ -52,8 +79,8 @@ export function register(program: Command) {
         const current = await adminApi('/models/tiers');
         const pool: string[] = (current.tiers[tier] ?? []).filter((m: string) => m !== model);
         if (add) opts.first ? pool.unshift(model) : pool.push(model);
-        const {tiers, cooldownSeconds, probeMaxAgeDays} = current;
-        show(await adminApi('/settings/model-tiers', {tiers: {...tiers, [tier]: pool}, cooldownSeconds, probeMaxAgeDays}, 'PUT'));
+        const {tiers, cooldownSeconds, probeMaxAgeDays, minBenchmarkScore} = current;
+        show(await adminApi('/settings/model-tiers', {tiers: {...tiers, [tier]: pool}, cooldownSeconds, probeMaxAgeDays, minBenchmarkScore}, 'PUT'));
       });
   models.command('set').argument('<role>').argument('<model>').action(async (role, model) => {
     const roles = await adminApi('/settings/models');

@@ -8,12 +8,14 @@ import {audit} from '../services/audit.ts';
 import {hasGrant, isDeviceEngine} from '../services/devices.ts';
 import {decideJob, resolveEnvironment} from '../services/policy.ts';
 import {completeJob, finalizeEvidence, REQUIRED_REPAIR_EVIDENCE} from '../services/results.ts';
+import {diagnoseInputs, incidentHistory, uxInputs} from '../services/analysis.ts';
+import {GetObjectCommand} from '@aws-sdk/client-s3';
 import type {Deps} from './types.ts';
 
 const LEASE = "interval '90 seconds'";
 export const LEASE_SECONDS = 90;
 
-export async function workerRoutes(app: FastifyInstance, {db}: Deps) {
+export async function workerRoutes(app: FastifyInstance, {db, s3, bucket}: Deps) {
   app.post('/api/v1/pairing', async (req: any) => {
     admin(req);
     const code = crypto.randomBytes(12).toString('hex');
@@ -116,6 +118,11 @@ export async function workerRoutes(app: FastifyInstance, {db}: Deps) {
       }
       await c.query(`UPDATE jobs SET status='running',worker_id=$2,fence=$3,lease_until=now()+${LEASE},attempts=attempts+1,updated_at=now() WHERE id=$1`, [job.id, workerId, fence]);
       await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'leased',$2)", [job.id, {workerId, fence}]);
+      // A4 model engines read only what the coordinator resolved here; the event is the authorization record.
+      const diagnose = job.engine === 'diagnose' ? await diagnoseInputs(c, job) : undefined;
+      if (diagnose) await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'diagnose_inputs',$2)", [job.id, {incidentIds: diagnose.incidents.map(i => i.id), artifactIds: diagnose.incidents.map(i => i.correlatedLogsArtifactId).filter(Boolean)}]);
+      const ux = job.engine === 'ux-review' ? await uxInputs(c, job) : undefined;
+      if (ux) await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'ux_inputs',$2)", [job.id, {artifactIds: ux.images.map(i => i.artifactId), sha256: ux.images.map(i => i.sha256), sources: ux.sources}]);
       await c.query('COMMIT');
       return {
         job: {
@@ -128,6 +135,8 @@ export async function workerRoutes(app: FastifyInstance, {db}: Deps) {
           execution: await executionSettings(db),
           modelRoles: await setting('models', db),
           ...(job.engine === 'repair' && job.input?.incidentId ? {incidentHistory: await incidentHistory(db, job.project_id, job.input.incidentId)} : {}),
+          ...(diagnose ? {diagnose} : {}),
+          ...(ux ? {uxInputs: ux} : {}),
         },
       };
     } catch (e) {
@@ -174,19 +183,25 @@ export async function workerRoutes(app: FastifyInstance, {db}: Deps) {
     return {ok: true};
   });
 
+  /**
+   * Source evidence for a running A4 job: only artifacts the coordinator resolved into this job's inputs at lease
+   * time, only for the worker holding the job with the current fence.
+   */
+  app.get('/api/v1/worker/jobs/:id/inputs/:artifactId', async (req: any, reply) => {
+    if (req.identity?.role !== 'worker') throw Object.assign(Error('Worker required'), {statusCode: 403});
+    const job = await ownsJob(db, req, req.params.id);
+    if (job.status !== 'running') throw Object.assign(Error('Job is not running'), {statusCode: 409});
+    const allowed = (await db.query("SELECT 1 FROM job_events WHERE job_id=$1 AND kind IN ('ux_inputs','diagnose_inputs') AND data->'artifactIds' ? $2", [job.id, String(req.params.artifactId)])).rowCount;
+    if (!allowed) throw Object.assign(Error('Artifact is not an input of this job'), {statusCode: 403});
+    const artifact = (await db.query("SELECT object_key,mime,size,sha256 FROM artifacts WHERE id=$1 AND status='available'", [req.params.artifactId])).rows[0];
+    if (!artifact) return reply.code(404).send({error: 'Artifact unavailable'});
+    const object = await s3.send(new GetObjectCommand({Bucket: bucket, Key: artifact.object_key}));
+    reply.header('X-Artifact-Sha256', artifact.sha256).type(artifact.mime);
+    return reply.send(object.Body);
+  });
+
   app.get('/api/v1/worker/lessons/:projectId', async (req: any) => {
     if (req.identity.role !== 'worker') throw Error('Worker required');
     return (await db.query('SELECT content FROM lessons WHERE project_id=$1 AND verified ORDER BY created_at DESC LIMIT 10', [req.params.projectId])).rows;
   });
-}
-
-/** Bounded history for the job-scoped MCP tool: the incident, its recent occurrences and sibling incidents on the same probe. */
-async function incidentHistory(db: any, projectId: string, incidentId: string) {
-  const incident = (await db.query('SELECT id,probe_key,location,defect_class,device_profile,severity,status,title,occurrence_count,reopen_count,first_seen_at,last_seen_at,resolution FROM incidents WHERE id=$1 AND project_id=$2', [incidentId, projectId])).rows[0];
-  if (!incident) return [];
-  const siblings = incident.probe_key ? (await db.query('SELECT id,location,defect_class,device_profile,severity,status,title,occurrence_count,last_seen_at,resolution FROM incidents WHERE project_id=$1 AND probe_key=$2 AND id<>$3 ORDER BY last_seen_at DESC LIMIT 10', [projectId, incident.probe_key, incidentId])).rows : [];
-  const occurrences = (await db.query('SELECT job_id,seen_at,summary FROM incident_occurrences WHERE incident_id=$1 ORDER BY seen_at DESC LIMIT 20', [incidentId])).rows;
-  const shape = (i: any) => ({id: i.id, location: i.location, defectClass: i.defect_class, deviceProfile: i.device_profile, severity: i.severity, status: i.status, title: i.title, occurrences: i.occurrence_count,
-    lastSeen: i.last_seen_at, dismissal: i.status === 'dismissed' ? {reason: i.resolution?.reason, by: i.resolution?.dismissedBy, suppression: i.resolution?.suppression} : undefined});
-  return [{...shape(incident), reopenCount: incident.reopen_count, firstSeen: incident.first_seen_at, recentOccurrences: occurrences}, ...siblings.map(shape)];
 }

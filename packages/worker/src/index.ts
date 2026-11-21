@@ -6,7 +6,8 @@ import {assertJobPolicy} from './android/policy.ts';
 import {ENGINE_REGISTRY, ENGINES, admitJob} from './engines/index.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
-import type {EngineResult} from '../../contracts/src/index.ts';
+import {ENGINE_POLICY, type EngineResult} from '../../contracts/src/index.ts';
+import {captureCorrelatedLogs} from './shared/logs.ts';
 
 let stopping = false;
 let active: {job: any; abort: AbortController; guard: LeaseGuard} | null = null;
@@ -71,6 +72,17 @@ async function execute(job: any, leaseSentAt: number) {
     };
   } finally {
     stopWatchdog();
+  }
+  // Backend logs rotate quickly (a schema fetch alone can evict them), so the lines carrying this job's run id are
+  // captured as durable evidence now, while they exist. Model-class engines send no target traffic of their own.
+  if (job.environment?.config?.logs && (ENGINE_POLICY as Record<string, string>)[job.engine] !== 'model') {
+    try {
+      const logs = await captureCorrelatedLogs(job.environment, job.id, dir, {since: '6h'});
+      if (logs?.lines) result.evidence.push(await evidence(logs.file));
+      result.details = {...result.details, correlatedLogLines: logs?.lines ?? 0};
+    } catch (e) {
+      console.error('Correlated log capture failed:', safeText(String(e)).slice(0, 200));
+    }
   }
   const pending: any[] = [];
   for (const item of result.evidence) {

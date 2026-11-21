@@ -42,6 +42,37 @@ export const isSubscriptionModel = (id: unknown) => typeof id === 'string' && SU
 /** Provider-side routers pick models opaquely; they are never admissible as candidates (Reject list #7). */
 export const ROUTER_MODEL = /^openrouter\/|(^|\/)auto(:|$)/i;
 
+/**
+ * Model providers. The id prefix selects the provider: `aistudio/<model>` is Google AI Studio (OpenAI-compatible
+ * endpoint, free tier); every other id is an OpenRouter catalog id. Pools, roles and tiers stay provider-agnostic.
+ */
+export const MODEL_PROVIDERS = ['openrouter', 'aistudio'] as const;
+export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
+export const providerOf = (model: string): ModelProvider => (/^aistudio\//.test(model) ? 'aistudio' : 'openrouter');
+/** The provider's own model name (prefix removed). */
+export const providerModelName = (model: string) => (providerOf(model) === 'aistudio' ? model.slice('aistudio/'.length) : model);
+/** AI Studio models that can be served on the free tier. Paid-only families (pro, ultra) are never admissible under free-only. */
+export const AISTUDIO_PAID_ONLY = /(^|[-/])(pro|ultra)([-.]|$)/i;
+
+/**
+ * Owner-declared provider settings (`modelProviders`). A non-OpenRouter provider is unusable under free-only unless
+ * the owner declared `billing: 'free-tier'` and a live attestation (a paid-only model refused with a free-tier
+ * 429) passed within `attestationMaxAgeHours`. Capabilities are pinned per model and verified by live probes.
+ */
+export const modelProvidersSchema = z.object({
+  aistudio: z.object({
+    enabled: z.boolean().default(false),
+    billing: z.enum(['free-tier', 'unknown']).default('unknown'),
+    baseUrl: z.url().default('https://generativelanguage.googleapis.com/v1beta/openai'),
+    /** A paid-only model used to prove the key has no billing (it must answer 429 with a free-tier quota). */
+    attestationModel: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/).refine(m => AISTUDIO_PAID_ONLY.test(m), 'The attestation model must be a paid-only (pro/ultra) model').default('gemini-3.1-pro-preview'),
+    attestationMaxAgeHours: z.number().int().min(1).max(168).default(24),
+    attestation: z.object({at: z.string(), freeTier: z.boolean(), detail: z.string().max(300)}).optional(),
+    models: z.record(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/), z.object({tools: z.boolean(), toolChoice: z.boolean(), image: z.boolean()})).default({}),
+  }).default({enabled: false, billing: 'unknown', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', attestationModel: 'gemini-3.1-pro-preview', attestationMaxAgeHours: 24, models: {}}),
+});
+export type ModelProviders = z.infer<typeof modelProvidersSchema>;
+
 const modelId = z.string().regex(/^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:-]*$/i).refine(id => !ROUTER_MODEL.test(id), 'Auto routers are not admissible');
 
 export const modelTiersSchema = z.object({
@@ -55,6 +86,8 @@ export const modelTiersSchema = z.object({
   cooldownSeconds: z.number().int().min(30).max(3600).default(600),
   /** A failover candidate must have passed a live structured-verdict probe within this window. */
   probeMaxAgeDays: z.number().int().min(1).max(60).default(14),
+  /** Newly pooled candidates also need a complete frozen golden-suite score at or above this value (existing members are grandfathered). */
+  minBenchmarkScore: z.number().min(0).max(1).default(0.7),
 });
 export type ModelTiers = z.infer<typeof modelTiersSchema>;
 

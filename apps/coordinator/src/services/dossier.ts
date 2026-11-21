@@ -12,6 +12,12 @@ export type DossierIncident = {
   id: string; title: string; severity: string; status: string; surface: string; location: string; deviceProfile: string; defectClass: string;
   signature: string | null; occurrences: number; reopenCount: number; firstSeen: string; lastSeen: string; environment: string | null;
   correlationId: string | null; engine: string | null; evidence: {name: string; sha256: string; size: number; url: string}[]; screenshot?: string;
+  diagnosis?: DossierDiagnosis;
+};
+/** Latest read-only diagnosis (grounded preferred). Citations were verified against the real files by the worker. */
+export type DossierDiagnosis = {
+  status: string; verdict: string; confidence: string | null; summary: string; rootCause: string; suggestedFix: string; invariant: string | null;
+  citations: {repo: string; file: string; line: number; quote: string; role: string}[]; rejectedCitations: number; logQuotes: string[]; model: string | null; jobId: string; at: string;
 };
 export type Dossier = {
   project: {name: string; id: string; stackTags: string[]; invariants: {id: string; statement: string; severity: string}[]};
@@ -66,6 +72,14 @@ export async function buildDossier(db: pg.Pool, opts: {project: string; publicUr
   const artifacts = jobIds.length ? (await db.query("SELECT id,job_id,name,sha256,size,object_key FROM artifacts WHERE job_id=ANY($1::uuid[]) AND status='available' ORDER BY created_at", [jobIds])).rows : [];
   const byJob = new Map<string, any[]>();
   for (const a of artifacts) byJob.set(a.job_id, [...(byJob.get(a.job_id) ?? []), a]);
+  const diagnosisRows = rows.length ? (await db.query(
+    `SELECT DISTINCT ON (incident_id) * FROM incident_diagnoses WHERE incident_id=ANY($1::uuid[])
+     ORDER BY incident_id, (status='grounded') DESC, created_at DESC`, [rows.map(r => r.id)])).rows : [];
+  const diagnoses = new Map(diagnosisRows.map(d => [d.incident_id, {
+    status: d.status, verdict: d.verdict, confidence: d.confidence, summary: redactText(d.summary), rootCause: redactText(d.root_cause), suggestedFix: redactText(d.suggested_fix), invariant: d.invariant,
+    citations: (d.citations ?? []).map((c: any) => ({repo: c.repo, file: c.file, line: c.line, quote: redactText(c.quote), role: c.role})), rejectedCitations: (d.rejected_citations ?? []).length,
+    logQuotes: (d.log_quotes ?? []).map((q: string) => redactText(q)), model: d.model, jobId: d.job_id, at: new Date(d.created_at).toISOString(),
+  } satisfies DossierDiagnosis]));
   let shots = 0;
   const incidents: DossierIncident[] = [];
   for (const r of rows) {
@@ -77,11 +91,16 @@ export async function buildDossier(db: pg.Pool, opts: {project: string; publicUr
       occurrences: r.occurrence_count, reopenCount: r.reopen_count, firstSeen: new Date(r.first_seen_at ?? r.created_at).toISOString(), lastSeen: new Date(r.last_seen_at ?? r.updated_at).toISOString(),
       environment: envName.get(r.environment_id) ?? null, correlationId: jobId ?? null, engine: r.engine ?? null,
       evidence: files.filter(f => !/^raw-/.test(f.name)).slice(0, 12).map(f => ({name: f.name, sha256: f.sha256, size: Number(f.size), url: `${opts.publicUrl}/api/v1/artifacts/${f.id}`})),
+      diagnosis: diagnoses.get(r.id),
     };
     // Screenshots only for page/screen findings, matched to the incident's location when the file name allows it.
     if (opts.s3 && opts.bucket && shots < (opts.maxScreenshots ?? 24) && ['web', 'flutter', 'android'].includes(incident.surface)) {
       const slug = incident.location.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
-      const image = files.find(f => IMAGE.test(f.name) && f.name.includes(incident.deviceProfile) && f.name.includes(slug)) ?? files.find(f => IMAGE.test(f.name) && f.name.includes(slug));
+      // Artifact names are sanitized ([a-zA-Z0-9._-]); visual-review findings prefer their annotated image.
+      const profile = incident.deviceProfile.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const images = files.filter(f => IMAGE.test(f.name) && f.name.includes(slug));
+      const image = (incident.defectClass.startsWith('ux-') ? images.find(f => f.name.startsWith('ux-') && f.name.includes(profile)) : undefined)
+        ?? images.find(f => f.name.includes(profile)) ?? images[0];
       if (image) {
         incident.screenshot = await screenshot(opts.s3, opts.bucket, image.object_key, 400_000);
         if (incident.screenshot) shots++;
@@ -117,7 +136,14 @@ export function renderDossierHtml(d: Dossier) {
 <dt>Correlation</dt><dd><code>X-TestingAgent-Run: ${esc(i.correlationId ?? '-')}</code> (${esc(i.engine ?? '-')})</dd>
 <dt>Repro</dt><dd>Re-run engine <code>${esc(i.engine ?? '-')}</code> on <code>${esc(i.location)}</code> with profile <code>${esc(i.deviceProfile)}</code>; expect <code>${esc(i.defectClass)}</code>.</dd>
 <dt>Evidence</dt><dd>${i.evidence.length ? i.evidence.map(e => `<a href="${esc(e.url)}">${esc(e.name)}</a> <small>${esc(e.sha256.slice(0, 12))}…</small>`).join('<br>') : '-'}</dd></dl>
+${i.diagnosis ? diagnosisHtml(i.diagnosis) : ''}
 ${i.screenshot ? `<img alt="Screenshot for ${esc(i.location)}" src="${i.screenshot}">` : ''}</details>`;
+  const diagnosisHtml = (g: DossierDiagnosis) => `<div class="diag diag-${esc(g.status)}"><strong>Diagnosis</strong> <span class="meta">${esc(g.status)} · ${esc(g.verdict)}${g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : ''} · ${esc(g.model ?? '-')} · job <code>${esc(g.jobId.slice(0, 8))}</code></span>
+<p>${esc(g.summary)}</p>${g.rootCause ? `<p><em>Root cause.</em> ${esc(g.rootCause)}</p>` : ''}
+${g.citations.length ? `<ul class="cites">${g.citations.map(c => `<li><code>${esc(c.repo)}/${esc(c.file)}:${c.line}</code> <small>${esc(c.role)}</small><br><code class="q">${esc(c.quote)}</code></li>`).join('')}</ul>` : ''}
+${g.logQuotes.length ? `<p><em>Correlated logs.</em></p><ul class="cites">${g.logQuotes.map(q => `<li><code class="q">${esc(q)}</code></li>`).join('')}</ul>` : ''}
+${g.suggestedFix ? `<p><em>Suggested fix (not applied).</em> ${esc(g.suggestedFix)}</p>` : ''}
+<p class="meta">${g.citations.length} verified citation(s)${g.rejectedCitations ? `, ${g.rejectedCitations} rejected by grounding` : ''}${g.invariant ? ` · invariant ${esc(g.invariant)}` : ''}. ${g.verdict === 'not-a-bug' ? 'Owner review needed; nothing was dismissed.' : ''}</p></div>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bug Dossier — ${esc(d.project.name)}</title><style>
 :root{--bg:#fbfbfa;--fg:#1d1d1b;--muted:#6b6b66;--line:#e2e1dc;--p0:#a4161a;--p1:#d9480f;--p2:#b08900;--p3:#5c7080}
@@ -131,10 +157,13 @@ table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{border-bottom:1p
 details.inc{border:1px solid var(--line);border-radius:6px;margin:6px 0;padding:6px 10px}summary{cursor:pointer}
 .meta{color:var(--muted);font-size:.85rem}dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;font-size:.9rem}dt{color:var(--muted)}
 code{font-size:.85em;word-break:break-all}img{max-width:100%;border:1px solid var(--line);margin-top:6px}small{color:var(--muted)}
+.diag{border-left:3px solid var(--p3);padding:4px 10px;margin:8px 0;font-size:.92rem}.diag-grounded{border-left-color:#2b8a3e}.diag p{margin:.3em 0}
+ul.cites{margin:.2em 0;padding-left:1.2em}code.q{display:inline-block;background:color-mix(in srgb,var(--line) 45%,transparent);padding:1px 4px;border-radius:3px}
 </style></head><body>
 <h1>Bug Dossier — ${esc(d.project.name)}</h1><p class="meta">Generated ${esc(d.generatedAt)} by TestingAgent (internal engineering report).</p>
 <div class="banner"><strong>Scope &amp; authorization.</strong> Environments: ${d.scope.environments.map(e => `${esc(e.name)} (${esc(e.kind)}, ${esc(e.origin)})`).join('; ')}.
 Production execution ${d.scope.productionExecution ? '<strong>ENABLED</strong>' : 'disabled'}. Android packages limited to ${d.scope.androidAllowlist.map(esc).join(', ')}. Synthetic accounts only; evidence redacted before storage.</div>
+<p class="meta">Diagnoses: ${d.incidents.filter(i => i.diagnosis?.status === 'grounded').length} grounded, ${d.incidents.filter(i => i.diagnosis && i.diagnosis.status !== 'grounded').length} not grounded, ${d.incidents.filter(i => !i.diagnosis).length} not yet diagnosed.</p>
 <p class="counts">${counts.map(([s, n]) => `<span class="sev-${s}"><span class="sev">${s}</span> ${n}</span>`).join('')}<span>open total ${d.incidents.length}</span><span>dismissed ${d.dismissed.count}</span><span>resolved (30 d) ${d.resolvedLast30Days}</span></p>
 <h2>Coverage (last 30 days of probe assertions)</h2><table><tr><th>Surface</th><th>Passed</th><th>Failed</th><th>Blocked</th><th>Skipped</th></tr>
 ${d.coverage.map(c => `<tr><td>${esc(c.surface)}</td><td>${c.passed}</td><td>${c.failed}</td><td>${c.blocked}</td><td>${c.skipped}</td></tr>`).join('')}</table>
@@ -166,7 +195,10 @@ export function renderSarif(d: Dossier, version = '0.2.0') {
             ? {physicalLocation: {artifactLocation: {uri: file}, ...(line ? {region: {startLine: Number(line)}} : {})}}
             : {logicalLocations: [{name: i.location, kind: i.surface === 'api' ? 'member' : 'module', fullyQualifiedName: `${i.surface}:${i.location}`}]}],
           partialFingerprints: {'testingagentIncident/v1': i.id},
-          properties: {severity: i.severity, surface: i.surface, deviceProfile: i.deviceProfile, occurrences: i.occurrences, environment: i.environment, correlationId: i.correlationId},
+          ...(i.diagnosis?.citations.length ? {relatedLocations: i.diagnosis.citations.map((c, n) => ({id: n, message: {text: `${c.role}: ${c.quote}`.slice(0, 300)},
+            physicalLocation: {artifactLocation: {uri: `${c.repo}/${c.file}`}, region: {startLine: c.line}}}))} : {}),
+          properties: {severity: i.severity, surface: i.surface, deviceProfile: i.deviceProfile, occurrences: i.occurrences, environment: i.environment, correlationId: i.correlationId,
+            ...(i.diagnosis ? {diagnosis: {status: i.diagnosis.status, verdict: i.diagnosis.verdict, confidence: i.diagnosis.confidence, summary: i.diagnosis.summary, jobId: i.diagnosis.jobId}} : {})},
         };
       }),
     }],

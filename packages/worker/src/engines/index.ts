@@ -18,6 +18,9 @@ import {flutterTest} from './flutter/matrix.ts';
 import {flutterBuild} from './flutter/build.ts';
 import {mobileFlow} from './flutter/mobile.ts';
 import {staticAnalysis} from './static/index.ts';
+import {diagnose} from './diagnose/index.ts';
+import {uxReview} from './ux-review/index.ts';
+import {apkAudit} from './apk/index.ts';
 
 import {admitJob, registerEngines, type EngineFn} from './registry.ts';
 
@@ -48,6 +51,9 @@ export const ENGINES = registerEngines([
   [m('flutter-build', 'source', ['flutter'], 'Local dev APK build with the reviewed overlay and synthetic environment', {timeoutMinutes: 20, memoryMiB: 4096}, {flutterSdk: true}), flutterBuild as EngineFn],
   [m('mobile-flow', 'device', ['flutter'], 'Reviewed Maestro subset through the package-scoped broker', {timeoutMinutes: 15, memoryMiB: 512}, {device: true}), mobileFlow as EngineFn],
   [m('static-analysis', 'observe', ['project'], 'Semgrep plus stack-native analyzers on a private export', {timeoutMinutes: 20, memoryMiB: 2048}), staticAnalysis as EngineFn],
+  [m('diagnose', 'model', ['project'], 'Read-only cross-repo diagnosis of open incidents with grounded citations', {timeoutMinutes: 30, memoryMiB: 512}, {modelGateway: true}), diagnose as EngineFn],
+  [m('ux-review', 'model', ['project'], 'Two-pass visual UX review of stored web and Flutter screenshots', {timeoutMinutes: 30, memoryMiB: 1024}, {modelGateway: true}), uxReview as EngineFn],
+  [m('apk-audit', 'observe', ['flutter'], 'Deterministic manifest, signing and bundled-content audit of a local APK', {timeoutMinutes: 20, memoryMiB: 2048}), apkAudit as EngineFn],
 ]);
 
 /** Name → implementation, kept for callers that only need the engine list (worker join, CLI). */

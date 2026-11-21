@@ -43,6 +43,13 @@ export function register(program: Command) {
     } catch {
       checks.push({name: 'openrouter-key', available: false, detail: 'Import .secrets/openrouter.key with testingagent up'});
     }
+    try {
+      const {providerKey} = await import('../../../../apps/coordinator/src/models.ts');
+      const value = await providerKey('aistudio');
+      checks.push({name: 'gemini-key', optional: true, available: typeof value === 'string' && /^(AIza|AQ\.)/.test(value), detail: 'Second free provider; retrieved through scoped OpenBao access; value never displayed'});
+    } catch {
+      checks.push({name: 'gemini-key', optional: true, available: false, detail: 'Optional: place .secrets/gemini.key and run testingagent up to enable Google AI Studio free tier'});
+    }
     const attached = await run(adb, ['devices'], {timeout: 5000});
     checks.push({name: 'authorized-android', available: attached.stdout.split('\n').some(l => /\sdevice$/.test(l)), detail: 'Authorize the USB device before mobile acceptance'});
     const available = availableMemoryBytes();
@@ -63,7 +70,7 @@ export function register(program: Command) {
       if (sealed !== undefined) checks.push({name: 'openbao-unsealed', available: sealed === '0', detail: sealed === '0' ? 'unsealed' : 'OpenBao is sealed; run testingagent up to unseal'});
     } catch {}
     show({root, sdk, checks});
-    if (checks.some(c => !c.available)) process.exitCode = 1;
+    if (checks.some(c => !c.available && !c.optional)) process.exitCode = 1;
     const {db} = await import('../../../../apps/coordinator/src/db.ts');
     await db.end();
   });

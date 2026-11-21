@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import json,pathlib,urllib.request,urllib.error,time
+import json,pathlib,re,urllib.request,urllib.error,time
 ROOT=pathlib.Path(__file__).resolve().parents[1];D=ROOT/'.secrets';URL='http://127.0.0.1:18200/v1/'
 def write(name,value):
  p=D/name;p.write_text(value);p.chmod(0o600)
@@ -35,7 +35,7 @@ for _ in range(60):
 else:raise SystemExit('OpenBao is unsealed but its active storage is not ready; resume testingagent up after checking its logs')
 mounts=call('GET','sys/mounts',token=root_token)
 if 'secret/' not in mounts:call('POST','sys/mounts/secret',{'type':'kv','options':{'version':'2'}},root_token)
-policy='path "secret/data/providers/openrouter" { capabilities = ["read"] }\npath "secret/data/testingagent/*" { capabilities = ["create", "read", "update", "delete"] }\n'
+policy='path "secret/data/providers/openrouter" { capabilities = ["read"] }\npath "secret/data/providers/gemini" { capabilities = ["read"] }\npath "secret/data/testingagent/*" { capabilities = ["create", "read", "update", "delete"] }\n'
 call('PUT','sys/policies/acl/testingagent-app',{'policy':policy},root_token)
 app_token=D/'bao-app-token'
 # Periodic tokens can be renewed indefinitely (the coordinator renews every 12h), unlike a ttl token whose
@@ -60,6 +60,14 @@ if keyfile.exists():
  call('POST','secret/data/providers/openrouter',{'data':{'apiKey':key}},root_token);keyfile.chmod(0o600)
  print('OpenRouter credential imported into persistent OpenBao; value not displayed')
 else:print('OpenRouter credential missing; live calls remain unavailable')
+# Second free provider (Google AI Studio). The file holds one API key; it is validated by shape only and never printed.
+gemini=D/'gemini.key'
+if gemini.exists():
+ key=gemini.read_text().strip()
+ if '\n' in key or '=' in key or not (key.startswith('AIza') or key.startswith('AQ.')) or not 30<=len(key)<=120 or not re.fullmatch(r'[A-Za-z0-9._-]+',key):raise SystemExit('Gemini key file must contain one Google AI Studio API key, not an environment assignment')
+ call('POST','secret/data/providers/gemini',{'data':{'apiKey':key}},root_token);gemini.chmod(0o600)
+ print('Google AI Studio credential imported into persistent OpenBao; value not displayed')
+else:print('Google AI Studio credential not present; the second free provider stays unavailable')
 call('POST','secret/data/testingagent/bootstrap',{'data':{'value':'synthetic-roundtrip'}},root_token)
 assert call('GET','secret/data/testingagent/bootstrap',token=app_token.read_text().strip())['data']['data']['value']=='synthetic-roundtrip'
 try:

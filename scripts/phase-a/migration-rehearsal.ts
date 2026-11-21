@@ -7,6 +7,12 @@ import {runtime, state} from '../../apps/coordinator/src/config.ts';
 import {createPool} from '../../apps/coordinator/src/db/pool.ts';
 import {migrate} from '../../apps/coordinator/src/db/migrate.ts';
 
+// Usage: tsx scripts/phase-a/migration-rehearsal.ts <report.json under .state/reports>. Evidence files are never overwritten.
+const target = process.argv[2];
+if (!target) throw Error('Pass the report path, e.g. .state/reports/phase-a/A4/migration-rehearsal-0005.json');
+const outFile = path.resolve(target);
+if (!outFile.startsWith(path.join(state, 'reports') + path.sep)) throw Error('The report must live under .state/reports');
+if (fs.existsSync(outFile)) throw Error('Refusing to overwrite existing evidence: ' + outFile);
 const copy = 'testingagent_migration_rehearsal';
 const pg = (args: string[], input?: Buffer) => {
   const r = spawnSync('podman', ['exec', '-i', 'testingagent-postgres-1', ...args], {input, maxBuffer: 1024 ** 3});
@@ -47,7 +53,6 @@ try {
   await pool.end();
   pg(['dropdb', '-U', 'testingagent', '--if-exists', copy]);
 }
-const out = path.join(state, 'reports/phase-a/A1');
-fs.mkdirSync(out, {recursive: true});
-fs.writeFileSync(path.join(out, 'migration-rehearsal.json'), JSON.stringify(report, null, 2));
+fs.mkdirSync(path.dirname(outFile), {recursive: true});
+fs.writeFileSync(outFile, JSON.stringify(report, null, 2), {flag: 'wx'});
 console.log(JSON.stringify(report, null, 2));

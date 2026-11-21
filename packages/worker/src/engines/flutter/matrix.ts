@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {DEVICE_PROFILES, assertAllowlistedPackage, type Assertion, type TargetConfig} from '../../../../contracts/src/index.ts';
 import {workerConfig} from '../../config.ts';
-import {evidenceDir, logEvidence, root, run, under} from '../../runtime.ts';
+import {evidence, evidenceDir, logEvidence, root, run, under} from '../../runtime.ts';
 import {resolveRepo} from '../api/repos.ts';
 import type {EngineContext} from '../types.ts';
 
@@ -57,6 +57,31 @@ export function matrixOutcomes(output: string, expected: ReadonlySet<string>) {
   return [...expected].map(name => ({name, status: results.get(name) ?? 'blocked'}));
 }
 
+/** Probe-aligned screenshot name, identical to the web engine's: `shot-<deviceProfile>-<slug(location)>.png`, sanitized. */
+export const matrixShotName = (screen: string, profile: string, scale: string, variant: string) =>
+  `shot-${profile}@${scale}x-${variant}-${screen.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'root'}.png`.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+/** Copy the harness's PNGs (only names that match an expected case, only real PNGs, bounded size) into evidence. */
+async function collectShots(from: string, dir: string, expected: ReadonlySet<string>) {
+  const out = [];
+  for (const file of fs.existsSync(from) ? fs.readdirSync(from).sort() : []) {
+    const m = file.match(/^TA__([a-z0-9-]{1,70})__([a-z0-9-]{1,60})__([0-9.]{1,5})__(open|closed)\.png$/);
+    if (!m || !expected.has(`TA|${m[1]}|${m[2]}|${m[3]}|${m[4]}`)) continue;
+    const source = path.join(from, file);
+    const stat = fs.lstatSync(source);
+    if (!stat.isFile() || stat.size > 8 * 1024 * 1024) continue;
+    const head = Buffer.alloc(8);
+    const fd = fs.openSync(source, 'r');
+    fs.readSync(fd, head, 0, 8, 0);
+    fs.closeSync(fd);
+    if (head.readUInt32BE(0) !== 0x89504e47) continue;
+    const target = path.join(dir, matrixShotName(m[1], m[2], m[3], m[4]));
+    fs.copyFileSync(source, target);
+    out.push(await evidence(target, 'image/png'));
+  }
+  return out;
+}
+
 export async function flutterTest(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const dir = evidenceDir(job.id);
   const target = flutterTarget(job);
@@ -83,9 +108,12 @@ export async function flutterTest(job: any, signal?: AbortSignal, ctx: EngineCon
     const deps = await run(flutter, ['pub', 'get', '--offline', '--enforce-lockfile'], {cwd: checkout, timeout: 120_000, signal, env: flutterEnv});
     if (deps.code !== 0) return {status: 'blocked' as const, summary: 'Flutter dependencies are unavailable for the locked source', evidence: [await logEvidence(dir, 'flutter-pub.log', deps.stdout + deps.stderr)], details: {sourceCommit: commit}};
     const spec = JSON.stringify({profiles, textScales: [...new Set(matrix.textScales)], screens: [...new Set(registry)], variants});
-    const checks = await run(flutter, ['test', '--no-pub', '--machine', '--concurrency=1', '--dart-define=TA_MATRIX=' + spec, 'test/' + name],
+    const shotsDir = path.join(checkout, 'ta-shots');
+    if (matrix.screenshots) fs.mkdirSync(shotsDir);
+    const checks = await run(flutter, ['test', '--no-pub', '--machine', '--concurrency=1', '--dart-define=TA_MATRIX=' + spec, ...(matrix.screenshots ? ['--dart-define=TA_SHOTS=' + shotsDir] : []), 'test/' + name],
       {cwd: checkout, timeout: 360_000, signal, env: flutterEnv});
     const cases = matrixOutcomes(checks.stdout, expected);
+    const shots = matrix.screenshots ? await collectShots(shotsDir, dir, expected) : [];
     const assertions: Assertion[] = cases.map(({name, status}) => {
       const [, screen, profile, scale, keyboard] = name.split('|');
       return {
@@ -99,8 +127,8 @@ export async function flutterTest(job: any, signal?: AbortSignal, ctx: EngineCon
     return {
       status: incomplete || (checks.code !== 0 && !failed) ? 'blocked' as const : failed ? 'failed' as const : 'passed' as const,
       summary: `Flutter matrix: ${cases.length - incomplete}/${cases.length} cases completed, ${failed} failed`,
-      evidence: [await logEvidence(dir, 'flutter-matrix.log', checks.stdout + '\n' + checks.stderr)],
-      details: {sourceCommit: commit, sdkVersion: target.sdkVersion, completed: cases.length - incomplete, failed, incomplete},
+      evidence: [await logEvidence(dir, 'flutter-matrix.log', checks.stdout + '\n' + checks.stderr), ...shots],
+      details: {sourceCommit: commit, sdkVersion: target.sdkVersion, completed: cases.length - incomplete, failed, incomplete, screenshots: shots.length},
       assertions,
     };
   } finally {
