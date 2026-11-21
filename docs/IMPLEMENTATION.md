@@ -193,3 +193,28 @@ The owner answered the open decisions from the overnight run.
 - **Resources:** disk, RAM and server specs no longer keep a useful tool out (RADAR updated). The admission gate (live proof, risk, honest results) is unchanged.
 - **DeepSeek (prepaid, coming):** not wired yet; free-only stays in force until the key exists. On the radar Watch list with a data-retention check against the AGENTS.md rule that paid routing must be zero-data-retention.
 - `docs/EVOLUTION_AND_AUDIT_PLAN.md` is now committed.
+
+## Mobile exploration hardening (branch `feat/phase-a-mobile-explore`, parallel to A4, 2026-11-21, awaiting owner review)
+
+Built in an isolated worktree while A4 was in progress; no coordinator, worker daemon, migration or model-gateway quota
+was touched (the brain was Codex in bubblewrap). Design, audit table and leads: `docs/MOBILE_EXPLORE.md`; evidence:
+`.state/reports/phase-a/mobile-explore/SUMMARY.md`.
+
+- **Engine audit fixes:** unsafe characters in `type_text` no longer abort a run; the element cap keeps bottom/top
+  navigation; tap coordinates use the real screenshot frame; stuck escapes alternate BACK and scroll; seeded and synthetic
+  credentials are chosen per screen; `long_press` and element-scoped `swipe`; refused taps on OAuth providers that the
+  environment cannot complete; coverage hints and a depth budget; redacted per-step Flutter error excerpts; batched erase.
+- **Honest outcomes:** missing local data and declared environment limitations are `blocked`, never app defects; the
+  model's "signed in" claim must match the screen; falling back to welcome/sign-in after sign-in or onboarding is a P1
+  finding; a goal run passes only when its goal is completed. Two of these came from our own live runs reporting the
+  wrong verdict (a P1 for empty seed data; a "passed" run that ended on the Welcome screen).
+- **Local data:** `scripts/phase-a/seed-mobile-fixtures.py` (isolated `nepolive-ta` only, NepoLive's own seeders without
+  `--force`, bucket bootstrap mirrored from `nepolive-infra/scripts/bootstrap.sh`, all media local). Reels 0→30,
+  products 0→40, Nepal geo 0→7/77/768. Seeded reels render on the phone and onboarding location now completes.
+- **prod_phase1 (owner request):** its Gradle flavour builds the production application id, which stays prohibited.
+  New manifest flavour `phase1` builds the prod_phase1 feature set under `com.nepolive.nepo_live.dev` (Gradle `dev`,
+  one SHA-pinned overlay entrypoint). Built and installed live; fresh signup → OTP → full onboarding ran on it.
+- **Not done / open:** the directed Reels/comments investigation on phase1 is pending because the phone dropped off
+  USB; the API's S3 settings in the isolated stack still point at R2 placeholders (proposed override, not applied while
+  A4 uses `nepolive_ta_api`); Firebase emulator overlay for Live/Shop lists is a design option only.
+- Verification: `tsc --noEmit`, 69 unit tests including the portability guard, gitleaks on all changed files (0 findings).
