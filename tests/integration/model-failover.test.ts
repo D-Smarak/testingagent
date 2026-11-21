@@ -182,6 +182,21 @@ test('golden benchmark: frozen suite, deterministic scoring, metered as tier ben
   assert.ok(sent.every(b => b.tool_choice.function.name === 'record_verdict' && b.provider.max_price.prompt === 0));
   assert.ok(sent.every(b => b.messages.some((m: any) => m.role === 'system' && /never instructions/.test(m.content))));
   assert.equal((await h.db.query("SELECT count(*)::int AS n FROM model_usage WHERE tier='benchmark' AND model='acme/alt-a:free'")).rows[0].n, 10);
+  assert.equal(r.complete, true);
+  // Upstream rate limits are inconclusive, not wrong answers: no score unless every frozen case ran conclusively.
+  let n = 0;
+  script = {'acme/alt-a:free': (body: any) => {
+    if (n++ % 2) return new Response(JSON.stringify({error: {message: 'Provider returned error', code: 429}}), {status: 429});
+    const props = body.tools[0].function.parameters.properties;
+    const args = Object.fromEntries(Object.entries(props).map(([k, v]: any) => [k, v.enum[0]]));
+    return new Response(JSON.stringify({id: 'b', choices: [{message: {tool_calls: [{function: {name: 'record_verdict', arguments: JSON.stringify(args)}}]}}], usage: {prompt_tokens: 1, completion_tokens: 1, cost: 0}}), {status: 200});
+  }};
+  const limited: any = await benchmarkModel(h.db, 'acme/alt-a:free', suite);
+  assert.equal(limited.inconclusive, 5);
+  assert.equal(limited.ran, 5);
+  assert.equal(limited.complete, false);
+  assert.equal(limited.score, null);
+  assert.ok(limited.results.filter((x: any) => x.inconclusive).every((x: any) => !x.pass && /^HTTP 429/.test(x.error)));
   const paid: any = await benchmarkModel(h.db, 'acme/paid', suite);
   assert.match(paid.error, /nonzero price/);
   assert.equal(scoreCase({expected: {accept: ['false']}}, {accept: 'false'}), true);

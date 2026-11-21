@@ -25,7 +25,7 @@ Models enter a tier pool only after `testingagent models probe` passes ($0 price
 | `tsc --noEmit`, `dart analyze` (project toolchains) | Stack-native type and analyzer errors | same |
 | Gitleaks, Trivy, Schemathesis | Secrets, dependency CVEs, schema fuzzing (A2) | `A2/verification.json` |
 | Gatus (`health`, 96 MiB) and Mailpit (`mail-test`, 64 MiB) | Health probes; local OTP and reset email flows | `wave-1/mailpit-live.json` |
-| Free tier pools: Nemotron 3.5 Lightning, LFM 3 1.7B, ERNIE 5.5 Flash, Nemotron 3 Ultra, Nemotron 3 Nano Omni, dots-3-note, Nemotron 3.5 Super VL | All passed live probes on 2026-11-21 | `wave-1/model-probe-*.json` |
+| Free tier pools: Nemotron 3.5 Lightning, LFM 3 1.7B, ERNIE 5.5 Flash, Nemotron 3 Ultra, Nemotron 3 Nano Omni, dots-3-note, Nemotron 3.5 Super VL | All passed live probes on 2026-11-21. Golden suite: Nemotron 3 Ultra 8/10, ERNIE 5.5 Flash 8/10; the others are not yet scored | `wave-1/model-probe-*.json`, `final/golden-benchmark*.json` |
 
 ## Trial (integrated; live value still being measured)
 
@@ -33,6 +33,7 @@ Models enter a tier pool only after `testingagent models probe` passes ($0 price
 - **Job MCP tools:** `search_code`, `lookup_openapi`, `get_correlated_logs` and `get_incident_history`. Correlated logs stay empty until NepoLive logs `X-TestingAgent-Run`.
 - **Diff guard and taint boundary:** measure false rejects on real Pi repairs. It accepted 7 of 7 historical patches.
 - **Account-quota-aware failover:** the free account limit of 50 requests per day is now the main model bottleneck.
+- **LFM 3 1.7B in `light`:** it serves live, but its golden run was 7/10 inconclusive because of upstream 429s. Benchmark it again before it moves ahead of other candidates.
 
 ## Watch (not integrated; reasons to look again)
 

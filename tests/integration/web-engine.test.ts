@@ -57,6 +57,15 @@ test('explorer without a model finds the dead button and never presses the denie
   assert.equal(r.details.explorer.modelChoices, 0);
 });
 
+test('explorer does not loop on a self-relabelling toggle when a live element changes the snapshot every step', async () => {
+  const r: any = await web(job({mode: 'explore', routes: ['/toggle'], useModel: false, maxSteps: 6}));
+  const trace = r.details.explorer.trace.filter((t: any) => t.route === '/toggle');
+  const actions = trace.map((t: any) => t.action);
+  assert.equal(new Set(actions).size, actions.length, 'each control is tried at most once per route: ' + JSON.stringify(actions));
+  assert.ok(actions.includes('button "Help"') && actions.includes('button "FAQ"'), JSON.stringify(actions));
+  assert.equal(failed(r, 'dead-control').length, 0);
+});
+
 test('a matrix cut short by the time budget is blocked (never passed) and reports completed/requested', async () => {
   // ~0.6 s budget: the first route finishes (settle alone is 1.5 s), everything after the deadline is skipped.
   const r: any = await web(job({routes: ['/clean', '/clean?second', '/clean?third'], viewports: ['web-desktop', 'web-mobile'], maxMinutes: 0.01, quality: {axe: 'off', vitals: false, headers: false}}));

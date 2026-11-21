@@ -69,6 +69,10 @@ async function chooseWithModel(ctx: Ctx, route: string, snapshot: string, action
 export async function explore(page: Page, events: any, ctx: Ctx) {
   const ex = ctx.spec.explorer!;
   const tried = new Map<string, Set<string>>();
+  // Screen-state keys alone cannot stop cycles when a live element (clock, status badge) changes the snapshot
+  // every step: a control (role + label + href) is also tried at most once per route.
+  const routeTried = new Map<string, Set<string>>();
+  const control = (a: Action) => `${a.role}\u0000${a.name}\u0000${a.href ?? ''}`;
   const visits = new Map<string, number>();
   const stats = {steps: 0, modelChoices: 0, fallbackChoices: 0, routes: new Set<string>(), deadControls: 0};
   const frontier = [...ex.startRoutes];
@@ -85,11 +89,13 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
     visits.set(key, (visits.get(key) ?? 0) + 1);
     const done = tried.get(key) ?? new Set<string>();
     tried.set(key, done);
+    const routeDone = routeTried.get(route) ?? new Set<string>();
+    routeTried.set(route, routeDone);
     // Deterministic order: controls on this screen first, then links to unvisited routes, then other links.
-    // Links to the current page are skipped. Each action is tried at most once per screen state.
+    // Links to the current page are skipped. Each action is tried at most once per screen state and per route.
     const rank = (a: Action) => (!a.href ? 0 : stats.routes.has(ctx.routeOf(a.href)) ? 2 : 1);
     const actions = (await enumerate(page, ctx))
-      .filter(a => !done.has(a.id) && !(a.href && ctx.routeOf(a.href) === route))
+      .filter(a => !done.has(a.id) && !routeDone.has(control(a)) && !(a.href && ctx.routeOf(a.href) === route))
       .sort((a, b) => rank(a) - rank(b));
     if (!actions.length || (visits.get(key) ?? 0) > 6) {
       const next = frontier.shift();
@@ -102,6 +108,7 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
     else (id = actions[0].id), stats.fallbackChoices++;
     const action = actions.find(a => a.id === id)!;
     done.add(action.id);
+    routeDone.add(control(action));
     stats.steps++;
     const before = {url: page.url(), snap: await fingerprint(page), requests: events.requests};
     const errorsBefore = {responses: events.responses.length, pageErrors: events.pageErrors.length};

@@ -11,8 +11,9 @@ import {solidPng} from '../../apps/coordinator/src/services/model-probe.ts';
 import {adminApi, server} from '../admin.ts';
 import {state} from '../../packages/worker/src/runtime.ts';
 
-const limited = process.argv[2] ?? 'google/gemma-4-31b-it:free';
-const out = path.join(state, 'reports/phase-a/wave-1/model-failover-live.json');
+const tiersOnly = process.argv.includes('--tiers-only');
+const limited = process.argv.slice(2).find(a => !a.startsWith('--')) ?? 'google/gemma-4-31b-it:free';
+const out = path.join(state, tiersOnly ? 'reports/phase-a/final/model-tiers-live.json' : 'reports/phase-a/wave-1/model-failover-live.json');
 const project = await adminApi('/projects', {name: 'model-capability-probes', repairPolicy: 'report'});
 const jobId = crypto.randomUUID();
 await db.query("INSERT INTO jobs(id,project_id,engine,input,status,max_attempts) VALUES($1,$2,'command','{\"integration\":\"model-failover\"}','running',1)", [jobId, project.id]);
@@ -36,8 +37,10 @@ let status = 'passed';
 try {
   await ask('tier-light', 'tier:light', 'Call record_probe with value READY.');
   await ask('tier-vision-image', 'tier:vision', [{type: 'text', text: 'The image is one solid colour. Call record_probe with that colour as one lowercase word.'}, {type: 'image_url', image_url: {url: 'data:image/png;base64,' + solidPng(32, [220, 20, 20]).toString('base64')}}]);
-  await adminApi('/settings/models', {...roles, triage: limited}, 'PUT');
-  for (let i = 0; i < 3; i++) await ask('rate-limited-primary-' + i, limited, 'Call record_probe with value READY.');
+  if (!tiersOnly) {
+    await adminApi('/settings/models', {...roles, triage: limited}, 'PUT');
+    for (let i = 0; i < 3; i++) await ask('rate-limited-primary-' + i, limited, 'Call record_probe with value READY.');
+  }
 } catch (e) {
   status = 'failed';
   results.push({error: String(e)});

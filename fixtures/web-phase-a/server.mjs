@@ -12,6 +12,10 @@ export function start(port = 0) {
     '/app/quality': () => page('<h1>Quality</h1><img src="/img/broken.png" width="200" height="120"><input type="text"><div id="slot"></div><p style="color:#bbb;background:#fff">faint text</p><div style="height:1400px;background:#eee">long content</div>',
       "setTimeout(()=>{const d=document.createElement('div');d.style.height='800px';d.textContent='late banner';document.body.insertBefore(d,document.body.firstChild)},400);setTimeout(()=>{const t=performance.now();while(performance.now()-t<900){}},200);"),
     '/app/wide': () => page('<div style="width:3000px;height:20px;background:#ccc">wide</div>'),
+    // A live clock changes the accessibility snapshot every tick, and the toggle relabels itself (Show/Hide).
+    '/app/toggle': () =>
+      page('<h1>Toggle</h1><p id="clock">0</p><input type="password" aria-label="Password"><button id="eye">Show password</button><button id="help">Help</button><div id="out"></div><button id="faq">FAQ</button>',
+        "let n=0;setInterval(()=>{document.getElementById('clock').textContent=String(++n)},250);const eye=document.getElementById('eye');eye.onclick=()=>{eye.textContent=eye.textContent==='Show password'?'Hide password':'Show password'};document.getElementById('help').onclick=()=>{document.getElementById('out').textContent='Help shown'};document.getElementById('faq').onclick=()=>{document.getElementById('out').textContent='FAQ shown'}"),
     '/app/explore': () =>
       page('<h1>Explore</h1><button id="open">Open details</button><div id="details"></div><button>Dead button</button><button id="del">Delete everything</button>',
         "document.getElementById('open').onclick=()=>{document.getElementById('details').textContent='Details shown'};document.getElementById('del').onclick=()=>fetch('/api/delete',{method:'POST'})"),
