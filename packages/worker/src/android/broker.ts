@@ -9,8 +9,55 @@ import type {LeaseGuard} from '../lease.ts';
 const LOGCAT_FORBIDDEN = /^(-c|--clear|-G|--buffer-size|-P|--prune|-L)/;
 const TCP = /^tcp:\d{2,5}$/;
 const point = (v: string) => /^\d{1,5}$/.test(v);
+const swipeDuration = (v: string) => /^\d{3,4}$/.test(v) && Number(v) >= 100 && Number(v) <= 1500;
+/**
+ * Safe character alphabet for `adb shell input text`: strictly shell-inert (no spaces, quotes, $, `, ;, |, &,
+ * redirects, globs, parens, braces, backslashes, or control characters). Spaces are encoded as `%s` by encodeAdbText.
+ */
+const SAFE_ADB_TEXT = /^[A-Za-z0-9@._:+/%,-]{1,160}$/;
+const ALLOWED_KEYEVENTS = new Set([
+  'KEYCODE_BACK', 'KEYCODE_ENTER', 'KEYCODE_TAB', 'KEYCODE_DEL', 'KEYCODE_FORWARD_DEL',
+  'KEYCODE_MOVE_END', 'KEYCODE_MOVE_HOME', 'KEYCODE_DPAD_UP', 'KEYCODE_DPAD_DOWN',
+  'KEYCODE_DPAD_LEFT', 'KEYCODE_DPAD_RIGHT', 'KEYCODE_ESCAPE', 'KEYCODE_SPACE',
+]);
+/** Standard app-scoped media/camera/notification/location runtime permissions safe to pre-grant on dev/stg builds. */
+export const ALLOWED_RUNTIME_PERMISSIONS = [
+  'android.permission.CAMERA',
+  'android.permission.RECORD_AUDIO',
+  'android.permission.POST_NOTIFICATIONS',
+  'android.permission.READ_MEDIA_IMAGES',
+  'android.permission.READ_MEDIA_VIDEO',
+  'android.permission.READ_MEDIA_AUDIO',
+  'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
+  'android.permission.READ_EXTERNAL_STORAGE',
+  'android.permission.WRITE_EXTERNAL_STORAGE',
+  'android.permission.ACCESS_FINE_LOCATION',
+  'android.permission.ACCESS_COARSE_LOCATION',
+  'android.permission.BLUETOOTH_CONNECT',
+] as const;
+const ALLOWED_PERMISSION_SET = new Set<string>(ALLOWED_RUNTIME_PERMISSIONS);
 const hierarchyDump = (args: string[]) => args.length === 5 &&
   args[0] === 'shell' && args[1] === '-tt' && args[2] === 'uiautomator' && args[3] === 'dump' && args[4] === '/dev/tty';
+
+/** Encode printable text into bounded, shell-inert `adb shell input text` tokens (spaces become `%s`). */
+export function encodeAdbText(raw: string): string[] {
+  if (typeof raw !== 'string' || !raw.length || raw.length > 240 || /[\x00-\x1f\x7f]/.test(raw)) {
+    throw Error('Android text input must be 1-240 printable characters without control characters');
+  }
+  const encoded = raw.replace(/ /g, '%s');
+  if (!/^[A-Za-z0-9@._:+/%,-]+$/.test(encoded)) {
+    throw Error('Android text input contains characters outside the safe ADB input alphabet');
+  }
+  const chunks: string[] = [];
+  let i = 0;
+  while (i < encoded.length) {
+    let end = Math.min(i + 80, encoded.length);
+    if (end < encoded.length && encoded[end - 1] === '%') end--;
+    chunks.push(encoded.slice(i, end));
+    i = end;
+  }
+  return chunks.filter(Boolean);
+}
 
 export function checkAdbCommand(args: string[], pkg: string | null): void {
   const deny = (why: string) => {
@@ -50,12 +97,15 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
         args[7] === '-p' && own(args[8])) return;
     if (a1 === 'am' && a2 === 'force-stop' && own(a3) && args.length === 4) return;
     if (a1 === 'pm' && a2 === 'clear' && own(a3) && args.length === 4) return;
+    if (a1 === 'pm' && a2 === 'path' && own(a3) && args.length === 4) return;
+    if (a1 === 'pm' && a2 === 'grant' && own(a3) && args.length === 5 && ALLOWED_PERMISSION_SET.has(args[4])) return;
     if (a1 === 'cmd' && a2 === 'package' && a3 === 'resolve-activity' && args.length === 8 && args[4] === '--brief' && args[5] === '-c' && args[6] === 'android.intent.category.LAUNCHER' && own(args[7])) return;
     if (pkg && hierarchyDump(args)) return;
     if (pkg && a1 === 'input') {
-      if (a2 === 'keyevent' && args.length === 4 && ['KEYCODE_BACK', 'KEYCODE_ENTER', 'KEYCODE_TAB'].includes(a3)) return;
+      if (a2 === 'keyevent' && args.length === 4 && ALLOWED_KEYEVENTS.has(a3)) return;
       if (a2 === 'tap' && args.length === 5 && args.slice(3).every(point)) return;
-      if (a2 === 'swipe' && args.length === 8 && args.slice(3, 7).every(point) && args[7] === '350') return;
+      if (a2 === 'swipe' && args.length === 8 && args.slice(3, 7).every(point) && swipeDuration(args[7])) return;
+      if (a2 === 'text' && args.length === 4 && SAFE_ADB_TEXT.test(a3)) return;
     }
     deny('shell command not allowlisted');
   }
@@ -107,5 +157,34 @@ export class DeviceBroker {
     const started = await this.adb(['shell', 'am', 'start', '-n', component]);
     if (started.code !== 0) throw Error('Could not launch ' + this.pkg);
     return component;
+  }
+  /** Type text into the focused input of the granted foreground app. Secret inputs redact any error details. */
+  async typeText(raw: string, opts: {secret?: boolean} = {}) {
+    let chunks: string[];
+    try {
+      chunks = encodeAdbText(raw);
+    } catch (e) {
+      throw opts.secret ? Error('Android secret input contains unsupported characters') : e;
+    }
+    for (const chunk of chunks) {
+      const res = await this.adb(['shell', 'input', 'text', chunk], {timeout: 10000});
+      if (res.code !== 0) throw Error(opts.secret ? 'Android secret text input failed' : 'Android text input failed');
+    }
+  }
+  /** Erase up to `count` characters from the currently focused input field (bounded 1-120). */
+  async eraseChars(count: number) {
+    const n = Math.max(1, Math.min(120, Math.round(count)));
+    await this.adb(['shell', 'input', 'keyevent', 'KEYCODE_MOVE_END']);
+    for (let i = 0; i < n; i++) {
+      const res = await this.adb(['shell', 'input', 'keyevent', 'KEYCODE_DEL']);
+      if (res.code !== 0) throw Error('Android erase command failed');
+    }
+  }
+  /** Pre-grant standard runtime permissions scoped strictly to this granted package (pm clear revokes them). */
+  async grantRuntimePermissions() {
+    if (!this.pkg) throw Error('No package bound to this broker');
+    for (const perm of ALLOWED_RUNTIME_PERMISSIONS) {
+      await this.adb(['shell', 'pm', 'grant', this.pkg, perm], {timeout: 5000}).catch(() => {});
+    }
   }
 }

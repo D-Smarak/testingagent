@@ -55,6 +55,7 @@
         "pathMappings": []
       },
       "forbiddenExternalHosts": ["nepolive.com"],
+      "mailpitUrl": "http://127.0.0.1:18035",
       "accounts": {
         "userA": "bao:testingagent/targets/nepolive/local/accounts/user-a",
         "userB": "bao:testingagent/targets/nepolive/local/accounts/user-b",
@@ -264,6 +265,20 @@
       "deepLinks": {
         "schemes": ["nepolive"],
         "hosts": []
+      },
+      "mobileAuth": {
+        "defaultRole": "userA",
+        "supportedMethods": ["email-password", "signup-email-otp", "google-oauth"],
+        "unavailableInLocal": ["google-oauth", "facebook-oauth", "apple-oauth", "phone-otp"],
+        "syntheticEmailDomain": "testingagent.invalid",
+        "notes": "After tapping Skip intro on Welcome, tap the rightmost unlabeled icon button (User ID / Email icon) under More login options. Accept Terms checkbox/dialog if shown. On Sign in with Email, use Email + Password via type_secret, or tap 'Sign Up' to test fresh registration + 6-digit Mailpit email OTP + onboarding. Google/Facebook OAuth are disabled in local dev builds and reserved for staging/production."
+      },
+      "mobileExplore": {
+        "enabled": true,
+        "maxSteps": 25,
+        "maxMinutes": 12,
+        "denyActionPattern": "delete account|permanently delete|deactivate account|pay now|confirm payment|withdraw|payout|purchase|buy now|log\\s?out|sign\\s?out",
+        "focusAreas": ["Home/Reels feed", "Live streams", "E-commerce shop & cart", "Messages/Chat", "Profile & Settings", "Search & filters"]
       }
     }
   ],

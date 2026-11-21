@@ -131,6 +131,21 @@ export const flutterTargetSchema = z.object({
   screenRegistry: z.string().optional(),
   maestroFlowsDir: z.string().optional(),
   deepLinks: z.object({schemes: z.array(z.string()), hosts: z.array(z.string())}).default({schemes: [], hosts: []}),
+  /** Declarative mobile auth & exploration hints (kept app-agnostic; OAuth providers can be enabled per environment later). */
+  mobileAuth: z.object({
+    defaultRole: z.enum(['userA', 'userB', 'admin', 'creator']).default('userA'),
+    supportedMethods: z.array(z.enum(['email-password', 'signup-email-otp', 'phone-otp', 'google-oauth', 'apple-oauth', 'facebook-oauth', 'guest'])).default(['email-password']),
+    unavailableInLocal: z.array(z.enum(['google-oauth', 'apple-oauth', 'facebook-oauth', 'phone-otp'])).default([]),
+    syntheticEmailDomain: z.string().regex(/^[a-z0-9.-]+\.invalid$/i).default('testingagent.invalid'),
+    notes: z.string().max(600).optional(),
+  }).optional(),
+  mobileExplore: z.object({
+    enabled: z.boolean().default(true),
+    maxSteps: z.number().int().min(3).max(60).default(25),
+    maxMinutes: z.number().int().min(1).max(30).default(12),
+    denyActionPattern: z.string().default('delete account|permanently delete|deactivate account|pay now|confirm payment|withdraw|payout|purchase|buy now|real money'),
+    focusAreas: z.array(z.string().max(120)).max(20).default([]),
+  }).optional(),
 });
 export const targetSchema = z.discriminatedUnion('kind', [webTargetSchema, apiTargetSchema, websocketTargetSchema, flutterTargetSchema]);
 export type TargetConfig = z.infer<typeof targetSchema>;

@@ -69,6 +69,8 @@ export const environmentSchema = z
     forbiddenExternalHosts: z.array(z.string().regex(/^[a-z0-9.-]+$/i)).max(20).default([]),
     /** Other declared secrets (e.g. the Flutter .env overlay) a job in this environment may resolve. */
     extraCredentialRefs: z.array(credentialRefSchema).default([]),
+    /** Optional loopback Mailpit URL for capturing synthetic sign-up OTPs and verification emails locally. */
+    mailpitUrl: z.url().optional(),
     safety: safetyPolicySchema.default(safetyPolicySchema.parse({})),
   })
   .superRefine((env, ctx) => {
@@ -76,6 +78,11 @@ export const environmentSchema = z
     if (!['http:', 'https:'].includes(url.protocol)) ctx.addIssue({code: 'custom', message: 'Environment origin must be http or https', path: ['origin']});
     if (env.kind === 'local' && !isLoopbackHost(url.hostname))
       ctx.addIssue({code: 'custom', message: 'A local environment origin must be a loopback host', path: ['origin']});
+    if (env.mailpitUrl) {
+      const m = new URL(env.mailpitUrl);
+      if (!['http:', 'https:'].includes(m.protocol) || !isLoopbackHost(m.hostname))
+        ctx.addIssue({code: 'custom', message: 'Mailpit URL must use http/https on a loopback host', path: ['mailpitUrl']});
+    }
     if (env.kind !== 'local' && env.tls.allowSelfSigned && !env.tls.pinnedSha256)
       ctx.addIssue({code: 'custom', message: 'Self-signed TLS outside local requires a pinned certificate', path: ['tls']});
     if (env.kind === 'production') {

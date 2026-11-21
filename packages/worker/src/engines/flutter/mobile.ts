@@ -4,22 +4,23 @@ import path from 'node:path';
 import tls from 'node:tls';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {Assertion} from '../../../../contracts/src/index.ts';
-import {deviceGone, deviceReady} from '../../android/adb.ts';
+import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import {DeviceBroker} from '../../android/broker.ts';
-import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, type Bounds} from '../../android/diagnostics.ts';
+import {flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, type Bounds} from '../../android/diagnostics.ts';
 import {compileFlow} from '../../android/flow.ts';
 import {jobPackage} from '../../android/policy.ts';
+import {AndroidObservationError, captureHierarchy} from '../../android/ui-map.ts';
 import {evidenceDir, hashFile, logEvidence, root, state, under} from '../../runtime.ts';
+import {resolveAccounts} from '../../shared/credentials.ts';
+import {captureCorrelatedLogs} from '../../shared/logs.ts';
 import {apkPackage} from '../install.ts';
 import type {EngineContext} from '../types.ts';
 import {flutterTarget} from './matrix.ts';
 
-const decode = (text: string) => text.replace(/&(amp|quot|apos|lt|gt);/g, (_, name) =>
-  ({amp: '&', quot: '"', apos: "'", lt: '<', gt: '>'})[name as 'amp']);
 const intersects = (a: Bounds, b: Bounds) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const center = (box: Bounds) => [Math.round((box.left + box.right) / 2), Math.round((box.top + box.bottom) / 2)];
 
-function loopbackCertificate(origin: URL) {
+export function loopbackCertificate(origin: URL) {
   if (origin.protocol !== 'https:' || !['localhost', '127.0.0.1'].includes(origin.hostname)) throw Error('Mobile flows require loopback HTTPS');
   return new Promise<string>((resolve, reject) => {
     const socket = tls.connect({host: '127.0.0.1', port: Number(origin.port || 443), rejectUnauthorized: false, servername: 'localhost'});
@@ -34,36 +35,7 @@ function loopbackCertificate(origin: URL) {
   });
 }
 
-class AndroidObservationError extends Error {}
-
-/** UIAutomator output stays in memory. Only nodes owned by the granted app are used. */
-async function nodes(broker: DeviceBroker, signal?: AbortSignal) {
-  let xml = '';
-  let reason = 'missing XML';
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const dump = await broker.adb(['shell', '-tt', 'uiautomator', 'dump', '/dev/tty'], {timeout: 14000});
-    if (dump.code === 0 && dump.stdout.includes('</hierarchy>')) {
-      xml = dump.stdout;
-      break;
-    }
-    const output = dump.stdout + dump.stderr;
-    reason = /could not get idle state/i.test(output) ? 'Android UI remained busy'
-      : /null root/i.test(output) ? 'Android accessibility root was absent' : dump.code ? `ADB exit ${dump.code}` : 'missing XML';
-    if (attempt < 2) await delay(400, undefined, {signal});
-  }
-  if (!xml) throw new AndroidObservationError('Android app hierarchy is unavailable (' + reason + ')');
-  return [...xml.matchAll(/<node\s+([^>]+)>/g)].flatMap(([, source]) => {
-    const attrs = Object.fromEntries([...source.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decode(value)]));
-    const box = bounds(attrs.bounds ?? '');
-    return box && attrs.package === broker.pkg ? [{
-      box,
-      labels: [attrs.text, attrs['content-desc'], attrs.hint].filter(Boolean),
-      id: attrs['resource-id'],
-      className: attrs.class,
-      focused: attrs.focused === 'true',
-    }] : [];
-  });
-}
+const nodes = (broker: DeviceBroker, signal?: AbortSignal) => captureHierarchy(broker, signal);
 
 export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const target = flutterTarget(job);
@@ -139,10 +111,15 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
   }
 
   async function executeFlow(candidate: string) {
-    const install = await broker.adb(['install', '-r', candidate], {timeout: 180000});
+    const install = await broker.adb(['install', '-r', '-g', candidate], {timeout: 180000});
     if (install.code) {
       const reason = (install.stdout + install.stderr).match(/\bINSTALL_[A-Z0-9_]+\b/)?.[0];
       throw Error('Could not install the verified local dev APK' + (reason ? ' (' + reason + ')' : ''));
+    }
+    const secretRoles = [...new Set(steps.flatMap(s => ('inputSecret' in s ? [s.inputSecret.role] : [])))];
+    const resolvedSecrets = secretRoles.length ? await resolveAccounts(job, secretRoles) : {found: {}, missing: []};
+    if (resolvedSecrets.missing.length) {
+      return {status: 'blocked' as const, summary: `Android flow missing declared account roles: ${resolvedSecrets.missing.join(', ')}`, evidence: []};
     }
     const since = Number((await broker.adb(['shell', 'date', '+%s'])).stdout.trim());
     const uptime = await broker.adb(['shell', 'dumpsys', 'gfxinfo', pkg, 'framestats']).catch(() => ({stdout: ''}));
@@ -153,6 +130,7 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
     };
     const deviceProfile = 'android-' + crypto.createHash('sha256').update(job.device_id).digest('hex').slice(0, 12);
     const assertions: Assertion[] = [];
+    const extraEvidence: any[] = [];
     for (const step of steps) {
       const command = Object.keys(step)[0];
       currentStep = command;
@@ -161,13 +139,26 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
       let occlusion: {control: Bounds; keyboard: Bounds} | undefined;
       let continueAfterFinding = false;
       if ('launchApp' in step) {
-        if (step.launchApp.clearState && (await broker.adb(['shell', 'pm', 'clear', pkg])).code) throw Error('Could not clear the granted package');
+        if (step.launchApp.clearState) {
+          if ((await broker.adb(['shell', 'pm', 'clear', pkg])).code) throw Error('Could not clear the granted package');
+          await broker.grantRuntimePermissions();
+        }
         await broker.launch();
         await waitForForeground();
         await addPids();
       } else if ('openLink' in step) {
         const res = await broker.adb(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', step.openLink, '-p', pkg]);
         if (res.code || /^Error:/m.test(res.stdout + res.stderr)) defect = 'app-link-not-opened';
+      } else if ('wait' in step) {
+        await delay(step.wait, undefined, {signal});
+      } else if ('inputText' in step) {
+        await broker.typeText(step.inputText);
+      } else if ('inputSecret' in step) {
+        const val = resolvedSecrets.found[step.inputSecret.role]?.[step.inputSecret.field];
+        if (!val) throw Error(`Missing secret field ${step.inputSecret.field} for role ${step.inputSecret.role}`);
+        await broker.typeText(val, {secret: true});
+      } else if ('eraseText' in step) {
+        await broker.eraseChars(step.eraseText);
       } else if ('assertKeyboard' in step) {
         const expected = step.assertKeyboard === 'visible';
         keyboard = await waitForKeyboard(expected);
@@ -184,7 +175,7 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
           if (keyboard.shown) defect = 'keyboard-not-dismissed';
         }
       } else {
-        if ('scroll' in step) {
+        if ('scroll' in step || 'swipe' in step) {
           const before = await nodes(broker, signal);
           const viewport = before[0]?.box;
           if (!viewport) throw Error('No granted app viewport is available');
@@ -192,12 +183,14 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
           if (ime.shown && !ime.frame) throw new AndroidObservationError('Android keyboard bounds are unavailable');
           const bottom = ime.frame && intersects(viewport, ime.frame) ? ime.frame.top : viewport.bottom;
           if (bottom - viewport.top < 40) throw Error('No touchable scroll region remains above the keyboard');
-          const [x] = center(viewport);
-          const low = Math.round(viewport.top + (bottom - viewport.top) * 0.25);
-          const high = Math.round(viewport.top + (bottom - viewport.top) * 0.75);
-          const [a, b] = step.scroll === 'UP' ? [low, high] : [high, low];
-          if ((await broker.adb(['shell', 'input', 'swipe', ...[x, a, x, b].map(String), '350'])).code) throw Error('Android scroll command failed');
-          if (JSON.stringify(before) === JSON.stringify(await nodes(broker, signal))) {
+          const [cx, cy] = center({left: viewport.left, top: viewport.top, right: viewport.right, bottom});
+          const dir = 'swipe' in step ? step.swipe : step.scroll;
+          const x1 = dir === 'LEFT' ? Math.round(viewport.left + (viewport.right - viewport.left) * 0.8) : dir === 'RIGHT' ? Math.round(viewport.left + (viewport.right - viewport.left) * 0.2) : cx;
+          const x2 = dir === 'LEFT' ? Math.round(viewport.left + (viewport.right - viewport.left) * 0.2) : dir === 'RIGHT' ? Math.round(viewport.left + (viewport.right - viewport.left) * 0.8) : cx;
+          const y1 = dir === 'UP' ? Math.round(viewport.top + (bottom - viewport.top) * 0.25) : dir === 'DOWN' ? Math.round(viewport.top + (bottom - viewport.top) * 0.75) : cy;
+          const y2 = dir === 'UP' ? Math.round(viewport.top + (bottom - viewport.top) * 0.75) : dir === 'DOWN' ? Math.round(viewport.top + (bottom - viewport.top) * 0.25) : cy;
+          if ((await broker.adb(['shell', 'input', 'swipe', ...[x1, y1, x2, y2].map(String), '350'])).code) throw Error('Android scroll command failed');
+          if ('scroll' in step && JSON.stringify(before) === JSON.stringify(await nodes(broker, signal))) {
             defect = 'scroll-did-not-move';
             continueAfterFinding = true;
           }
@@ -272,10 +265,17 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
       assertions.push({probe: {surface: 'android', location: flowName, deviceProfile, defectClass: kind}, status: count ? 'failed' : 'passed', severity: 'P1'});
     }
     const failed = assertions.some(assertion => assertion.status === 'failed');
+    try {
+      extraEvidence.push(await androidCapture(broker, dir, `${flowName}-final.png`));
+    } catch {}
+    if (job.environment) {
+      const correlated = await captureCorrelatedLogs(job.environment, job.id, dir).catch(() => undefined);
+      if (correlated?.lines) extraEvidence.push(await logEvidence(dir, 'correlated-logs.txt', fs.readFileSync(correlated.file, 'utf8')));
+    }
     const evidence = await logEvidence(dir, 'android-flow.json', JSON.stringify({steps: report, errors, timing, timingSource, diagnosticsComplete}, null, 2));
     return {status: failed ? 'failed' as const : diagnosticsComplete ? 'passed' as const : 'blocked' as const,
       summary: failed ? 'Android flow found a defect' : diagnosticsComplete ? 'Android flow completed with scoped diagnostics' : 'Android flow diagnostics are incomplete',
-      evidence: [evidence], assertions, details: {deviceProfile, steps: report.length, timing, timingSource}};
+      evidence: [evidence, ...extraEvidence], assertions, details: {deviceProfile, steps: report.length, timing, timingSource}};
   }
 
   async function waitForKeyboard(shown: boolean) {

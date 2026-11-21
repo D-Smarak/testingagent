@@ -13,10 +13,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 CONTAINER = 'nepolive_ta_api'
 BAO_PREFIX = 'testingagent/targets/nepolive/local/accounts/'
 ACCOUNTS = [
-    {'role': 'user-a', 'username': 'ta_user_a', 'email': 'ta-user-a@testingagent.invalid'},
-    {'role': 'user-b', 'username': 'ta_user_b', 'email': 'ta-user-b@testingagent.invalid'},
-    {'role': 'admin', 'username': 'ta_admin', 'email': 'ta-admin@testingagent.invalid', 'admin': True},
-    {'role': 'bruteforce', 'username': 'ta_bruteforce', 'email': 'ta-bruteforce@testingagent.invalid'},
+    {'role': 'user-a', 'username': 'ta_user_a', 'email': 'ta-user-a@testingagent.invalid', 'first_name': 'Testing', 'last_name': 'User A'},
+    {'role': 'user-b', 'username': 'ta_user_b', 'email': 'ta-user-b@testingagent.invalid', 'first_name': 'Testing', 'last_name': 'User B'},
+    {'role': 'admin', 'username': 'ta_admin', 'email': 'ta-admin@testingagent.invalid', 'first_name': 'Testing', 'last_name': 'Admin', 'admin': True},
+    {'role': 'bruteforce', 'username': 'ta_bruteforce', 'email': 'ta-bruteforce@testingagent.invalid', 'first_name': 'Testing', 'last_name': 'Probe'},
 ]
 DJANGO = r'''
 import json, sys
@@ -29,6 +29,8 @@ for a in json.load(sys.stdin):
         raise SystemExit("refusing non-synthetic account")
     u = User.objects.filter(username=a["username"]).first() or User(username=a["username"])
     u.email = a["email"]; u.is_email_verified = True; u.is_active = True
+    if hasattr(u, "first_name"): u.first_name = a.get("first_name", "Testing")
+    if hasattr(u, "last_name"): u.last_name = a.get("last_name", "User")
     u.set_password(a["password"]); u.save()
     if a.get("admin"):
         u.groups.add(Group.objects.get_or_create(name="Admin")[0])

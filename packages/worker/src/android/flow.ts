@@ -9,7 +9,12 @@ export type FlowStep =
   | {tapOn: Selector}
   | {assertVisible: Selector}
   | {assertNotVisible: Selector}
+  | {inputText: string}
+  | {inputSecret: {role: string; field: 'email' | 'password' | 'username'}}
+  | {eraseText: number}
+  | {wait: number}
   | {scroll: 'DOWN' | 'UP'}
+  | {swipe: 'UP' | 'DOWN' | 'LEFT' | 'RIGHT'}
   | {pressKey: 'BACK' | 'ENTER' | 'TAB'}
   | {hideKeyboard: true}
   | {assertKeyboard: 'visible' | 'hidden'}
@@ -78,9 +83,35 @@ export function compileFlow(raw: string, pkg: string, policy: FlowPolicy = {}, s
         case 'tapOn': append({tapOn: selector(value)}); break;
         case 'assertVisible': append({assertVisible: selector(value)}); break;
         case 'assertNotVisible': append({assertNotVisible: selector(value)}); break;
+        case 'inputText': append({inputText: literal(value)}); break;
+        case 'inputSecret': {
+          const spec = map(value);
+          only(spec, ['role', 'field']);
+          const role = literal(spec.role);
+          const field = spec.field;
+          if (!/^[A-Za-z0-9_-]{1,40}$/.test(role) || (field !== 'email' && field !== 'password' && field !== 'username')) invalid();
+          append({inputSecret: {role, field: field as 'email' | 'password' | 'username'}});
+          break;
+        }
+        case 'eraseText': {
+          const count = value === undefined ? 32 : Number(value);
+          if (!Number.isInteger(count) || count < 1 || count > 120) invalid();
+          append({eraseText: count});
+          break;
+        }
+        case 'wait': {
+          const ms = Number(value);
+          if (!Number.isInteger(ms) || ms < 100 || ms > 15000) invalid();
+          append({wait: ms});
+          break;
+        }
         case 'scroll':
           if (value !== undefined && value !== 'UP' && value !== 'DOWN') invalid();
           append({scroll: value === 'UP' ? 'UP' : 'DOWN'});
+          break;
+        case 'swipe':
+          if (value !== 'UP' && value !== 'DOWN' && value !== 'LEFT' && value !== 'RIGHT') invalid();
+          append({swipe: value as 'UP' | 'DOWN' | 'LEFT' | 'RIGHT'});
           break;
         case 'back':
         case 'hideKeyboard':

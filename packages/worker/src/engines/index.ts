@@ -17,6 +17,7 @@ import {repoSecrets, imageScan} from './security/scans.ts';
 import {flutterTest} from './flutter/matrix.ts';
 import {flutterBuild} from './flutter/build.ts';
 import {mobileFlow} from './flutter/mobile.ts';
+import {mobileExplore} from './flutter/explore.ts';
 import {staticAnalysis} from './static/index.ts';
 
 import {admitJob, registerEngines, type EngineFn} from './registry.ts';
@@ -47,6 +48,7 @@ export const ENGINES = registerEngines([
   [m('flutter-test', 'observe', ['flutter'], 'Headless Flutter multi-profile ergonomics matrix', {timeoutMinutes: 15, memoryMiB: 2048}, {flutterSdk: true}), flutterTest as EngineFn],
   [m('flutter-build', 'source', ['flutter'], 'Local dev APK build with the reviewed overlay and synthetic environment', {timeoutMinutes: 20, memoryMiB: 4096}, {flutterSdk: true}), flutterBuild as EngineFn],
   [m('mobile-flow', 'device', ['flutter'], 'Reviewed Maestro subset through the package-scoped broker', {timeoutMinutes: 15, memoryMiB: 512}, {device: true}), mobileFlow as EngineFn],
+  [m('mobile-explore', 'device', ['flutter'], 'AI-driven multimodal mobile exploration with secure auth, signup/OTP and ergonomics telemetry', {timeoutMinutes: 20, memoryMiB: 768}, {device: true, modelGateway: true}), mobileExplore as EngineFn],
   [m('static-analysis', 'observe', ['project'], 'Semgrep plus stack-native analyzers on a private export', {timeoutMinutes: 20, memoryMiB: 2048}), staticAnalysis as EngineFn],
 ]);
 
