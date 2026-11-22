@@ -1,14 +1,31 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {checkAdbCommand} from '../../packages/worker/src/android/broker.ts';
 import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, latestAndroidFrame} from '../../packages/worker/src/android/diagnostics.ts';
 import {compileFlow} from '../../packages/worker/src/android/flow.ts';
 import {matrixOutcomes} from '../../packages/worker/src/engines/flutter/matrix.ts';
+import {flutterApkOutput} from '../../packages/worker/src/engines/flutter/build.ts';
 import {avdMemoryGate, parseAvdName} from '../../packages/worker/src/android/avd.ts';
 
 const dev = 'com.nepolive.nepo_live.dev';
 const yaml = (commands: string) => `appId: ${dev}\n---\n${commands}\n`;
+
+test('Flutter can recover a newly assembled profile APK from the exact Gradle variant path', t => {
+  const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-profile-apk-'));
+  t.after(() => fs.rmSync(checkout, {recursive: true, force: true}));
+  const apk = path.join(checkout, 'android/app/build/outputs/apk/dev/profile/app-dev-profile.apk');
+  fs.mkdirSync(path.dirname(apk), {recursive: true});
+  fs.writeFileSync(apk, 'synthetic path control');
+  const discovery = {code: 1, stderr: 'Gradle build failed to produce an .apk file.', stdout: ''};
+  assert.deepEqual(flutterApkOutput(checkout, 'dev', 'profile', discovery, false), {apk: fs.realpathSync(apk), layout: 'gradle'});
+  assert.equal(flutterApkOutput(checkout, 'dev', 'profile', discovery, true), undefined);
+  assert.equal(flutterApkOutput(checkout, 'stg', 'profile', discovery, false), undefined);
+  assert.equal(flutterApkOutput(checkout, 'dev', 'profile', {...discovery, stderr: 'Compilation failed'}, false), undefined);
+  assert.equal(flutterApkOutput(checkout, 'dev', 'profile', {...discovery, code: 143}, false), undefined);
+});
 
 test('the ADB emulator console name parses CRLF without accepting console errors', () => {
   assert.equal(parseAvdName('ta-small-phone\r\nOK\r\n'), 'ta-small-phone');

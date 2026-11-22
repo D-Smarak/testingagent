@@ -6,6 +6,20 @@ import {apkPackage} from '../install.ts';
 import type {EngineContext} from '../types.ts';
 import {flutterEnv, flutterExecutable, flutterTarget, stageFlutter} from './matrix.ts';
 
+export function flutterApkOutput(checkout: string, flavor: 'dev' | 'stg', mode: 'debug' | 'profile',
+  result: {code: number; stderr: string; stdout: string}, gradleOutputExisted: boolean) {
+  const name = `app-${flavor}-${mode}.apk`;
+  const flutterOutput = path.join(checkout, 'build/app/outputs/flutter-apk', name);
+  if (result.code === 0) return fs.existsSync(flutterOutput) ? {apk: under(checkout, flutterOutput), layout: 'flutter'} : undefined;
+  // Some Android projects assemble the variant without copying it to Flutter's artifact discovery directory.
+  if (mode !== 'profile' || result.code !== 1 || gradleOutputExisted ||
+      !/^Gradle build failed to produce an \.apk file\./m.test(result.stderr + '\n' + result.stdout)) return undefined;
+  const gradleOutput = path.join(checkout, 'android/app/build/outputs/apk', flavor, mode, name);
+  if (!fs.existsSync(gradleOutput)) return undefined;
+  const apk = under(checkout, gradleOutput);
+  return fs.statSync(apk).isFile() ? {apk, layout: 'gradle'} : undefined;
+}
+
 export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const target = flutterTarget(job);
   const flavorName = (job.input?.flavor ?? 'dev') as 'dev' | 'stg';
@@ -75,14 +89,16 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
     fs.writeFileSync(gradlew, wrapper.replace('\n', '\nset -- --offline --no-daemon "$@"\n'));
     fs.chmodSync(gradlew, 0o700);
     const webSocket = origin.origin.replace(/^https:/, 'wss:');
+    const gradleOutputExisted = fs.existsSync(path.join(checkout, 'android/app/build/outputs/apk', flavorName, mode, `app-${flavorName}-${mode}.apk`));
     ctx.guard?.assertValid();
     const result = await run(flutter, ['build', 'apk', '--' + mode, '--flavor', flavorName, '--no-pub', '-t', flavor.entrypoint,
       ...(target.androidPlatforms ? ['--target-platform', target.androidPlatforms.join(',')] : []),
       '--dart-define=TA_ORIGIN=' + origin.origin, '--dart-define=TA_WS_ORIGIN=' + webSocket, '--dart-define=TA_CERT_SHA256=' + certificate,
       '--dart-define=TA_RUN_ID=' + job.id], {cwd: checkout, timeout: 720_000, signal, env: flutterEnv});
     const log = await logEvidence(dir, 'flutter-build.log', result.stdout + '\n' + result.stderr);
-    if (result.code) return {status: 'blocked' as const, summary: 'Flutter could not compile the local dev APK', evidence: [log], details: {sourceCommit: commit}};
-    const apk = path.join(checkout, `build/app/outputs/flutter-apk/app-${flavorName}-${mode}.apk`);
+    const output = flutterApkOutput(checkout, flavorName, mode, result, gradleOutputExisted);
+    if (!output) return {status: 'blocked' as const, summary: 'Flutter could not produce the local APK', evidence: [log], details: {sourceCommit: commit}};
+    const {apk, layout: artifactLayout} = output;
     if (await apkPackage(apk, signal) !== flavor.packageName) throw Error('Built APK package does not match the manifest flavor package');
     const audit = await run('python3', [path.join(root, 'scripts/phase-a/apk-environment.py'), apk, flavor.packageName], {timeout: 15000, signal});
     if (audit.code) throw Error('The local APK failed synthetic environment verification');
@@ -92,7 +108,7 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
     const destination = path.join(dir, apkFile);
     fs.copyFileSync(apk, destination, fs.constants.COPYFILE_EXCL);
     const details = {sourceCommit: commit, sha256: digest.sha256, bytes: digest.size, packageName: flavor.packageName, flavor: flavorName, mode, apkFile,
-      origin: origin.origin, pinnedSha256: certificate, syntheticEnvironmentVerified: true};
+      origin: origin.origin, pinnedSha256: certificate, syntheticEnvironmentVerified: true, artifactLayout};
     return {status: 'passed' as const, summary: `Built and verified the local ${flavorName} APK for ${flavor.packageName}`, evidence: [log, await logEvidence(dir, 'build-identity.json', JSON.stringify(details))], details};
   } finally {
     fs.rmSync(checkout, {recursive: true, force: true});
