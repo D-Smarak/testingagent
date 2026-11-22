@@ -1,18 +1,39 @@
-# Architecture decisions
+# TestingAgent Architecture
 
-1. One modular TypeScript/Fastify coordinator, PostgreSQL durable queue, React dashboard and CLI.
-2. SeaweedFS stores immutable evidence; PostgreSQL stores its checksum and lifecycle.
-3. Pi owns repair; Artemis owns Android exploration; Maestro owns saved Android checks; Playwright owns browser execution.
-4. Native host worker reuses the authorized ADB daemon; every device has one fenced controller.
-5. OpenRouter calls pass through one metered transport; agents receive job-scoped tokens, never the provider key.
-6. Core is loopback-only. Worker HTTP polling, authentication and capability contracts remain transport-portable for Phase 2.
-7. Heavy integrations are explicit, memory-admitted profiles. Existing user services and containers are untouched.
-8. Repairs occur in isolated git worktrees. Criteria remain outside writable source paths. Dirty or advanced destinations block integration, not preservation of the verified branch.
-9. Local unattended OpenBao unseal keys are a Phase 1 convenience and not production key custody.
-10. No simulated integration success: reports distinguish unavailable, configured, exercised-pass and exercised-fail.
+Current architecture on `feat/phase-a-nepolive` (Phase A delivered + active mobile/dashboard evolution).
 
-## Free-only operation (user update during implementation)
+## 1. Core topology (loopback, rootless containers + host worker)
 
-Ongoing system model calls must be free. `budget.freeOnly` is persisted and enabled. The gateway rejects nonzero catalog prices and forces OpenRouter provider `max_price` to zero for prompt, completion, request and image pricing. It strips fallback model lists and paid search plugins. Existing paid demonstration usage remains in the audit trail; it is never reset to hide prior usage. A free model being unavailable is a blocking model outcome, never authorization to use a paid fallback. The initial five-role capability probes remain separate from current free-model probes.
+- **Coordinator (`apps/coordinator`):** Modular Fastify + TypeScript service (`app.ts`, `auth/`, `db/`, `routes/`, `services/`, `secrets/`). Owns the PostgreSQL durable job queue (`FOR UPDATE SKIP LOCKED`, leases, fencing tokens, exclusive device/source leases), versioned migrations (with checksum-drift refusal), policy engine (`decide()`), scheduler & circuit breakers, incident deduplication/fingerprinting, and the metered multi-provider model gateway.
+- **Dashboard (`apps/dashboard`):** React SPA served on `http://127.0.0.1:18401` (and via Caddy on `18400`). Currently provides 10 views (`Runs`, `Incidents`, `Dossier`, `Matrix`, `Coverage`, `Schedules`, `Devices`, `Projects`, `Integrations`, `Settings`); expanding under `docs/PLAN.md` M4 into a full terminal-optional control center (Kanban workflow, BRD traceability, analytics, replay inspector, and full configuration).
+- **CLI (`packages/cli`, `bin/testingagent`):** Modular command interface for local operations, CI envelopes (`testingagent.run.v1`), investigations, dossier export (HTML, SARIF 2.1.0, JSON), retention, and device/model administration.
+- **Outbound Host Worker (`packages/worker`):** Polls the coordinator over HTTP (no inbound worker ports, transport-portable for remote device hosts). Runs a `heavy` lane (devices, builds, Flutter SDK, containers, source) and a `light` lane (browser, HTTP, model analysis) with memory admission guards, local monotonic lease watchdogs, and `oom_score_adj=1000`.
+- **Storage & Secrets:**
+  - **PostgreSQL:** Jobs, assertions, incidents, diagnoses, UX reviews, schedules, device grants, coverage, API inventory, and artifact checksums/lifecycle.
+  - **SeaweedFS + Local Spool:** Streaming sha256-verified artifact uploads with crash-safe spool recovery (`.state/spool/<job>/<fence>/`).
+  - **OpenBao:** Scoped runtime credentials and target synthetic accounts (job-scoped credential broker; periodic 7-day app token renewed every 12 h).
 
-Current free aliases are configuration, not application code dependencies. All are validated against catalog capabilities; actual tool/image probes are recorded. See the official provider price-cap contract: https://openrouter.ai/docs/guides/routing/provider-selection#max-price
+## 2. Policy, safety & taint boundaries
+
+- **Single policy gate (`packages/contracts/src/policy.ts`):** Evaluated at job creation, again at lease time, and inside the worker before any side effect. Enforces `local | staging | production` ceilings and `settings.execution.productionEnabled=false`.
+- **Android `DeviceBroker` (`packages/worker/src/android/broker.ts`):** Enforces exact package allowlist (`internal.testingagent.pilot`, `com.nepolive.nepo_live.dev`, `com.nepolive.nepo_live.stg`), per-device grants, APK manifest package check on install, explicit ADB command allowlist, and foreground package verification before inputs/dumps. Designed for **both physical Android devices and local `ta-*` AVDs** (single active AVD behind a 6 GiB free RAM boot guard).
+- **Untrusted evidence boundary (`packages/worker/src/shared/untrusted.ts`):** All DOM text, screenshots, logs, API payloads, and stored notes entering prompts are wrapped in untrusted data delimiters. Model verdicts use forced tool calls + strict Zod schemas; `diagnose` and `investigate` verify every file/line citation and measured value deterministically; Pi repairs pass a deterministic diff guard before build/verification and never weaken tests or acceptance criteria.
+
+## 3. Model gateway & routing
+
+- **Multi-provider free-only gateway:** Supports Google AI Studio (`aistudio/<model>`, verified by live free-tier attestation) and OpenRouter under four logical tiers (`light`, `standard`, `deep`, `vision`) with per-provider quota/cooldown failover and Gemini thought-signature preservation. Priced calls and opaque auto-routers are rejected centrally while `budget.freeOnly=true`.
+- **Sandboxed Codex subscription (`codex:gpt-6-luna`):** Executed via `codex exec --output-schema` inside a bubblewrap sandbox (read-only system paths, isolated workdir, dedicated Codex sign-in home; host home, `.state`, `.secrets`, and target repos invisible). Approved by the owner for **`verification` and `exploration`**.
+- **Paid ZDR adapter:** Prepared in contracts/coordinator (`paidProviders`), inactive until the owner explicitly enables paid zero-data-retention routing with spend caps.
+
+## 4. Test, analysis & repair engines
+
+| Surface | Active engines | Key capabilities |
+|---|---|---|
+| **Web** | `web` (`Playwright` + `axe-core`) | Route × viewport matrix (parallelizable), WCAG a11y, Web Vitals, headers/cookies, redacted HAR, same-origin `X-TestingAgent-Run` correlation, bounded explorer with deterministic fallback. |
+| **API / WS / Security** | `api-contract`, `api-authz`, `api-fuzz`, `api-race`, `infra-security`, `ws-auth`, `ws-scenario`, `repo-secrets`, `image-scan`, `static-analysis` | OpenAPI contract drift across services, 4-role authz/IDOR, filtered GET-only Schemathesis shards, two-peer WebSocket delivery/reconnect, Gitleaks, Trivy, Semgrep/Ruff/Bandit/`tsc`/`dart analyze`. |
+| **Flutter & Android** | `flutter-build`, `flutter-test` (matrix + widget journeys), `mobile-flow`, `android-profile`, `apk-audit`, *(M2: `mobile-explore`)* | Offline SHA-256-pinned dev/profile APK build with loopback TLS & egress block; Tier 1 multi-viewport/text-scale/keyboard/hinge matrix + committed widget journeys; Tier 2/3 package-scoped YAML flows with keyboard occlusion, Flutter logcat error & frame timing diagnostics; profile frame phases/PSS/CPU; deterministic APK audit. Legacy Phase 1 `artemis` and raw `maestro` engines remain isolated to `legacy` pilot targets. |
+| **Model Analysis & Repair** | `diagnose`, `investigate`, `ux-review`, `repair` (Pi) | Read-only cross-repo root-cause diagnosis through scoped job MCP; typed deterministic investigation recipes with grounded synthesis; two-pass cropped visual UX review; isolated-worktree Pi repairs with independent verification. |
+
+## 5. App-agnostic portability
+
+Core packages (`apps/*`, `packages/*`) contain zero target-app literals, fixed SDK locations, or Linux-only lock-ins (guarded by `tests/unit/portability-guard.test.ts`). Target manifests, overlays, auth recipes, screen registries, flows, and invariants live under `targets/<project>/`.

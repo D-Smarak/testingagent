@@ -1,16 +1,23 @@
-# Phase 2 — gated on MVP review
-Remote coordinator and outbound companion workers; trusted TLS and revocation; remote Android hosts/emulators;
-actual Docker Engine compatibility; data/secret/evidence migration; production deployment and rollback policy;
-off-site backup and key custody; independent monitoring failure domain; measured routing/prompt improvements.
-No Phase 2 changes are authorized by the Phase 1 goal.
+# Future Roadmap (Post-Phase A / Phase B & Phase 2)
 
-## Measurements and issues discovered in the MVP
+Work in this file is **not yet authorized** under Phase A local loopback scope. Tracked here so Phase A design stays portable without building remote/production infrastructure prematurely.
 
-- Maintain free-only price caps unless the user explicitly enables paid model use again. Free vision capacity can be rate limited; never fall back to priced models silently.
-- A USB transport reconnect on the Vivo V2058 left it absent from the existing shared ADB server until the user replugged the cable. A dedicated remote Android host should own its ADB server so its recovery can restart that server without affecting other work.
-- Pi native MCP sessions need an explicit session_shutdown event before disposal; otherwise a server child can hold the worker alive. Preserve the process supervisor and lifecycle checks when changing SDK versions.
-- Free reasoning models may consume their output budget before returning a plain JSON verdict. Use forced structured verdict tools and validate the returned decision. Missing output never counts as acceptance.
-- The initial Debian Node image produced 62 high/critical Trivy package records. Updating npm in the restricted job image removed four; 58 OS-package records remain. Review unique CVEs, exploitability in the deployment and base-image options before production use. Do not equate scanner exercise success with a vulnerability-free image.
-- Same-laptop restic validation proves a restore path, not independence from laptop/disk failure. Plan off-site storage and key recovery separately.
-- Verified branch-policy fixes must remain distinguishable from incidents resolved on a live target.
-- Evaluate test/build-image capability selection for non-Node projects, dependency caching and network policy. MVP pilots use the pinned Node/JDK/Python toolchain and controlled Android build script.
+## Planned post-Phase-A milestones
+
+1. **Contabo Staging & Production Monitoring (Phase B):**
+   - Controlled local-to-Contabo runs with environment safety ceilings (`allowMutatingHttp=false`, `allowFuzz=false`, `allowRace=false`, canary accounts required), correlated server logs, and strict opt-in before enabling `settings.execution.productionEnabled`.
+2. **Always-On Home Lab (Apple Silicon Mac mini) + iOS Testing (Phase 2):**
+   - Host coordinator/worker 24/7 with private HTTPS access over Tailscale (no public ports).
+   - Add `platform: 'ios'` for Flutter iOS/iPadOS Simulators and dedicated physical iPhones/iPads alongside physical Android devices.
+   - Dedicated remote physical-device hosts should own their own ADB server so USB transport recovery can restart ADB cleanly without disrupting unrelated devices.
+3. **Paid Zero-Data-Retention (ZDR) Models & Local GPU:**
+   - Enable the prepared `paidProviders` adapter only with explicit spend caps and confirmed ZDR contracts (required before routing any non-synthetic staging/production evidence).
+4. **Licensed Media & Network Shaping:**
+   - Licensed Tencent TRTC sandbox (`SDKAppID` + short-lived synthetic `UserSig`) for live publisher/viewer streaming metrics.
+   - Toxiproxy network impairment for reproducing delayed chat echoes and slow WebSocket/WebRTC reconnects.
+5. **Production Hardening & Off-Site Recovery:**
+   - Off-site encrypted restic backups + production OpenBao key custody (replacing local unattended MVP unseal material).
+   - Base-image CVE remediation for the restricted job container (58 high/critical OS-package Trivy records remain from Phase 1).
+   - Actual Docker Engine compatibility verification alongside rootless Podman.
+   - Preserve Pi native MCP `session_shutdown` lifecycle checks on SDK upgrades.
+   - Multi-project non-Node build/test image selection and dependency caching.

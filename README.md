@@ -1,6 +1,6 @@
 # TestingAgent
 
-Internal web/Android testing, preserved evidence, and source repairs through Pi with independently executed verification. Phase 1 uses Fedora rootless Podman and an authorized Android device. Phase 2 is review-gated.
+Internal full-stack QA, autonomous exploration, grounded diagnosis, and verified repair platform. Operates locally on Fedora (rootless Podman + host worker for physical Android devices and local AVDs) with an app-agnostic core and NepoLive as the primary target.
 
 ```sh
 bin/testingagent bootstrap
@@ -8,10 +8,17 @@ bin/testingagent up
 bin/testingagent doctor --json
 ```
 
-Open the dashboard at http://127.0.0.1:18401. Use `bin/testingagent auth` locally to retrieve the administrator login token; never paste it into chat or logs.
+Open the dashboard at http://127.0.0.1:18401 (or via Caddy at http://127.0.0.1:18400). Use `bin/testingagent auth` locally to retrieve the administrator login token; never paste it into chat or logs.
 
-See [operating and recovery instructions](docs/OPERATIONS.md), [architecture](docs/ARCHITECTURE.md), [implementation ledger](docs/IMPLEMENTATION.md), and [Phase 2 backlog](docs/PHASE2.md). Readiness artifacts are generated under `.state/reports/` and remain private and ignored by Git.
+## Documentation
 
-Free-only hosted-model operation is enabled. Paid demonstration history is retained; the gateway rejects priced model calls rather than silently falling back. Application settings live in PostgreSQL. Every selected integration has a pinned upstream and a recorded exercise in `tools.lock.json` and the readiness report.
+- [AGENTS.md](AGENTS.md) — non-negotiable safety boundaries and agent rules
+- [Active Plan & Owner Decisions](docs/PLAN.md) — current roadmap, mobile exploration & dashboard plans, and locked NepoLive business rules
+- [Architecture](docs/ARCHITECTURE.md) — current coordinator, worker, `DeviceBroker`, model gateway, and engine architecture
+- [Tool & Model Radar](docs/RADAR.md) — Adopt / Trial / Watch / Skip status and the 5-line admission gate
+- [Operations Runbook](docs/OPERATIONS.md) — local setup, schedules, AVD/physical-device commands, and recovery
+- [Implementation Ledger](docs/IMPLEMENTATION.md) — chronological delivery and evidence record
+- [NepoLive Changes & Leads](docs/NEPOLIVE_CHANGES.md) — approved local-branch changes to NepoLive repos and open leads
+- [Future Roadmap (Post-Phase A)](docs/PHASE2.md) — remote hosts, Contabo staging/prod, Mac mini + iOS, and off-site recovery
 
-Original code is Apache-2.0. Upstream tools keep their own licenses; their sources and release artifacts are managed outside Git. This MVP does not push repairs remotely or deploy to external production systems.
+Readiness reports and live evidence live under `.state/reports/` (private and Git-ignored). Hosted API calls remain free-only (`budget.freeOnly=true`) alongside sandboxed `codex:gpt-6-luna` for verification and exploration; production execution remains disabled (`productionEnabled=false`).
