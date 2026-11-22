@@ -1,0 +1,20 @@
+appId: com.nepolive.nepo_live.dev
+name: Signed-out invitation field text entry (ASCII through adb, Devanagari through the in-app bridge)
+---
+- launchApp:
+    permissions:
+      notifications: deny
+      camera: deny
+- runFlow:
+    commands:
+      - tapOn: Skip intro
+      - assertVisible: Apply
+- tapOn:
+    className: android.widget.EditText
+- assertKeyboard: visible
+- inputText: "TA-M1"
+- inputText: "९८४१"
+# Independent check: the platform accessibility tree (not the bridge) must show the combined value.
+- assertVisible: "TA-M1९८४१"
+- pressKey: HIDE_KEYBOARD
+- assertKeyboard: hidden

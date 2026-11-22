@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {parseAllDocuments, visit} from 'yaml';
-import {assertAllowlistedPackage} from '../../../contracts/src/index.ts';
+import {assertAllowlistedPackage, PERMISSION_GROUPS} from '../../../contracts/src/index.ts';
 
 type Selector = string | {text?: string; id?: string; className?: string};
 export type FlowStep =
-  | {launchApp: {clearState?: boolean}}
+  | {launchApp: {clearState?: boolean; permissions?: Record<string, 'allow' | 'deny'>}}
+  | {inputText: string}
   | {tapOn: Selector}
   | {assertVisible: Selector}
   | {assertNotVisible: Selector}
@@ -68,13 +69,21 @@ export function compileFlow(raw: string, pkg: string, policy: FlowPolicy = {}, s
       switch (key) {
         case 'launchApp': {
           const options = value === undefined ? {} : map(value);
-          only(options, ['appId', 'clearState']);
+          only(options, ['appId', 'clearState', 'permissions']);
           if (options.appId !== undefined && options.appId !== pkg) invalid();
           if (options.clearState !== undefined && typeof options.clearState !== 'boolean') invalid();
           if (options.clearState === true && !policy.clearState) throw Error('Maestro clearState is disabled by environment policy');
-          append({launchApp: {clearState: options.clearState === true}});
+          // Maestro permission names map onto an exact runtime-permission list; `all` is refused (it would need the app's declared set).
+          const permissions = options.permissions === undefined ? undefined : map(options.permissions);
+          if (permissions && (!Object.keys(permissions).length || Object.entries(permissions).some(([name, state]) =>
+            !Object.hasOwn(PERMISSION_GROUPS, name) || (state !== 'allow' && state !== 'deny')))) invalid();
+          append({launchApp: {clearState: options.clearState === true, ...(permissions ? {permissions: permissions as Record<string, 'allow' | 'deny'>} : {})}});
           break;
         }
+        case 'inputText':
+          // Literal text only. adb-safe ASCII is typed through the device; anything else through the in-app Unicode bridge.
+          append({inputText: literal(value)});
+          break;
         case 'tapOn': append({tapOn: selector(value)}); break;
         case 'assertVisible': append({assertVisible: selector(value)}); break;
         case 'assertNotVisible': append({assertNotVisible: selector(value)}); break;

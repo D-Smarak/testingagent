@@ -3,11 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
 import {setTimeout as delay} from 'node:timers/promises';
-import type {Assertion} from '../../../../contracts/src/index.ts';
+import {ADB_TEXT, PERMISSION_GROUPS, type Assertion} from '../../../../contracts/src/index.ts';
 import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, type Bounds} from '../../android/diagnostics.ts';
 import {compileFlow} from '../../android/flow.ts';
+import {resolveDeviceProfile} from '../../android/device-profile.ts';
+import {FlutterBridge} from '../../android/flutter-bridge.ts';
+import {routesFromLog, stepChecks, stepPassAssertions} from '../../android/flow-outcomes.ts';
 import {jobPackage} from '../../android/policy.ts';
 import {evidenceDir, hashFile, logEvidence, root, state, under} from '../../runtime.ts';
 import {apkPackage} from '../install.ts';
@@ -117,7 +120,9 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
   if (!existing && (await broker.adb(['reverse', '--no-rebind', portSpec, portSpec])).code) throw Error('Could not forward the local target HTTPS port');
   let failureShot: Awaited<ReturnType<typeof androidCapture>> | undefined;
   const report: {command: string; status: string; keyboardShown?: boolean; keyboardFrameKnown?: boolean;
-    occlusion?: {control: Bounds; keyboard: Bounds}}[] = [];
+    occlusion?: {control: Bounds; keyboard: Bounds}; via?: 'adb' | 'bridge'; chars?: number; accepted?: boolean;
+    permissions?: Record<string, string>}[] = [];
+  let bridge: FlutterBridge | undefined;
   let currentStep: string | undefined;
   try {
     const result = await executeFlow(verifiedApk);
@@ -132,9 +137,10 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
       JSON.stringify({steps: report, blockedAt: currentStep, reason: summary}, null, 2))], details: {blockedAt: currentStep}};
   } finally {
     // Leave pre-existing mappings alone. An expired lease cannot issue cleanup commands.
-    if (!existing && !signal?.aborted && (!ctx.guard || ctx.guard.valid())) {
-      await broker.adb(['reverse', '--remove', portSpec]);
-    }
+    const mayCleanUp = !signal?.aborted && (!ctx.guard || ctx.guard.valid());
+    // The local VM-service socket always closes; device-side cleanup needs a valid lease.
+    await bridge?.close({removeForward: mayCleanUp});
+    if (mayCleanUp && !existing) await broker.adb(['reverse', '--remove', portSpec]);
   }
 
   async function interrupted(previous: any[]) {
@@ -159,8 +165,12 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
       const result = await broker.adb(['shell', 'pidof', pkg], {timeout: 5000});
       for (const pid of result.stdout.trim().split(/\s+/)) if (/^\d+$/.test(pid)) pids.add(pid);
     };
-    const deviceProfile = 'android-' + crypto.createHash('sha256').update(job.device_id).digest('hex').slice(0, 12);
+    // Screen class, not unit identity: the AVD's declared profile, else display metrics (physical phones and AVDs alike).
+    const resolvedProfile = await resolveDeviceProfile(broker);
+    const deviceProfile = resolvedProfile.id;
     const assertions: Assertion[] = [];
+    const checked = new Set<string>(), failedClasses = new Set<string>();
+    let completed = true;
     for (const step of steps) {
       const command = Object.keys(step)[0];
       currentStep = command;
@@ -168,11 +178,35 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
       let keyboard: Awaited<ReturnType<typeof keyboardState>> | undefined;
       let occlusion: {control: Bounds; keyboard: Bounds} | undefined;
       let continueAfterFinding = false;
+      let input: {via: 'adb' | 'bridge'; chars: number; accepted?: boolean} | undefined;
+      let permissionStates: Record<string, string> | undefined;
       if ('launchApp' in step) {
         if (step.launchApp.clearState && (await broker.adb(['shell', 'pm', 'clear', pkg])).code) throw Error('Could not clear the granted package');
+        // After clearState (which resets grants) and before launch (revoking kills a running process).
+        if (step.launchApp.permissions) {
+          permissionStates = {};
+          for (const [group, state] of Object.entries(step.launchApp.permissions)) {
+            for (const name of PERMISSION_GROUPS[group]) {
+              permissionStates['android.permission.' + name] = await broker.setPermission('android.permission.' + name, state === 'allow');
+            }
+          }
+        }
+        await bridge?.close();
+        bridge = undefined;
         await broker.launch();
         await waitForForeground();
         await addPids();
+      } else if ('inputText' in step) {
+        const text = step.inputText;
+        if (ADB_TEXT.test(text)) {
+          await broker.inputText(text);
+          input = {via: 'adb', chars: [...text].length};
+        } else {
+          // Unicode (e.g. Devanagari digits) and shell-active ASCII go through the app's own text input path.
+          const entered = await (await connectBridge()).enterText(text);
+          if (!entered.entered) throw new AndroidObservationError('No focused Flutter text field accepted input (' + (entered.reason ?? 'unknown') + ')');
+          input = {via: 'bridge', chars: [...text].length, accepted: entered.accepted};
+        }
       } else if ('openLink' in step) {
         const res = await broker.adb(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', step.openLink, '-p', pkg]);
         if (res.code || /^Error:/m.test(res.stdout + res.stderr)) defect = 'app-link-not-opened';
@@ -257,10 +291,12 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
           }
         }
       }
+      for (const defectClass of stepChecks(step)) checked.add(defectClass);
       report.push({command, status: defect ? 'failed' : 'passed',
         ...(keyboard ? {keyboardShown: keyboard.shown, keyboardFrameKnown: Boolean(keyboard.frame)} : {}),
-        ...(occlusion ? {occlusion} : {})});
+        ...(occlusion ? {occlusion} : {}), ...(input ?? {}), ...(permissionStates ? {permissions: permissionStates} : {})});
       if (defect) {
+        failedClasses.add(defect);
         assertions.push({probe: {surface: 'android', location: flowName, deviceProfile, defectClass: defect}, status: 'failed', severity: 'P2'});
         // Evidence of what was on screen, on TestingAgent-owned emulators only: a physical phone's status bar can show the
         // owner's notifications and must be cropped first, which this runner does not do yet.
@@ -268,9 +304,13 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
           const name = `shot-${deviceProfile}-${flowName.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'root'}.png`.replace(/[^a-zA-Z0-9._-]/g, '_');
           failureShot = await androidCapture(broker, dir, name).catch(() => undefined);
         }
-        if (!continueAfterFinding) break;
+        if (!continueAfterFinding) {
+          completed = false;
+          break;
+        }
       }
     }
+    assertions.push(...stepPassAssertions({location: flowName, deviceProfile, completed, checked, failed: failedClasses}));
     await addPids();
     const logs = await Promise.all([...pids].map(pid => broker.adb(['logcat', '--pid=' + pid, '-d', '-v', 'epoch', '-s', 'flutter:V', 'AndroidRuntime:E'])));
     const log = logs.map(result => result.stdout).join('\n');
@@ -286,10 +326,34 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
       assertions.push({probe: {surface: 'android', location: flowName, deviceProfile, defectClass: kind}, status: count ? 'failed' : 'passed', severity: 'P1'});
     }
     const failed = assertions.some(assertion => assertion.status === 'failed');
-    const evidence = await logEvidence(dir, 'android-flow.json', JSON.stringify({steps: report, errors, timing, timingSource, diagnosticsComplete}, null, 2));
+    const routes = routesFromLog(log);
+    const evidence = await logEvidence(dir, 'android-flow.json', JSON.stringify({steps: report, errors, timing, timingSource, diagnosticsComplete,
+      deviceProfile: resolvedProfile, routes}, null, 2));
     return {status: failed ? 'failed' as const : diagnosticsComplete ? 'passed' as const : 'blocked' as const,
       summary: failed ? 'Android flow found a defect' : diagnosticsComplete ? 'Android flow completed with scoped diagnostics' : 'Android flow diagnostics are incomplete',
-      evidence: [evidence, ...(failureShot ? [failureShot] : [])], assertions, details: {deviceProfile, steps: report.length, timing, timingSource}};
+      evidence: [evidence, ...(failureShot ? [failureShot] : [])], assertions,
+      details: {deviceProfile, deviceProfileSource: resolvedProfile.source, steps: report.length, completed, routes, timing, timingSource}};
+  }
+
+  /** The in-app bridge for the current app process, connected lazily from the app's own pid-scoped log. */
+  async function connectBridge() {
+    if (bridge) return bridge;
+    const current = await broker.adb(['shell', 'pidof', pkg], {timeout: 5000});
+    const pid = current.stdout.trim().split(/\s+/).filter(p => /^\d+$/.test(p)).at(-1);
+    if (!pid) throw new AndroidObservationError('The granted app is not running');
+    const deadline = Date.now() + 20000;
+    for (;;) {
+      const log = await broker.adb(['logcat', '--pid=' + pid, '-d', '-s', 'flutter:V']);
+      const candidate = new FlutterBridge(broker, signal);
+      try {
+        bridge = await candidate.connect(log.stdout);
+        return bridge;
+      } catch (error) {
+        await candidate.close();
+        if (Date.now() > deadline) throw new AndroidObservationError('Flutter bridge unavailable: ' + (error as Error).message);
+        await delay(1000, undefined, {signal});
+      }
+    }
   }
 
   async function waitForKeyboard(shown: boolean) {

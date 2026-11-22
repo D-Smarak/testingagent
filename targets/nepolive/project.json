@@ -288,7 +288,12 @@
           {
             "from": "targets/nepolive/flutter/testingagent_transport-profile.dart",
             "to": "lib/testingagent_transport.dart",
-            "sha256": "ff5b17b1bf3ad67a7acb156b0219fcd88800fe395bce117fa419cdab9a961b8f"
+            "sha256": "fdb93b3577be568f83c593c776f937f268813ef07a9c8c268285334bcb3dce40"
+          },
+          {
+            "from": "targets/nepolive/flutter/testingagent_bridge.dart",
+            "to": "lib/testingagent_bridge.dart",
+            "sha256": "196a2898053f134d48163466a648c4df34cbf46364cf0af24ae3a2024381167c"
           },
           {
             "from": "targets/nepolive/flutter/AndroidManifest.xml",

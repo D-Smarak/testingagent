@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {root, state} from '../../config.ts';
+import {isSubscriptionModel} from '../../../../contracts/src/models.ts';
 import {api, credentials, evidence, evidenceDir, logEvidence} from '../../runtime.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
 import {runNodeChild, scriptTrust} from '../../runners/process-runner.ts';
@@ -46,7 +47,7 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
     maxMinutes: Number(job.input?.maxMinutes ?? (mode === 'explore' ? target.explorer.maxMinutes : 25)), settleMs: 1500,
     login, storageStatePath, storageTtlMinutes: 25, maxParallelViewports: job.input?.maxParallelViewports === 1 ? 1 : 2,
     quality: {...(target.quality ?? {}), ...(job.input?.quality ?? {})},
-    explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: job.modelRoles?.explorer ?? job.modelRoles?.escalation} : undefined,
+    explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: gatewayExplorerModel(job.modelRoles)} : undefined,
   };
   const specPath = path.join(dir, 'web-spec.json');
   fs.writeFileSync(specPath, JSON.stringify(spec, null, 2));
@@ -78,4 +79,10 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
 /** Completion as reported by the child; a missing record (older child) is treated as truncated, never complete. */
 export function matrixCompletion(outcome: Pick<WebOutcome, 'matrix'>) {
   return outcome.matrix ?? {requestedViewports: 0, requestedProbes: 1, completedViewports: [], completedProbes: 0, truncated: true, skipped: []};
+}
+
+/** The web explorer runs in an isolated child through the metered gateway; a subscription-CLI explorer role (used by
+ * mobile exploration on the worker) falls back to the gateway escalation model instead of silently losing the model. */
+export function gatewayExplorerModel(roles: Record<string, string> | undefined) {
+  return [roles?.explorer, roles?.escalation].find(model => typeof model === 'string' && model.length > 0 && !isSubscriptionModel(model));
 }

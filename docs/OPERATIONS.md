@@ -24,7 +24,19 @@ bin/testingagent down            # Stops only TestingAgent compose + worker; pre
 - Register a `schemaVersion: 2` project manifest: `bin/testingagent project add --file /abs/path/project.json` (or scaffold one with `bin/testingagent init <repo-path>`).
 - Environments declare `local | staging | production`. Local origins must be loopback; `settings.execution.productionEnabled` stays `false` in Phase A.
 - Local NepoLive isolated stack (`nepolive-ta`, leaving the owner's `nepolive-infra_*` containers and volumes untouched): `bash targets/nepolive/local-stack.sh up|status|rebuild`.
-- **Models & budget:** `budget.freeOnly` is enabled for hosted API calls (`testingagent models probe`, `testingagent models benchmark`, `testingagent models provider aistudio ...`, `testingagent models attest aistudio`). `codex:gpt-6-luna` runs in a bubblewrap sandbox for `verification` and `exploration`.
+- **Models & budget:** `budget.freeOnly` is enabled for hosted API calls (`testingagent models probe`, `testingagent models benchmark`, `testingagent models provider aistudio ...`, `testingagent models attest aistudio`). Subscription CLIs run in a bubblewrap sandbox for the `verification` and `explorer` roles:
+  ```sh
+  npx tsx scripts/phase-a/subscription-probe.ts codex:gpt-6-luna claude:claude-sonnet-5-5 gemini:gemini-3.5-flash
+  ```
+  Claude and Gemini are refused until their probe passes (14-day window; `.state/subscription-cli/probes.json`). Claude needs a long-lived token: run `claude setup-token` yourself and save the token with `install -m 600 /dev/stdin ~/.config/testingagent/claude-oauth-token` (paste, then Ctrl-D). The interactive Claude login is never mounted. Gemini needs the official CLI installed and signed in with a Google account (`~/.gemini/oauth_creds.json`).
+- **Repeatable local fixtures (`nepolive-ta` only):**
+  ```sh
+  python3 -B targets/nepolive/fixtures/m1_fixtures.py seed            # idempotent; needs seed-local-accounts.py first
+  python3 -B targets/nepolive/fixtures/m1_fixtures.py snapshot NAME   # pg_dump of nepolive_db/private_message/livechat_db + MinIO buckets, sha256 manifest
+  python3 -B targets/nepolive/fixtures/m1_fixtures.py restore NAME    # pauses app containers, restores, flushes isolated Redis, re-applies current account hashes, verifies
+  python3 -B targets/nepolive/fixtures/m1_fixtures.py verify|list
+  ```
+  Snapshots live in `.state/fixtures/nepolive/snapshots/`. `pre-m1-baseline` is the state before the first M1 seed; `m1-seed` is the seeded fixture state.
 
 ## 3. Android devices (physical devices + local development AVDs)
 

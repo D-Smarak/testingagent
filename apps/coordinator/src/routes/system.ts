@@ -118,7 +118,7 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     const roles = await setting('models', db);
     const catalog = await modelsCatalog(true);
     return Object.entries(roles).map(([role, id]) => {
-      if (isSubscriptionModel(id)) return {role, id, provider: 'codex-subscription', available: null, note: 'Runs on the worker through the local Codex sign-in; not in the OpenRouter catalog'};
+      if (isSubscriptionModel(id)) return {role, id, provider: String(id).split(':')[0] + '-subscription', available: null, note: 'Runs sandboxed on the worker through the local CLI sign-in (Claude/Gemini only after a passing live probe); not in the gateway catalog'};
       const m = providerOf(String(id)) === 'openrouter' ? catalog.data.find((m: any) => m.id === id) : undefined;
       return {role, id, provider: providerOf(String(id)), available: providerOf(String(id)) === 'openrouter' ? !!m : null, inputModalities: m?.architecture?.input_modalities, toolCalling: m?.supported_parameters?.includes('tools'), pricing: m?.pricing};
     });

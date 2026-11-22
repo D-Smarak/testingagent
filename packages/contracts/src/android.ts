@@ -26,3 +26,33 @@ export function assertAllowlistedPackage(value: unknown): AllowlistedPackage {
   if (!isAllowlistedPackage(value)) throw Object.assign(Error(`${PACKAGE_DENIED_MESSAGE}: ${String(value).slice(0, 120)}`), {statusCode: 400});
   return value;
 }
+
+/**
+ * Runtime ("dangerous") permissions the broker may grant or revoke for its own granted package (`pm grant|revoke`).
+ * An exact list, not a pattern: `pm grant` also accepts development permissions such as WRITE_SECURE_SETTINGS,
+ * which would let an app change global device settings, so anything not listed here is refused.
+ */
+export const ANDROID_RUNTIME_PERMISSIONS = [
+  'CAMERA', 'RECORD_AUDIO', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS',
+  'READ_CONTACTS', 'WRITE_CONTACTS', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_MEDIA_VISUAL_USER_SELECTED',
+  'READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE', 'READ_PHONE_STATE', 'CALL_PHONE', 'BLUETOOTH_CONNECT', 'BLUETOOTH_SCAN',
+  'READ_CALENDAR', 'WRITE_CALENDAR',
+].map(name => 'android.permission.' + name);
+
+/** Maestro `launchApp.permissions` names (Android subset) → the runtime permissions each one covers. */
+export const PERMISSION_GROUPS: Record<string, string[]> = {
+  camera: ['CAMERA'],
+  microphone: ['RECORD_AUDIO'],
+  location: ['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION'],
+  notifications: ['POST_NOTIFICATIONS'],
+  contacts: ['READ_CONTACTS', 'WRITE_CONTACTS'],
+  medialibrary: ['READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_MEDIA_VISUAL_USER_SELECTED'],
+  storage: ['READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE'],
+  phone: ['READ_PHONE_STATE', 'CALL_PHONE'],
+  bluetooth: ['BLUETOOTH_CONNECT', 'BLUETOOTH_SCAN'],
+  calendar: ['READ_CALENDAR', 'WRITE_CALENDAR'],
+};
+for (const names of Object.values(PERMISSION_GROUPS)) for (const n of names) if (!ANDROID_RUNTIME_PERMISSIONS.includes('android.permission.' + n)) throw Error('Unlisted permission ' + n);
+
+/** Text `adb shell input text` can type safely: the device shell re-parses it, so only shell-inert ASCII is allowed. */
+export const ADB_TEXT = /^[A-Za-z0-9 @._+,:=/-]{1,256}$/;

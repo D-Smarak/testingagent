@@ -4,6 +4,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import 'testingagent_bridge.dart';
+
 void installLocalTransport() {
   const origin = String.fromEnvironment('TA_ORIGIN');
   const certificate = String.fromEnvironment('TA_CERT_SHA256');
@@ -15,6 +17,7 @@ void installLocalTransport() {
   }
   HttpOverrides.global = _LocalTransport(target, certificate);
   WidgetsFlutterBinding.ensureInitialized();
+  installTestingAgentBridge();
   SchedulerBinding.instance.addTimingsCallback((frames) {
     if (frames.isNotEmpty) {
       final durations = frames.map((frame) => frame.totalSpan.inMicroseconds);

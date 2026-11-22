@@ -1,5 +1,5 @@
 import {adb, run} from '../runtime.ts';
-import {assertAllowlistedPackage} from '../../../contracts/src/index.ts';
+import {ADB_TEXT, ANDROID_RUNTIME_PERMISSIONS, assertAllowlistedPackage} from '../../../contracts/src/index.ts';
 import type {LeaseGuard} from '../lease.ts';
 
 /**
@@ -9,6 +9,8 @@ import type {LeaseGuard} from '../lease.ts';
 const LOGCAT_FORBIDDEN = /^(-c|--clear|-G|--buffer-size|-P|--prune|-L)/;
 const TCP = /^tcp:\d{2,5}$/;
 const point = (v: string) => /^\d{1,5}$/.test(v);
+/** `input text` argument as the device shell receives it: shell-inert ASCII, spaces encoded as `%s`. */
+const ENCODED_TEXT = /^(?:[A-Za-z0-9@._+,:=\/-]|%s){1,512}$/;
 const hierarchyDump = (args: string[]) => args.length === 5 &&
   args[0] === 'shell' && args[1] === '-tt' && args[2] === 'uiautomator' && args[3] === 'dump' && args[4] === '/dev/tty';
 
@@ -33,6 +35,13 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
     if (args.length === 3 && a1 === '--remove' && TCP.test(a2)) return;
     deny('only explicit tcp reverse mappings may be added or removed');
   }
+  if (a0 === 'forward') {
+    // Host → device port mappings for the app's own Dart VM service (debug/profile builds). Never removes others' mappings.
+    if (args.length === 2 && a1 === '--list') return;
+    if (pkg && args.length === 4 && a1 === '--no-rebind' && TCP.test(a2) && TCP.test(a3)) return;
+    if (pkg && args.length === 3 && a1 === '--remove' && TCP.test(a2)) return;
+    deny('only explicit tcp forward mappings may be added or removed');
+  }
   if (a0 === 'install') {
     // `--abi arm64-v8a` (exact pair) lets an ARM-only Flutter build run through an x86_64 emulator's ARM translation.
     const flags = args.slice(1, -1).join(' ').replace(/(^| )--abi arm64-v8a( |$)/, ' ').trim().split(' ').filter(Boolean);
@@ -53,12 +62,15 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
         args[7] === '-p' && own(args[8])) return;
     if (a1 === 'am' && a2 === 'force-stop' && own(a3) && args.length === 4) return;
     if (a1 === 'pm' && a2 === 'clear' && own(a3) && args.length === 4) return;
+    // Runtime permission state of the granted package only, from an exact list (never development/signature permissions).
+    if (a1 === 'pm' && (a2 === 'grant' || a2 === 'revoke') && own(a3) && args.length === 5 && ANDROID_RUNTIME_PERMISSIONS.includes(args[4])) return;
     if (a1 === 'cmd' && a2 === 'package' && a3 === 'resolve-activity' && args.length === 8 && args[4] === '--brief' && args[5] === '-c' && args[6] === 'android.intent.category.LAUNCHER' && own(args[7])) return;
     if (pkg && hierarchyDump(args)) return;
     if (pkg && a1 === 'input') {
       if (a2 === 'keyevent' && args.length === 4 && ['KEYCODE_BACK', 'KEYCODE_ENTER', 'KEYCODE_TAB'].includes(a3)) return;
       if (a2 === 'tap' && args.length === 5 && args.slice(3).every(point)) return;
       if (a2 === 'swipe' && args.length === 8 && args.slice(3, 7).every(point) && args[7] === '350') return;
+      if (a2 === 'text' && args.length === 4 && ENCODED_TEXT.test(a3)) return;
     }
     deny('shell command not allowlisted');
   }
@@ -91,6 +103,8 @@ export class DeviceBroker {
     }
     if (hierarchyDump(args) || (args[0] === 'shell' && args[1] === 'input')) {
       await this.assertForeground();
+      // Typed text goes to the focused window: it must be the granted app's, not a dialog, shade or another app.
+      if (args[2] === 'text') await this.assertFocusedWindow();
       this.guard?.assertValid();
       this.signal?.throwIfAborted();
     }
@@ -116,6 +130,44 @@ export class DeviceBroker {
     if (!this.pkg || result.code !== 0 || packages.length === 0 || packages.some(pkg => pkg !== this.pkg)) {
       throw Object.assign(Error('The granted Android package is not the only resumed app'), {policyBlocked: true});
     }
+  }
+  async assertFocusedWindow() {
+    // Android 15 reports focus under `displays`; older releases (common on team phones) under `windows`.
+    let focused: (string | undefined)[] = [];
+    for (const section of ['displays', 'windows']) {
+      const result = await this.adb(['shell', 'dumpsys', 'window', section], {timeout: 5000});
+      // Every focus line must name an activity window of the granted package; `null`, the shade or a system dialog fail closed.
+      if (result.code === 0) focused = [...result.stdout.matchAll(/\bmCurrentFocus=([^\r\n]*)/g)].map(match => /^Window\{[^}]*?\bu\d+\s+([\w.]+)\/[^}]*\}/.exec(match[1])?.[1]);
+      if (focused.length) break;
+    }
+    if (!this.pkg || focused.length === 0 || focused.some(pkg => pkg !== this.pkg)) {
+      throw Object.assign(Error('The granted Android package does not own the focused window'), {policyBlocked: true});
+    }
+  }
+  /** Type ASCII into the app's focused field. Anything else (Unicode, shell-active ASCII) needs the in-app Flutter bridge. */
+  async inputText(text: string) {
+    if (!ADB_TEXT.test(text)) throw Object.assign(Error('Text is not adb-safe ASCII; use the in-app Unicode bridge'), {deviceCommandRefused: true});
+    const result = await this.adb(['shell', 'input', 'text', text.replaceAll(' ', '%s')]);
+    if (result.code) throw Error('Android text input failed');
+  }
+  /** Grant or revoke one runtime permission of the granted package. A permission the app never declared is reported, not an error. */
+  async setPermission(permission: string, grant: boolean): Promise<'granted' | 'revoked' | 'not-requested'> {
+    if (!this.pkg) throw Error('No package bound to this broker');
+    const result = await this.adb(['shell', 'pm', grant ? 'grant' : 'revoke', this.pkg, permission]);
+    const output = result.stdout + result.stderr;
+    if (/has not requested permission|Unknown permission/i.test(output)) return 'not-requested';
+    if (result.code || /Exception|Error:/.test(output)) throw Error(`Could not ${grant ? 'grant' : 'revoke'} ${permission}`);
+    return grant ? 'granted' : 'revoked';
+  }
+  /** Map a free loopback host port to a device port announced by the app itself; returns the host port. */
+  async forward(devicePort: number, hostPort: number) {
+    if (!this.pkg) throw Error('No package bound to this broker');
+    const result = await this.adb(['forward', '--no-rebind', 'tcp:' + hostPort, 'tcp:' + devicePort]);
+    if (result.code) throw Error('Could not forward the app port');
+    return hostPort;
+  }
+  async removeForward(hostPort: number) {
+    await this.adb(['forward', '--remove', 'tcp:' + hostPort]);
   }
   /** Launch the app's launcher activity, resolved from the device instead of hardcoding it. */
   async launch() {
