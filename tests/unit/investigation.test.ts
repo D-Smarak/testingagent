@@ -135,6 +135,10 @@ test('Android profiling retains only package-scoped frame, memory and CPU measur
   const measurements = profileMetrics({logs, since: 100, memory: 'TOTAL PSS: 21400 TOTAL RSS: 33000',
     top: {pid: '77', output: 'PID USER %CPU %MEM NAME\n80 other 99.0 5.4 harmless\n77 selected 21.3 0.4 approved'}});
   assert.deepEqual(measurements, {frames: 1, buildP95Ms: 8, rasterP95Ms: 12, totalP95Ms: 20, pssKiB: 21400, cpuPercent: 21.3});
+  const sortedTop = 'PID USER PR NI VIRT RES SHR S[%CPU] %MEM TIME+ ARGS\n' +
+    '77 selected 10 -10 36G 641M 323M S 0.0 25.9 0:08.37 approved\n' +
+    '80 other 10 -10 36G 641M 323M S 99.0 25.9 0:08.37 harmless';
+  assert.equal(profileMetrics({logs, since: 100, memory: '', top: {pid: '77', output: sortedTop}}).cpuPercent, 0);
   const allowed = 'internal.testingagent.pilot';
   assert.doesNotThrow(() => checkAdbCommand(['shell', 'dumpsys', 'meminfo', allowed], allowed));
   assert.throws(() => checkAdbCommand(['shell', 'dumpsys', 'meminfo', 'com.android.settings'], allowed));

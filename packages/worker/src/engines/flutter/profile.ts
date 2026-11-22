@@ -22,7 +22,8 @@ export function profileMetrics({logs, since, memory, top}: {logs: string; since:
   const pss = /TOTAL PSS:\s*(\d+)/.exec(memory)?.[1] ?? /^\s*TOTAL\s+(\d+)\s+/m.exec(memory)?.[1];
   let cpuColumn = -1, cpuPercent: number | undefined;
   for (const line of top?.output.split('\n') ?? []) {
-    const fields = line.trim().split(/\s+/);
+    // Toybox can render the CPU sort column as S[%CPU], even though each row has two fields.
+    const fields = line.trim().replace(/\bS\[(%CPU|CPU%)\]/, 'S $1').split(/\s+/);
     if (fields[0] === 'PID') cpuColumn = fields.findIndex(value => value === '%CPU' || value === 'CPU%');
     else if (cpuColumn >= 0 && fields[0] === top?.pid && /^\d+(?:\.\d+)?%?$/.test(fields[cpuColumn] ?? ''))
       cpuPercent = Number(fields[cpuColumn].replace('%', ''));
