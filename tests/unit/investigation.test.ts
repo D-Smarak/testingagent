@@ -46,6 +46,19 @@ test('synthesis drops invented references and numerical claims and prevents a fa
   assert.equal(groundInvestigation('model prose', observations).status, 'inconclusive');
 });
 
+test('synthesis retains cited exact values and expands only checked observation references', () => {
+  const observations = [metric('fixture.duration', 'Fixture duration', 132, 'ms'),
+    metric('fixture.frames', 'Flutter frames', 41, 'count')];
+  const good = {...claim, interpretation: 'It took 132 milliseconds', verification: 'Repeat the measurement of {{fixture.duration}}'};
+  const wrongUnit = {...claim, interpretation: 'The response contained 132 bytes'};
+  const wrongId = {...claim, interpretation: 'Received {{fixture.frames}}'};
+  const wrongCountKind = {...claim, observationIds: ['fixture.frames'], interpretation: 'Observed 41 requests'};
+  const partial = groundInvestigation({verdict: 'answered', claims: [good, wrongUnit, wrongId, wrongCountKind]}, observations);
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.rejectedClaims, 3);
+  assert.deepEqual(partial.claims, [{...good, verification: 'Repeat the measurement of 132 ms'}]);
+});
+
 test('rate limits, overload and timeouts preserve deterministic measurements before the model starts', async () => {
   const seen: string[] = [];
   const server = createServer((request, response) => {

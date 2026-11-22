@@ -28,6 +28,11 @@ export function avdMemoryGate(availableBytes: number, requestedMinimum?: string)
   return {freeMiB, needMiB, allowed: Number.isFinite(freeMiB) && freeMiB >= needMiB};
 }
 
+export function parseAvdName(consoleOutput: string) {
+  const name = consoleOutput.split('\n', 1)[0].trim();
+  return /^[A-Za-z0-9._-]{1,60}$/.test(name) ? name : undefined;
+}
+
 export async function avdList() {
   const r = await run(tool('emulator/emulator'), ['-list-avds'], {timeout: 20000});
   const running = await runningAvds();
@@ -40,8 +45,8 @@ export async function runningAvds() {
   const out = new Map<string, string>();
   for (const serial of devices.stdout.split('\n').map(l => l.split(/\s/)[0]).filter(s => /^emulator-\d+$/.test(s))) {
     const r = await run(adb, ['-s', serial, 'emu', 'avd', 'name'], {timeout: 5000});
-    const name = r.stdout.split('\n')[0]?.trim();
-    if (name) out.set(name, serial);
+    const name = parseAvdName(r.stdout);
+    if (r.code === 0 && name) out.set(name, serial);
   }
   return out;
 }

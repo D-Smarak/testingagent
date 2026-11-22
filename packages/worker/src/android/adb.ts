@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {adb, env, evidence, run} from '../runtime.ts';
+import {parseAvdName} from './avd.ts';
 import type {DeviceBroker} from './broker.ts';
 
 /** Devices visible to the local ADB server. Emulators report kind 'emulator' (AVD names resolved in A3). */
@@ -17,8 +18,8 @@ export async function androidDevices() {
     });
   // Emulators identify their AVD (read-only console query); grants on emulators only count for TestingAgent's ta-* AVDs.
   for (const d of devices.filter(d => d.kind === 'emulator')) {
-    const name = (await run(adb, ['-s', d.id, 'emu', 'avd', 'name'], {timeout: 5000})).stdout.split('\n')[0]?.trim();
-    if (name && /^[A-Za-z0-9._-]{1,60}$/.test(name)) d.avdName = name;
+    const response = await run(adb, ['-s', d.id, 'emu', 'avd', 'name'], {timeout: 5000});
+    if (response.code === 0) d.avdName = parseAvdName(response.stdout);
   }
   return devices;
 }

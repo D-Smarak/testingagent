@@ -5,10 +5,15 @@ import {checkAdbCommand} from '../../packages/worker/src/android/broker.ts';
 import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, latestAndroidFrame} from '../../packages/worker/src/android/diagnostics.ts';
 import {compileFlow} from '../../packages/worker/src/android/flow.ts';
 import {matrixOutcomes} from '../../packages/worker/src/engines/flutter/matrix.ts';
-import {avdMemoryGate} from '../../packages/worker/src/android/avd.ts';
+import {avdMemoryGate, parseAvdName} from '../../packages/worker/src/android/avd.ts';
 
 const dev = 'com.nepolive.nepo_live.dev';
 const yaml = (commands: string) => `appId: ${dev}\n---\n${commands}\n`;
+
+test('the ADB emulator console name parses CRLF without accepting console errors', () => {
+  assert.equal(parseAvdName('ta-small-phone\r\nOK\r\n'), 'ta-small-phone');
+  assert.equal(parseAvdName('KO: invalid request\r\n'), undefined);
+});
 
 test('the emulator floor cannot be lowered, rounded up, or disabled by bad configuration', () => {
   const mib = 1024 ** 2;

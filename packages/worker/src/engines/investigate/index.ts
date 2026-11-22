@@ -25,18 +25,50 @@ const PERF_CHILD = fileURLToPath(new URL('web-performance-child.ts', import.meta
 const REPORT = 'investigation-probes.json';
 const SUBMIT = 'submit_investigation';
 
+const units: Record<Extract<InvestigationObservation, {kind: 'metric'}>['unit'], string> = {
+  ms: '(?:ms|milliseconds?)', bytes: 'bytes?', count: 'count',
+  status: 'status', 'minor-units': 'minor[ -]units?', KiB: 'KiB', percent: '(?:%|percent)',
+};
+const regexLiteral = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Allow exact observations in prose when both the referenced value and its unit match. */
+function claimText(raw: string, cited: InvestigationObservation[]) {
+  let remaining = raw.replace(/\{\{([a-z0-9.-]+)\}\}/g, (original, id: string) =>
+    cited.some(o => o.id === id) ? '' : original);
+  if (/\{\{|\}\}/.test(remaining)) return undefined;
+  for (const o of cited) {
+    if (o.kind === 'source') remaining = remaining.replaceAll(`${o.repo}/${o.file}:${o.line}`, '').replaceAll('`' + o.quote + '`', '');
+    else if (o.kind === 'log') remaining = remaining.replaceAll('`' + o.quote + '`', '');
+    else {
+      const value = regexLiteral(String(o.value));
+      const countKind = o.unit === 'count' ? /\b(record|sample|request|frame)s?\b/i.exec(o.label)?.[1] : undefined;
+      const unit = countKind ? `(?:count|${countKind}s?)` : units[o.unit];
+      const form = o.unit === 'status' ? `(?:HTTP|status)[ \\t]+${value}` : `${value}[ \\t]*${unit}`;
+      remaining = remaining.replace(new RegExp(`(?<![\\p{L}\\d.,+−-])${form}(?![\\p{L}\\d])`, 'giu'), '');
+    }
+  }
+  if (/\d/.test(remaining)) return undefined;
+  const expanded = raw.replace(/\{\{([a-z0-9.-]+)\}\}/g, (_, id: string) => {
+    const observation = cited.find(o => o.id === id)!;
+    return observation.kind === 'metric' ? `${observation.value} ${observation.unit}` : observation.kind === 'source'
+      ? `${observation.repo}/${observation.file}:${observation.line}` : observation.quote;
+  });
+  const rendered = cleanUntrusted(expanded).trim();
+  return rendered.length && rendered.length <= 500 ? rendered : undefined;
+}
+
 export function groundInvestigation(raw: unknown, observations: InvestigationObservation[]) {
   const parsed = investigationSubmissionSchema.safeParse(raw);
   if (!parsed.success) return {status: 'inconclusive' as const, claims: [], rejectedClaims: 0, synthesisReason: 'The model did not return the required structured answer'};
-  const available = new Set(observations.map(o => o.id));
+  const available = new Map(observations.map(o => [o.id, o]));
   const claims = parsed.data.claims.flatMap(claim => {
     if (new Set(claim.observationIds).size !== claim.observationIds.length || claim.observationIds.some(id => !available.has(id))) return [];
-    // Exact numbers appear only as structured evidence. The model supplies interpretation and proposals.
-    if ([claim.interpretation, claim.verification, claim.proposal].some(text => text && /\d/.test(text))) return [];
-    const interpretation = cleanUntrusted(claim.interpretation).trim();
-    const verification = cleanUntrusted(claim.verification).trim();
-    const proposal = claim.proposal ? cleanUntrusted(claim.proposal).trim() : undefined;
-    return interpretation && verification ? [{...claim, interpretation, verification, ...(proposal ? {proposal} : {})}] : [];
+    const cited = claim.observationIds.map(id => available.get(id)!);
+    const interpretation = claimText(claim.interpretation, cited);
+    const verification = claimText(claim.verification, cited);
+    const proposal = claim.proposal ? claimText(claim.proposal, cited) : undefined;
+    return interpretation && verification && (!claim.proposal || proposal)
+      ? [{...claim, interpretation, verification, ...(proposal ? {proposal} : {})}] : [];
   });
   const rejectedClaims = parsed.data.claims.length - claims.length;
   const status = !claims.length || parsed.data.verdict === 'inconclusive' ? 'inconclusive' : rejectedClaims ? 'partial' : parsed.data.verdict;
@@ -270,7 +302,7 @@ export async function investigate(job: any, signal?: AbortSignal, ctx: EngineCon
         tools: [{type: 'function', function: {name: SUBMIT, description: 'Ground an interpretation in the supplied observation IDs.', parameters}}],
         tool_choice: {type: 'function', function: {name: SUBMIT}},
         messages: [
-          {role: 'system', content: 'Use the observations to answer the question. Cite only observation IDs. Keep numbers out of prose because the renderer supplies verified measurements. Label causal explanations as hypotheses. State a verification step and put proposed changes in the proposal field. Respect the stated boundaries. ' + UNTRUSTED_RULE},
+          {role: 'system', content: 'Use the observations to answer the question. In observationIds list the exact supplied IDs. In prose place {{observation-id}} where a verified source, log line or number belongs. Use the literal supplied ID inside the braces and include it in observationIds. Avoid typing additional numbers, even in a proposed test. Label causal explanations as hypotheses. State a verification step and respect probe boundaries. ' + UNTRUSTED_RULE},
           {role: 'user', content: untrustedSnippet(JSON.stringify(promptData), 'investigation', 50_000)},
         ],
       }, {signal, timeoutMs: 90_000});

@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {setTimeout as delay} from 'node:timers/promises';
 import {DeviceBroker} from '../../android/broker.ts';
+import {parseAvdName} from '../../android/avd.ts';
 import {jobPackage} from '../../android/policy.ts';
 import {evidenceDir, logEvidence} from '../../runtime.ts';
 import type {EngineContext} from '../types.ts';
@@ -38,8 +39,8 @@ export async function androidProfile(job: any, signal?: AbortSignal, ctx: Engine
   const pkg = jobPackage(job);
   const broker = new DeviceBroker(job.device_id, pkg, ctx.guard, signal);
   const declared = await broker.adb(['emu', 'avd', 'name'], {timeout: 5000});
-  const profile = declared.stdout.trim().split('\n')[0];
-  if (declared.code !== 0 || !/^ta-[a-z0-9-]+$/.test(profile))
+  const profile = parseAvdName(declared.stdout);
+  if (declared.code !== 0 || !profile || !/^ta-[a-z0-9-]+$/.test(profile))
     return {status: 'blocked' as const, summary: 'The running emulator is outside the TestingAgent AVD grant', evidence: []};
   if (operation === 'observe') await broker.assertForeground();
   else {
