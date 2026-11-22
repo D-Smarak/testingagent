@@ -15,7 +15,8 @@ before(async () => {
     {probe: {surface: 'security', location: 'src/config.ts:12', deviceProfile: 'repo', defectClass: 'secret-in-source'}, status: 'failed', severity: 'P3', signature: 'generic-api-key'},
     {probe: {surface: 'web', location: '/ok', deviceProfile: 'web-mobile', defectClass: 'http-5xx'}, status: 'passed'},
   ];
-  const job = await h.admin('POST', '/api/v1/jobs', {projectId: p.body.id, engine: 'web', environment: 'local'});
+  const job = await h.admin('POST', '/api/v1/jobs', {projectId: p.body.id, engine: 'web', environment: 'local',
+    input: {routes: ['/orders'], viewports: ['web-mobile']}});
   const lease = await w.call('POST', '/api/v1/worker/lease', {});
   assert.equal((await w.call('POST', '/api/v1/worker/result', {jobId: job.body.id, fence: lease.body.job.fence, result: {status: 'failed', summary: 'it', evidence: [], assertions}})).status, 200);
 });
@@ -26,6 +27,7 @@ test('the dossier lists open incidents by severity with correlation ids; HTML is
   assert.equal(json.status, 200);
   assert.deepEqual(json.body.incidents.map((i: any) => i.severity), ['P1', 'P3']);
   assert.ok(json.body.incidents.every((i: any) => /^[0-9a-f-]{36}$/.test(i.correlationId)));
+  assert.ok(json.body.incidents.every((i: any) => i.reproduction.command === `testingagent reproduce ${i.correlationId} --wait`));
   assert.equal(json.body.scope.productionExecution, false);
   assert.ok(json.body.coverage.some((c: any) => c.surface === 'web' && c.passed === 1 && c.failed === 1));
   const html = await h.app.inject({method: 'GET', url: '/api/v1/projects/it-dossier/dossier?format=html', headers: {authorization: 'Bearer ' + (await import('../../apps/coordinator/src/config.ts')).runtime.adminToken}});
@@ -34,6 +36,24 @@ test('the dossier lists open incidents by severity with correlation ids; HTML is
   assert.ok(html.body.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.ok(!/(src|href)="https?:\/\/(?!127\.0\.0\.1|localhost)/.test(html.body), 'no external resources');
   assert.match(html.body, /Pages never show server errors/);
+});
+
+test('reproduction uses the saved input without modifying the original job', async () => {
+  const dossier = (await h.admin('GET', '/api/v1/projects/it-dossier/dossier?format=json')).body;
+  const parentId = dossier.incidents[0].correlationId;
+  const parent = (await h.admin('GET', '/api/v1/jobs/' + parentId)).body;
+  const replay = await h.admin('POST', `/api/v1/jobs/${parentId}/reproduce`, {});
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.notEqual(replay.body.id, parentId);
+  assert.equal(replay.body.parentJobId, parentId);
+  const child = (await h.admin('GET', '/api/v1/jobs/' + replay.body.id)).body;
+  assert.deepEqual(child.input, parent.input);
+  assert.equal(child.environment_id, parent.environment_id);
+  assert.equal(child.parent_job_id, parentId);
+  assert.equal(child.max_attempts, 1);
+  assert.equal((await h.admin('GET', '/api/v1/jobs/' + parentId)).body.status, 'failed');
+  assert.equal((await h.admin('POST', `/api/v1/jobs/${replay.body.id}/reproduce`, {})).status, 409);
+  await h.admin('POST', `/api/v1/jobs/${replay.body.id}/cancel`, {});
 });
 
 test('SARIF 2.1.0 export: one rule per defect class, physical locations for file findings', async () => {
@@ -60,6 +80,11 @@ test('blocked investigations are exported without opening incidents and history 
     VALUES(gen_random_uuid(),$1,$2,'android-profile','{}','passed',$3) RETURNING id`, [
     p.body.id, p.body.environments[0].id, {details: {profile: 'ta-fixture', frames: 12, buildP95Ms: 9.25, pssKiB: 31000}},
   ])).rows[0].id;
+  const trace = [{peer: 'sender', type: 'receipt', ms: 20}];
+  const wsId = (await h.db.query(`INSERT INTO jobs(id,project_id,environment_id,engine,input,status,result)
+    VALUES(gen_random_uuid(),$1,$2,'ws-scenario','{"scenario":"synthetic-delivery"}','passed',$3) RETURNING id`, [
+    p.body.id, p.body.environments[0].id, {details: {scenario: 'synthetic-delivery', stats: {deliveredMs: 20}, trace}},
+  ])).rows[0].id;
   const iw = await h.worker(['investigate']);
   const job = await h.admin('POST', '/api/v1/jobs', {projectId: p.body.id, engine: 'investigate', environment: 'local', input: {question}});
   assert.equal(job.status, 200);
@@ -68,6 +93,8 @@ test('blocked investigations are exported without opening incidents and history 
   assert.deepEqual(lease.body.job.investigationHistory.all, {open: 0, diagnosed: 0, visited: 0});
   assert.deepEqual(lease.body.job.investigationProfiles.map((r: any) => [r.id, r.profile, r.frames, r.buildP95Ms]),
     [[profileId, 'ta-fixture', 12, 9.25]]);
+  assert.deepEqual(lease.body.job.investigationSocketHistory.map((r: any) => [r.id, r.stats.deliveredMs, r.trace]),
+    [[wsId, 20, trace]]);
   const data = {
     question, recipe: 'speed', status: 'blocked', synthesisReason: 'Fixture quota unavailable',
     probes: [{id: 'history', kind: 'history', status: 'measured'}],

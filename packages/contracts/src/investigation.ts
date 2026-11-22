@@ -31,6 +31,8 @@ export const investigationProbeSchema = z.discriminatedUnion('kind', [
     }).optional()}),
   z.strictObject({id: slug, kind: z.literal('websocket'), path: targetPath, holdMs: z.number().int().min(100).max(65000),
     roles: z.tuple([z.literal('userA'), z.literal('userB')]).optional()}),
+  z.strictObject({id: slug, kind: z.literal('websocket-history'), scenario: slug,
+    maxAgeMinutes: z.number().int().min(1).max(1440).default(120)}),
   z.strictObject({id: slug, kind: z.literal('web-performance'), route: targetPath, viewport: slug}),
   z.strictObject({id: slug, kind: z.literal('android-profile'), profile: slug.optional(), maxAgeMinutes: z.number().int().min(1).max(1440).default(60)}),
   z.strictObject({id: slug, kind: z.literal('history'), surface: z.enum(['web', 'api', 'websocket', 'flutter', 'android']).optional()}),

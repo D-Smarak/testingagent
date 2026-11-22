@@ -71,7 +71,8 @@ export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineCo
     if (!fs.existsSync(jar)) fs.copyFileSync(path.join(wrapperCache, 'gradle/wrapper/gradle-wrapper.jar'), jar);
     const wrapper = fs.readFileSync(gradlew, 'utf8');
     if (!wrapper.startsWith('#!/')) throw Error('Expected a Unix Gradle wrapper');
-    fs.writeFileSync(gradlew, wrapper.replace('\n', '\nset -- --offline "$@"\n'));
+    // A persistent Gradle JVM can keep several GiB resident after the job releases its worker lane.
+    fs.writeFileSync(gradlew, wrapper.replace('\n', '\nset -- --offline --no-daemon "$@"\n'));
     fs.chmodSync(gradlew, 0o700);
     const webSocket = origin.origin.replace(/^https:/, 'wss:');
     ctx.guard?.assertValid();

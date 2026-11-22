@@ -5,9 +5,19 @@ import {checkAdbCommand} from '../../packages/worker/src/android/broker.ts';
 import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, latestAndroidFrame} from '../../packages/worker/src/android/diagnostics.ts';
 import {compileFlow} from '../../packages/worker/src/android/flow.ts';
 import {matrixOutcomes} from '../../packages/worker/src/engines/flutter/matrix.ts';
+import {avdMemoryGate} from '../../packages/worker/src/android/avd.ts';
 
 const dev = 'com.nepolive.nepo_live.dev';
 const yaml = (commands: string) => `appId: ${dev}\n---\n${commands}\n`;
+
+test('the emulator floor cannot be lowered, rounded up, or disabled by bad configuration', () => {
+  const mib = 1024 ** 2;
+  for (const configured of [undefined, '', '1', '-100', 'invalid', 'Infinity'])
+    assert.deepEqual(avdMemoryGate(6144 * mib - 1, configured), {freeMiB: 6143, needMiB: 6144, allowed: false});
+  assert.equal(avdMemoryGate(6144 * mib).allowed, true);
+  assert.equal(avdMemoryGate(7000 * mib, '7000.1').allowed, false);
+  assert.equal(avdMemoryGate(Number.NaN).allowed, false);
+});
 
 test('Android startup compiles nested flows, keyboard keys, and package-specific app links', () => {
   const startup = fs.readFileSync('targets/nepolive/flutter/flows/startup.yaml', 'utf8');
@@ -36,6 +46,8 @@ test('Android flows refuse system actions, interpolation, dynamic commands and f
     '- tapOn: {text: one, text: two}',
   ]) assert.throws(() => compileFlow(yaml(commands), dev), commands);
   assert.throws(() => checkAdbCommand(['shell', 'input', 'keyevent', 'KEYCODE_HOME'], dev));
+  assert.doesNotThrow(() => checkAdbCommand(['shell', 'date', '+%s'], dev));
+  assert.throws(() => checkAdbCommand(['shell', 'date', '012312002026'], dev));
   assert.doesNotThrow(() => checkAdbCommand(['shell', '-tt', 'uiautomator', 'dump', '/dev/tty'], dev));
   assert.throws(() => checkAdbCommand(['shell', '-tt', 'uiautomator', 'dump', '/data/local/tmp/window.xml'], dev));
   assert.throws(() => checkAdbCommand(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', 'nepolive:/invite', '-p', 'com.nepolive.nepo_live'], dev));

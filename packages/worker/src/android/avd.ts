@@ -21,6 +21,13 @@ const NAME = /^ta-[a-z0-9-]{1,40}$/;
 const avdHome = () => process.env.ANDROID_AVD_HOME || path.join(os.homedir(), '.android/avd');
 const tool = (...p: string[]) => path.join(sdk, ...p);
 
+export function avdMemoryGate(availableBytes: number, requestedMinimum?: string) {
+  const configured = Number(requestedMinimum);
+  const needMiB = Number.isFinite(configured) ? Math.max(6144, Math.ceil(configured)) : 6144;
+  const freeMiB = Math.floor(availableBytes / 1024 ** 2);
+  return {freeMiB, needMiB, allowed: Number.isFinite(freeMiB) && freeMiB >= needMiB};
+}
+
 export async function avdList() {
   const r = await run(tool('emulator/emulator'), ['-list-avds'], {timeout: 20000});
   const running = await runningAvds();
@@ -61,9 +68,8 @@ export async function avdStart(name: string, timeoutMs = 360_000) {
   if (running.has(name)) return {name, serial: running.get(name)!, alreadyRunning: true};
   // An emulator needs its guest RAM plus QEMU overhead. Booting it into a nearly full machine triggered a global OOM
   // that killed the owner's desktop session (2026-11-21), so a large margin must be free first.
-  const needMiB = Number(process.env.TESTINGAGENT_AVD_MIN_FREE_MIB || 6144);
-  const freeMiB = Math.round(availableMemoryBytes() / 1024 / 1024);
-  if (freeMiB < needMiB) throw Error(`Refusing to boot ${name}: ${freeMiB} MiB available, ${needMiB} MiB required (guest 2048 MiB + QEMU + host margin)`);
+  const {needMiB, freeMiB, allowed} = avdMemoryGate(availableMemoryBytes(), process.env.TESTINGAGENT_AVD_MIN_FREE_MIB);
+  if (!allowed) throw Error(`Refusing to boot ${name}: ${freeMiB} MiB available, ${needMiB} MiB required (guest 2048 MiB + QEMU + host margin)`);
   if (running.size) throw Error(`Another emulator is running (${[...running.keys()].join(', ')}); stop it first`);
   const log = fs.openSync(path.join(os.tmpdir(), `testingagent-${name}.log`), 'a');
   // Through oom-first.py: under memory pressure the emulator is killed before the owner's desktop applications.

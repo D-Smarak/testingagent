@@ -8,7 +8,7 @@ import {audit} from '../services/audit.ts';
 import {hasGrant, isDeviceEngine} from '../services/devices.ts';
 import {decideJob, resolveEnvironment} from '../services/policy.ts';
 import {completeJob, finalizeEvidence, REQUIRED_REPAIR_EVIDENCE} from '../services/results.ts';
-import {diagnoseInputs, incidentHistory, investigationHistory, investigationProfiles, uxInputs} from '../services/analysis.ts';
+import {diagnoseInputs, incidentHistory, investigationHistory, investigationProfiles, investigationSocketHistory, uxInputs} from '../services/analysis.ts';
 import {GetObjectCommand} from '@aws-sdk/client-s3';
 import type {Deps} from './types.ts';
 
@@ -136,6 +136,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket}: Deps)
       const diagnose = job.engine === 'diagnose' ? await diagnoseInputs(c, job) : undefined;
       const history = job.engine === 'investigate' ? await investigationHistory(c, job.project_id, env.id!) : undefined;
       const profiles = job.engine === 'investigate' ? await investigationProfiles(c, job.project_id, env.id!) : undefined;
+      const socketHistory = job.engine === 'investigate' ? await investigationSocketHistory(c, job.project_id, env.id!) : undefined;
       if (diagnose) await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'diagnose_inputs',$2)", [job.id, {incidentIds: diagnose.incidents.map(i => i.id), artifactIds: diagnose.incidents.map(i => i.correlatedLogsArtifactId).filter(Boolean)}]);
       const ux = job.engine === 'ux-review' ? await uxInputs(c, job) : undefined;
       if (ux) await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'ux_inputs',$2)", [job.id, {artifactIds: ux.images.map(i => i.artifactId), sha256: ux.images.map(i => i.sha256), sources: ux.sources}]);
@@ -154,6 +155,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket}: Deps)
           ...(diagnose ? {diagnose} : {}),
           ...(history ? {investigationHistory: history} : {}),
           ...(profiles ? {investigationProfiles: profiles} : {}),
+          ...(socketHistory ? {investigationSocketHistory: socketHistory} : {}),
           ...(ux ? {uxInputs: ux} : {}),
         },
       };

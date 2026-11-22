@@ -480,6 +480,10 @@ export async function modelRequest(jobId: string, body: any, deps: {pool?: pg.Po
       skip('skipped:unprobed');
       continue;
     }
+    // A known paid primary remains a policy denial while the provider's free quota is exhausted.
+    const primaryCatalog = isPrimary && budget.freeOnly ? await catalogEntry(id, {pool, freeOnly: true}) : undefined;
+    if (primaryCatalog?.entry && !zeroPriced(primaryCatalog.entry))
+      throw Error('Free-only policy rejects nonzero model pricing');
     const cooled = cooldowns.get(id);
     if (cooled && cooled.until > gateway.now()) {
       skip('skipped:cooldown');
@@ -494,7 +498,7 @@ export async function modelRequest(jobId: string, body: any, deps: {pool?: pg.Po
       skip('skipped:key-unavailable');
       continue;
     }
-    const {entry: model, reason} = await catalogEntry(id, {pool, freeOnly: !!budget.freeOnly});
+    const {entry: model, reason} = primaryCatalog ?? await catalogEntry(id, {pool, freeOnly: !!budget.freeOnly});
     if (!model) {
       if (isPrimary && candidates.length === 1) throw Error(reason === 'not-in-catalog' ? 'Configured model unavailable' : `Configured model unavailable (${reason})`);
       skip('skipped:' + reason);

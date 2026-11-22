@@ -46,7 +46,7 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
     if (a1 === 'dumpsys' && a2 === 'gfxinfo' && own(a3) && (args.length === 4 || (args.length === 5 && ['reset', 'framestats'].includes(args[4])))) return;
     if (a1 === 'dumpsys' && a2 === 'meminfo' && own(a3) && args.length === 4) return;
     if (a1 === 'pidof' && own(a2) && args.length === 3) return;
-    if (a1 === 'date' && args.length <= 3) return;
+    if (a1 === 'date' && (args.length === 2 || (args.length === 3 && a2 === '+%s'))) return;
     if (a1 === 'am' && a2 === 'start' && a3 === '-n' && args.length === 5 && pkg && args[4].startsWith(pkg + '/')) return;
     if (a1 === 'am' && a2 === 'start' && a3 === '-a' && args.length === 9 &&
         args[4] === 'android.intent.action.VIEW' && args[5] === '-d' && /^[a-z0-9:/._-]+$/i.test(args[6]) &&

@@ -41,6 +41,18 @@ export async function investigationProfiles(db: Q, projectId: string, environmen
   return rows;
 }
 
+export async function investigationSocketHistory(db: Q, projectId: string, environmentId: string) {
+  const {rows} = await db.query(
+    `SELECT DISTINCT ON (input->>'scenario') id, input->>'scenario' AS scenario, updated_at AS "measuredAt", status,
+      result->'details'->'stats' AS stats,
+      jsonb_path_query_array(COALESCE(result->'details'->'trace','[]'::jsonb), '$[0 to 31]') AS trace
+    FROM jobs WHERE project_id=$1 AND environment_id=$2 AND engine='ws-scenario'
+      AND status IN ('passed','blocked') AND updated_at>now()-interval '24 hours'
+      AND result->'details'->>'scenario'=input->>'scenario'
+    ORDER BY input->>'scenario', updated_at DESC LIMIT 12`, [projectId, environmentId]);
+  return rows;
+}
+
 /** Bounded history for one incident: the incident, its recent occurrences and sibling incidents on the same probe. */
 export async function incidentHistory(db: Q, projectId: string, incidentId: string) {
   const incident = (await db.query('SELECT id,probe_key,location,defect_class,device_profile,severity,status,title,occurrence_count,reopen_count,first_seen_at,last_seen_at,resolution FROM incidents WHERE id=$1 AND project_id=$2', [incidentId, projectId])).rows[0];

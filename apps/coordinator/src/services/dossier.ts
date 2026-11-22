@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import {GetObjectCommand, type S3Client} from '@aws-sdk/client-s3';
 import {redact as redactText} from '../config.ts';
-import {ANDROID_PACKAGE_ALLOWLIST, investigationReportSchema, type InvestigationReport} from '../../../../packages/contracts/src/index.ts';
+import {ANDROID_PACKAGE_ALLOWLIST, ENGINE_POLICY, investigationReportSchema, type InvestigationReport} from '../../../../packages/contracts/src/index.ts';
 
 /**
  * Engineering Bug Dossier: one self-contained view of a project's open findings with their evidence, plus a
@@ -12,6 +12,7 @@ export type DossierIncident = {
   id: string; title: string; severity: string; status: string; surface: string; location: string; deviceProfile: string; defectClass: string;
   signature: string | null; occurrences: number; reopenCount: number; firstSeen: string; lastSeen: string; environment: string | null;
   correlationId: string | null; engine: string | null; evidence: {name: string; sha256: string; size: number; url: string}[]; screenshot?: string;
+  lastRunSummary?: string; reproduction?: {command: string; verification: string};
   diagnosis?: DossierDiagnosis;
 };
 /** Latest read-only diagnosis (grounded preferred). Citations were verified against the real files by the worker. */
@@ -67,7 +68,9 @@ export async function buildDossier(db: pg.Pool, opts: {project: string; publicUr
      FROM jobs WHERE project_id=$1 AND created_at > now() - make_interval(days => $2) ORDER BY engine, created_at DESC`, [project.id, days])).rows;
   const screens = (await db.query('SELECT surface, count(DISTINCT location)::int AS locations, count(DISTINCT device_profile)::int AS profiles FROM screen_coverage WHERE project_id=$1 GROUP BY surface ORDER BY surface', [project.id])).rows;
   const rows = (await db.query(
-    `SELECT i.*, j.engine FROM incidents i LEFT JOIN jobs j ON j.id=COALESCE(i.last_job_id,i.job_id)
+    `SELECT i.*, j.engine, j.status AS job_status, j.device_id AS job_device, j.result->>'summary' AS job_summary,
+      (j.input->>'mutatingHttp'='true' OR j.input->>'clearState'='true') IS TRUE AS job_input_mutates
+     FROM incidents i LEFT JOIN jobs j ON j.id=COALESCE(i.last_job_id,i.job_id)
      WHERE i.project_id=$1 AND i.status NOT IN ('resolved','dismissed') ORDER BY i.last_seen_at DESC`, [project.id])).rows;
   rows.sort((a, b) => (SEVERITY_ORDER.indexOf(a.severity ?? 'P2') - SEVERITY_ORDER.indexOf(b.severity ?? 'P2')) || b.occurrence_count - a.occurrence_count);
   const investigations = (await db.query(
@@ -83,12 +86,14 @@ export async function buildDossier(db: pg.Pool, opts: {project: string; publicUr
     `SELECT DISTINCT ON (incident_id) * FROM incident_diagnoses WHERE incident_id=ANY($1::uuid[])
      ORDER BY incident_id, (status='grounded') DESC, created_at DESC`, [rows.map(r => r.id)])).rows : [];
   const diagnoses = new Map(diagnosisRows.map(d => [d.incident_id, {
-    status: d.status, verdict: d.verdict, confidence: d.confidence, summary: redactText(d.summary), rootCause: redactText(d.root_cause), suggestedFix: redactText(d.suggested_fix), invariant: d.invariant,
+    status: d.status, verdict: d.verdict, confidence: d.confidence, summary: redactText(d.summary),
+    rootCause: d.status === 'grounded' ? redactText(d.root_cause) : '', suggestedFix: d.status === 'grounded' ? redactText(d.suggested_fix) : '', invariant: d.invariant,
     citations: (d.citations ?? []).map((c: any) => ({repo: c.repo, file: c.file, line: c.line, quote: redactText(c.quote), role: c.role})), rejectedCitations: (d.rejected_citations ?? []).length,
     logQuotes: (d.log_quotes ?? []).map((q: string) => redactText(q)), model: d.model, jobId: d.job_id, at: new Date(d.created_at).toISOString(),
   } satisfies DossierDiagnosis]));
   let shots = 0;
   const incidents: DossierIncident[] = [];
+  const localEnvironments = new Set(envs.filter(e => e.kind === 'local').map(e => e.id));
   for (const r of rows) {
     const jobId = r.last_job_id ?? r.job_id;
     const files = byJob.get(jobId) ?? [];
@@ -97,9 +102,14 @@ export async function buildDossier(db: pg.Pool, opts: {project: string; publicUr
       deviceProfile: r.device_profile ?? 'any', defectClass: r.defect_class ?? 'legacy', signature: r.signature ? redactText(r.signature) : null,
       occurrences: r.occurrence_count, reopenCount: r.reopen_count, firstSeen: new Date(r.first_seen_at ?? r.created_at).toISOString(), lastSeen: new Date(r.last_seen_at ?? r.updated_at).toISOString(),
       environment: envName.get(r.environment_id) ?? null, correlationId: jobId ?? null, engine: r.engine ?? null,
+      ...(r.job_summary ? {lastRunSummary: redactText(r.job_summary).slice(0, 300)} : {}),
       evidence: files.filter(f => !/^raw-/.test(f.name)).slice(0, 12).map(f => ({name: f.name, sha256: f.sha256, size: Number(f.size), url: `${opts.publicUrl}/api/v1/artifacts/${f.id}`})),
       diagnosis: diagnoses.get(r.id),
     };
+    if (jobId && r.probe_key && localEnvironments.has(r.environment_id) && !r.job_device && !r.job_input_mutates &&
+        ['passed', 'failed', 'blocked'].includes(r.job_status) && ENGINE_POLICY[r.engine as keyof typeof ENGINE_POLICY] === 'observe')
+      incident.reproduction = {command: `testingagent reproduce ${jobId} --wait`,
+        verification: 'Verify a passing assertion for this location, profile and defect class in the new job.'};
     // Screenshots only for page/screen findings, matched to the incident's location when the file name allows it.
     if (opts.s3 && opts.bucket && shots < (opts.maxScreenshots ?? 24) && ['web', 'flutter', 'android'].includes(incident.surface)) {
       const slug = incident.location.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
@@ -148,15 +158,17 @@ export function renderDossierHtml(d: Dossier) {
 <dt>Signature</dt><dd><code>${esc(i.signature ?? '-')}</code></dd><dt>Environment</dt><dd>${esc(i.environment ?? '-')}</dd>
 <dt>First / last seen</dt><dd>${esc(i.firstSeen.slice(0, 16).replace('T', ' '))} / ${esc(i.lastSeen.slice(0, 16).replace('T', ' '))} UTC${i.reopenCount ? ` · reopened ${i.reopenCount}×` : ''}</dd>
 <dt>Correlation</dt><dd><code>X-TestingAgent-Run: ${esc(i.correlationId ?? '-')}</code> (${esc(i.engine ?? '-')})</dd>
-<dt>Repro</dt><dd>Re-run engine <code>${esc(i.engine ?? '-')}</code> on <code>${esc(i.location)}</code> with profile <code>${esc(i.deviceProfile)}</code>; expect <code>${esc(i.defectClass)}</code>.</dd>
+${i.lastRunSummary ? `<dt>Last run</dt><dd>${esc(i.lastRunSummary)}</dd>` : ''}
+<dt>Repro</dt><dd>${i.reproduction ? `<code>${esc(i.reproduction.command)}</code>` : `Use the recorded job for engine <code>${esc(i.engine ?? '-')}</code>, location <code>${esc(i.location)}</code> and profile <code>${esc(i.deviceProfile)}</code>.`}</dd>
+${i.reproduction ? `<dt>Verify</dt><dd>${esc(i.reproduction.verification)}</dd>` : ''}
 <dt>Evidence</dt><dd>${i.evidence.length ? i.evidence.map(e => `<a href="${esc(e.url)}">${esc(e.name)}</a> <small>${esc(e.sha256.slice(0, 12))}…</small>`).join('<br>') : '-'}</dd></dl>
 ${i.diagnosis ? diagnosisHtml(i.diagnosis) : ''}
 ${i.screenshot ? `<img alt="Screenshot for ${esc(i.location)}" src="${i.screenshot}">` : ''}</details>`;
   const diagnosisHtml = (g: DossierDiagnosis) => `<div class="diag diag-${esc(g.status)}"><strong>Diagnosis</strong> <span class="meta">${esc(g.status)} · ${esc(g.verdict)}${g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : ''} · ${esc(g.model ?? '-')} · job <code>${esc(g.jobId.slice(0, 8))}</code></span>
-<p>${esc(g.summary)}</p>${g.rootCause ? `<p><em>Root cause.</em> ${esc(g.rootCause)}</p>` : ''}
+<p>${esc(g.summary)}</p>${g.status === 'grounded' && g.rootCause ? `<p><em>Root cause.</em> ${esc(g.rootCause)}</p>` : ''}
 ${g.citations.length ? `<ul class="cites">${g.citations.map(c => `<li><code>${esc(c.repo)}/${esc(c.file)}:${c.line}</code> <small>${esc(c.role)}</small><br><code class="q">${esc(c.quote)}</code></li>`).join('')}</ul>` : ''}
 ${g.logQuotes.length ? `<p><em>Correlated logs.</em></p><ul class="cites">${g.logQuotes.map(q => `<li><code class="q">${esc(q)}</code></li>`).join('')}</ul>` : ''}
-${g.suggestedFix ? `<p><em>Suggested fix (not applied).</em> ${esc(g.suggestedFix)}</p>` : ''}
+${g.status === 'grounded' && g.suggestedFix ? `<p><em>Suggested fix (not applied).</em> ${esc(g.suggestedFix)}</p>` : ''}
 <p class="meta">${g.citations.length} verified citation(s)${g.rejectedCitations ? `, ${g.rejectedCitations} rejected by grounding` : ''}${g.invariant ? ` · invariant ${esc(g.invariant)}` : ''}. ${g.verdict === 'not-a-bug' ? 'Owner review needed; nothing was dismissed.' : ''}</p></div>`;
   const investigationHtml = (i: DossierInvestigation) => `<details class="inc"><summary>${esc(i.question)} <span class="meta">${esc(i.status)} · ${esc(i.environment ?? '')}</span></summary>
 <p class="meta">Job <code>${esc(i.jobId)}</code> · recipe <code>${esc(i.recipe)}</code></p>
@@ -228,7 +240,9 @@ export function renderSarif(d: Dossier, version = '0.2.0') {
           ...(i.diagnosis?.citations.length ? {relatedLocations: i.diagnosis.citations.map((c, n) => ({id: n, message: {text: `${c.role}: ${c.quote}`.slice(0, 300)},
             physicalLocation: {artifactLocation: {uri: `${c.repo}/${c.file}`}, region: {startLine: c.line}}}))} : {}),
           properties: {severity: i.severity, surface: i.surface, deviceProfile: i.deviceProfile, occurrences: i.occurrences, environment: i.environment, correlationId: i.correlationId,
-            ...(i.diagnosis ? {diagnosis: {status: i.diagnosis.status, verdict: i.diagnosis.verdict, confidence: i.diagnosis.confidence, summary: i.diagnosis.summary, jobId: i.diagnosis.jobId}} : {})},
+            lastRunSummary: i.lastRunSummary, reproduction: i.reproduction,
+            ...(i.diagnosis ? {diagnosis: {status: i.diagnosis.status, verdict: i.diagnosis.verdict, confidence: i.diagnosis.confidence, summary: i.diagnosis.summary, jobId: i.diagnosis.jobId,
+              ...(i.diagnosis.status === 'grounded' ? {rootCause: i.diagnosis.rootCause, suggestedFix: i.diagnosis.suggestedFix} : {})}} : {})},
         };
       }),
     }],

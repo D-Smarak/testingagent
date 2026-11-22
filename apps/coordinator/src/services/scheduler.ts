@@ -40,11 +40,20 @@ export async function syncSchedules(db: Q, projectId: string, config: any) {
   return declared.length;
 }
 
-/** Least-recently-visited web routes: seeds never visited first, then the oldest visits. */
-export async function coverageRoutes(db: Q, projectId: string, environmentId: string | null, seeds: string[], n: number) {
-  const visited = new Map((await db.query("SELECT location, max(last_visited_at) AS at FROM screen_coverage WHERE project_id=$1 AND environment_id IS NOT DISTINCT FROM $2 AND surface='web' GROUP BY location",
-    [projectId, environmentId])).rows.map(r => [r.location, new Date(r.at).getTime()]));
-  return [...seeds].sort((a, b) => (visited.get(a) ?? 0) - (visited.get(b) ?? 0) || a.localeCompare(b)).slice(0, n);
+/** Rotate actual navigation attempts too. A redirect emits no page coverage and would otherwise win every slot. */
+export async function coverageRoutes(db: Q, projectId: string, environmentId: string | null, seeds: string[], n: number, targetId?: string) {
+  const {rows} = await db.query(`WITH attempted AS (
+    SELECT location,last_visited_at AS seen FROM screen_coverage
+    WHERE project_id=$1 AND environment_id IS NOT DISTINCT FROM $2 AND surface='web' AND location=ANY($3::text[])
+    UNION ALL
+    SELECT a.details#>>'{probe,location}',a.recorded_at FROM job_assertions a JOIN jobs j ON j.id=a.job_id
+    WHERE j.project_id=$1 AND j.environment_id IS NOT DISTINCT FROM $2
+      AND j.engine='web' AND ($4::text IS NULL OR j.target_id=$4)
+      AND a.status='failed' AND a.details#>>'{probe,surface}'='web'
+      AND a.details#>>'{probe,defectClass}'='auth-redirect' AND a.details#>>'{probe,location}'=ANY($3::text[])
+  ) SELECT location,max(seen) AS at FROM attempted GROUP BY location`, [projectId, environmentId, seeds, targetId ?? null]);
+  const lastAttempt = new Map(rows.map(r => [r.location, new Date(r.at).getTime()]));
+  return [...seeds].sort((a, b) => (lastAttempt.get(a) ?? 0) - (lastAttempt.get(b) ?? 0) || a.localeCompare(b)).slice(0, n);
 }
 
 /** A connected device of the requested kind holding a grant for the package (emulators must be TestingAgent-owned ta-* AVDs). */
@@ -152,7 +161,7 @@ async function runSlot(db: Q, s: any, now: number, random: () => number, forced:
     }
     if (j.engine === 'web' && j.coverageRoutes) {
       const seeds: string[] = target(j.target)?.routeSeeds ?? [];
-      if (seeds.length) input.routes = await coverageRoutes(db, s.project_id, s.environment_id, seeds, j.coverageRoutes);
+      if (seeds.length) input.routes = await coverageRoutes(db, s.project_id, s.environment_id, seeds, j.coverageRoutes, j.target);
     }
     let deviceId: string | undefined;
     if (isDeviceEngine(j.engine)) {

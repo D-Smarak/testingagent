@@ -50,6 +50,7 @@ def main():
     parser.add_argument("report", type=Path)
     parser.add_argument("--unit-only", action="store_true")
     parser.add_argument("--test", action="append", default=[], help="Run a specific integration test file")
+    parser.add_argument("--min-memory-mib", type=int, default=4096, help="Host headroom before launching integration services")
     args = parser.parse_args()
     root = Path.cwd()
     report = args.report.resolve()
@@ -91,8 +92,11 @@ def main():
                 unit += sorted(str(p.relative_to(scratch)) for p in (scratch / "tests/unit").glob("*.test.ts"))
                 return subprocess.run(["node_modules/.bin/tsx", "--test", "--test-concurrency=2", *unit],
                                       cwd=scratch, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=300).returncode
-            if available_mib() < 8192:
-                raise RuntimeError("Integration fixtures require at least 8192 MiB available during the scheduler soak")
+            available = available_mib()
+            minimum = max(4096, args.min_memory_mib)
+            if available < minimum:
+                log.write(f"Blocked by host memory: {available} MiB available, {minimum} MiB requested.\n")
+                return 2
             pg_env = scratch / "postgres.fixture"
             pg_env.write_text("POSTGRES_USER=testingagent\nPOSTGRES_PASSWORD=" + runtime["databasePassword"] + "\n")
             pg_env.chmod(0o600)

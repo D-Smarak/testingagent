@@ -109,6 +109,18 @@ test('a paid primary is rejected before any provider call (zero paid fallback)',
   assert.equal(sent.length, 0);
 });
 
+test('free quota cooldown preserves the paid-primary policy denial without a new metered attempt', async () => {
+  const before = await rows();
+  accountQuota.until = Date.now() + 60_000;
+  try {
+    await assert.rejects(() => request('acme/paid'), /Free-only policy rejects nonzero model pricing/);
+    assert.equal(sent.length, 0);
+    assert.deepEqual(await rows(), before);
+  } finally {
+    accountQuota.until = 0;
+  }
+});
+
 test('a non-transient provider error does not fail over and is recorded as uncertain', async () => {
   script = {'acme/primary:free': () => status(400)};
   await assert.rejects(() => request('acme/primary:free'), /Provider request failed \(400\)/);

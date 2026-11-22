@@ -5,7 +5,8 @@ import {jobPackage} from '../../android/policy.ts';
 import {evidenceDir, logEvidence} from '../../runtime.ts';
 import type {EngineContext} from '../types.ts';
 
-const inputSchema = z.strictObject({seconds: z.number().int().min(1).max(30).default(5)});
+const inputSchema = z.strictObject({seconds: z.number().int().min(1).max(30).default(5),
+  operation: z.enum(['observe', 'cold-start']).default('observe')});
 
 export function profileMetrics({logs, since, memory, top}: {logs: string; since: number; memory: string; top?: {pid: string; output: string}}) {
   const phases = logs.split('\n').flatMap(line => {
@@ -29,9 +30,9 @@ export function profileMetrics({logs, since, memory, top}: {logs: string; since:
     pssKiB: pss === undefined ? undefined : Number(pss), cpuPercent};
 }
 
-/** Bounded observation of a granted package already running on a TestingAgent AVD. */
+/** Bounded observation of a granted package on a TestingAgent AVD. */
 export async function androidProfile(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
-  const {seconds} = inputSchema.parse(job.input);
+  const {seconds, operation} = inputSchema.parse(job.input);
   if (job.environment?.kind !== 'local' || !/^emulator-\d+$/.test(job.device_id ?? ''))
     return {status: 'blocked' as const, summary: 'Profiling requires a TestingAgent-owned local AVD', evidence: []};
   const pkg = jobPackage(job);
@@ -40,11 +41,16 @@ export async function androidProfile(job: any, signal?: AbortSignal, ctx: Engine
   const profile = declared.stdout.trim().split('\n')[0];
   if (declared.code !== 0 || !/^ta-[a-z0-9-]+$/.test(profile))
     return {status: 'blocked' as const, summary: 'The running emulator is outside the TestingAgent AVD grant', evidence: []};
-  await broker.assertForeground();
+  if (operation === 'observe') await broker.assertForeground();
+  else {
+    const stopped = await broker.adb(['shell', 'am', 'force-stop', pkg], {timeout: 5000});
+    if (stopped.code !== 0) return {status: 'blocked' as const, summary: 'The granted package could not be stopped for cold-start measurement', evidence: []};
+  }
   const time = await broker.adb(['shell', 'date', '+%s'], {timeout: 5000});
   const since = Number(time.stdout.trim());
   if (time.code !== 0 || !Number.isFinite(since) || since < 1)
     return {status: 'blocked' as const, summary: 'Device clock unavailable for the profile window', evidence: []};
+  if (operation === 'cold-start') await broker.launch();
   await delay(seconds * 1000, undefined, {signal});
   await broker.assertForeground();
   const top = await broker.sampleCpu();
@@ -56,7 +62,7 @@ export async function androidProfile(job: any, signal?: AbortSignal, ctx: Engine
   const metrics = profileMetrics({logs: logcat?.code === 0 ? logcat.stdout : '', since,
     memory: memory.code === 0 ? memory.stdout : '', top: top?.pid === pid ? top : undefined});
   const complete = metrics.frames > 0 && metrics.pssKiB !== undefined && metrics.cpuPercent !== undefined;
-  const report = {profile, packageName: pkg, windowSeconds: seconds, ...metrics,
+  const report = {profile, packageName: pkg, operation, windowSeconds: seconds, ...metrics,
     boundary: complete ? undefined : 'The observation window did not contain every Flutter frame phase, memory and CPU sample'};
   return {status: complete ? 'passed' as const : 'blocked' as const, summary: report.boundary ?? 'Captured package-scoped Android profile metrics',
     details: report, assertions: [], evidence: [await logEvidence(evidenceDir(job.id), 'android-profile.json', JSON.stringify(report, null, 2))]};

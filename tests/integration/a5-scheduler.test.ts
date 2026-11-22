@@ -3,7 +3,7 @@ import test, {after, before} from 'node:test';
 import assert from 'node:assert/strict';
 import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {setup} from './harness.ts';
-import {tick} from '../../apps/coordinator/src/services/scheduler.ts';
+import {coverageRoutes, tick} from '../../apps/coordinator/src/services/scheduler.ts';
 import {retentionPlan, retentionRun} from '../../apps/coordinator/src/services/retention.ts';
 import {cooldowns, gateway, loadBreakers, modelRequest, quotas, setCooldown} from '../../apps/coordinator/src/models.ts';
 
@@ -202,4 +202,15 @@ test('model cooldowns and provider quotas survive a coordinator restart', async 
   assert.ok(quotas.openrouter.until > Date.now());
   cooldowns.clear();
   quotas.openrouter.until = 0;
+});
+
+test('a repeatedly redirected route yields to an untried seed without recording page coverage', async () => {
+  const job = await h.admin('POST', '/api/v1/jobs', {projectId, engine: 'web', environment: 'local', targetId: 'site'});
+  assert.equal(job.status, 200);
+  const probe = {surface: 'web', location: '/redirected', deviceProfile: 'web-desktop', defectClass: 'auth-redirect'};
+  await h.db.query("INSERT INTO job_assertions(job_id,probe_key,status,details) VALUES($1,$2,'failed',$3)",
+    [job.body.id, 'a'.repeat(64), {probe}]);
+  assert.deepEqual(await coverageRoutes(h.db, projectId, envId, ['/redirected', '/untried'], 1, 'site'), ['/untried']);
+  assert.deepEqual(await coverageRoutes(h.db, projectId, envId, ['/redirected', '/untried'], 2, 'site'), ['/untried', '/redirected']);
+  assert.equal((await h.db.query("SELECT 1 FROM screen_coverage WHERE project_id=$1 AND location='/redirected'", [projectId])).rowCount, 0);
 });

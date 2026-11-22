@@ -2,20 +2,37 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {api, state, upload} from './runtime.ts';
 
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+
+function entries(dir: string) {
+  try { return fs.readdirSync(dir, {withFileTypes: true}); }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+/** Worker metadata lives at job or job/attempt depth. Staged checkouts are target inputs. */
+export function pendingManifests(spool: string) {
+  const manifests: string[] = [];
+  for (const job of entries(spool).filter(e => e.isDirectory() && uuid.test(e.name))) {
+    const jobDir = path.join(spool, job.name);
+    for (const entry of entries(jobDir)) {
+      if (entry.isFile() && entry.name === 'pending.json') manifests.push(path.join(jobDir, entry.name));
+      if (entry.isDirectory() && uuid.test(entry.name)) {
+        const attemptDir = path.join(jobDir, entry.name);
+        if (entries(attemptDir).some(e => e.isFile() && e.name === 'pending.json'))
+          manifests.push(path.join(attemptDir, 'pending.json'));
+      }
+    }
+  }
+  return manifests;
+}
+
 /** Retry pending evidence uploads (original attempts keep their own directories) and finalize verified results. */
 export async function flushSpool() {
   const spool = path.join(state, 'spool');
-  if (!fs.existsSync(spool)) return;
-  const manifests: string[] = [];
-  const find = (p: string) => {
-    for (const e of fs.readdirSync(p, {withFileTypes: true})) {
-      const f = path.join(p, e.name);
-      if (e.isDirectory()) find(f);
-      else if (e.name === 'pending.json') manifests.push(f);
-    }
-  };
-  find(spool);
-  for (const manifest of manifests) {
+  for (const manifest of pendingManifests(spool)) {
     try {
       const data = JSON.parse(fs.readFileSync(manifest, 'utf8'));
       const remaining = [];

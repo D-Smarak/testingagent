@@ -62,6 +62,12 @@ export function register(program: Command) {
     else show({jobId: id, status: 'queued'});
   });
 
+  program.command('reproduce').argument('<job>', 'Completed local read-only job').option('--wait').action(async (id, opts) => {
+    const job = await adminApi('/jobs/' + encodeURIComponent(id) + '/reproduce', {});
+    if (opts.wait) await waitJob(job.id);
+    else show(job);
+  });
+
   program.command('repair').argument('<incident>').option('--wait').action(async (id, opts) => {
     const incident = await adminApi('/incidents/' + id);
     const p = await projectByName(incident.project_id);

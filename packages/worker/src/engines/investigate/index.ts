@@ -141,6 +141,36 @@ export async function investigate(job: any, signal?: AbortSignal, ctx: EngineCon
         }));
         return {...result, observations};
       }
+      case 'websocket-history': {
+        const entry = (job.investigationSocketHistory ?? []).find((row: any) => {
+          const age = Date.now() - Date.parse(row.measuredAt);
+          return row.scenario === probe.scenario && age >= 0 && age <= probe.maxAgeMinutes * 60_000;
+        });
+        if (!entry) return {raw: [], reason: 'No recent scenario result belongs to this project and environment'};
+        const {id, scenario, measuredAt, status} = entry;
+        const statNames = {
+          senderHandshakeMs: 'Sender WS handshake', recipientHandshakeMs: 'Recipient WS handshake',
+          senderHeartbeatMs: 'Sender application heartbeat', recipientHeartbeatMs: 'Recipient application heartbeat',
+          senderAckMs: 'Message acknowledgement', recipientMessageMs: 'Recipient message arrival', deliveredMs: 'Sender delivery receipt',
+          reconnectHandshakeMs: 'Recipient reconnect handshake', reconnectHeartbeatMs: 'Recipient heartbeat after reconnect',
+        } as const;
+        const duration = z.number().nonnegative().max(600_000);
+        const stats = Object.entries(statNames).flatMap(([key, label]) => {
+          const value = duration.safeParse(entry.stats?.[key]);
+          return value.success ? [{key, label, value: value.data}] : [];
+        });
+        const eventSchema = z.object({peer: z.enum(['sender', 'recipient']), type: z.string().regex(/^[a-z_]{1,50}$/),
+          status: z.enum(['sent', 'delivered', 'read', 'seen']).optional(), ms: duration});
+        const events: unknown[] = Array.isArray(entry.trace) ? entry.trace.slice(0, 16) : [];
+        const trace = events.flatMap(event => {
+          const parsed = eventSchema.safeParse(event);
+          return parsed.success ? [parsed.data] : [];
+        });
+        return {raw: {id, scenario, measuredAt, status, stats, trace}, observations: [
+          ...stats.map((m, i) => metric(`${probe.id}.timing-${i + 1}`, m.label, m.value, 'ms')),
+          ...trace.map((e, i) => metric(`${probe.id}.event-${i + 1}`, `${e.peer} ${e.type}${e.status ? ' (' + e.status + ')' : ''}`, e.ms, 'ms')),
+        ], reason: status === 'passed' && trace.length ? undefined : 'Stored scenario had an incomplete delivery trace'};
+      }
       case 'web-performance': {
         const spec = path.join(dir, `investigation-web-${probe.id}.json`);
         fs.writeFileSync(spec, JSON.stringify({origin: origin.origin, route: probe.route, viewport: probe.viewport, tls: env.config.tls?.allowSelfSigned, runId: job.id}), {mode: 0o600});

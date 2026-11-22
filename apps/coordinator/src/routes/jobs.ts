@@ -32,6 +32,25 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
     return {...job.rows[0], events: events.rows, artifacts: artifacts.rows, assertions: assertions.rows};
   });
 
+  // A new job preserves the original evidence and rechecks today's policy against the same saved inputs.
+  app.post('/api/v1/jobs/:id/reproduce', async (req: any, reply) => {
+    admin(req);
+    const job = (await db.query(`SELECT j.*, e.name AS env_name, e.kind AS env_kind
+      FROM jobs j JOIN environments e ON e.id=j.environment_id WHERE j.id=$1`, [req.params.id])).rows[0];
+    if (!job) return reply.code(404).send({error: 'Job has no recorded environment'});
+    if (job.env_kind !== 'local' || job.device_id || job.input?.mutatingHttp === true || job.input?.clearState === true ||
+        ENGINE_POLICY[job.engine as keyof typeof ENGINE_POLICY] !== 'observe')
+      return reply.code(403).send({error: 'Reproduction requires a completed read-only job in a local environment'});
+    if (!['passed', 'failed', 'blocked'].includes(job.status))
+      return reply.code(409).send({error: 'Wait for the original job to finish'});
+    const {denied, job: replay} = await createJob(db, {
+      projectId: job.project_id, engine: job.engine, input: job.input, environment: job.env_name,
+      targetId: job.target_id ?? undefined, scenarioId: job.scenario_id ?? undefined, maxAttempts: 1,
+    }, 'operator-reproduction', {parentJobId: job.id});
+    if (denied) return reply.code(403).send(denied);
+    return {id: replay.id, status: replay.status, parentJobId: job.id};
+  });
+
   app.post('/api/v1/jobs/:id/cancel', async (req: any) => {
     admin(req);
     await db.query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=$1 AND status IN ('queued','running')", [req.params.id]);

@@ -9,7 +9,7 @@ import {decideJob, resolveEnvironment} from './policy.ts';
  * The single job-creation path (admin API, CI runs and the scheduler): schema, environment policy, device package
  * and grant checks, a policy snapshot and the worker lane. A denial is audited and returned, never thrown past it.
  */
-export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, actor: string, extra: {scheduleRunId?: string} = {}) {
+export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, actor: string, extra: {scheduleRunId?: string; parentJobId?: string} = {}) {
   const job = jobSchema.parse(body);
   const project = (await db.query('SELECT * FROM projects WHERE id=$1', [job.projectId])).rows[0];
   if (!project) throw Object.assign(Error('Unknown project'), {statusCode: 400});
@@ -49,10 +49,10 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
   const snapshot = {environment: env.name, kind: env.kind, engineClass: ENGINE_POLICY[job.engine], packageName, decidedAt: new Date().toISOString(), actor};
   const id = crypto.randomUUID();
   const inserted = await db.query(
-    `INSERT INTO jobs(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+    `INSERT INTO jobs(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      ON CONFLICT (project_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING *`,
-    [id, job.projectId, job.engine, job.input, job.deviceId || null, job.maxAttempts, env.id, job.targetId ?? null, job.scenarioId ?? null, job.idempotencyKey ?? null, snapshot, laneOf(job.engine), extra.scheduleRunId ?? null],
+    [id, job.projectId, job.engine, job.input, job.deviceId || null, job.maxAttempts, env.id, job.targetId ?? null, job.scenarioId ?? null, job.idempotencyKey ?? null, snapshot, laneOf(job.engine), extra.scheduleRunId ?? null, extra.parentJobId ?? null],
   );
   if (inserted.rowCount) return {job: inserted.rows[0]};
   return {job: {...(await db.query('SELECT * FROM jobs WHERE project_id=$1 AND idempotency_key=$2', [job.projectId, job.idempotencyKey])).rows[0], deduplicated: true}};
