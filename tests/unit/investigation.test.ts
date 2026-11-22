@@ -134,7 +134,8 @@ test('Android profiling retains only package-scoped frame, memory and CPU measur
     '98.110 77 77 I flutter : TA_FRAME_PHASES_US 99000,99000,99000\n';
   const measurements = profileMetrics({logs, since: 100, memory: 'TOTAL PSS: 21400 TOTAL RSS: 33000',
     top: {pid: '77', output: 'PID USER %CPU %MEM NAME\n80 other 99.0 5.4 harmless\n77 selected 21.3 0.4 approved'}});
-  assert.deepEqual(measurements, {frames: 1, buildP95Ms: 8, rasterP95Ms: 12, totalP95Ms: 20, pssKiB: 21400, cpuPercent: 21.3});
+  assert.deepEqual(measurements, {frames: 1, buildP95Ms: 8, rasterP95Ms: 12, totalP95Ms: 20, pssKiB: 21400, cpuPercent: 21.3,
+    timeline: [{offsetMs: 100, buildUs: 8000, rasterUs: 12000, totalUs: 20000}]});
   const sortedTop = 'PID USER PR NI VIRT RES SHR S[%CPU] %MEM TIME+ ARGS\n' +
     '77 selected 10 -10 36G 641M 323M S 0.0 25.9 0:08.37 approved\n' +
     '80 other 10 -10 36G 641M 323M S 99.0 25.9 0:08.37 harmless';

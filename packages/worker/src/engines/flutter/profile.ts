@@ -13,10 +13,12 @@ export function profileMetrics({logs, since, memory, top}: {logs: string; since:
   const phases = logs.split('\n').flatMap(line => {
     const at = Number(line.trim().split(/\s+/, 1)[0]);
     const record = /\bTA_FRAME_PHASES_US (\d+),(\d+),(\d+)\s*$/.exec(line);
-    return Number.isFinite(at) && at >= since && record ? [record.slice(1).map(Number)] : [];
+    if (!Number.isFinite(at) || at < since || !record) return [];
+    const [buildUs, rasterUs, totalUs] = record.slice(1).map(Number);
+    return [{offsetMs: Math.round((at - since) * 1_000), buildUs, rasterUs, totalUs}];
   });
-  const p95 = (i: number) => {
-    const ms = phases.map(row => row[i] / 1000).sort((a, b) => a - b);
+  const p95 = (phase: 'buildUs' | 'rasterUs' | 'totalUs') => {
+    const ms = phases.map(row => row[phase] / 1000).sort((a, b) => a - b);
     return ms.length ? Number(ms[Math.ceil(ms.length * .95) - 1].toFixed(2)) : undefined;
   };
   const pss = /TOTAL PSS:\s*(\d+)/.exec(memory)?.[1] ?? /^\s*TOTAL\s+(\d+)\s+/m.exec(memory)?.[1];
@@ -28,8 +30,8 @@ export function profileMetrics({logs, since, memory, top}: {logs: string; since:
     else if (cpuColumn >= 0 && fields[0] === top?.pid && /^\d+(?:\.\d+)?%?$/.test(fields[cpuColumn] ?? ''))
       cpuPercent = Number(fields[cpuColumn].replace('%', ''));
   }
-  return {frames: phases.length, buildP95Ms: p95(0), rasterP95Ms: p95(1), totalP95Ms: p95(2),
-    pssKiB: pss === undefined ? undefined : Number(pss), cpuPercent};
+  return {frames: phases.length, buildP95Ms: p95('buildUs'), rasterP95Ms: p95('rasterUs'), totalP95Ms: p95('totalUs'),
+    pssKiB: pss === undefined ? undefined : Number(pss), cpuPercent, timeline: phases};
 }
 
 /** Bounded observation of a granted package on a TestingAgent AVD. */
@@ -61,11 +63,17 @@ export async function androidProfile(job: any, signal?: AbortSignal, ctx: Engine
   const pid = found.stdout.trim();
   const logcat = found.code === 0 && /^\d{1,10}$/.test(pid)
     ? await broker.adb(['logcat', '-d', '-v', 'epoch', '--pid=' + pid, '-s', 'flutter'], {timeout: 5000}) : undefined;
-  const metrics = profileMetrics({logs: logcat?.code === 0 ? logcat.stdout : '', since,
+  const {timeline, ...metrics} = profileMetrics({logs: logcat?.code === 0 ? logcat.stdout : '', since,
     memory: memory.code === 0 ? memory.stdout : '', top: top?.pid === pid ? top : undefined});
   const complete = metrics.frames > 0 && metrics.pssKiB !== undefined && metrics.cpuPercent !== undefined;
   const report = {profile, packageName: pkg, operation, windowSeconds: seconds, ...metrics,
     boundary: complete ? undefined : 'The observation window did not contain every Flutter frame phase, memory and CPU sample'};
+  const dir = evidenceDir(job.id);
+  const evidence = [await logEvidence(dir, 'android-profile.json', JSON.stringify(report, null, 2))];
+  if (timeline.length) {
+    const frames = timeline.slice(0, 1000);
+    evidence.push(await logEvidence(dir, 'android-profile-frames.json', JSON.stringify({frames, omitted: timeline.length - frames.length})));
+  }
   return {status: complete ? 'passed' as const : 'blocked' as const, summary: report.boundary ?? 'Captured package-scoped Android profile metrics',
-    details: report, assertions: [], evidence: [await logEvidence(evidenceDir(job.id), 'android-profile.json', JSON.stringify(report, null, 2))]};
+    details: report, assertions: [], evidence};
 }
