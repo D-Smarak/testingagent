@@ -40,6 +40,7 @@ export function start() {
     socket.on('error', () => {});
   };
   let coins = 0;
+  let excludedReads = 0;
   const op = (security, extra = {}) => ({security, responses: {200: {description: 'ok'}}, ...extra});
   const auth = [{jwtAuth: []}];
   const spec = {openapi: '3.0.3', info: {title: 'fx', version: '1'}, components: {securitySchemes: {jwtAuth: {type: 'http', scheme: 'bearer'}}}, paths: {
@@ -49,6 +50,7 @@ export function start() {
     '/api/v1/me/notes/': {get: op(auth)},
     '/api/v1/me/notes/{id}/': {get: op(auth), patch: op(auth)},
     '/api/v1/public/feed/': {get: op([{}])},
+    '/api/v1/public/verify/': {get: op([{}])},
     '/api/v1/leaky/': {get: op(auth)},
     '/api/v1/coins/claim/': {post: op(auth)},
     '/api/v1/flaky/': {get: op(auth)},
@@ -90,6 +92,7 @@ export function start() {
       return req.method === 'PATCH' ? json(res, 200, n) : json(res, 200, n); // bug: no ownership check
     }
     if (p === '/api/v1/public/feed/') return json(res, 200, []);
+    if (p === '/api/v1/public/verify/') { excludedReads++; return json(res, 200, []); }
     // Inconclusive answers: none of these proves an authorization decision.
     if (p === '/api/v1/flaky/') return json(res, 503, {error: 'upstream unavailable'});
     if (p === '/api/v1/administrator/limited/') return json(res, 429, {error: 'slow down'});
@@ -144,5 +147,5 @@ export function start() {
     server.closeAllConnections();
     server.close();
   };
-  return new Promise(r => server.listen(0, '127.0.0.1', () => r({server, close, port: server.address().port, coins: () => coins, scenarioMessages: () => scenarioMessages})));
+  return new Promise(r => server.listen(0, '127.0.0.1', () => r({server, close, port: server.address().port, coins: () => coins, scenarioMessages: () => scenarioMessages, excludedReads: () => excludedReads})));
 }

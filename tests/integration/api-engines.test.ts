@@ -157,6 +157,19 @@ test('read-only schema shards exercise GET operations and treat empty shards as 
   assert.equal(fx.coins(), before);
 });
 
+test('read-only schema shards never send requests to excluded paths inside the selected prefix', async () => {
+  const scoped: any = job('local', {allowFuzz: true});
+  scoped.project.targets[0].fuzz = {maxExamples: 2, maxMinutes: 1, excludePathRegex: 'verify'};
+  scoped.input = {readOnly: true, includePathRegex: '^/api/v1/public/'};
+  const before = fx.excludedReads();
+  const result = await apiFuzz(scoped);
+  assert.equal(result.status, 'passed', result.summary);
+  assert.ok('selectedOperations' in result.details);
+  assert.equal(result.details.selectedOperations, 1);
+  assert.deepEqual(result.assertions.map(a => a.probe.location), ['GET /api/v1/public/feed/']);
+  assert.equal(fx.excludedReads(), before);
+});
+
 test('infra probes flag debug page, CORS, public listing, source maps and user enumeration', async () => {
   const r: any = await infraSecurity(job('local'));
   const f = failedClasses(r).join('\n');
