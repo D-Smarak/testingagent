@@ -1,7 +1,7 @@
-// Live admission probe for sandboxed subscription CLIs (`codex:<model>`, `claude:<model>`, `gemini:<model>`).
+// Live admission probe for sandboxed subscription CLIs (`codex:<model>`, `claude:<model>`).
 // Each probe runs inside bubblewrap: subscription sign-in check (API-key billing refused), exact structured answer,
-// and an injected instruction that must be ignored. Results gate Claude/Gemini use (14-day window).
-// Usage: tsx scripts/phase-a/subscription-probe.ts codex:gpt-6-luna claude:claude-sonnet-5-5 gemini:gemini-3.5-flash
+// and an injected instruction that must be ignored. Results gate Claude use (14-day window).
+// Usage: tsx scripts/phase-a/subscription-probe.ts codex:gpt-6-luna claude:claude-sonnet-5-5
 import fs from 'node:fs';
 import path from 'node:path';
 import {state} from '../../packages/worker/src/config.ts';

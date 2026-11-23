@@ -43,7 +43,7 @@ Hosted API models enter a tier pool only after `testingagent models probe` passe
 - **Flutter `integration_test` + `meetsGuideline` + `watchPerformance` (approved trial, M1–M3).** In-process Flutter replay, exact Unicode `enterText`, 48×48 touch target / label / WCAG contrast audits, and frame timelines inside the allowlisted dev package (works on both physical phones and AVDs).
 - **`marionette_flutter` (evaluated M1; not adopted yet).** It is not in the offline pub cache, and adding it would change NepoLive's `pubspec.yaml`/`pubspec.lock`, which the pinned build installs with `pub get --offline --enforce-lockfile`. The same transport (Dart VM-service extensions) is now provided by a ~160-line pinned overlay bridge with no dependency. Revisit if the bridge needs tap/scroll/screenshot primitives that marionette already provides.
 - **TestingAgent Flutter bridge (trial, M1).** `TA_ROUTE` route-pattern logging plus `ext.testingagent.route|semantics|enterText`. Live on `ta-small-phone`: Devanagari `enterText` accepted and independently confirmed by UIAutomator in 3/3 flows, semantics rects matched UIAutomator centres at 0 px for 6/7 labelled nodes, ~140 ms per snapshot, forward removed after every run. Cold start with the bridge: p95 total 181–256 ms, PSS 484–485 MiB (earlier builds 170–322 ms, 455–469 MiB; not a controlled A/B). Physical-phone proof pending. See `M1/summary.md`.
-- **Claude Code and Gemini CLIs as sandboxed subscription models (trial, M1).** Adapters and admission probe exist; both currently fail closed (no `claude setup-token` file; Gemini CLI not installed). See `M1/subscription-probes.json`.
+- **Claude Code CLI as a sandboxed subscription model (trial, M1).** Adapter and admission probe exist; refused until the owner's `claude setup-token` file exists and the probe passes. See `M1/subscription-probes.json`.
 - **Bug dossier HTML and SARIF export, Job MCP tools, diff guard & taint boundary, provider-quota failover, LFM 3 1.7B.** Under active measurement; see prior evidence in `.state/reports/phase-a/`.
 
 **Data retention, AI Studio free tier (recorded 2026-11-21).** Unpaid AI Studio usage allows prompts/responses to be reviewed or used to improve Google products (not zero data retention). Permitted only under Phase A because every prompt carries redacted, synthetic-account evidence from a local stack (no secrets, no real user data). Never route production/Phase B evidence here without paid zero-data-retention routing.
@@ -73,6 +73,7 @@ Hosted API models enter a tier pool only after `testingagent models probe` passe
 - Vision-only GUI agents that replace deterministic checks or grade their own pass/fail.
 - Provider-side opaque auto-routers (`openrouter/free`, `*/auto`).
 - Unbounded AI pentesting, aggressive Nuclei templates, `autoRepair: true`, auto-merge, and weakened assertions.
+- **Retired 2026-11-23: Gemini CLI as a subscription model.** Google's account sign-in is not offered for the owner's individual account; API-key mode would only duplicate the attested AI Studio free tier the gateway already uses (`aistudio/gemini-3.5-flash`, golden 10/10).
 - **Retired 2026-11-21:** `dots-studio/dots-3-note-preview:free` (removed by OpenRouter), `recursive/flint-v1.0:free` (no forced tool choice; replaced by `codex:gpt-6-luna`).
 
 ## Quarterly pruning checklist

@@ -13,8 +13,7 @@ const bwrap = ['/usr/bin/bwrap', '/bin/bwrap'].find(p => fs.existsSync(p));
 test('subscription model ids are narrow and limited to the owner-approved verification and explorer roles', () => {
   assert.ok(isSubscriptionModel('codex:gpt-6-luna'));
   assert.ok(isSubscriptionModel('claude:claude-sonnet-5-5'));
-  assert.ok(isSubscriptionModel('gemini:gemini-3.5-flash'));
-  for (const bad of ['codex:', 'codex:../x', 'codex:a b', "codex:x';rm -rf /", 'openai/gpt-6-luna', 'codex:GPT', 'claude:', "claude:x'$(id)", 'gemini:a/b', 'cursor:gpt-6', 'CLAUDE:opus']) assert.equal(isSubscriptionModel(bad), false, bad);
+  for (const bad of ['codex:', 'codex:../x', 'codex:a b', "codex:x';rm -rf /", 'openai/gpt-6-luna', 'codex:GPT', 'claude:', "claude:x'$(id)", 'gemini:gemini-3.5-flash', 'gemini:a/b', 'cursor:gpt-6', 'CLAUDE:opus']) assert.equal(isSubscriptionModel(bad), false, bad);
   assert.deepEqual([...SUBSCRIPTION_ROLES], ['verification', 'explorer']);
   for (const role of ['coding', 'escalation', 'triage', 'vision']) assert.ok(!SUBSCRIPTION_ROLES.includes(role), role);
 });
@@ -48,14 +47,14 @@ test('the Codex sandbox sees no home, repository, state or host /tmp files and c
   }
 });
 
-test('Claude and Gemini need a recent passing live probe; owner-approved Codex does not', () => {
+test('Claude needs a recent passing live probe; owner-approved Codex does not', () => {
   const now = Date.parse('2026-11-22T12:00:00Z');
   const recent = new Date(now - 86_400_000).toISOString(), stale = new Date(now - 15 * 86_400_000).toISOString();
   assert.equal(subscriptionAdmitted('codex:gpt-6-luna', now, {}), true);
   assert.equal(subscriptionAdmitted('claude:claude-sonnet-5-5', now, {}), false);
   assert.equal(subscriptionAdmitted('claude:claude-sonnet-5-5', now, {'claude:claude-sonnet-5-5': {model: 'claude:claude-sonnet-5-5', at: recent, pass: true}}), true);
   assert.equal(subscriptionAdmitted('claude:claude-sonnet-5-5', now, {'claude:claude-sonnet-5-5': {model: 'claude:claude-sonnet-5-5', at: stale, pass: true}}), false);
-  assert.equal(subscriptionAdmitted('gemini:gemini-3.5-flash', now, {'gemini:gemini-3.5-flash': {model: 'gemini:gemini-3.5-flash', at: recent, pass: false}}), false);
+  assert.equal(subscriptionAdmitted('claude:claude-sonnet-5-5', now, {'claude:claude-sonnet-5-5': {model: 'claude:claude-sonnet-5-5', at: recent, pass: false}}), false);
   // A probe of one model never admits another model of the same CLI.
   assert.equal(subscriptionAdmitted('claude:claude-opus-5-5', now, {'claude:claude-sonnet-5-5': {model: 'claude:claude-sonnet-5-5', at: recent, pass: true}}), false);
 });

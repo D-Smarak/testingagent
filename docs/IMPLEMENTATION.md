@@ -338,3 +338,7 @@ Not done or limits (honest):
 - Claude needs the owner to run `claude setup-token` and save it (see `docs/OPERATIONS.md`); Gemini needs installation and Google sign-in. Both stay refused until their probe passes.
 - `android-profile` is still AVD-only (pre-existing); physical profiling belongs to M3 (Perfetto).
 - The bridge's route poll (every 750 ms) has no isolated overhead measurement.
+
+## 2026-11-23 — Gemini CLI removed from subscription models
+
+Owner decision: Google's account sign-in for the Gemini CLI is not offered for the owner's individual account, and API-key mode would only duplicate the attested AI Studio free tier that the gateway already uses. `gemini:` ids are now refused; subscription CLIs are `codex:` (owner-approved) and `claude:` (probe-gated). Unit tests 94/94.

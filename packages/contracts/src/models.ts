@@ -34,14 +34,16 @@ export const ROLE_TIER: Record<string, ModelTier> = {
  * Subscription CLIs: `<cli>:<model>` runs a role through the owner's local CLI sign-in instead of the metered
  * gateway. They are not pay-per-token and never part of a tier pool. The worker runs each one tool-less inside a
  * bubblewrap sandbox with a cleared environment (repair/codex-review.ts). Codex was owner-approved on 2026-11-21
- * (verification) and 2026-11-22 (exploration); the official Claude Code and Gemini CLIs are admitted only after a
+ * (verification) and 2026-11-22 (exploration); the official Claude Code CLI is admitted only after a
  * passing live probe (subscription sign-in, exact structured answer, injection ignored) within the probe window.
  */
-export const SUBSCRIPTION_CLIS = ['codex', 'claude', 'gemini'] as const;
+// The Gemini CLI was removed 2026-11-23: Google's sign-in is not offered for the owner's individual account, and its
+// API-key mode would only duplicate the attested AI Studio free tier that the gateway already uses.
+export const SUBSCRIPTION_CLIS = ['codex', 'claude'] as const;
 export type SubscriptionCli = (typeof SUBSCRIPTION_CLIS)[number];
-export const SUBSCRIPTION_MODEL = /^(codex|claude|gemini):[a-z0-9][a-z0-9.-]{0,63}$/;
+export const SUBSCRIPTION_MODEL = /^(codex|claude):[a-z0-9][a-z0-9.-]{0,63}$/;
 export const SUBSCRIPTION_ROLES: readonly string[] = ['verification', 'explorer'];
-export const PROBE_REQUIRED_CLIS: readonly SubscriptionCli[] = ['claude', 'gemini'];
+export const PROBE_REQUIRED_CLIS: readonly SubscriptionCli[] = ['claude'];
 export const SUBSCRIPTION_PROBE_MAX_AGE_DAYS = 14;
 export const isSubscriptionModel = (id: unknown) => typeof id === 'string' && SUBSCRIPTION_MODEL.test(id);
 

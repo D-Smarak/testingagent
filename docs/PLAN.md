@@ -57,7 +57,7 @@ These rules govern NepoLive acceptance checks and exploration oracles.
 ## 4. Active Milestones
 
 ### M1 — Mobile Foundations & Repeatable Local Fixtures
-*Status 2026-11-22: implemented and live-verified on `ta-small-phone`; awaiting owner review. Open items: physical-phone proof, Claude/Gemini probes (owner sign-in steps), three legacy serial-keyed phone incidents (see `docs/IMPLEMENTATION.md`).*
+*Status 2026-11-22: implemented and live-verified on `ta-small-phone`; awaiting owner review. Open items: physical-phone proof, Claude probe (owner `claude setup-token` step), three legacy serial-keyed phone incidents (see `docs/IMPLEMENTATION.md`).*
 - Fix the two open A3 backlog defects (`deviceProfile` derived from AVD/device profile instead of serial hash; passing `control-visibility` assertions so incidents auto-close).
 - Add approved `DeviceBroker` primitives: package-scoped ASCII `input text` and `pm grant`/`pm revoke`.
 - Enable `codex:gpt-6-luna` for the `exploration` role (keeping the bubblewrap sandbox).

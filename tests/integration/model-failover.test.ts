@@ -235,11 +235,11 @@ test('a codex: subscription reviewer is accepted only for the verification role 
   }
 });
 
-test('subscription CLIs (codex, claude, gemini) are accepted for verification and explorer only, and never probed through the gateway', async () => {
+test('subscription CLIs (codex, claude) are accepted for verification and explorer only, and never probed through the gateway', async () => {
   const before = (await h.db.query("SELECT value FROM settings WHERE key='models'")).rows[0].value;
   try {
     const roles = {triage: 'acme/primary:free', coding: 'acme/primary:free', vision: 'acme/vision:free', escalation: 'acme/primary:free', verification: 'acme/primary:free'};
-    for (const model of ['codex:gpt-6-luna', 'claude:claude-sonnet-5-5', 'gemini:gemini-3.5-flash']) {
+    for (const model of ['codex:gpt-6-luna', 'claude:claude-sonnet-5-5']) {
       const explorer = await h.admin('PUT', '/api/v1/settings/models', {...roles, explorer: model});
       assert.equal(explorer.status, 200, model + ' ' + JSON.stringify(explorer.body));
       for (const role of ['coding', 'escalation', 'triage', 'vision']) {
@@ -247,8 +247,10 @@ test('subscription CLIs (codex, claude, gemini) are accepted for verification an
         assert.equal(refused.status, 400, `${model} as ${role}`);
       }
     }
-    const badCli = await h.admin('PUT', '/api/v1/settings/models', {...roles, explorer: 'cursor:gpt-6'});
-    assert.notEqual(badCli.status, 200);
+    for (const bad of ['cursor:gpt-6', 'gemini:gemini-3.5-flash']) {
+      const badCli = await h.admin('PUT', '/api/v1/settings/models', {...roles, explorer: bad});
+      assert.notEqual(badCli.status, 200, bad);
+    }
     await h.admin('PUT', '/api/v1/settings/models', {...roles, explorer: 'claude:claude-sonnet-5-5'});
     sent.length = 0;
     const probes = await h.admin('POST', '/api/v1/models/probe', {});

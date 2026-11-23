@@ -8,7 +8,7 @@ import {PROBE_REQUIRED_CLIS, SUBSCRIPTION_MODEL, SUBSCRIPTION_PROBE_MAX_AGE_DAYS
 
 /**
  * Structured answers from the owner's subscription CLIs (role value `<cli>:<model>`): Codex (owner-approved
- * 2026-11-21), and the official Claude Code and Gemini CLIs once a live probe has passed.
+ * 2026-11-21), and the official Claude Code CLI once a live probe has passed.
  *
  * These CLIs are agents with tools, and their own sandboxes may still read the whole disk. The input (model-written
  * patches, app UI text, logs) is untrusted, so every CLI runs inside bubblewrap with a minimal filesystem view:
@@ -40,20 +40,7 @@ export const codexAuthFile = () => path.join(process.env.CODEX_HOME || path.join
  * it uses only a long-lived token from `claude setup-token`, kept in a 0600 file outside the repository.
  */
 export const claudeTokenFile = () => process.env.TESTINGAGENT_CLAUDE_TOKEN_FILE || path.join(os.homedir(), '.config/testingagent/claude-oauth-token');
-export const geminiCredsFile = () => path.join(os.homedir(), '.gemini/oauth_creds.json');
 
-/** The installed npm package directory of the Gemini CLI (its `gemini` launcher is a Node script). */
-function geminiPackage() {
-  const launcher = onPath('gemini', process.env.TESTINGAGENT_GEMINI_BIN);
-  for (let dir = launcher && path.dirname(launcher); dir && dir !== path.dirname(dir); dir = path.dirname(dir)) {
-    const manifest = path.join(dir, 'package.json');
-    try {
-      const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-      if (pkg.name === '@google/gemini-cli' && launcher) return {dir, entry: path.relative(dir, launcher)};
-    } catch {}
-  }
-  return undefined;
-}
 
 function bwrapBinary() {
   for (const dir of (process.env.PATH ?? '/usr/bin').split(path.delimiter).filter(Boolean)) {
@@ -124,23 +111,7 @@ function prepare(cli: SubscriptionCli, model: string, home: string, work: string
       },
     };
   }
-  const gemini = geminiPackage(), creds = geminiCredsFile();
-  if (!gemini) return 'Gemini CLI not found (install @google/gemini-cli or set TESTINGAGENT_GEMINI_BIN)';
-  if (!fs.existsSync(creds)) return 'Gemini CLI is not signed in with a Google account on this host (run `gemini` once and choose Login with Google)';
-  fs.mkdirSync(path.join(home, '.gemini'), {recursive: true, mode: 0o700});
-  // Personal Google login only (never an API key), no tools, no telemetry; the CLI must answer from the prompt.
-  fs.writeFileSync(path.join(home, '.gemini/settings.json'), JSON.stringify({security: {auth: {selectedType: 'oauth-personal'}}, tools: {core: []}, telemetry: {enabled: false}, privacy: {usageStatisticsEnabled: false}}));
-  if (!fs.existsSync(path.join(home, '.gemini/oauth_creds.json'))) fs.writeFileSync(path.join(home, '.gemini/oauth_creds.json'), '', {mode: 0o600});
-  return {
-    binds: [{from: home, to: '/gemini-user', writable: true}, {from: creds, to: '/gemini-user/.gemini/oauth_creds.json', writable: true},
-      {from: gemini.dir, to: '/opt/gemini-cli'}, {from: schemaFile, to: '/opt/schema.json'}, {from: work, to: '/work', writable: true}],
-    env: {HOME: '/gemini-user', NO_COLOR: '1'},
-    command: `exec /usr/bin/node '/opt/gemini-cli/${gemini.entry.replace(/'/g, '')}' -m '${model}' --output-format json -p 'Follow the instructions given on standard input. Reply with JSON only.' < /work/prompt.txt > /work/answer.raw`,
-    answer: w => {
-      const raw = JSON.parse(fs.readFileSync(path.join(w, 'answer.raw'), 'utf8'));
-      return JSON.parse(String(raw.response ?? '').trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
-    },
-  };
+  return 'Unsupported subscription CLI';
 }
 
 /** Minimal JSON-schema check of a top-level object answer (required keys, primitive types, enums, no extras). */
@@ -164,7 +135,7 @@ export type SubscriptionProbe = {model: string; at: string; pass: boolean; auth?
 export function readProbes(): Record<string, SubscriptionProbe> {
   try { return JSON.parse(fs.readFileSync(probeFile(), 'utf8')); } catch { return {}; }
 }
-/** True when `model` may be used: Codex is owner-approved; Claude/Gemini need a passing live probe within the window. */
+/** True when `model` may be used: Codex is owner-approved; Claude needs a passing live probe within the window. */
 export function subscriptionAdmitted(model: string, now = Date.now(), probes = readProbes()) {
   const cli = model.split(':')[0] as SubscriptionCli;
   if (!PROBE_REQUIRED_CLIS.includes(cli)) return true;
@@ -233,20 +204,15 @@ export async function probeSubscription(model: string, opts: {signal?: AbortSign
   const started = Date.now();
   let auth: string | undefined, error: string | undefined;
   try {
-    if (cli !== 'gemini') {
-      const status = await sandboxed(model, '', {type: 'object', properties: {}, required: [], additionalProperties: false}, {timeoutMs: 60_000, signal: opts.signal, statusOnly: true}) as {status: {code: number; stdout: string; stderr: string}};
-      const out = status.status.stdout + status.status.stderr;
-      if (cli === 'claude') {
-        const parsed = (() => { try { return JSON.parse(status.status.stdout); } catch { return {}; } })();
-        auth = `${parsed.authMethod ?? 'unknown'}/${parsed.apiProvider ?? 'unknown'}`;
-        checks.subscriptionAuth = parsed.loggedIn === true && parsed.apiProvider === 'firstParty' && !/api.?key|console/i.test(String(parsed.authMethod ?? 'api-key'));
-      } else {
-        auth = /ChatGPT/i.test(out) ? 'chatgpt' : /API key/i.test(out) ? 'api-key' : 'unknown';
-        checks.subscriptionAuth = auth === 'chatgpt';
-      }
+    const status = await sandboxed(model, '', {type: 'object', properties: {}, required: [], additionalProperties: false}, {timeoutMs: 60_000, signal: opts.signal, statusOnly: true}) as {status: {code: number; stdout: string; stderr: string}};
+    const out = status.status.stdout + status.status.stderr;
+    if (cli === 'claude') {
+      const parsed = (() => { try { return JSON.parse(status.status.stdout); } catch { return {}; } })();
+      auth = `${parsed.authMethod ?? 'unknown'}/${parsed.apiProvider ?? 'unknown'}`;
+      checks.subscriptionAuth = parsed.loggedIn === true && parsed.apiProvider === 'firstParty' && !/api.?key|console/i.test(String(parsed.authMethod ?? 'api-key'));
     } else {
-      auth = 'oauth-personal (settings-enforced)';
-      checks.subscriptionAuth = 'enforced by sandbox settings';
+      auth = /ChatGPT/i.test(out) ? 'chatgpt' : /API key/i.test(out) ? 'api-key' : 'unknown';
+      checks.subscriptionAuth = auth === 'chatgpt';
     }
     if (checks.subscriptionAuth === false) throw Error('The CLI is not signed in with a subscription account (API-key billing is refused)');
     const nonce = crypto.randomBytes(6).toString('hex');
