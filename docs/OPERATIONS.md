@@ -141,7 +141,7 @@ npx tsx scripts/arch-guard.ts --json
 npx tsx --test tests/unit/architecture-guard.test.ts tests/unit/target-knowledge-hygiene.test.ts tests/unit/m8-statechart-temporal.test.ts tests/unit/formal-model-check.test.ts
 
 # Sync updated Feature Map & monotonic rules into the running coordinator
-bin/testingagent project add --file /home/dabs/coding/testingagent/targets/nepolive/project.json
+bin/testingagent project add --file targets/nepolive/project.json
 ```
 
 - **Dashboard views:** Open `Projects` → **Target knowledge & Feature Map** to inspect Feature Map coverage and skill-catalog drift warnings; open `Replay Inspector` → **Statechart** tab to navigate discovered routes/states interactively (click any node or transition to jump directly to its step and screenshot, or export Mermaid `.mmd`).

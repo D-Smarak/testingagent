@@ -345,7 +345,7 @@ Owner decision: Google's account sign-in for the Gemini CLI is not offered for t
 
 ## 2026-11-23–24 — Milestones M2, M3, M4 & M5 (Mobile Exploration, Test Promotion/Profiling, Dashboard Control Center & Full-Catalog 213/213 + 1,142/1,142 Coverage)
 
-Delivered end-to-end on `feat/phase-a-nepolive` against the isolated local `nepolive-ta` stack (`productionEnabled=false`, `budget.freeOnly=true`, `$0` API spend, loopback listeners only, zero writes to `/home/dabs/coding/NepoLive/*`).
+Delivered end-to-end on `feat/phase-a-nepolive` against the isolated local `nepolive-ta` stack (`productionEnabled=false`, `budget.freeOnly=true`, `$0` API spend, loopback listeners only, zero writes to `NepoLive/*`).
 
 ### M2 — `mobile-explore` Engine, 3-Arm Pilot & Post-Pilot Gap Fixes
 - **Engine & Contracts:** Implemented `mobile-explore` (`packages/worker/src/engines/flutter/explore.ts`, `explore-graph.ts`, `explore-fastcheck.ts`, `explore-ai.ts`, `explore-oracles.ts`; `packages/contracts/src/mobile-explore.ts`; `fast-check@4.11.0`):
@@ -494,7 +494,7 @@ Audited by 4 parallel Gemini (`gemini-4-neon-xhigh`) reviewers (`audit-coordinat
 
 ## 2026-11-25 — Milestone M7: SkillTree knowledge, System One in engines, Harness² tutor, persona × AVD display matrix, iOS seam (awaiting owner review)
 
-Built in parallel with M6 on the shared tree (coordination: `docs/COLLAB.md`, `.state/collab/M6_M7_COORDINATION.md`). Local only: `budget.freeOnly=true`, **$0** across 170 model calls in the M7 window, no NepoLive repo changes, no pushes. Plan: `/home/dabs/.claude/plans/pasted-content-id-35e0-you-ar-snoopy-fiddle-of-cc670303-9103-4603-8e33-6b7a8de3f9f9.md`. Owner decisions 1–5 were applied with their recommended defaults (System One UX pre-check shadow-only; route sections moved from MEMORY.md to skills; only explorer guidance tunable; empty fail-closed iOS bundle allowlist; AI Studio decision model not trialed). Each stays reversible.
+Built in parallel with M6 on the shared tree (coordination: `docs/COLLAB.md`, `.state/collab/M6_M7_COORDINATION.md`). Local only: `budget.freeOnly=true`, **$0** across 170 model calls in the M7 window, no NepoLive repo changes, no pushes. Plan: `the local Claude plan`. Owner decisions 1–5 were applied with their recommended defaults (System One UX pre-check shadow-only; route sections moved from MEMORY.md to skills; only explorer guidance tunable; empty fail-closed iOS bundle allowlist; AI Studio decision model not trialed). Each stays reversible.
 
 ### Delivered
 - **Target knowledge (SkillTree + Hermes memory):**
@@ -545,7 +545,7 @@ Built in parallel with M6 on the shared tree (coordination: `docs/COLLAB.md`, `.
 
 ## 2026-11-25 — Milestone M8: Deterministic Trust Pyramid (AST Guardrails, Feature Maps, Statecharts, Temporal Invariants & Formal Models, awaiting owner review)
 
-Inspired by the Inverse Pyramid of Agent Trust (deterministic codebase/architecture guardrails → runtime, property & formal verification → minimal validated prose). Strictly local (`productionEnabled=false`, `budget.freeOnly=true`, **\$0** API spend, zero writes to `/home/dabs/coding/NepoLive/*`, zero edits to Harness²-locked files in `scripts/harness2/locked-files.json`). Evidence: `.state/reports/phase-a/M8/` (`live-proof-m8.json`, `integration-m8.log`).
+Inspired by the Inverse Pyramid of Agent Trust (deterministic codebase/architecture guardrails → runtime, property & formal verification → minimal validated prose). Strictly local (`productionEnabled=false`, `budget.freeOnly=true`, **\$0** API spend, zero writes to `NepoLive/*`, zero edits to Harness²-locked files in `scripts/harness2/locked-files.json`). Evidence: `.state/reports/phase-a/M8/` (`live-proof-m8.json`, `integration-m8.log`).
 
 ### Delivered
 - **Phase 8A — AST Architecture & Boundary Guardrails (`scripts/arch-guard.ts`, `tests/unit/architecture-guard.test.ts`, `npm run lint:arch`):**
