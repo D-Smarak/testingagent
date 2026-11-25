@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {Command} from 'commander';
-import {runtime, state} from '../../../../apps/coordinator/src/config.ts';
-import {server, show} from '../api.ts';
+import {state} from '../paths.ts';
+import {adminToken, server, show} from '../api.ts';
 
 /** Raw admin GET (the dossier HTML is not JSON). */
 async function adminGet(url: string, timeoutMs = 120_000) {
-  const r = await fetch(server + '/api/v1' + url, {headers: {Authorization: 'Bearer ' + runtime.adminToken}, signal: AbortSignal.timeout(timeoutMs)});
+  const r = await fetch(server + '/api/v1' + url, {headers: {Authorization: 'Bearer ' + adminToken()}, signal: AbortSignal.timeout(timeoutMs)});
   const text = await r.text();
   if (!r.ok) throw Error((() => { try { return JSON.parse(text).error; } catch { return 'API ' + r.status; } })());
   return text;

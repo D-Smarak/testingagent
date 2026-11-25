@@ -1,62 +1,248 @@
 {
-  "uv": {
-    "version": "0.13.5",
-    "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz",
-    "sha256": "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"
+  "linux-x64": {
+    "uv": {
+      "version": "0.13.5",
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"
+    },
+    "caddy": {
+      "version": "v2.11.7",
+      "url": "https://github.com/caddyserver/caddy/releases/download/v2.11.7/caddy_2.11.7_linux_amd64.tar.gz",
+      "sha256": "727b91701a392de6ebc5027509f548bf39979e5216340d0faed8fa5e69c84f8b"
+    },
+    "rclone": {
+      "version": "v1.75.2",
+      "url": "https://github.com/rclone/rclone/releases/download/v1.75.2/rclone-v1.75.2-linux-amd64.zip",
+      "sha256": "349ac8fba6ff65d6247043f1750cdcb518ec5d500ef91463a10d37c0ccdf3702"
+    },
+    "restic": {
+      "version": "v0.19.1",
+      "url": "https://github.com/restic/restic/releases/download/v0.19.1/restic_0.19.1_linux_amd64.bz2",
+      "sha256": "f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c"
+    },
+    "sops": {
+      "version": "v3.13.3",
+      "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64",
+      "sha256": "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b"
+    },
+    "age": {
+      "version": "v1.3.2",
+      "url": "https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz",
+      "sha256": "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"
+    },
+    "gitleaks": {
+      "version": "v8.30.1",
+      "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
+      "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    },
+    "k6": {
+      "version": "v2.3.0",
+      "url": "https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-linux-amd64.tar.gz",
+      "sha256": "39c3117b6af817592dcd0ce4242105c0a7af10948c2a425306f0be8f7a8a8ab1"
+    },
+    "passbolt": {
+      "version": "v0.5.2",
+      "url": "https://github.com/passbolt/go-passbolt-cli/releases/download/v0.5.2/go-passbolt-cli_0.5.2_linux_amd64.tar.gz",
+      "sha256": "ee0a02734fb437314fbcf3051fd39d7592ded6cc67305b106a85bb4165052ee7"
+    },
+    "maestro": {
+      "version": "cli-2.12.0",
+      "url": "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.0/maestro.zip",
+      "sha256": "a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e"
+    },
+    "scrcpy": {
+      "version": "v5.0.1",
+      "url": "https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-linux-x86_64-v5.0.1.tar.gz",
+      "sha256": "9f969d30cc574816077edecda65719c1c70b0aee1df1ba5fa00779ac07b8fd6e"
+    },
+    "jdk17": {
+      "sha256": "8b9b611d917e3dfd8419d3566b5949226f69b052fed7e109c1368add1dfe8711",
+      "version": "jdk-17.0.21+9",
+      "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21_9.tar.gz"
+    }
   },
-  "caddy": {
-    "version": "v2.11.7",
-    "url": "https://github.com/caddyserver/caddy/releases/download/v2.11.7/caddy_2.11.7_linux_amd64.tar.gz",
-    "sha256": "727b91701a392de6ebc5027509f548bf39979e5216340d0faed8fa5e69c84f8b"
+  "linux-arm64": {
+    "uv": {
+      "version": "0.13.5",
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403"
+    },
+    "caddy": {
+      "version": "v2.11.7",
+      "url": "https://github.com/caddyserver/caddy/releases/download/v2.11.7/caddy_2.11.7_linux_arm64.tar.gz",
+      "sha256": "d8fc6d179a5d283028a472a5618564f6ad8a86fed513e64f032b3b0b7cc45e42"
+    },
+    "rclone": {
+      "version": "v1.75.2",
+      "url": "https://github.com/rclone/rclone/releases/download/v1.75.2/rclone-v1.75.2-linux-arm64.zip",
+      "sha256": "7e1e8d69654941b7b7df84ee74c5f7fb09cce7d5496947fb7bf16b55ff427d10"
+    },
+    "restic": {
+      "version": "v0.19.1",
+      "url": "https://github.com/restic/restic/releases/download/v0.19.1/restic_0.19.1_linux_arm64.bz2",
+      "sha256": "a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465"
+    },
+    "sops": {
+      "version": "v3.13.3",
+      "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.arm64",
+      "sha256": "53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77"
+    },
+    "age": {
+      "version": "v1.3.2",
+      "url": "https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-arm64.tar.gz",
+      "sha256": "6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4"
+    },
+    "gitleaks": {
+      "version": "v8.30.1",
+      "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz",
+      "sha256": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+    },
+    "k6": {
+      "version": "v2.3.0",
+      "url": "https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-linux-arm64.tar.gz",
+      "sha256": "5ca3433e8201da72a284aaa241a1bb5fb47f4abb4e384d39410ddd8062f49b90"
+    },
+    "passbolt": {
+      "version": "v0.5.2",
+      "url": "https://github.com/passbolt/go-passbolt-cli/releases/download/v0.5.2/go-passbolt-cli_0.5.2_linux_arm64.tar.gz",
+      "sha256": "b5c4312a1757b179e474c6de60e3add2fb96b986c441256af211bfda48402d62"
+    },
+    "maestro": {
+      "version": "cli-2.12.0",
+      "url": "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.0/maestro.zip",
+      "sha256": "a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e"
+    },
+    "scrcpy": {
+      "systemOnly": true
+    },
+    "jdk17": {
+      "version": "jdk-17.0.21+9",
+      "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jdk_aarch64_linux_hotspot_17.0.21_9.tar.gz",
+      "sha256": "3e4eca7ead088f080af1476007decf010a240a1eb4e1e78c54fa32fbcc347084"
+    }
   },
-  "rclone": {
-    "version": "v1.75.2",
-    "url": "https://github.com/rclone/rclone/releases/download/v1.75.2/rclone-v1.75.2-linux-amd64.zip",
-    "sha256": "349ac8fba6ff65d6247043f1750cdcb518ec5d500ef91463a10d37c0ccdf3702"
+  "darwin-arm64": {
+    "uv": {
+      "version": "0.13.5",
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-aarch64-apple-darwin.tar.gz",
+      "sha256": "743f85035a1996ecb350659e01cd9faea9709829be09b1b4b03c73eaf3c9cd73"
+    },
+    "caddy": {
+      "version": "v2.11.7",
+      "url": "https://github.com/caddyserver/caddy/releases/download/v2.11.7/caddy_2.11.7_mac_arm64.tar.gz",
+      "sha256": "cda3030e5d5b13eb9f0b6fb541037f633bddd958c070c5f561d7a5cccb581665"
+    },
+    "rclone": {
+      "version": "v1.75.2",
+      "url": "https://github.com/rclone/rclone/releases/download/v1.75.2/rclone-v1.75.2-osx-arm64.zip",
+      "sha256": "610ab7d48615135dfc60b763858b11a426a0d3d1160c1bb76fb0ae6011b02edd"
+    },
+    "restic": {
+      "version": "v0.19.1",
+      "url": "https://github.com/restic/restic/releases/download/v0.19.1/restic_0.19.1_darwin_arm64.bz2",
+      "sha256": "7be0a144ccc377880f294204aa271d76e4b79554b42a751151d425ce6ebac143"
+    },
+    "sops": {
+      "version": "v3.13.3",
+      "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.darwin.arm64",
+      "sha256": "b97c0d434aab577dc40310e8d22ff9e45eef4c80638ab978daae9b4681c59286"
+    },
+    "age": {
+      "version": "v1.3.2",
+      "url": "https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-darwin-arm64.tar.gz",
+      "sha256": "e2020b073c44f692685a24d6abc378817eb81ffaaf49fd0531ef8565f767f2f5"
+    },
+    "gitleaks": {
+      "version": "v8.30.1",
+      "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz",
+      "sha256": "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"
+    },
+    "k6": {
+      "version": "v2.3.0",
+      "url": "https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-macos-arm64.zip",
+      "sha256": "b2417a3038edc5fe81dc178a889237724b595c5c9cfed875822008e46e862c7d"
+    },
+    "passbolt": {
+      "version": "v0.5.2",
+      "url": "https://github.com/passbolt/go-passbolt-cli/releases/download/v0.5.2/go-passbolt-cli_0.5.2_darwin_arm64.tar.gz",
+      "sha256": "c5b7ee43ec581417b7ef3b401b66d28c520e87f070a809a909bfff247e310e2b"
+    },
+    "maestro": {
+      "version": "cli-2.12.0",
+      "url": "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.0/maestro.zip",
+      "sha256": "a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e"
+    },
+    "scrcpy": {
+      "version": "v5.0.1",
+      "url": "https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-macos-aarch64-v5.0.1.tar.gz",
+      "sha256": "33611e51977a8289e2e124b220f727895181ef2eb9060e0987a4dc2db9cf0d6b"
+    },
+    "jdk17": {
+      "version": "jdk-17.0.21+9",
+      "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jdk_aarch64_mac_hotspot_17.0.21_9.tar.gz",
+      "sha256": "78b08c7f5a0598242d5719c022e19479cb4a3aa45c37c19726a757a469ed1c15"
+    }
   },
-  "restic": {
-    "version": "v0.19.1",
-    "url": "https://github.com/restic/restic/releases/download/v0.19.1/restic_0.19.1_linux_amd64.bz2",
-    "sha256": "f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c"
-  },
-  "sops": {
-    "version": "v3.13.3",
-    "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64",
-    "sha256": "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b"
-  },
-  "age": {
-    "version": "v1.3.2",
-    "url": "https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz",
-    "sha256": "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"
-  },
-  "gitleaks": {
-    "version": "v8.30.1",
-    "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
-    "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
-  },
-  "k6": {
-    "version": "v2.3.0",
-    "url": "https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-linux-amd64.tar.gz",
-    "sha256": "39c3117b6af817592dcd0ce4242105c0a7af10948c2a425306f0be8f7a8a8ab1"
-  },
-  "passbolt": {
-    "version": "v0.5.2",
-    "url": "https://github.com/passbolt/go-passbolt-cli/releases/download/v0.5.2/go-passbolt-cli_0.5.2_linux_amd64.tar.gz",
-    "sha256": "ee0a02734fb437314fbcf3051fd39d7592ded6cc67305b106a85bb4165052ee7"
-  },
-  "maestro": {
-    "version": "cli-2.12.0",
-    "url": "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.0/maestro.zip",
-    "sha256": "a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e"
-  },
-  "scrcpy": {
-    "version": "v5.0.1",
-    "url": "https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-linux-x86_64-v5.0.1.tar.gz",
-    "sha256": "9f969d30cc574816077edecda65719c1c70b0aee1df1ba5fa00779ac07b8fd6e"
-  },
-  "jdk17": {
-    "sha256": "8b9b611d917e3dfd8419d3566b5949226f69b052fed7e109c1368add1dfe8711",
-    "version": "jdk-17.0.21+9",
-    "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21_9.tar.gz"
+  "darwin-x64": {
+    "uv": {
+      "version": "0.13.5",
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-apple-darwin.tar.gz",
+      "sha256": "b0f52b0e3945b4107d89024ea38e625683011fbfc05a0d98f9fa2d6dcee28c66"
+    },
+    "caddy": {
+      "version": "v2.11.7",
+      "url": "https://github.com/caddyserver/caddy/releases/download/v2.11.7/caddy_2.11.7_mac_amd64.tar.gz",
+      "sha256": "110c53e5c093e4cfce6eda787f94f23bef913c309f620fab26b4f678031841ad"
+    },
+    "rclone": {
+      "version": "v1.75.2",
+      "url": "https://github.com/rclone/rclone/releases/download/v1.75.2/rclone-v1.75.2-osx-amd64.zip",
+      "sha256": "574e1f31cf1c464e5fb0325cb66fcbdeaf1efa1802bd9b17f13c256fd74b6561"
+    },
+    "restic": {
+      "version": "v0.19.1",
+      "url": "https://github.com/restic/restic/releases/download/v0.19.1/restic_0.19.1_darwin_amd64.bz2",
+      "sha256": "c38d579622cf602f665234c5a8c315030b6cf70656028fe6dc29a786b60e5f35"
+    },
+    "sops": {
+      "version": "v3.13.3",
+      "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.darwin.amd64",
+      "sha256": "42162d5cef10b74fcf80a045a70e658d7ce6e63d6ea1be6f347e44015714468d"
+    },
+    "age": {
+      "version": "v1.3.2",
+      "url": "https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-darwin-amd64.tar.gz",
+      "sha256": "1d1e4bc66e1427edad7739ae7616157de0e79db8b6d2a1497d7d9925fb06a539"
+    },
+    "gitleaks": {
+      "version": "v8.30.1",
+      "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_x64.tar.gz",
+      "sha256": "dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709"
+    },
+    "k6": {
+      "version": "v2.3.0",
+      "url": "https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-macos-amd64.zip",
+      "sha256": "c83bb16f54f0676afa4ea235fd757f3892d307dbd1bd201450de83af31986654"
+    },
+    "passbolt": {
+      "version": "v0.5.2",
+      "url": "https://github.com/passbolt/go-passbolt-cli/releases/download/v0.5.2/go-passbolt-cli_0.5.2_darwin_amd64.tar.gz",
+      "sha256": "2cecf45165221a51d936152c850a7bfc8b97759d0427cddea560efc561c3ad02"
+    },
+    "maestro": {
+      "version": "cli-2.12.0",
+      "url": "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.0/maestro.zip",
+      "sha256": "a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e"
+    },
+    "scrcpy": {
+      "version": "v5.0.1",
+      "url": "https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-macos-x86_64-v5.0.1.tar.gz",
+      "sha256": "31a5467a9e907f162b093267cbbab1276b15c6e709c2ea8159566a8d165beb50"
+    },
+    "jdk17": {
+      "version": "jdk-17.0.21+9",
+      "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jdk_x64_mac_hotspot_17.0.21_9.tar.gz",
+      "sha256": "868f5c672b3389fdbe48e44f94ae170f01668b1401360944fc7159d7cc9772cc"
+    }
   }
 }

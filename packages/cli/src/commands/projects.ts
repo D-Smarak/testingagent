@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {Command} from 'commander';
-import {root, state, secretDir} from '../../../../apps/coordinator/src/config.ts';
+import {root, state, secretDir} from '../paths.ts';
 import {devicePackage} from '../../../contracts/src/index.ts';
 import {adminApi, projectByName, show, waitJob} from '../api.ts';
 import {checked, startPilotWeb} from '../processes.ts';

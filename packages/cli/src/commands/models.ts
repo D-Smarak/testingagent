@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {Command} from 'commander';
-import {state} from '../../../../apps/coordinator/src/config.ts';
+import {state} from '../paths.ts';
 import {adminApi, show} from '../api.ts';
 
 export function register(program: Command) {

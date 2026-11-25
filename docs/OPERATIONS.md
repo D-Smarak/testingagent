@@ -57,7 +57,7 @@ Physical Android devices are the priority for team QA; local `ta-*` AVDs are use
   bin/testingagent device avd start ta-small-phone
   bin/testingagent device avd stop ta-small-phone
   ```
-  - System image: `android-35;google_apis;x86_64`, `-gpu guest` (`swiftshader_indirect` crashed QEMU on this host), ARM-only APKs installed with `--abi arm64-v8a`.
+  - System image: Android 35 Google APIs (`arm64-v8a` on ARM64 and `x86_64` on x64). The default GPU is `guest` on Linux and `host` on macOS. The worker requests ARM translation only for ARM-only Flutter APKs on an x86_64 emulator.
   - **Hard guard:** At most **one** AVD running at a time; boot is refused below **6 GiB available host RAM** (`TESTINGAGENT_AVD_MIN_FREE_MIB`).
 
 ## 4. Running tests, investigations, profiling & dossiers

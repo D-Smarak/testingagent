@@ -4,6 +4,7 @@ import {root} from '../../config.ts';
 import {evidence, evidenceDir, run} from '../../runtime.ts';
 import {pinnedImage, runInContainer} from '../../runners/container-runner.ts';
 import {resolveRepo} from '../api/repos.ts';
+import {findTool} from '../../platform/tools.ts';
 import type {EngineContext} from '../types.ts';
 
 const repos = (job: any): {id: string; root: string}[] =>
@@ -11,6 +12,8 @@ const repos = (job: any): {id: string; root: string}[] =>
 
 /** Gitleaks over each target repository's git history. Values are redacted; findings in .env* paths are dropped by config. */
 export async function repoSecrets(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
+  const gitleaks = findTool('gitleaks');
+  if (!gitleaks) throw Error('Gitleaks is required for repository secret scans');
   const dir = evidenceDir(job.id);
   const config = path.join(dir, 'gitleaks.toml');
   const excludes: string[] = job.project.scanning?.secretExcludePaths ?? [];
@@ -21,7 +24,8 @@ export async function repoSecrets(job: any, signal?: AbortSignal, ctx: EngineCon
   for (const r of repos(job)) {
     ctx.guard?.assertValid();
     const out = path.join(dir, `gitleaks-${r.id}.json`);
-    await run(path.join(root, '.tools/bin/gitleaks'), ['detect', '--no-banner', '--redact', '--config', config, '--source', r.root, '--report-format', 'json', '--report-path', out, '--log-level', 'warn'], {timeout: 600000, signal});
+    const result = await run(gitleaks, ['detect', '--no-banner', '--redact', '--config', config, '--source', r.root, '--report-format', 'json', '--report-path', out, '--log-level', 'warn'], {timeout: 600000, signal});
+    if (result.code !== 0 && (result.code !== 1 || !fs.existsSync(out))) throw Error('Gitleaks scan did not complete');
     const findings: any[] = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8') || '[]') : [];
     const groups = new Map<string, any>();
     for (const f of findings) groups.set(`${f.RuleID}|${f.File}`, f);

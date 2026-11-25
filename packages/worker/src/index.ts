@@ -3,18 +3,19 @@ import path from 'node:path';
 import {state, api, upload, credentials, evidenceDir, safeText, logEvidence, evidence, setAttempt, clearAttempt, run, adb} from './runtime.ts';
 import {androidDevices} from './android/adb.ts';
 import {assertJobPolicy} from './android/policy.ts';
-import {ENGINE_REGISTRY, ENGINES, admitJob} from './engines/index.ts';
+import {ENGINES, admitJob} from './engines/index.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
 import {ENGINE_POLICY, LANES, type EngineResult, type Lane} from '../../contracts/src/index.ts';
 import {captureCorrelatedLogs} from './shared/logs.ts';
 import {TargetClient} from './shared/http-client.ts';
+import {workerCapabilities} from './capabilities.ts';
 import {availableMemoryBytes} from './platform/memory.ts';
 
 let stopping = false;
 /** One running job per lane: `heavy` (device, builds, SDKs, containers, source) and `light` (browser, HTTP, model analysis). */
 const active = new Map<Lane, {job: any; abort: AbortController; guard: LeaseGuard}>();
-const capabilities = {engines: Object.keys(ENGINE_REGISTRY), lanes: [...LANES], platform: process.platform, architecture: process.arch, version: '0.3.0-phase-a'};
+const capabilities = workerCapabilities();
 /** Memory admission per lane (MiB of available memory before a new job is leased). */
 const ADMIT_MIB: Record<Lane, number> = {heavy: Number(process.env.TESTINGAGENT_HEAVY_MIN_MIB || 4096), light: Number(process.env.TESTINGAGENT_LIGHT_MIN_MIB || 1536)};
 /** Engines that talk to the target environment: a declared health path is checked first (down ⇒ blocked, not a product failure). */

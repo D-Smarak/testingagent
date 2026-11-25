@@ -26,7 +26,11 @@ export function toolDirectories() {
 }
 
 export function findTool(name: string) {
-  return toolDirectories().map(dir => executable(path.join(dir, name))).find(Boolean);
+  for (const dir of toolDirectories()) {
+    const tool = executable(path.join(dir, name));
+    if (tool) return tool;
+  }
+  return undefined;
 }
 
 export function resolveJavaHome() {
@@ -39,5 +43,5 @@ export function resolveJavaHome() {
     if (macHome && executable(path.join(macHome, 'bin/java'))) return macHome;
   }
   const java = findTool('java');
-  return java ? path.dirname(path.dirname(java)) : undefined;
+  return java && !(process.platform === 'darwin' && java === '/usr/bin/java') ? path.dirname(path.dirname(java)) : undefined;
 }

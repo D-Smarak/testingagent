@@ -18,6 +18,7 @@ export type WorkerConfig = {
   containerEngine: 'podman' | 'docker';
   javaHome?: string;
   toolDirs: string[];
+  site?: string;
 };
 
 function firstExisting(candidates: string[]) {
@@ -27,8 +28,10 @@ function firstExisting(candidates: string[]) {
 export function loadWorkerConfig(file = workerConfigFile, env = process.env): WorkerConfig {
   const saved: Partial<WorkerConfig> = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   const home = os.homedir();
+  const linuxSdks = [path.join(home, '.cache/android-sdk'), path.join(home, 'Android/Sdk')];
+  const macSdk = path.join(home, 'Library/Android/sdk');
   const androidSdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT || saved.androidSdk ||
-    firstExisting([path.join(home, '.cache/android-sdk'), path.join(home, 'Android/Sdk'), path.join(home, 'Library/Android/sdk')]);
+    firstExisting(process.platform === 'darwin' ? [macSdk, ...linuxSdks] : [...linuxSdks, macSdk]);
   const workspaceRoots: Record<string, string> = {default: path.dirname(root), ...(saved.workspaceRoots || {})};
   if (env.TESTINGAGENT_WORKSPACE_ROOTS)
     for (const entry of env.TESTINGAGENT_WORKSPACE_ROOTS.split(',')) {
@@ -45,6 +48,7 @@ export function loadWorkerConfig(file = workerConfigFile, env = process.env): Wo
     containerEngine: engine,
     javaHome: saved.javaHome,
     toolDirs: saved.toolDirs ?? [],
+    site: env.TESTINGAGENT_SITE || saved.site,
   };
 }
 

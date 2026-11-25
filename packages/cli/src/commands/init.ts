@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {Command} from 'commander';
 import {isAllowlistedPackage, projectV2Schema} from '../../../contracts/src/index.ts';
-import {root} from '../../../../apps/coordinator/src/config.ts';
+import {root} from '../paths.ts';
 import {show} from '../api.ts';
 
 /**

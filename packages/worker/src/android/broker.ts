@@ -49,6 +49,7 @@ export function checkAdbCommand(args: string[], pkg: string | null): void {
     deny('install flags');
   }
   if (a0 === 'shell') {
+    if (a1 === 'getprop' && a2 === 'ro.product.cpu.abi' && args.length === 3) return;
     if (a1 === 'dumpsys' && ['battery', 'input_method'].includes(a2) && args.length === 3) return;
     if (a1 === 'dumpsys' && a2 === 'activity' && a3 === 'activities' && args.length === 4) return;
     if (a1 === 'dumpsys' && a2 === 'window' && args.length <= 4) return;

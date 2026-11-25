@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import {Command} from 'commander';
-import {redact} from '../../../apps/coordinator/src/config.ts';
+import {redactText} from '../../worker/src/shared/redact.ts';
 import {register as lifecycle} from './commands/lifecycle.ts';
 import {register as worker} from './commands/worker.ts';
 import {register as devices} from './commands/devices.ts';
@@ -18,6 +18,6 @@ for (const register of [lifecycle, worker, devices, projects, models, secrets, r
 try {
   await program.parseAsync(process.argv);
 } catch (e) {
-  console.error(redact(String(e)));
+  console.error(redactText(String(e)));
   process.exitCode = 1;
 }

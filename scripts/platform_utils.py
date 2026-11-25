@@ -99,6 +99,31 @@ def compose_command(engine=None):
     raise RuntimeError(f'No Compose CLI available for {engine}')
 
 
+def android_sdk():
+    configured = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or worker_config().get('androidSdk')
+    if configured:
+        return Path(configured).expanduser()
+    home = Path.home()
+    linux = [home / '.cache/android-sdk', home / 'Android/Sdk']
+    mac = home / 'Library/Android/sdk'
+    candidates = [mac, *linux] if sys.platform == 'darwin' else [*linux, mac]
+    return next((p for p in candidates if p.exists()), candidates[0])
+
+
+def resolve_java_home(include_managed=True):
+    candidates = [worker_config().get('javaHome'), os.environ.get('JAVA_HOME')]
+    if include_managed:
+        candidates += [ROOT / '.tools/jdk17', ROOT / '.tools/jdk17/Contents/Home']
+    if sys.platform == 'darwin':
+        candidates += [command_output(['/usr/libexec/java_home', '-F', '-v', '17'])]
+        if os.environ.get('HOMEBREW_PREFIX'):
+            candidates += [Path(os.environ['HOMEBREW_PREFIX']) / 'opt/openjdk@17/libexec/openjdk.jdk/Contents/Home']
+    java = shutil.which('java')
+    if java and not (sys.platform == 'darwin' and Path(java).resolve() == Path('/usr/bin/java')):
+        candidates.append(Path(java).resolve().parent.parent)
+    return next((ROOT / p for p in candidates if p and os.access(ROOT / p / 'bin/java', os.X_OK)), None)
+
+
 if __name__ == '__main__':
     action = sys.argv[1] if len(sys.argv) > 1 else ''
     if action == 'engine':
