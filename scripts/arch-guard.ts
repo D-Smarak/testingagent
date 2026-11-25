@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
+import {archViolations} from './portability-guard.ts';
 
 /**
  * M8 Phase 8A: Zero-dependency TypeScript Compiler API (AST) architecture & boundary guard.
@@ -41,6 +42,10 @@ const ALLOW_CHILD_PROCESS = new Set([
   'packages/integrations/src/job-mcp.mjs',
   'packages/worker/src/runtime.ts',
   'packages/worker/src/platform/process.ts',
+  // Bounded host capability probes initialize worker paths and lane gates before jobs are leased.
+  'packages/worker/src/platform/container.ts',
+  'packages/worker/src/platform/memory.ts',
+  'packages/worker/src/platform/tools.ts',
   'packages/worker/src/android/adb.ts',
   'packages/worker/src/android/avd.ts',
   'packages/worker/src/runners/process-runner.ts',
@@ -393,6 +398,10 @@ export function auditWorkspaceArchitecture(baseDir: string): {filesChecked: numb
   for (const rel of files) {
     const text = fs.readFileSync(path.join(baseDir, rel), 'utf8');
     violations.push(...checkSourceAst(rel, text));
+  }
+  for (const issue of archViolations(baseDir)) {
+    const [file, message] = issue.split(': ', 2);
+    violations.push({file, line: 1, rule: 'portable-host', message, remediation: 'Resolve host dependencies at runtime or use a platform-keyed lock.'});
   }
   return {filesChecked: files.length, violations};
 }

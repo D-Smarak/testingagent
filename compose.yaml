@@ -33,7 +33,7 @@
       }
     },
     "seaweedfs": {
-      "image": "docker.io/chrislusf/seaweedfs@sha256:b2e51562743be5637381a82eeeee4872eb2f86994b723d25a1bbd171855fe18d",
+      "image": "docker.io/chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9",
       "profiles": [
         "core"
       ],
@@ -131,7 +131,7 @@
       }
     },
     "pilot-web": {
-      "image": "docker.io/library/node@sha256:2dd9a4f758e173b65fee15388f7706af6fb01ef50cf7a2c0538711d67a6981ae",
+      "image": "docker.io/library/node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
       "profiles": [
         "app"
       ],
@@ -154,7 +154,7 @@
       "mem_limit": "96m"
     },
     "caddy": {
-      "image": "docker.io/library/caddy@sha256:04913b1da43339a40ad1ea87827d70a576ac5aa6cf674c6e24fdca675887533a",
+      "image": "docker.io/library/caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
       "profiles": [
         "app"
       ],
@@ -171,7 +171,7 @@
       "mem_limit": "64m"
     },
     "prometheus": {
-      "image": "docker.io/prom/prometheus@sha256:d445d1806b38f85b5c394a1b87f94113fde0473b45245922c2e8b1bd41fa68ae",
+      "image": "docker.io/prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06",
       "profiles": [
         "metrics"
       ],
@@ -193,7 +193,7 @@
       "mem_limit": "384m"
     },
     "grafana": {
-      "image": "docker.io/grafana/grafana@sha256:7b22f3edf947329d75eba7a62d9f6ea1ac1e786736813ef7a98cfb275a52e49b",
+      "image": "docker.io/grafana/grafana@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101",
       "profiles": [
         "metrics"
       ],
@@ -217,7 +217,7 @@
       "mem_limit": "256m"
     },
     "alertmanager": {
-      "image": "quay.io/prometheus/alertmanager@sha256:84967b9b7ba45e38a9278d3e594305f43d4993c310df3905b51138b816c365f3",
+      "image": "quay.io/prometheus/alertmanager@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09",
       "profiles": [
         "metrics"
       ],
@@ -314,7 +314,7 @@
       "mem_limit": "64m"
     },
     "mariadb": {
-      "image": "docker.io/library/mariadb@sha256:d689f65e09e887e96db5c40ca3957dd9f4e3fad3516baec96d7726c78a5fc2ee",
+      "image": "docker.io/library/mariadb@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc",
       "profiles": [
         "sharing"
       ],
@@ -393,7 +393,7 @@
         "SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_DSN=tcp://signoz-telemetrystore-clickhouse-0-0:9000",
         "SIGNOZ_OTEL_COLLECTOR_TIMEOUT=10m"
       ],
-      "image": "docker.io/signoz/signoz-otel-collector@sha256:22d722ef43373ec89f612b6c8535189aded062f2dae34ae78a248edf5f674841",
+      "image": "docker.io/signoz/signoz-otel-collector@sha256:e5ccade95ecb4c4f503f9899d82a46cb85f7819cb4c52680bd3ced1868af3104",
       "networks": {
         "signoz-network": {
           "aliases": [
@@ -470,7 +470,7 @@
         ],
         "timeout": "10s"
       },
-      "image": "docker.io/signoz/signoz@sha256:9ac8554f0d31e07a5ce04ee7708fecc15209f5a1af0fb48f5c37ca0ad6b038fc",
+      "image": "docker.io/signoz/signoz@sha256:27cfe2131b3c5f398dcc8b63bb3c76126fd2dc422339b62f3e603b937bdc4140",
       "networks": [
         "signoz-network"
       ],
@@ -551,7 +551,7 @@
         ],
         "timeout": "10s"
       },
-      "image": "docker.io/clickhouse/clickhouse-server@sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
+      "image": "docker.io/clickhouse/clickhouse-server@sha256:cacf32d6884291dc2ff5e0156a97f46fc53ff7c929a7906d114e268a929dfd3a",
       "networks": [
         "signoz-network"
       ],
@@ -576,7 +576,7 @@
         "-c",
         "version=\"v0.0.1\"\nnode_os=$$(uname -s | tr '[:upper:]' '[:lower:]')\nnode_arch=$$(uname -m | sed s/aarch64/arm64/ | sed s/x86_64/amd64/)\necho \"Fetching histogram-binary for $${node_os}/$${node_arch}\"\ncd /tmp\nwget -O histogram-quantile.tar.gz \"https://github.com/SigNoz/signoz/releases/download/histogram-quantile%2F$${version}/histogram-quantile_$${node_os}_$${node_arch}.tar.gz\"\ntar -xvzf histogram-quantile.tar.gz\nmv histogram-quantile /var/lib/clickhouse/user_scripts/histogramQuantile"
       ],
-      "image": "docker.io/clickhouse/clickhouse-server@sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
+      "image": "docker.io/clickhouse/clickhouse-server@sha256:cacf32d6884291dc2ff5e0156a97f46fc53ff7c929a7906d114e268a929dfd3a",
       "networks": [
         "signoz-network"
       ],
@@ -604,7 +604,7 @@
         "SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_DSN=tcp://signoz-telemetrystore-clickhouse-0-0:9000",
         "SIGNOZ_OTEL_COLLECTOR_TIMEOUT=10m"
       ],
-      "image": "docker.io/signoz/signoz-otel-collector@sha256:22d722ef43373ec89f612b6c8535189aded062f2dae34ae78a248edf5f674841",
+      "image": "docker.io/signoz/signoz-otel-collector@sha256:e5ccade95ecb4c4f503f9899d82a46cb85f7819cb4c52680bd3ced1868af3104",
       "networks": [
         "signoz-network"
       ],

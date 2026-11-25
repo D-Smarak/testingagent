@@ -21,9 +21,10 @@ def allowed(relative: str) -> bool:
 PACKAGE = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$')
 
 
-def stage(repo: str, target: str, package: str) -> str:
-    if not PACKAGE.match(package):
-        raise ValueError('Invalid Android package name')
+def stage(repo: str, target: str, package: str, platform: str = 'android') -> str:
+    pattern = PACKAGE if platform == 'android' else re.compile(r'^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$')
+    if platform not in ('android', 'ios') or not pattern.fullmatch(package):
+        raise ValueError('Invalid mobile bundle identifier')
     git = ['git', '-C', repo]
     revision = subprocess.check_output([*git, 'rev-parse', 'HEAD'], text=True).strip()
     records = subprocess.check_output([*git, 'ls-tree', '-r', '-z', revision]).split(b'\0')

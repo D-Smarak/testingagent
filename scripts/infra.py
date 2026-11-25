@@ -1,44 +1,68 @@
 #!/usr/bin/env python3
 """Project-scoped rootless infrastructure with digest-pinned images."""
-import concurrent.futures,json,os,pathlib,secrets,subprocess,sys,time,urllib.request
+import concurrent.futures,hashlib,json,os,pathlib,secrets,subprocess,sys
+from platform_utils import available_memory_bytes, compose_command, compose_env, container_engine, selinux_enforcing, volume as mnt
+
 ROOT=pathlib.Path(__file__).resolve().parents[1];SECRETS=ROOT/'.secrets';STATE=ROOT/'.state'
-for p in [SECRETS,STATE,ROOT/'infra/config']:
- p.mkdir(parents=True,exist_ok=True)
-SECRETS.chmod(0o700)
-def selinux_enforcing():
- try:return pathlib.Path('/sys/fs/selinux/enforce').read_text().strip()=='1'
- except OSError:return False
-SE=selinux_enforcing()
-def mnt(host,target,mode,shared=True):return f'{host}:{target}:{mode}'+((',z' if shared else ',Z') if SE else '')
-def available_memory():
- meminfo=pathlib.Path('/proc/meminfo')
- if meminfo.exists():return int(next(l.split()[1] for l in meminfo.read_text().splitlines() if l.startswith('MemAvailable:')))*1024
- try:return os.sysconf('SC_AVPHYS_PAGES')*os.sysconf('SC_PAGE_SIZE')
- except (ValueError,OSError,AttributeError):return 1<<62
+
 def private(name,data):
- p=SECRETS/name;p.write_text(data);p.chmod(0o600)
-runtime=SECRETS/'runtime.json'
-if not runtime.exists():private('runtime.json',json.dumps({'adminToken':secrets.token_hex(32),'databasePassword':secrets.token_hex(24),'s3AccessKey':'testingagent','s3SecretKey':secrets.token_hex(24),'grafanaPassword':secrets.token_hex(24),'resticPassword':secrets.token_hex(32)},indent=2)+'\n')
-s=json.loads(runtime.read_text())
+ p=SECRETS/name
+ fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+ with os.fdopen(fd,'w') as f:f.write(data)
+ p.chmod(0o600)
+
+def runtime_config():
+ for p in [SECRETS,STATE,ROOT/'infra/config']:
+  p.mkdir(parents=True,exist_ok=True)
+ SECRETS.chmod(0o700)
+ runtime=SECRETS/'runtime.json'
+ if not runtime.exists():private('runtime.json',json.dumps({'adminToken':secrets.token_hex(32),'databasePassword':secrets.token_hex(24),'s3AccessKey':'testingagent','s3SecretKey':secrets.token_hex(24),'grafanaPassword':secrets.token_hex(24),'resticPassword':secrets.token_hex(32)},indent=2)+'\n')
+ return json.loads(runtime.read_text())
+
 IMAGES={'postgres':'docker.io/library/postgres:17-alpine','seaweedfs':'docker.io/chrislusf/seaweedfs:latest','openbao':'quay.io/openbao/openbao:latest','caddy':'docker.io/library/caddy:2-alpine','prometheus':'docker.io/prom/prometheus:latest','grafana':'docker.io/grafana/grafana:latest','alertmanager':'quay.io/prometheus/alertmanager:latest','node_exporter':'quay.io/prometheus/node-exporter:latest','otel':'docker.io/otel/opentelemetry-collector-contrib:latest','gatus':'ghcr.io/twin/gatus:latest','toxiproxy':'ghcr.io/shopify/toxiproxy:latest','passbolt':'docker.io/passbolt/passbolt:latest-ce-non-root','mariadb':'docker.io/library/mariadb:11.8','mailpit':'docker.io/axllent/mailpit:latest','trivy':'ghcr.io/aquasecurity/trivy:latest','node':'docker.io/library/node:24-bookworm-slim'}
 SIGNOZ=json.loads((ROOT/'infra/signoz-profile.json').read_text()) if (ROOT/'infra/signoz-profile.json').exists() else {}
 IMAGES.update(SIGNOZ.get('images',{}))
 LOCK=ROOT/'infra/images.lock.json';pins=json.loads(LOCK.read_text()) if LOCK.exists() else {}
-def pull(item):
- name,image=item
- if name in pins:return name,pins[name]
- subprocess.run(['podman','pull','--quiet',image],check=True,timeout=300,stdout=subprocess.DEVNULL)
- data=json.loads(subprocess.check_output(['podman','image','inspect',image]))[0]
- digest=next((d for d in data.get('RepoDigests',[]) if d.split('@')[0] in image),data.get('RepoDigests',[''])[0])
- if '@sha256:' not in digest:raise RuntimeError('No immutable digest for '+image)
- print(json.dumps({'image':name,'digest':digest}),flush=True)
- return name,{'requested':image,'image':digest,'id':data['Id']}
-def resolve(names):
- with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-  for name,pin in pool.map(pull,[(n,IMAGES[n]) for n in names]):pins[name]=pin;LOCK.write_text(json.dumps(pins,indent=2)+'\n')
+REQUIRED_PLATFORMS={'linux/amd64','linux/arm64'}
+
+def registry_pin(image):
+ raw=subprocess.check_output(['skopeo','inspect','--raw','docker://'+image],timeout=120)
+ index=json.loads(raw)
+ if index.get('mediaType') not in ('application/vnd.oci.image.index.v1+json','application/vnd.docker.distribution.manifest.list.v2+json'):
+  raise ValueError('Expected a multi-platform image index: '+image)
+ platforms={f"{m['platform'].get('os')}/{m['platform'].get('architecture')}" for m in index.get('manifests',[]) if m.get('platform')}
+ if not REQUIRED_PLATFORMS <= platforms:
+  raise ValueError('Image index must cover linux/amd64 and linux/arm64: '+image)
+ repo=image.split('@',1)[0]
+ if ':' in repo.rsplit('/',1)[-1]:repo=repo.rsplit(':',1)[0]
+ return {'image':repo+'@sha256:'+hashlib.sha256(raw).hexdigest(),'platforms':sorted(REQUIRED_PLATFORMS)}
+
+def resolve(names, refresh=False):
+ if not refresh:
+  missing=[n for n in names if not REQUIRED_PLATFORMS <= set(pins.get(n,{}).get('platforms',[]))]
+  if missing:raise ValueError('Missing verified image index pins: '+', '.join(missing))
+  return
+ def resolve_one(name):
+  requested=IMAGES[name]
+  old=pins.get(name,{})
+  # Keep any existing multi-architecture digest when translating a legacy lock.
+  if old.get('requested')==requested and not old.get('platforms') and old.get('image'):
+   try:return name,{'requested':requested,**registry_pin(old['image'])}
+   except ValueError:pass
+  return name,{'requested':requested,**registry_pin(requested)}
+ with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+  updated=dict(pool.map(resolve_one,names))
+ next_pins={**pins,**updated}
+ next_pins.pop('job',None)
+ stage=LOCK.with_suffix('.tmp')
+ stage.write_text(json.dumps(next_pins,indent=2)+'\n')
+ stage.replace(LOCK)
+ pins.update(updated)
+
 def service(name,profile,extra=None):
  return {'image':pins.get(name,{}).get('image',IMAGES[name]),'profiles':profile if isinstance(profile,list) else [profile],'restart':'unless-stopped','labels':{'testingagent.managed':'true'},**(extra or {})}
 def write_config():
+ s=runtime_config()
  private('coordinator-runtime.json',json.dumps({k:s[k] for k in ['adminToken','databasePassword','s3AccessKey','s3SecretKey']}))
  private('seaweed-s3.json',json.dumps({'identities':[{'name':'testingagent','credentials':[{'accessKey':s['s3AccessKey'],'secretKey':s['s3SecretKey']}],'actions':['Admin','Read','Write','List','Tagging']}]}))
  private('compose.env','\n'.join([f'TA_DATABASE_PASSWORD={s["databasePassword"]}',f'TA_GRAFANA_PASSWORD={s["grafanaPassword"]}',f'TA_PASSBOLT_DB_PASSWORD={s["databasePassword"]}'])+'\n')
@@ -70,31 +94,34 @@ def write_config():
  'prometheus':service('prometheus','metrics',{'volumes':[mnt('./infra/config/prometheus.yml','/etc/prometheus/prometheus.yml','ro',False),'prometheus_data:/prometheus'],'ports':['127.0.0.1:19090:9090'],'command':['--config.file=/etc/prometheus/prometheus.yml','--storage.tsdb.retention.time=2d'],'mem_limit':'384m'}),
  'grafana':service('grafana','metrics',{'environment':{'GF_SECURITY_ADMIN_USER':'admin','GF_SECURITY_ADMIN_PASSWORD':'${TA_GRAFANA_PASSWORD}','GF_USERS_ALLOW_SIGN_UP':'false'},'volumes':['grafana_data:/var/lib/grafana',mnt('./infra/grafana/provisioning','/etc/grafana/provisioning','ro',False),mnt('./infra/grafana/dashboards','/var/lib/grafana/dashboards','ro',False)],'ports':['127.0.0.1:13000:3000'],'mem_limit':'256m'}),
  'alertmanager':service('alertmanager','metrics',{'user':'0:0','volumes':[mnt('./.secrets/alertmanager.yml','/etc/alertmanager/alertmanager.yml','ro')],'ports':['127.0.0.1:19093:9093'],'mem_limit':'96m'}),
- 'node_exporter':service('node_exporter','metrics',{'command':['--path.rootfs=/host'],'volumes':['/:/host:ro,rslave'],'security_opt':['label=disable'],'ports':['127.0.0.1:19100:9100'],'mem_limit':'64m'}),
  'gatus':service('gatus',['metrics','health'],{'user':'0:0','volumes':[mnt('./.secrets/gatus.yml','/config/config.yaml','ro'),'gatus_data:/data'],'ports':['127.0.0.1:18480:8080'],'mem_limit':'96m'}),
  'otel':service('otel','telemetry',{'command':['--config=/etc/otel/config.yaml'],'volumes':[mnt('./infra/config/otel.yaml','/etc/otel/config.yaml','ro',False)],'ports':['127.0.0.1:14317:4317','127.0.0.1:14318:4318'],'mem_limit':'192m'}),
  'toxiproxy':service('toxiproxy','resilience',{'ports':['127.0.0.1:18474:8474','127.0.0.1:18501:18501'],'mem_limit':'64m'}),
  'mariadb':service('mariadb','sharing',{'environment':{'MARIADB_ROOT_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}','MARIADB_DATABASE':'passbolt','MARIADB_USER':'passbolt','MARIADB_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}'},'volumes':['passbolt_db:/var/lib/mysql'],'mem_limit':'384m'}),
  'passbolt':service('passbolt','sharing',{'environment':{'APP_FULL_BASE_URL':'http://127.0.0.1:18481','DATASOURCES_DEFAULT_HOST':'mariadb','DATASOURCES_DEFAULT_USERNAME':'passbolt','DATASOURCES_DEFAULT_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}','DATASOURCES_DEFAULT_DATABASE':'passbolt','EMAIL_TRANSPORT_DEFAULT_HOST':'mailpit','EMAIL_TRANSPORT_DEFAULT_PORT':'1025','PASSBOLT_SSL_FORCE':'false'},'volumes':['passbolt_gpg:/etc/passbolt/gpg','passbolt_jwt:/etc/passbolt/jwt'],'ports':['127.0.0.1:18481:8080'],'mem_limit':'384m','depends_on':['mariadb','mailpit']}),
  'mailpit':service('mailpit',['sharing','mail-test'],{'ports':['127.0.0.1:18025:8025','127.0.0.1:11025:1025'],'mem_limit':'64m'})}
+ if sys.platform=='linux':
+  options={'command':['--path.rootfs=/host'],'volumes':['/:/host:ro,rslave'],'ports':['127.0.0.1:19100:9100'],'mem_limit':'64m'}
+  if selinux_enforcing():options['security_opt']=['label=disable']
+  services['node_exporter']=service('node_exporter','metrics',options)
  compose={'name':'testingagent','services':services,'volumes':{n:{} for n in ['postgres_data','seaweed_data','bao_data','prometheus_data','grafana_data','gatus_data','passbolt_db','passbolt_gpg','passbolt_jwt']}}
  for name,svc in SIGNOZ.get('services',{}).items():
-  key=svc.pop('imageKey',None) or ('signoz_'+name.replace('-','_'));svc['image']=pins.get(key,{}).get('image',IMAGES[key]);compose['services'][name]=svc
+  key=svc.get('imageKey') or ('signoz_'+name.replace('-','_'));compose['services'][name]={k:v for k,v in svc.items() if k!='imageKey'} | {'image':pins.get(key,{}).get('image',IMAGES[key])}
  compose['volumes'].update(SIGNOZ.get('volumes',{}));compose['networks']=SIGNOZ.get('networks',{})
  (ROOT/'compose.yaml').write_text(json.dumps(compose,indent=2)+'\n')
 def compose(*args):
- env=os.environ.copy();env.setdefault('DOCKER_HOST','unix://'+os.path.join(os.environ.get('XDG_RUNTIME_DIR',f'/run/user/{os.getuid()}'),'podman/podman.sock'))
- return subprocess.run(['docker-compose','--project-name','testingagent','--env-file',str(SECRETS/'compose.env'),'-f',str(ROOT/'compose.yaml'),*args],cwd=ROOT,env=env,check=True)
+ return subprocess.run([*compose_command(),'--project-name','testingagent','--env-file',str(SECRETS/'compose.env'),'-f',str(ROOT/'compose.yaml'),*args],cwd=ROOT,env=compose_env(),check=True)
 if __name__=='__main__':
  command=sys.argv[1] if len(sys.argv)>1 else 'core'
- if command=='resolve':resolve(sys.argv[2:] or list(IMAGES));write_config()
+ if command=='resolve':resolve(sys.argv[2:] or list(IMAGES), refresh=True)
  elif command=='config':write_config();compose('config','--quiet')
  elif command in ['core','metrics','telemetry','sharing','resilience','signoz','health','mail-test']:
   names={'core':['postgres','seaweedfs','openbao'],'metrics':['prometheus','grafana','alertmanager','node_exporter','gatus'],'telemetry':['otel'],'sharing':['mariadb','passbolt','mailpit'],'resilience':['toxiproxy'],'signoz':list(SIGNOZ.get('services',{})),'health':['gatus'],'mail-test':['mailpit']}[command]
+  if command=='metrics' and sys.platform!='linux':names.remove('node_exporter')
   if command!='core':
    # Lean single-service profiles (gatus 96 MiB, mailpit 64 MiB) need far less headroom than the bundled ones.
    need={'signoz':4*1024**3,'health':256*1024**2,'mail-test':192*1024**2}.get(command,1536*1024*1024)
-   if available_memory()<need:raise SystemExit('Insufficient available memory for another profile; stop a TestingAgent heavy profile first')
+   if available_memory_bytes()<need:raise SystemExit('Insufficient available memory for another profile; stop a TestingAgent heavy profile first')
   resolve(list(SIGNOZ['images']) if command=='signoz' else names);write_config();compose('--profile',command,'up','-d',*names)
  elif command=='app':write_config();compose('--profile','app','up','-d','--build','coordinator','caddy','pilot-web')
  elif command=='down':write_config();compose('--profile','*','down')

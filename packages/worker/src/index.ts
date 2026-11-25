@@ -2,20 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {state, api, upload, credentials, evidenceDir, safeText, logEvidence, evidence, setAttempt, clearAttempt} from './runtime.ts';
 import {DeviceTracker, deviceSerialGone} from './android/adb.ts';
+import {iosDevices} from './ios/devices.ts';
 import {assertJobPolicy} from './android/policy.ts';
-import {ENGINE_REGISTRY, ENGINES, admitJob} from './engines/index.ts';
+import {ENGINES, admitJob} from './engines/index.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
 import {ENGINE_POLICY, LANES, type EngineResult, type Lane} from '../../contracts/src/index.ts';
 import {captureCorrelatedLogs} from './shared/logs.ts';
 import {redactJson} from './shared/redact.ts';
 import {TargetClient} from './shared/http-client.ts';
+import {workerCapabilities} from './capabilities.ts';
 import {availableMemoryBytes} from './platform/memory.ts';
 
 let stopping = false;
 /** One running job per lane: `heavy` (device, builds, SDKs, containers, source) and `light` (browser, HTTP, model analysis). */
 const active = new Map<Lane, {job: any; abort: AbortController; guard: LeaseGuard}>();
-const capabilities = {engines: Object.keys(ENGINE_REGISTRY), lanes: [...LANES], platform: process.platform, architecture: process.arch, version: '0.3.0-phase-a'};
+const capabilities = workerCapabilities();
 /** Memory admission per lane (MiB of available memory before a new job is leased). */
 const ADMIT_MIB: Record<Lane, number> = {heavy: Number(process.env.TESTINGAGENT_HEAVY_MIN_MIB || 4096), light: Number(process.env.TESTINGAGENT_LIGHT_MIN_MIB || 1536)};
 /** Engines that talk to the target environment: a declared health path is checked first (down ⇒ blocked, not a product failure). */
@@ -34,7 +36,9 @@ if (DISPATCH === 'longpoll') tracker.start();
 /** Heartbeat renews the coordinator lease; only a successful response moves the local deadline (from request send time). */
 async function heartbeat() {
   const started = performance.now();
-  const devices = DISPATCH === 'poll' ? await tracker.refresh().catch(() => []) : await tracker.current().catch(() => []);
+  const android = DISPATCH === 'poll' ? await tracker.refresh().catch(() => []) : await tracker.current().catch(() => []);
+  const ios = await iosDevices().catch(() => []);
+  const devices = [...android, ...ios];
   const current = [...active.values()];
   const sentAt = performance.now();
   // Slow or failing heartbeats are what expire leases under host load: make them visible with timings.
@@ -95,7 +99,7 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
     } catch (e: any) {
       const leaseExpired = abort.signal.reason instanceof LeaseExpiredError || e instanceof LeaseExpiredError;
       let disconnected = false;
-      if (job.device_id && !leaseExpired) {
+      if (job.device_id && !String(job.device_id).startsWith('ios:') && !leaseExpired) {
         disconnected = await deviceSerialGone(job.device_id);
         if (disconnected) tracker.invalidate();
       }

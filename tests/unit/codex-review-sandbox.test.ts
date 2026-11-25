@@ -7,6 +7,8 @@ import {spawnSync} from 'node:child_process';
 import {checkAnswer, cliSandboxArgs, sandboxArgs, subscriptionAdmitted} from '../../packages/worker/src/repair/codex-review.ts';
 import {isSubscriptionModel, SUBSCRIPTION_ROLES} from '../../packages/contracts/src/models.ts';
 import {root, state} from '../../packages/worker/src/config.ts';
+import {seatbeltBinary, seatbeltEnv, seatbeltProfile} from '../../packages/worker/src/platform/sandbox.ts';
+import {reclaimableDarwinBytes} from '../../packages/worker/src/platform/memory.ts';
 
 const bwrap = ['/usr/bin/bwrap', '/bin/bwrap'].find(p => fs.existsSync(p));
 
@@ -89,4 +91,53 @@ test('every subscription CLI sandbox clears the environment and mounts only its 
   } finally {
     fs.rmSync(scratch, {recursive: true, force: true});
   }
+});
+
+test('Seatbelt profiles deny by default and restrict writes, network and protected paths', () => {
+  const profile = seatbeltProfile({
+    work: '/private/var/tmp/cli/work', cliHome: '/private/var/tmp/cli/cli-home',
+    readOnly: ['/opt/bin/tool', '/private/var/tmp/cli/schema.json'],
+    denied: ['/private/var/tmp/protected', '/Volumes/workspace'],
+  });
+  assert.match(profile, /\(deny default\)/);
+  assert.ok(profile.includes('(allow network-outbound (remote ip "*:*"))'));
+  assert.doesNotMatch(profile, /allow network-inbound/);
+  const writes = profile.split('\n').find(line => line.startsWith('(allow file-write*'));
+  assert.equal(writes, '(allow file-write* (subpath "/private/var/tmp/cli/work") (subpath "/private/var/tmp/cli/cli-home") (literal "/dev/null"))');
+  assert.match(profile, /\(deny file-read\* file-write\* process-exec \(subpath "\/Volumes\/workspace"\)\)/);
+  assert.throws(() => seatbeltProfile({work: '/Volumes/workspace/work', cliHome: '/tmp/cli-home', readOnly: [], denied: ['/Volumes/workspace']}));
+  assert.throws(() => seatbeltProfile({work: '/tmp/work', cliHome: '/tmp/cli-home', readOnly: [], denied: ['/tmp/hello\nworld']}));
+});
+
+test('macOS sandbox-exec enforces the profile on paths, symlinks and environment', {skip: process.platform !== 'darwin'}, () => {
+  const scratch = fs.mkdtempSync('/private/var/tmp/ta-seatbelt-test-');
+  try {
+    const [work, cliHome, forbidden] = ['work', 'cli-home', 'forbidden'].map(dir => path.join(scratch, dir));
+    for (const dir of [work, cliHome, forbidden]) fs.mkdirSync(dir);
+    const canary = path.join(forbidden, 'canary');
+    fs.writeFileSync(canary, 'SEATBELT_CANARY');
+    fs.symlinkSync(canary, path.join(work, 'symlink'));
+    const profile = path.join(scratch, 'sandbox.sb');
+    fs.writeFileSync(profile, seatbeltProfile({work, cliHome, readOnly: [], denied: [forbidden, os.homedir(), root, state]}));
+    const env = seatbeltEnv(work);
+    const result = spawnSync(seatbeltBinary, ['-f', profile, '/bin/bash', '-c', [
+      'test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}" || exit 20',
+      'if cat "$1" symlink 2>/dev/null; then exit 21; fi',
+      'if (echo escape > "$1") 2>/dev/null; then exit 22; fi',
+      'echo ok > result && echo ok > "$2/result"',
+    ].join('; '), 'probe', canary, cliHome], {env, cwd: work, encoding: 'utf8', timeout: 30_000});
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.equal(fs.readFileSync(canary, 'utf8'), 'SEATBELT_CANARY');
+    for (const dir of [work, cliHome]) assert.equal(fs.readFileSync(path.join(dir, 'result'), 'utf8'), 'ok\n');
+  } finally {
+    fs.rmSync(scratch, {recursive: true, force: true});
+  }
+});
+
+test('Darwin memory uses the kernel page size and all four reclaimable counters', () => {
+  const counts = 'Pages free: 10.\nPages inactive: 20.\nPages speculative: 30.\nPages purgeable: 40.\nPages wired down: 500.';
+  assert.equal(reclaimableDarwinBytes('Mach Virtual Memory Statistics: (page size of 16384 bytes)\n' + counts), 100 * 16384);
+  assert.equal(reclaimableDarwinBytes(counts, 4096), 100 * 4096);
+  assert.equal(reclaimableDarwinBytes('Pages free: 10.\n', 4096), 0);
 });

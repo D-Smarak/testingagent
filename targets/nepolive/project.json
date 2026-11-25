@@ -44,7 +44,7 @@
       },
       "logs": {
         "kind": "container",
-        "engine": "podman",
+        "engine": "auto",
         "containers": [
           "nepolive_ta_api",
           "nepolive_ta_chat",

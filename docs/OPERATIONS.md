@@ -1,6 +1,6 @@
 # Local Operations Runbook
 
-Run commands from the repository root using `bin/testingagent`. No shell profile changes are required.
+Run commands from the repository root using `bin/testingagent`. For Mac mini setup and launchd, see [MACOS_OPERATIONS.md](MACOS_OPERATIONS.md).
 
 ## 1. Core startup, health & dashboard
 
@@ -13,7 +13,7 @@ bin/testingagent down            # Stops only TestingAgent compose + worker; pre
 ```
 
 - **Dashboard:** `http://127.0.0.1:18401` (direct) or `http://127.0.0.1:18400` (via Caddy). Worker tokens cannot call admin APIs.
-- **Containers & resources:** Rootless Podman core. Never run global Podman prune commands.
+- **Containers & resources:** Podman is the default. Select Docker with `worker configure --container-engine docker` or `TESTINGAGENT_CONTAINER_ENGINE=docker`. Never run a global prune.
 - **Worker host config:** `bin/testingagent worker configure --workspace NAME=/abs/dir --flutter-sdk 3.41.8=/abs/sdk` writes non-secret paths to `.state/worker-config.json` (`--show` inspects them).
 - **Origins:** `TA_ALLOWED_ORIGINS` and `TA_PUBLIC_URL` configure coordinator origins at `up` time.
 - **OpenBao:** Periodic 7-day app token renewed every 12 h by the coordinator; `doctor` reports seal state and remaining TTL. Rerun `up` (or `scripts/init-secrets.py`) to unseal after a host/container restart.
@@ -24,7 +24,7 @@ bin/testingagent down            # Stops only TestingAgent compose + worker; pre
 - Register a `schemaVersion: 2` project manifest: `bin/testingagent project add --file /abs/path/project.json` (or scaffold one with `bin/testingagent init <repo-path>`).
 - Environments declare `local | staging | production`. Local origins must be loopback; `settings.execution.productionEnabled` stays `false` in Phase A.
 - Local NepoLive isolated stack (`nepolive-ta`, leaving the owner's `nepolive-infra_*` containers and volumes untouched): `bash targets/nepolive/local-stack.sh up|status|rebuild`.
-- **Models & budget:** `budget.freeOnly` is enabled for hosted API calls (`testingagent models probe`, `testingagent models benchmark`, `testingagent models provider aistudio ...`, `testingagent models attest aistudio`). Subscription CLIs run in a bubblewrap sandbox for the `verification` and `explorer` roles:
+- **Models & budget:** `budget.freeOnly` is enabled for hosted API calls (`testingagent models probe`, `testingagent models benchmark`, `testingagent models provider aistudio ...`, `testingagent models attest aistudio`). Subscription CLIs use bubblewrap on Linux and Seatbelt on macOS for the `verification` and `explorer` roles:
   ```sh
   npx tsx scripts/phase-a/subscription-probe.ts codex:gpt-6-luna claude:claude-sonnet-5-5
   ```
@@ -57,7 +57,7 @@ Physical Android devices are the priority for team QA; local `ta-*` AVDs are use
   bin/testingagent device avd start ta-small-phone
   bin/testingagent device avd stop ta-small-phone
   ```
-  - System image: `android-35;google_apis;x86_64`, `-gpu guest` (`swiftshader_indirect` crashed QEMU on this host), ARM-only APKs installed with `--abi arm64-v8a`.
+  - System image: Android 35 Google APIs (`arm64-v8a` on ARM64 and `x86_64` on x64). The default GPU is `guest` on Linux and `host` on macOS. The worker requests ARM translation only for ARM-only Flutter APKs on an x86_64 emulator.
   - **Hard guard:** At most **one** AVD running at a time; boot is refused below **6 GiB available host RAM** (`TESTINGAGENT_AVD_MIN_FREE_MIB`).
 
 ## 4. Running tests, investigations, profiling & dossiers

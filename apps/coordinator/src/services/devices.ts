@@ -11,7 +11,7 @@ export const isDeviceEngine = (engine: string) => (DEVICE_ENGINES as string[]).i
  */
 export async function hasGrant(q: Querier, deviceId: string, packageName: string) {
   return !!(await q.query(`SELECT 1 FROM device_package_grants g JOIN devices d ON d.id=g.device_id
-    WHERE g.device_id=$1 AND g.package_name=$2 AND (d.kind <> 'emulator' OR d.avd_name LIKE 'ta-%')`, [deviceId, packageName])).rowCount;
+    WHERE g.device_id=$1 AND g.package_name=$2 AND d.platform='android' AND (d.kind <> 'emulator' OR d.avd_name LIKE 'ta-%')`, [deviceId, packageName])).rowCount;
 }
 
 /** Resolve the package a device job will touch: explicit job value first, then the legacy project field. */

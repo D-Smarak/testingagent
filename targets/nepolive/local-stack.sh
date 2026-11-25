@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run an isolated local NepoLive dev stack for TestingAgent (rootless Podman, loopback-only ports,
+# Run an isolated local NepoLive dev stack for TestingAgent (loopback-only ports,
 # fresh nepolive-ta_* volumes). Compose itself reads nepolive-infra/.env.dev; this script never does.
 # Usage: targets/nepolive/local-stack.sh up|rebuild <service...>|ps|logs <service>|stop|config-check
 set -euo pipefail
@@ -7,7 +7,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ta_root="$(cd "$here/../.." && pwd)"
 infra="${NEPOLIVE_INFRA_DIR:-$(dirname "$ta_root")/NepoLive/nepolive-infra}"
 [[ -f "$infra/docker-compose.dev.yaml" ]] || { echo "nepolive-infra not found at $infra (set NEPOLIVE_INFRA_DIR)" >&2; exit 2; }
-export DOCKER_HOST="unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock"
 # Fresh, TestingAgent-only data volumes (the defaults point at the owner's existing nepolive-infra_* volumes).
 export NEPOLIVE_RESTORED_VOLUMES_EXTERNAL=false
 for v in POSTGRES REDIS RABBITMQ MINIO MESSAGING_MEDIA; do
@@ -44,11 +43,10 @@ export TA_MOUNTS="$ta_root/.state/targets/nepolive/mounts"
 mkdir -p "$TA_MOUNTS"
 cp -f "$infra/scripts/init-db.sh" "$infra/rabbitmq/rabbitmq.conf" "$infra/nginx/dev.conf" "$infra/nginx/05-bootstrap-tls.envsh" "$TA_MOUNTS/"
 rm -rf "$TA_MOUNTS/deeplink" && cp -r "$infra/nginx/deeplink" "$TA_MOUNTS/deeplink"
-if [[ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" == 1 ]]; then export TA_SELINUX_LABEL=",z"; else export TA_SELINUX_LABEL=""; fi
-compose=(docker-compose --project-name nepolive-ta --env-file "$infra/.env.dev" -f "$infra/docker-compose.dev.yaml" -f "$here/compose.ta-local.override.yaml")
+export TA_SELINUX_LABEL="$(python3 "$ta_root/scripts/platform_utils.py" selinux-label)"
+compose=(python3 "$ta_root/scripts/platform_utils.py" compose --project-name nepolive-ta --env-file "${TA_NEPOLIVE_ENV_FILE:-$infra/.env.dev}" -f "$infra/docker-compose.dev.yaml" -f "$here/compose.ta-local.override.yaml")
 case "${1:-ps}" in
-  # Sequential builds: parallel Podman builds of the shared Dockerfiles hit API EOFs and DNS failures.
-  # Build each distinct image once with the podman CLI (heavy parallel builds through the API socket failed).
+  # Build each distinct image once through the native engine, then start Compose without parallel builds.
   up) echo "NepoLiveServer build source: $TA_NEPOLIVE_SERVER_DIR ($(git -C "$TA_NEPOLIVE_SERVER_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null) $(git -C "$TA_NEPOLIVE_SERVER_DIR" rev-parse --short HEAD 2>/dev/null))" >&2
       "${compose[@]}" config --format json | python3 "$here/build-images.py" nepolive-ta && "${compose[@]}" up -d --no-build ;;
   # Rebuild and recreate only the named services (others, and their source trees, are left alone).

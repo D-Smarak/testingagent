@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 """Build only the tiny authorized pilot using official Android SDK build tools."""
-import os,pathlib,secrets,shutil,subprocess,sys,zipfile
+import os,pathlib,re,secrets,shutil,subprocess,sys,zipfile
+from xml.etree import ElementTree
+from platform_utils import android_sdk, resolve_java_home
 ROOT=pathlib.Path(__file__).resolve().parents[1];SOURCE=pathlib.Path(sys.argv[1]).resolve() if len(sys.argv)>1 else pathlib.Path.cwd()
 if not (SOURCE/'AndroidManifest.xml').exists():raise SystemExit('Android pilot manifest missing')
-if 'internal.testingagent.pilot' not in (SOURCE/'AndroidManifest.xml').read_text():raise SystemExit('Unauthorized Android package')
-SDK=pathlib.Path(os.environ.get('ANDROID_HOME','/home/dabs/.cache/android-sdk'));JAVA=ROOT/'.tools/jdk17/bin';TOOLS=SDK/'build-tools/35.0.0';ANDROID=SDK/'platforms/android-35/android.jar';BUILD=SOURCE/'build'
+if ElementTree.parse(SOURCE/'AndroidManifest.xml').getroot().get('package') != 'internal.testingagent.pilot':raise SystemExit('Unauthorized Android package')
+SDK=android_sdk();JAVA_HOME=resolve_java_home();ANDROID=SDK/'platforms/android-35/android.jar';BUILD=SOURCE/'build'
+if not JAVA_HOME:raise SystemExit('Install JDK 17 or configure JAVA_HOME')
+JAVA=JAVA_HOME/'bin'
+build_tools=SDK/'build-tools'
+versions=sorted((p for p in build_tools.glob('*') if re.fullmatch(r'\d+\.\d+\.\d+',p.name)),key=lambda p:tuple(map(int,p.name.split('.'))),reverse=True)
+TOOLS=next((p for p in versions if all((p/tool).is_file() for tool in ('aapt2','d8','zipalign','apksigner'))),None)
+if not TOOLS or not ANDROID.is_file():raise SystemExit('Android SDK needs Android 35 and compatible build-tools')
 if BUILD.exists():shutil.rmtree(BUILD)
 for p in [BUILD,BUILD/'classes',BUILD/'dex']:p.mkdir(exist_ok=True)
 env=os.environ.copy();env['JAVA_HOME']=str(JAVA.parent);env['PATH']=str(JAVA)+os.pathsep+env.get('PATH','')

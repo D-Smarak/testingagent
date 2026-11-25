@@ -1,3 +1,4 @@
+import {containerEngine} from '../platform/container.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import {run} from '../runtime.ts';
@@ -10,7 +11,7 @@ import {redactText} from './redact.ts';
 export async function captureCorrelatedLogs(env: any, runId: string, dir: string, opts: {since?: string; maxLines?: number; signal?: AbortSignal} = {}) {
   const source = env?.config?.logs;
   if (!source || source.kind !== 'container' || !/^[a-f0-9-]{36}$/.test(runId)) return undefined;
-  const engine = source.engine === 'docker' ? 'docker' : 'podman';
+  const engine = source.engine === 'docker' || source.engine === 'podman' ? source.engine : containerEngine();
   const lines: string[] = [];
   for (const name of (source.containers ?? []).slice(0, 10)) {
     if (!/^[a-zA-Z0-9_.-]+$/.test(name)) continue;

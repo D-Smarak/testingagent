@@ -8,9 +8,13 @@ import {availableMemoryBytes} from '../platform/memory.ts';
 /**
  * Tier 2: TestingAgent-owned Android Virtual Devices (A5). Only `ta-*` AVDs are created, started or stopped; one runs
  * at a time (memory). Profiles map onto the Tier 1 device-profile ids so findings line up across tiers. The system
- * image is the owner-approved android-35 google_apis x86_64 image (ARM apps run through its native bridge).
+ * image matches the host architecture and uses the owner-approved Google APIs Android 35 profile.
  */
-export const SYSTEM_IMAGE = 'system-images;android-35;google_apis;x86_64';
+export function avdSystemImage(arch = process.arch) {
+  if (arch !== 'arm64' && arch !== 'x64') throw Error('Unsupported AVD host architecture: ' + arch);
+  return 'system-images;android-35;google_apis;' + (arch === 'arm64' ? 'arm64-v8a' : 'x86_64');
+}
+const avdGpu = () => process.env.TESTINGAGENT_AVD_GPU || (process.platform === 'darwin' ? 'host' : 'guest');
 export const AVD_PROFILES: Record<string, {device: string; profile: string; width?: number; height?: number; density?: number}> = {
   'ta-small-phone': {device: 'small_phone', profile: 'small-phone-360', width: 720, height: 1280, density: 320},
   'ta-large-phone': {device: 'pixel_9_pro_xl', profile: 'large-phone-430', width: 1290, height: 2796, density: 480},
@@ -54,12 +58,13 @@ export async function runningAvds() {
 export async function avdCreate(name: string) {
   const spec = AVD_PROFILES[name];
   if (!NAME.test(name) || !spec) throw Error(`Unknown AVD profile ${name}; choose one of ${Object.keys(AVD_PROFILES).join(', ')}`);
-  if (!fs.existsSync(tool('system-images/android-35/google_apis/x86_64'))) throw Error('System image missing: sdkmanager "' + SYSTEM_IMAGE + '"');
+  const image = avdSystemImage();
+  if (!fs.existsSync(tool(...image.split(';')))) throw Error('System image missing: sdkmanager "' + image + '"');
   if ((await avdList()).some(a => a.name === name)) return {name, created: false};
-  const r = await run(tool('cmdline-tools/latest/bin/avdmanager'), ['create', 'avd', '-n', name, '-k', SYSTEM_IMAGE, '-d', spec.device], {timeout: 120000});
+  const r = await run(tool('cmdline-tools/latest/bin/avdmanager'), ['create', 'avd', '-n', name, '-k', image, '-d', spec.device], {timeout: 120000});
   if (r.code) throw Error('avdmanager failed: ' + (r.stdout + r.stderr).slice(-300));
   const ini = path.join(avdHome(), name + '.avd', 'config.ini');
-  const overrides: Record<string, string> = {'hw.keyboard': 'no', 'hw.ramSize': '2048', 'disk.dataPartition.size': '6G', 'hw.gpu.enabled': 'yes', 'hw.gpu.mode': 'guest', 'showDeviceFrame': 'no'};
+  const overrides: Record<string, string> = {'hw.keyboard': 'no', 'hw.ramSize': '2048', 'disk.dataPartition.size': '6G', 'hw.gpu.enabled': 'yes', 'hw.gpu.mode': avdGpu(), 'showDeviceFrame': 'no'};
   if (spec.width) Object.assign(overrides, {'hw.lcd.width': String(spec.width), 'hw.lcd.height': String(spec.height), 'hw.lcd.density': String(spec.density)});
   const lines = fs.readFileSync(ini, 'utf8').split('\n').filter(l => !Object.keys(overrides).some(k => l.startsWith(k + '=')));
   fs.writeFileSync(ini, [...lines.filter(Boolean), ...Object.entries(overrides).map(([k, v]) => `${k}=${v}`)].join('\n') + '\n');
@@ -78,7 +83,7 @@ export async function avdStart(name: string, timeoutMs = 360_000) {
   if (running.size) throw Error(`Another emulator is running (${[...running.keys()].join(', ')}); stop it first`);
   const log = fs.openSync(path.join(os.tmpdir(), `testingagent-${name}.log`), 'a');
   // Through oom-first.py: under memory pressure the emulator is killed before the owner's desktop applications.
-  const child = spawn('python3', [path.join(root, 'scripts/oom-first.py'), tool('emulator/emulator'), '-avd', name, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-gpu', process.env.TESTINGAGENT_AVD_GPU || 'guest', '-memory', '2048'],
+  const child = spawn('python3', [path.join(root, 'scripts/oom-first.py'), tool('emulator/emulator'), '-avd', name, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-gpu', avdGpu(), '-memory', '2048'],
     {detached: true, stdio: ['ignore', log, log], env: {...process.env, ANDROID_SDK_ROOT: sdk, ANDROID_HOME: sdk}});
   child.unref();
   const until = Date.now() + timeoutMs;

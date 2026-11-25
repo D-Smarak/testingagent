@@ -1,5 +1,5 @@
 import type {Command} from 'commander';
-import {privateJson} from '../../../../apps/coordinator/src/config.ts';
+import {privateJson} from '../paths.ts';
 import {ANDROID_PACKAGE_ALLOWLIST, assertAllowlistedPackage} from '../../../contracts/src/index.ts';
 import {run, adb} from '../../../worker/src/runtime.ts';
 import {adminApi, show} from '../api.ts';

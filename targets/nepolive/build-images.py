@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Build each distinct NepoLive image once with the Podman CLI and tag it with every name compose expects.
-Reads the resolved compose config on stdin. Build args are passed to podman and never printed."""
+"""Build each distinct NepoLive image once with the selected local engine and tag it with every name compose expects.
+Reads the resolved compose config on stdin. Build args are passed to the local engine and never printed."""
 import json, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+from platform_utils import container_engine
+
+ENGINE = container_engine()
 config = json.load(sys.stdin)
 project = sys.argv[1]
 only = set(sys.argv[2:])  # optional service names: build only their images
@@ -17,7 +22,7 @@ for name, svc in config['services'].items():
     tag = svc.get('image') or f'{project}-{name}'
     groups.setdefault(key, []).append(tag)
 for (context, dockerfile, args, target), tags in groups.items():
-    cmd = ['podman', 'build', '--file', dockerfile if dockerfile.startswith('/') else f'{context}/{dockerfile}']
+    cmd = [ENGINE, 'build', '--file', dockerfile if dockerfile.startswith('/') else f'{context}/{dockerfile}']
     for k, v in json.loads(args).items():
         if v is not None:
             cmd += ['--build-arg', f'{k}={v}']

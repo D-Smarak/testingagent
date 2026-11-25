@@ -1,73 +1,146 @@
 #!/usr/bin/env python3
-import bz2,concurrent.futures,hashlib,json,os,pathlib,re,shutil,tarfile,tempfile,urllib.request,zipfile
-ROOT=pathlib.Path(__file__).resolve().parents[1];TOOLS=ROOT/'.tools';BIN=TOOLS/'bin';STATE=ROOT/'.state'
-for p in [TOOLS,BIN,STATE,TOOLS/'downloads']:p.mkdir(parents=True,exist_ok=True)
-manifest=STATE/'native-tools.json';records=json.loads(manifest.read_text()) if manifest.exists() else {}
-pins=json.loads((ROOT/'infra/native-tools.lock.json').read_text()) if (ROOT/'infra/native-tools.lock.json').exists() else {}
-SPECS={
-'uv':('astral-sh/uv',r'^uv-x86_64-unknown-linux-gnu.tar.gz$'),
-'caddy':('caddyserver/caddy',r'linux_amd64.tar.gz$'),
-'rclone':('rclone/rclone',r'linux-amd64.zip$'),
-'restic':('restic/restic',r'linux_amd64.bz2$'),
-'sops':('getsops/sops',r'linux.amd64$'),
-'age':('FiloSottile/age',r'linux-amd64.tar.gz$'),
-'gitleaks':('gitleaks/gitleaks',r'linux_x64.tar.gz$'),
-'k6':('grafana/k6',r'linux-amd64.tar.gz$'),
-'passbolt':('passbolt/go-passbolt-cli',r'linux_amd64.tar.gz$'),
-'maestro':('mobile-dev-inc/Maestro',r'^maestro.zip$'),
-'scrcpy':('Genymobile/scrcpy',r'linux-x86_64.*tar.gz$'),
-}
-def get(url):
- req=urllib.request.Request(url,headers={'User-Agent':'TestingAgent-bootstrap'})
- with urllib.request.urlopen(req,timeout=90) as r:return r.read()
-def install(item):
- name,(repo,pattern)=item
- try:
-  if records.get(name,{}).get('status')=='installed' and (BIN/name).exists():return name,records[name]
-  release=json.loads(get(f'https://api.github.com/repos/{repo}/releases/tags/'+pins[name]['version'])) if name in pins and 'version' in pins[name] else json.loads(get(f'https://api.github.com/repos/{repo}/releases/latest'))
-  candidates=[a for a in release['assets'] if re.search(pattern,a['name']) and not any(x in a['name'] for x in ['.sha256','.sig','.pem','.sbom'])]
-  if not candidates:raise RuntimeError('No matching release asset: '+', '.join(a['name'] for a in release['assets'])[:600])
-  asset=candidates[0];target=TOOLS/'downloads'/asset['name'];data=get(asset['browser_download_url']);target.write_bytes(data);sha=hashlib.sha256(data).hexdigest()
-  if name in pins and sha!=pins[name]['sha256']:raise RuntimeError('Pinned archive checksum mismatch')
-  dest=TOOLS/name;dest.mkdir(exist_ok=True)
-  if asset['name'].endswith('.tar.gz'):
-   with tarfile.open(target) as archive:archive.extractall(dest,filter='data')
-  elif asset['name'].endswith('.zip'):
-   with zipfile.ZipFile(target) as archive:archive.extractall(dest)
-  elif asset['name'].endswith('.bz2'):(dest/name).write_bytes(bz2.decompress(data))
-  else:(dest/name).write_bytes(data)
-  wanted={'passbolt':['passbolt','go-passbolt-cli'],'age':['age','age-keygen'],'uv':['uv','uvx']}.get(name,[name])
-  for executable in wanted:
-   found=next((p for p in dest.rglob(executable) if p.is_file()),None)
-   if found:
-    found.chmod(0o755);link=BIN/executable
-    if link.exists() or link.is_symlink():link.unlink()
-    link.symlink_to(found)
-  if name=='passbolt' and not (BIN/'passbolt').exists():
-   if (BIN/'go-passbolt-cli').exists():(BIN/'passbolt').symlink_to(BIN/'go-passbolt-cli')
-  if name=='maestro':
-   for p in dest.rglob('*'):
-    if p.is_file() and (p.parent.name=='bin' or p.name.endswith('.sh')):p.chmod(0o755)
-  if not (BIN/name).exists():raise RuntimeError('Executable not found after extraction')
-  print(name+' installed '+release['tag_name'],flush=True)
-  return name,{'status':'installed','version':release['tag_name'],'url':asset['browser_download_url'],'sha256':sha,'executable':str(BIN/name)}
- except Exception as e:
-  print(name+' failed: '+str(e),flush=True);return name,{'status':'failed','error':str(e)}
-with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
- for name,value in pool.map(install,SPECS.items()):records[name]=value;manifest.write_text(json.dumps(records,indent=2)+'\n')
-# Use a portable JVM; leave Fedora's system Java unchanged.
-jdk=TOOLS/'jdk17'
-if not (jdk/'bin/java').exists():
- try:
-  data=get(pins['jdk17']['url']);
-  if hashlib.sha256(data).hexdigest()!=pins['jdk17']['sha256']:raise RuntimeError('Pinned JDK checksum mismatch')
-  archive=TOOLS/'downloads/jdk17.tar.gz';archive.write_bytes(data)
-  temp=TOOLS/'jdk-extract';temp.mkdir(exist_ok=True)
-  with tarfile.open(archive) as tar:tar.extractall(temp,filter='data')
-  home=next(p.parent.parent for p in temp.rglob('bin/java'))
-  shutil.move(str(home),jdk)
-  records['jdk17']={'status':'installed','sha256':hashlib.sha256(data).hexdigest(),'executable':str(jdk/'bin/java')}
- except Exception as e:records['jdk17']={'status':'failed','error':str(e)}
- manifest.write_text(json.dumps(records,indent=2)+'\n')
+"""Install checksum-pinned tools for the host, or link explicitly preferred system tools."""
+import argparse
+import bz2
+import concurrent.futures
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+import zipfile
 
-if any(v.get('status')!='installed' for v in records.values()):raise SystemExit('One or more managed tools are unavailable; see .state/native-tools.json')
+from platform_utils import ROOT, resolve_java_home
+
+TOOLS = ROOT / '.tools'
+BIN = TOOLS / 'bin'
+STATE = ROOT / '.state'
+EXTRA = {'passbolt': ('go-passbolt-cli',), 'age': ('age-keygen',), 'uv': ('uvx',)}
+ARCH = {'x86_64': 'x64', 'amd64': 'x64', 'aarch64': 'arm64', 'arm64': 'arm64'}
+
+
+def system_tool(name):
+    search = os.pathsep.join(p for p in os.get_exec_path() if p and not os.path.realpath(p).startswith(str(TOOLS) + os.sep))
+    aliases = EXTRA['passbolt'] if name == 'passbolt' else ()
+    for candidate in (name, *aliases):
+        executable = shutil.which(candidate, path=search)
+        if executable and not os.path.realpath(executable).startswith(str(TOOLS) + os.sep):
+            return os.path.realpath(executable)
+    return None
+
+
+def link(name, target):
+    dest = TOOLS / 'jdk17' if name == 'jdk17' else BIN / name
+    if dest.is_dir() and not dest.is_symlink():
+        # Preserve a pre-platform managed JDK for rollback.
+        previous = Path(tempfile.mkdtemp(prefix='jdk17-previous-', dir=TOOLS))
+        dest.rename(previous / name)
+    stage = dest.with_name(dest.name + '.installing')
+    stage.unlink(missing_ok=True)
+    stage.symlink_to(target)
+    stage.replace(dest)
+    return str(dest)
+
+
+def from_system(name):
+    if name != 'jdk17':
+        return system_tool(name)
+    java = resolve_java_home(include_managed=False)
+    if java and not java.resolve().is_relative_to(TOOLS):
+        probe = subprocess.run([java / 'bin/java', '-version'], capture_output=True, text=True, timeout=8)
+        if probe.returncode == 0 and re.search(r'version "17[."]', probe.stderr):
+            return java.resolve()
+    return None
+
+
+def install(item, prefer_system, key):
+    name, pin = item
+    try:
+        native = from_system(name) if prefer_system or pin.get('systemOnly') else None
+        if native:
+            for extra in EXTRA.get(name, ()):
+                auxiliary = system_tool(extra)
+                if auxiliary:
+                    link(extra, auxiliary)
+            return name, {'status': 'system', 'executable': link(name, native)}
+        if pin.get('systemOnly'):
+            return name, {'status': 'unavailable', 'reason': 'No published archive for this platform. Install the system package if needed.'}
+        digest = pin['sha256']
+        dest = TOOLS / 'native' / key / name / digest
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=dest.parent) as stage:
+                scratch = Path(stage)
+                archive = scratch / pin['url'].rsplit('/', 1)[-1]
+                request = urllib.request.Request(pin['url'], headers={'User-Agent': 'TestingAgent-bootstrap'})
+                with urllib.request.urlopen(request, timeout=120) as response, archive.open('wb') as output:
+                    shutil.copyfileobj(response, output)
+                with archive.open('rb') as source:
+                    if hashlib.file_digest(source, 'sha256').hexdigest() != digest:
+                        raise RuntimeError('Pinned archive checksum mismatch')
+                content = scratch / 'content'
+                content.mkdir()
+                if archive.name.endswith('.tar.gz'):
+                    with tarfile.open(archive) as bundle:
+                        bundle.extractall(content, filter='data')
+                elif archive.name.endswith('.zip'):
+                    with zipfile.ZipFile(archive) as bundle:
+                        bundle.extractall(content)
+                elif archive.name.endswith('.bz2'):
+                    (content / name).write_bytes(bz2.decompress(archive.read_bytes()))
+                else:
+                    archive.rename(content / name)
+                content.rename(dest)
+        if name == 'jdk17':
+            home = next(p.parent.parent for p in dest.rglob('bin/java') if p.is_file())
+            executable = link(name, home)
+        else:
+            wanted = (name, *EXTRA.get(name, ()))
+            found = {tool: next((p for p in dest.rglob(tool) if p.is_file()), None) for tool in wanted}
+            main = found[name] or (found['go-passbolt-cli'] if name == 'passbolt' else None)
+            if not main:
+                raise RuntimeError('Executable not found after extraction')
+            if name == 'maestro':
+                for file in dest.rglob('*'):
+                    if file.is_file() and (file.parent.name == 'bin' or file.suffix == '.sh'):
+                        file.chmod(0o755)
+            for tool, file in found.items():
+                if file and tool != name:
+                    file.chmod(0o755)
+                    link(tool, file)
+            main.chmod(0o755)
+            executable = link(name, main)
+        return name, {'status': 'installed', 'version': pin['version'], 'sha256': digest, 'executable': executable}
+    except Exception as error:
+        return name, {'status': 'failed', 'error': str(error)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--prefer-system', action='store_true')
+    args = parser.parse_args()
+    prefer_system = args.prefer_system or os.environ.get('TESTINGAGENT_USE_SYSTEM_TOOLS') == '1'
+    key = f'{sys.platform}-{ARCH.get(platform.machine().lower(), platform.machine())}'
+    lock = json.loads((ROOT / 'infra/native-tools.lock.json').read_text())
+    if key not in lock:
+        raise SystemExit(f'No tool lock for {key}')
+    for directory in (BIN, STATE):
+        directory.mkdir(parents=True, exist_ok=True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        records = dict(pool.map(lambda item: install(item, prefer_system, key), lock[key].items()))
+    (STATE / 'native-tools.json').write_text(json.dumps(records, indent=2) + '\n')
+    for name, result in records.items():
+        print(name, result['status'])
+    if any(record['status'] == 'failed' for record in records.values()):
+        raise SystemExit('One or more managed tools failed; see .state/native-tools.json')
+
+
+if __name__ == '__main__':
+    main()

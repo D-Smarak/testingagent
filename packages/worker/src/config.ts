@@ -16,6 +16,10 @@ export type WorkerConfig = {
   adb: string;
   flutterSdks: Record<string, string>;
   containerEngine: 'podman' | 'docker';
+  javaHome?: string;
+  toolDirs: string[];
+  site?: string;
+  iosAllowedBundleIds: string[];
 };
 
 function firstExisting(candidates: string[]) {
@@ -25,8 +29,10 @@ function firstExisting(candidates: string[]) {
 export function loadWorkerConfig(file = workerConfigFile, env = process.env): WorkerConfig {
   const saved: Partial<WorkerConfig> = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   const home = os.homedir();
+  const linuxSdks = [path.join(home, '.cache/android-sdk'), path.join(home, 'Android/Sdk')];
+  const macSdk = path.join(home, 'Library/Android/sdk');
   const androidSdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT || saved.androidSdk ||
-    firstExisting([path.join(home, '.cache/android-sdk'), path.join(home, 'Android/Sdk'), path.join(home, 'Library/Android/sdk')]);
+    firstExisting(process.platform === 'darwin' ? [macSdk, ...linuxSdks] : [...linuxSdks, macSdk]);
   const workspaceRoots: Record<string, string> = {default: path.dirname(root), ...(saved.workspaceRoots || {})};
   if (env.TESTINGAGENT_WORKSPACE_ROOTS)
     for (const entry of env.TESTINGAGENT_WORKSPACE_ROOTS.split(',')) {
@@ -34,12 +40,18 @@ export function loadWorkerConfig(file = workerConfigFile, env = process.env): Wo
       if (name && dir) workspaceRoots[name.trim()] = path.resolve(dir.trim());
     }
   const engine = (env.TESTINGAGENT_CONTAINER_ENGINE || saved.containerEngine || 'podman') as WorkerConfig['containerEngine'];
+  if (engine !== 'docker' && engine !== 'podman') throw Error('Container engine must be podman or docker');
   return {
     workspaceRoots,
     androidSdk,
     adb: env.ADB_PATH || saved.adb || path.join(androidSdk, 'platform-tools/adb'),
     flutterSdks: saved.flutterSdks || {},
-    containerEngine: engine === 'docker' ? 'docker' : 'podman',
+    containerEngine: engine,
+    javaHome: saved.javaHome,
+    toolDirs: saved.toolDirs ?? [],
+    site: env.TESTINGAGENT_SITE || saved.site,
+    iosAllowedBundleIds: Array.isArray(saved.iosAllowedBundleIds) && saved.iosAllowedBundleIds.every(id => typeof id === 'string')
+      ? saved.iosAllowedBundleIds : [],
   };
 }
 

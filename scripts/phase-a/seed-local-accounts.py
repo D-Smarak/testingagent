@@ -10,6 +10,10 @@ credentials in OpenBao via `testingagent secret put --stdin`.
 import json, pathlib, secrets, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from platform_utils import container_engine
+
+ENGINE = container_engine()
 CONTAINER = 'nepolive_ta_api'
 BAO_PREFIX = 'testingagent/targets/nepolive/local/accounts/'
 ACCOUNTS = [
@@ -47,12 +51,12 @@ obj, created = AddressBook.objects.get_or_create(user=a, street_address="Testing
 print("fixture address", "created" if created else "exists")
 '''
 
-project = subprocess.run(['podman', 'inspect', CONTAINER, '--format', '{{index .Config.Labels "com.docker.compose.project"}}'], capture_output=True, text=True)
+project = subprocess.run([ENGINE, 'inspect', CONTAINER, '--format', '{{index .Config.Labels "com.docker.compose.project"}}'], capture_output=True, text=True)
 if project.returncode or project.stdout.strip() != 'nepolive-ta':
     sys.exit(f'{CONTAINER} is not part of the isolated nepolive-ta project; refusing to seed')
 
 if '--fixtures-only' in sys.argv:
-    f = subprocess.run(['podman', 'exec', CONTAINER, 'python', 'manage.py', 'shell', '-c', FIXTURES], capture_output=True, text=True, timeout=120)
+    f = subprocess.run([ENGINE, 'exec', CONTAINER, 'python', 'manage.py', 'shell', '-c', FIXTURES], capture_output=True, text=True, timeout=120)
     if f.returncode:
         sys.exit('fixture creation failed: ' + f.stderr[-500:])
     print(f.stdout.strip().splitlines()[-1])
@@ -60,7 +64,7 @@ if '--fixtures-only' in sys.argv:
 
 for a in ACCOUNTS:
     a['password'] = secrets.token_urlsafe(24)
-r = subprocess.run(['podman', 'exec', '-i', CONTAINER, 'python', 'manage.py', 'shell', '-c', DJANGO], input=json.dumps(ACCOUNTS), capture_output=True, text=True, timeout=180)
+r = subprocess.run([ENGINE, 'exec', '-i', CONTAINER, 'python', 'manage.py', 'shell', '-c', DJANGO], input=json.dumps(ACCOUNTS), capture_output=True, text=True, timeout=180)
 if r.returncode:
     sys.exit('account creation failed: ' + r.stderr[-800:].replace('\n', ' '))
 print(r.stdout.strip().splitlines()[-1])
@@ -69,5 +73,5 @@ for a in ACCOUNTS:
     if w.returncode:
         sys.exit(f'storing {a["role"]} in OpenBao failed: {w.stderr[-300:]}')
     print(f'stored {BAO_PREFIX}{a["role"]} (value not shown)')
-f = subprocess.run(['podman', 'exec', CONTAINER, 'python', 'manage.py', 'shell', '-c', FIXTURES], capture_output=True, text=True, timeout=120)
+f = subprocess.run([ENGINE, 'exec', CONTAINER, 'python', 'manage.py', 'shell', '-c', FIXTURES], capture_output=True, text=True, timeout=120)
 print(f.stdout.strip().splitlines()[-1] if f.returncode == 0 else 'fixture creation failed: ' + f.stderr[-500:])

@@ -6,6 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {ADB_TEXT, PERMISSION_GROUPS, type Assertion} from '../../../../contracts/src/index.ts';
 import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import {DeviceBroker} from '../../android/broker.ts';
+import {emulatorNeedsArmTranslation} from '../../android/emulator-abi.ts';
 import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, type Bounds} from '../../android/diagnostics.ts';
 import {compileFlow} from '../../android/flow.ts';
 import {runFlowV2Step} from './flow-v2-steps.ts';
@@ -153,7 +154,7 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
   async function executeFlow(candidate: string) {
     // An ARM-only Flutter engine on an x86_64 emulator: install as arm64 so the image's ARM translation runs the whole app.
     const engineAbis = flutterEngineAbis(candidate);
-    const forceArm = job.device_id?.startsWith('emulator-') && engineAbis.includes('arm64-v8a') && !engineAbis.includes('x86_64');
+    const forceArm = await emulatorNeedsArmTranslation(broker, engineAbis);
     const install = await broker.adb(['install', '-r', ...(forceArm ? ['--abi', 'arm64-v8a'] : []), candidate], {timeout: 180000});
     if (install.code) {
       const reason = (install.stdout + install.stderr).match(/\bINSTALL_[A-Z0-9_]+\b/)?.[0];

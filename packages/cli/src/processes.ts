@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-import {root, state} from '../../../apps/coordinator/src/config.ts';
+import {root, state} from './paths.ts';
 import {env, run} from '../../worker/src/runtime.ts';
 import {isOwnProcess, processCwd} from '../../worker/src/platform/process.ts';
 

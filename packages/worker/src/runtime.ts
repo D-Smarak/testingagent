@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import {Readable} from 'node:stream';
 import {spawn} from 'node:child_process';
 import {Agent, fetch as undiciFetch} from 'undici';
+import {resolveJavaHome, toolDirectories} from './platform/tools.ts';
 import {root, state, workerConfig} from './config.ts';
 import {redactText} from './shared/redact.ts';
 
@@ -11,13 +12,14 @@ export {root, state} from './config.ts';
 export const toolBin = path.join(root, '.tools/bin');
 export const adb = workerConfig.adb;
 export const sdk = workerConfig.androidSdk;
-export const javaHome = path.join(root, '.tools/jdk17');
+export const javaHome = resolveJavaHome();
 
 export const safeText = (s: string) => redactText(s);
 
 /** Environment variables a child may inherit. Everything else in the caller's environment is dropped. */
 const ENV_ALLOW = new Set([
   'HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'LANG', 'LANGUAGE', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'DISPLAY', 'WAYLAND_DISPLAY',
+  'JAVA_HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'CONTAINER_CONNECTION', 'DEVELOPER_DIR', 'HOMEBREW_PREFIX', 'FLUTTER_ROOT', 'CP_HOME_DIR',
   'ADB_PATH', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH', 'GRADLE_USER_HOME', 'PUB_CACHE',
 ]);
 const ENV_ALLOW_PREFIX = ['LC_', 'TESTINGAGENT_'];
@@ -28,7 +30,7 @@ export function baseEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Process
 export function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return {
     ...baseEnv(),
-    PATH: [toolBin, path.join(javaHome, 'bin'), path.dirname(adb), process.env.PATH].join(path.delimiter),
+    PATH: [...(javaHome ? [path.join(javaHome, 'bin')] : []), path.dirname(adb), ...toolDirectories()].join(path.delimiter),
     JAVA_HOME: javaHome,
     MAESTRO_CLI_NO_ANALYTICS: '1',
     ANDROID_HOME: sdk,

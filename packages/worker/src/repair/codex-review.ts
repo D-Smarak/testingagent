@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {run, state} from '../runtime.ts';
+import {run, root, state} from '../runtime.ts';
+import {workerConfig} from '../config.ts';
+import {realSandboxPath, seatbeltBinary, seatbeltEnv, seatbeltProfile} from '../platform/sandbox.ts';
 import {redactText} from '../shared/redact.ts';
 import {PROBE_REQUIRED_CLIS, SUBSCRIPTION_MODEL, SUBSCRIPTION_PROBE_MAX_AGE_DAYS, type SubscriptionCli} from '../../../contracts/src/models.ts';
 
@@ -11,7 +13,7 @@ import {PROBE_REQUIRED_CLIS, SUBSCRIPTION_MODEL, SUBSCRIPTION_PROBE_MAX_AGE_DAYS
  * 2026-11-21), and the official Claude Code CLI once a live probe has passed.
  *
  * These CLIs are agents with tools, and their own sandboxes may still read the whole disk. The input (model-written
- * patches, app UI text, logs) is untrusted, so every CLI runs inside bubblewrap with a minimal filesystem view:
+ * patches, app UI text, logs) is untrusted, so each CLI runs inside bubblewrap or Seatbelt with restricted filesystem access:
  * read-only system directories, an empty work directory and a dedicated CLI home holding only its sign-in.
  * Host home directories, this repository, TestingAgent state, `.secrets` and target repositories are not mounted,
  * the environment is cleared (no API keys can leak in and switch a call to pay-per-token billing), and network is
@@ -143,29 +145,94 @@ export function subscriptionAdmitted(model: string, now = Date.now(), probes = r
   return !!probe?.pass && now - Date.parse(probe.at) <= SUBSCRIPTION_PROBE_MAX_AGE_DAYS * 86_400_000;
 }
 
+
+function macSignInFile(file: string) {
+  const resolved = fs.realpathSync(file);
+  if (resolved.split(path.sep).some(part => part === '.secrets' || part.startsWith('.env'))) {
+    throw Error('Subscription sign-in cannot be staged from a protected file');
+  }
+  return resolved;
+}
+
+function stageCodexSubscription(source: string, destination: string) {
+  let auth: any;
+  try {
+    auth = JSON.parse(fs.readFileSync(macSignInFile(source), 'utf8'));
+  } catch {
+    throw Error('Codex subscription sign-in is unreadable');
+  }
+  if (auth?.auth_mode !== 'chatgpt' || !auth.tokens || typeof auth.tokens.access_token !== 'string' || !auth.tokens.access_token) {
+    throw Error('Seatbelt requires a Codex ChatGPT subscription sign-in');
+  }
+  const tokens = Object.fromEntries(['id_token', 'access_token', 'refresh_token', 'account_id']
+    .filter(key => typeof auth.tokens[key] === 'string').map(key => [key, auth.tokens[key]]));
+  fs.writeFileSync(destination, JSON.stringify({auth_mode: 'chatgpt', tokens, last_refresh: auth.last_refresh}), {mode: 0o600});
+}
+
+function macLaunch(plan: Prepared, work: string, home: string, profile: string, command: string) {
+  const rawEnv = seatbeltEnv(work);
+  const readOnly = plan.binds.filter(bind => !bind.writable).map(bind => realSandboxPath(bind.from));
+  const denied = [...new Set([os.userInfo().homedir, os.homedir(), process.env.HOME, root, state, path.join(root, '.secrets'),
+    ...Object.values(workerConfig.workspaceRoots)].filter((dir): dir is string => !!dir).map(realSandboxPath))];
+  const names = new Map<string, string>();
+  for (const bind of plan.binds) {
+    // Stage the Codex login inside the private CLI home. The live owner's auth file is outside the sandbox.
+    if (bind.to === '/codex-home/auth.json') {
+      stageCodexSubscription(bind.from, path.join(home, 'auth.json'));
+      continue;
+    }
+    if (bind.to === '/opt/claude-token') {
+      const token = path.join(home, 'oauth-token');
+      fs.copyFileSync(macSignInFile(bind.from), token, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(token, 0o600);
+      readOnly.splice(readOnly.indexOf(realSandboxPath(bind.from)), 1);
+      names.set(bind.to, 'TA_SBX_OAUTH');
+      rawEnv.TA_SBX_OAUTH = token;
+      continue;
+    }
+    const key = 'TA_SBX_BIND_' + names.size;
+    names.set(bind.to, key);
+    rawEnv[key] = realSandboxPath(bind.from);
+  }
+  for (const [key, value] of Object.entries(plan.env)) {
+    const bind = names.get(value);
+    rawEnv[key] = bind ? rawEnv[bind] : value;
+  }
+  for (const [alias, key] of [...names].sort(([a], [b]) => b.length - a.length)) {
+    // Original Linux commands reference only these fixed aliases, sometimes followed by a work filename.
+    command = command.replaceAll(alias, () => '"$' + key + '"');
+  }
+  fs.writeFileSync(profile, seatbeltProfile({work, cliHome: home, readOnly, denied}), {mode: 0o600});
+  return {args: ['-f', profile, '/bin/bash', '-c', command], rawEnv};
+}
+
 async function sandboxed(model: string, prompt: string, schema: CliSchema, opts: {timeoutMs?: number; signal?: AbortSignal; statusOnly?: boolean}) {
   if (!SUBSCRIPTION_MODEL.test(model)) throw Error('Invalid subscription model id');
   const [cli, slug] = model.split(':') as [SubscriptionCli, string];
-  if (process.platform !== 'linux') throw Error('Subscription CLIs require Linux bubblewrap isolation');
-  const bwrap = bwrapBinary();
-  if (!bwrap) throw Error('Subscription CLIs require bubblewrap (bwrap); refusing to run one unsandboxed');
-  // The Codex home keeps its historical location so existing sign-in state is reused.
-  const base = cli === 'codex' ? path.join(state, 'codex-review') : path.join(state, 'subscription-cli', cli);
-  const home = path.join(base, 'home');
-  const work = path.join(base, 'runs', crypto.randomUUID());
-  fs.mkdirSync(home, {recursive: true, mode: 0o700});
-  fs.mkdirSync(work, {recursive: true, mode: 0o700});
+  const mac = process.platform === 'darwin';
+  if (!mac && process.platform !== 'linux') throw Error('No subscription CLI sandbox for this platform');
+  const launcher = mac ? seatbeltBinary : bwrapBinary();
+  if (!launcher || !fs.existsSync(launcher)) throw Error('Subscription CLI sandbox unavailable; refusing to run unsandboxed');
+  const scratch = mac ? fs.mkdtempSync(path.join('/private/var/tmp', 'ta-cli-')) : undefined;
+  const base = scratch ?? (cli === 'codex' ? path.join(state, 'codex-review') : path.join(state, 'subscription-cli', cli));
+  const home = path.join(base, mac ? 'cli-home' : 'home');
+  const work = path.join(base, mac ? 'work' : path.join('runs', crypto.randomUUID()));
   const schemaFile = path.join(work, '..', path.basename(work) + '.schema.json');
   try {
+    fs.mkdirSync(home, {recursive: true, mode: 0o700});
+    fs.mkdirSync(work, {recursive: true, mode: 0o700});
     fs.writeFileSync(path.join(work, 'prompt.txt'), prompt);
     fs.writeFileSync(schemaFile, JSON.stringify(schema));
     const plan = prepare(cli, slug, home, work, schemaFile);
     if (typeof plan === 'string') throw Error(plan);
     const command = opts.statusOnly ? plan.statusCommand ?? 'exit 3' : plan.command;
-    const args = cliSandboxArgs({binds: plan.binds, env: plan.env, command});
+    const {args, rawEnv} = mac ? macLaunch(plan, work, home, path.join(base, 'sandbox.sb'), command) : {
+      args: cliSandboxArgs({binds: plan.binds, env: plan.env, command}), rawEnv: {PATH: process.env.PATH ?? '/usr/bin'},
+    };
     const started = Date.now();
-    const r = await run(bwrap, args, {timeout: opts.timeoutMs ?? 600_000, signal: opts.signal, rawEnv: {PATH: process.env.PATH ?? '/usr/bin'}});
+    const r = await run(launcher, args, {timeout: opts.timeoutMs ?? 600_000, signal: opts.signal, rawEnv, ...(mac ? {cwd: work} : {})});
     if (opts.statusOnly) return {status: r, ms: Date.now() - started};
+    if (mac && r.code !== 0) throw Error(`${cli} exited inside Seatbelt (exit ${r.code}): ` + redactText((r.stderr || r.stdout).slice(-300)));
     const tokens = Number((r.stdout + r.stderr).match(/tokens used\s+([\d,]+)/)?.[1]?.replace(/,/g, '')) || undefined;
     let value: Record<string, unknown>;
     try {
@@ -175,8 +242,11 @@ async function sandboxed(model: string, prompt: string, schema: CliSchema, opts:
     }
     return {value, text: JSON.stringify(value), ms: Date.now() - started, tokens, model};
   } finally {
-    fs.rmSync(schemaFile, {force: true});
-    fs.rmSync(work, {recursive: true, force: true});
+    if (scratch) fs.rmSync(scratch, {recursive: true, force: true});
+    else {
+      fs.rmSync(schemaFile, {force: true});
+      fs.rmSync(work, {recursive: true, force: true});
+    }
   }
 }
 
