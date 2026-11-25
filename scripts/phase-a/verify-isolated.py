@@ -7,12 +7,17 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from uuid import uuid4
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from platform_utils import available_memory_bytes, container_engine
 
 
 def retained(path, names):
@@ -24,7 +29,7 @@ def call(args, **options):
 
 
 def available_mib():
-    return int(re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())[1]) // 1024
+    return available_memory_bytes() // (1024 ** 2)
 
 
 def reachable(url):
@@ -53,6 +58,8 @@ def main():
     parser.add_argument("--min-memory-mib", type=int, default=4096, help="Host headroom before launching integration services")
     args = parser.parse_args()
     root = Path.cwd()
+    engine = container_engine()
+    pins = json.loads((root / "infra/images.lock.json").read_text())
     report = args.report.resolve()
     report.parent.mkdir(parents=True, exist_ok=True)
     runtime = {
@@ -73,17 +80,19 @@ def main():
         credentials.mkdir(mode=0o700)
         (credentials / "runtime.json").write_text(json.dumps(runtime))
         (credentials / "runtime.json").chmod(0o600)
-        env = {**os.environ, "TESTINGAGENT_ROOT": str(scratch)}
+        env = {**os.environ, "TESTINGAGENT_ROOT": str(scratch), "TESTINGAGENT_CONTAINER_ENGINE": engine}
         containers = []
         label = "testingagent-nightverify-" + uuid4().hex[:8]
 
         def service(component, port, mem, options, command):
             name = label + "-" + component
-            image = call(["podman", "inspect", "--format", "{{.Image}}", f"testingagent-{component}-1"])
-            call(["podman", "run", "--pull=never", "--rm", "--detach", "--name", name,
+            image = pins[component]["image"]
+            if subprocess.run([engine, "image", "inspect", image], capture_output=True, timeout=15).returncode:
+                subprocess.run([engine, "pull", image], check=True, capture_output=True, timeout=300)
+            call([engine, "run", "--pull=never", "--rm", "--detach", "--name", name,
                   "--memory", mem, "--publish", f"127.0.0.1::{port}", *options, image, *command])
             containers.append(name)
-            bound = call(["podman", "port", name, f"{port}/tcp"])
+            bound = call([engine, "port", name, f"{port}/tcp"])
             return name, int(bound.rsplit(":", 1)[1])
 
         try:
@@ -102,7 +111,7 @@ def main():
             pg_env.chmod(0o600)
             pg, pg_port = service("postgres", 5432, "256m", ["--env-file", str(pg_env)], [])
             def postgres_ready():
-                return subprocess.run(["podman", "exec", pg, "pg_isready", "-U", "testingagent", "-d", "postgres"], capture_output=True).returncode == 0
+                return subprocess.run([engine, "exec", pg, "pg_isready", "-U", "testingagent", "-d", "postgres"], capture_output=True).returncode == 0
             wait_for(postgres_ready)
             _, s3_port = service("seaweedfs", 8333, "384m", ["--env", "GOMEMLIMIT=240MiB", "--entrypoint", "/usr/bin/weed"],
                                  ["server", "-s3", "-dir=/data", "-ip=127.0.0.1", "-ip.bind=0.0.0.0",
@@ -129,7 +138,7 @@ def main():
             return subprocess.run(suite, cwd=scratch, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=1800).returncode
         finally:
             for name in reversed(containers):
-                subprocess.run(["podman", "stop", "--time", "2", name], check=False, capture_output=True, timeout=20)
+                subprocess.run([engine, "stop", "--time", "2", name], check=False, capture_output=True, timeout=20)
 
 
 if __name__ == "__main__":

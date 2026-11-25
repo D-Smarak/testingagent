@@ -2,123 +2,185 @@
   "postgres": {
     "requested": "docker.io/library/postgres:17-alpine",
     "image": "docker.io/library/postgres@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b",
-    "id": "ab20e934b27ba3ff927c1b4c9ff8cf6c32f315f743efe68dd3441182a87fb085"
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "seaweedfs": {
     "requested": "docker.io/chrislusf/seaweedfs:latest",
-    "image": "docker.io/chrislusf/seaweedfs@sha256:b2e51562743be5637381a82eeeee4872eb2f86994b723d25a1bbd171855fe18d",
-    "id": "17804fb097257c8c8ca9d57338ff756ee1f4312f40e1e521d62c1a1f8614b203"
+    "image": "docker.io/chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "openbao": {
     "requested": "quay.io/openbao/openbao:latest",
     "image": "quay.io/openbao/openbao@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f",
-    "id": "9089bc6d4aac6d69317f2faf7935135a6b48f949565b03c08677a7f15ff2454f"
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "node": {
     "requested": "docker.io/library/node:24-bookworm-slim",
-    "image": "docker.io/library/node@sha256:2dd9a4f758e173b65fee15388f7706af6fb01ef50cf7a2c0538711d67a6981ae",
-    "id": "dc1f22974dab4be31a8b56d58cb1f8fc218e83de83ccd831d885b3d7ac1223fb"
+    "image": "docker.io/library/node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "caddy": {
     "requested": "docker.io/library/caddy:2-alpine",
-    "image": "docker.io/library/caddy@sha256:04913b1da43339a40ad1ea87827d70a576ac5aa6cf674c6e24fdca675887533a",
-    "id": "3067cc4e02c091399edbd5d65f85a3ff4d511574aecadb47f280c3761e68852e"
+    "image": "docker.io/library/caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "prometheus": {
     "requested": "docker.io/prom/prometheus:latest",
-    "image": "docker.io/prom/prometheus@sha256:d445d1806b38f85b5c394a1b87f94113fde0473b45245922c2e8b1bd41fa68ae",
-    "id": "876ae6bcb0d6c9190d799e82c996fbe5faecdaaa0ec84f5e7dd272c0542ea63c"
+    "image": "docker.io/prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "grafana": {
     "requested": "docker.io/grafana/grafana:latest",
-    "image": "docker.io/grafana/grafana@sha256:7b22f3edf947329d75eba7a62d9f6ea1ac1e786736813ef7a98cfb275a52e49b",
-    "id": "45900b2eda7da0cbda80b9025e446147d9085fee71675ba86a48a1cad34e4c8a"
+    "image": "docker.io/grafana/grafana@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "alertmanager": {
     "requested": "quay.io/prometheus/alertmanager:latest",
-    "image": "quay.io/prometheus/alertmanager@sha256:84967b9b7ba45e38a9278d3e594305f43d4993c310df3905b51138b816c365f3",
-    "id": "53622b714941158bc20cc92a7571aef515556218eef914b7b8ec5b2a0cb6f607"
+    "image": "quay.io/prometheus/alertmanager@sha256:03d4e362b9948eee910802ddac55f9175b320862a2de1fdef5206c3213875a09",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "node_exporter": {
     "requested": "quay.io/prometheus/node-exporter:latest",
     "image": "quay.io/prometheus/node-exporter@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0",
-    "id": "9bbbca8f5cb8e9bd1b835e8ec086b6df6d9a458d2d10ef1c97ea4a9a3ae7e54b"
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "gatus": {
     "requested": "ghcr.io/twin/gatus:latest",
     "image": "ghcr.io/twin/gatus@sha256:d04f9cc90641cb9728fa04c635da5c290258047c91ca0d3b3a50da7be407c5cf",
-    "id": "4bac791008dbad1606179ee3f32429d66df8b96e669bc1a4b1080231074a9a6d"
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "otel": {
     "requested": "docker.io/otel/opentelemetry-collector-contrib:latest",
     "image": "docker.io/otel/opentelemetry-collector-contrib@sha256:7f22d2a6748110ffb6a59bc0df448bccbf501cdb667d610ede4c61d3863d5849",
-    "id": "a64fa52ad3b55378bb62d8642439aaf0ec3abf45a8ddc1ac02bac31eea7a6565"
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "toxiproxy": {
     "requested": "ghcr.io/shopify/toxiproxy:latest",
     "image": "ghcr.io/shopify/toxiproxy@sha256:5d3dae09bc185dcc5ff6cf43abf6062a4a720aff0c4306a471e773acdcd107aa",
-    "id": "41557a21224953274ca890cd95f4c1d1dece63fcfa624f41fab97e1250e1983b"
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "trivy": {
     "requested": "ghcr.io/aquasecurity/trivy:latest",
-    "image": "ghcr.io/aquasecurity/trivy@sha256:2e6c00d711ab4ae41d8a30c2c1fd3bd3b62704c177bb120f95012e939edfb3df",
-    "id": "ac7fdaf3e1f1442ec467a00d1ec900bc8dc20f694d172b11ff43d32f83162fb6"
+    "image": "ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "passbolt": {
     "requested": "docker.io/passbolt/passbolt:latest-ce-non-root",
     "image": "docker.io/passbolt/passbolt@sha256:4a9ef89423fbbd64dbda1ebc55608a2df0e6474b96c77b4d03f3482f4eaa41c3",
-    "id": "1a06ea6af9823bf02dcbaace675520c20ab77b547f57f1f82eb0258cf0080426"
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "mariadb": {
     "requested": "docker.io/library/mariadb:11.8",
-    "image": "docker.io/library/mariadb@sha256:d689f65e09e887e96db5c40ca3957dd9f4e3fad3516baec96d7726c78a5fc2ee",
-    "id": "c1d04d5c27cfe84c85c8b11684d121b93df541ee2ccfdf62f72f2ac4ff37f762"
+    "image": "docker.io/library/mariadb@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "mailpit": {
     "requested": "docker.io/axllent/mailpit:latest",
     "image": "docker.io/axllent/mailpit@sha256:0790692be935ea4420d085694f7985b1f692ca6a8771ab0e0bd8ba75ac180498",
-    "id": "be0d4ccb6b40920bd7352ba0ab2e39ebc619d05914ac054ca3d4b90dbdb052df"
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "signoz_ingester": {
     "requested": "docker.io/signoz/signoz-otel-collector:latest",
-    "image": "docker.io/signoz/signoz-otel-collector@sha256:22d722ef43373ec89f612b6c8535189aded062f2dae34ae78a248edf5f674841",
-    "id": "569c555353aab7ef96b21d1bff5b06a52944d8a2a6e6ec0bddd9d27c439c24b3"
+    "image": "docker.io/signoz/signoz-otel-collector@sha256:e5ccade95ecb4c4f503f9899d82a46cb85f7819cb4c52680bd3ced1868af3104",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "signoz_signoz_metastore_postgres_0": {
     "requested": "docker.io/postgres:16",
     "image": "docker.io/library/postgres@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97",
-    "id": "066167ff39c2a612402ce99b734ea1cff92a9d1f2ac52f697a5f0384f0d88d6b"
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "signoz_signoz_signoz_0": {
     "requested": "docker.io/signoz/signoz:latest",
-    "image": "docker.io/signoz/signoz@sha256:9ac8554f0d31e07a5ce04ee7708fecc15209f5a1af0fb48f5c37ca0ad6b038fc",
-    "id": "6dd77f09f6efb8321dd24b5caf72abf5f37f0f6e3887984bb1d96a54619486c8"
+    "image": "docker.io/signoz/signoz@sha256:27cfe2131b3c5f398dcc8b63bb3c76126fd2dc422339b62f3e603b937bdc4140",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "signoz_signoz_telemetrykeeper_clickhousekeeper_0": {
     "requested": "docker.io/clickhouse/clickhouse-keeper:25.12.5",
     "image": "docker.io/clickhouse/clickhouse-keeper@sha256:525b8b0f93ccb371131c46f22a066ea43d33d74aba314203e8044609945d8524",
-    "id": "5ca7bcf3e85a63feab6176fe2a32576f2e070f0866aca466e599f8cc6f78c745"
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "signoz_signoz_telemetrystore_clickhouse_0_0": {
     "requested": "docker.io/clickhouse/clickhouse-server:25.12.5",
-    "image": "docker.io/clickhouse/clickhouse-server@sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
-    "id": "998567e9b894dce3ae1c74157bc6c107ef602cae9b863e4d7bf4d7f336ec3431"
+    "image": "docker.io/clickhouse/clickhouse-server@sha256:cacf32d6884291dc2ff5e0156a97f46fc53ff7c929a7906d114e268a929dfd3a",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "signoz_signoz_telemetrystore_clickhouse_user_scripts": {
     "requested": "docker.io/clickhouse/clickhouse-server:25.12.5",
-    "image": "docker.io/clickhouse/clickhouse-server@sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
-    "id": "998567e9b894dce3ae1c74157bc6c107ef602cae9b863e4d7bf4d7f336ec3431"
+    "image": "docker.io/clickhouse/clickhouse-server@sha256:cacf32d6884291dc2ff5e0156a97f46fc53ff7c929a7906d114e268a929dfd3a",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   },
   "signoz_signoz_telemetrystore_migrator": {
     "requested": "docker.io/signoz/signoz-otel-collector:latest",
-    "image": "docker.io/signoz/signoz-otel-collector@sha256:22d722ef43373ec89f612b6c8535189aded062f2dae34ae78a248edf5f674841",
-    "id": "569c555353aab7ef96b21d1bff5b06a52944d8a2a6e6ec0bddd9d27c439c24b3"
-  },
-  "job": {
-    "requested": "localhost/testingagent-job:0.1.0",
-    "image": "e5819de5699a24105fceeea9292683998bf3671a1111f34686368d62b7a75ee3",
-    "id": "e5819de5699a24105fceeea9292683998bf3671a1111f34686368d62b7a75ee3",
-    "builtFrom": "Containerfile.job",
-    "sourceSha256": "88730e38f24c125de93430485ce2dc41a2755d52c2b5a3f95df9ebbebcc2cee2"
+    "image": "docker.io/signoz/signoz-otel-collector@sha256:e5ccade95ecb4c4f503f9899d82a46cb85f7819cb4c52680bd3ced1868af3104",
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ]
   }
 }

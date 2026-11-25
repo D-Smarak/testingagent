@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for cmd in node npm python3 podman git docker-compose; do
+for cmd in node npm python3 git; do
   command -v "$cmd" >/dev/null || { echo "Prerequisite missing: $cmd. Install it before resuming bootstrap."; exit 1; }
 done
-[ "$(podman info --format '{{.Host.Security.Rootless}}')" = true ] || { echo 'Use the existing rootless Podman account.'; exit 1; }
+engine="$(python3 scripts/platform_utils.py engine)"
+command -v "$engine" >/dev/null || { echo "Prerequisite missing: $engine"; exit 1; }
+if [[ "$(uname -s)" == Linux && "$engine" == podman ]]; then
+  [[ "$("$engine" info --format '{{.Host.Security.Rootless}}')" == true ]] || { echo 'Use the existing rootless Podman account.'; exit 1; }
+else
+  "$engine" info >/dev/null
+fi
+python3 scripts/platform_utils.py compose version >/dev/null
 mkdir -p .state/logs .tools .secrets
 chmod 700 .secrets
 npm ci --ignore-scripts

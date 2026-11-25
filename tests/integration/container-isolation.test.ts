@@ -1,3 +1,4 @@
+import {containerEngine} from '../../packages/worker/src/platform/container.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -27,7 +28,7 @@ test('an aborted container job is removed even when its PID-1 workload ignores S
   const started = Date.now();
   await runInContainer({image: image!, workdir: '/', mounts: [], signal: controller.signal, timeoutMs: 120000, command: ['node', '-e', `/* ${marker} */ process.on('SIGTERM',()=>{}); setTimeout(()=>{},120000)`]});
   const elapsed = (Date.now() - started) / 1000;
-  const ps = await run('podman', ['ps', '-a', '--no-trunc', '--format', '{{.Command}}'], {timeout: 10000});
+  const ps = await run(containerEngine(), ['ps', '-a', '--no-trunc', '--format', '{{.Command}}'], {timeout: 10000});
   assert.ok(!ps.stdout.includes(marker), 'container must be gone');
   assert.ok(elapsed < 20, `aborted job returned after ${elapsed}s`);
 });

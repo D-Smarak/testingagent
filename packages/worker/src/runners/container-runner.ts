@@ -6,6 +6,15 @@ import {run} from '../runtime.ts';
 import {containerEngine, volume} from '../platform/container.ts';
 
 export function pinnedImage(name: string): string | undefined {
+  if (name === 'job') {
+    try {
+      const job = JSON.parse(fs.readFileSync(path.join(root, '.state/job-image.json'), 'utf8'));
+      const source = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'Containerfile.job'))).digest('hex');
+      return job.engine === containerEngine() && job.sourceSha256 === source && /^(?:sha256:)?[a-f0-9]{64}$/.test(job.image) ? job.image : undefined;
+    } catch {
+      return undefined;
+    }
+  }
   const pins = JSON.parse(fs.readFileSync(path.join(root, 'infra/images.lock.json'), 'utf8'));
   return pins[name]?.image;
 }

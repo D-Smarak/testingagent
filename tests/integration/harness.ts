@@ -1,3 +1,4 @@
+import {containerEngine} from '../../packages/worker/src/platform/container.ts';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {ListObjectsV2Command, DeleteObjectCommand, DeleteBucketCommand} from '@aws-sdk/client-s3';
@@ -10,7 +11,7 @@ import {buildApp} from '../../apps/coordinator/src/app.ts';
 const integrationPostgres = process.env.TESTINGAGENT_TEST_POSTGRES_CONTAINER ?? 'testingagent-postgres-1';
 const integrationPostgresPort = Number(process.env.TESTINGAGENT_TEST_POSTGRES_PORT ?? 15432);
 const pg = (args: string[]) => {
-  const r = spawnSync('podman', ['exec', integrationPostgres, ...args]);
+  const r = spawnSync(containerEngine(), ['exec', integrationPostgres, ...args]);
   if (r.status !== 0) throw Error(args.join(' ') + ': ' + r.stderr.toString().slice(0, 300));
 };
 

@@ -17,6 +17,10 @@ independent oracles, never copied from NepoLive code.
 import hashlib, json, pathlib, shutil, subprocess, sys, tempfile, time, urllib.request, ssl
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from platform_utils import container_engine
+
+ENGINE = container_engine()
 STORE = ROOT / '.state/fixtures/nepolive'
 MEDIA = STORE / 'media'
 PROJECT = 'nepolive-ta'
@@ -31,7 +35,7 @@ KEEP_RUNNING = {'postgres', 'redis', 'minio', 'rabbitmq', 'mailpit', 'nginx', 'n
 MEDIA_SPECS = {
     # name: ffmpeg arguments (deterministic synthetic sources; no real people, music or brands)
     'reel-1.mp4': ['-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
-                   '-t', '5', '-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-b:v', '600k', '-c:a', 'aac', '-b:a', '64k',
+                   '-t', '5', '-c:v', 'ta-h264', '-pix_fmt', 'yuv420p', '-b:v', '600k', '-c:a', 'aac', '-b:a', '64k',
                    '-movflags', '+faststart', '-map_metadata', '-1', '-fflags', '+bitexact'],
     'reel-1-thumb.png': ['-f', 'lavfi', '-i', 'testsrc2=size=360x640', '-frames:v', '1', '-fflags', '+bitexact'],
     'product-vat.png': ['-f', 'lavfi', '-i', 'color=c=0x2e7d32:s=512x512', '-frames:v', '1', '-fflags', '+bitexact'],
@@ -172,7 +176,7 @@ def sh(args, **kw):
 
 
 def require_isolated(container):
-    r = sh(['podman', 'inspect', container, '--format', '{{index .Config.Labels "com.docker.compose.project"}}'])
+    r = sh([ENGINE, 'inspect', container, '--format', '{{index .Config.Labels "com.docker.compose.project"}}'])
     if r.returncode or r.stdout.strip() != PROJECT:
         sys.exit(f'{container} is not part of the isolated {PROJECT} project; refusing')
 
@@ -186,7 +190,7 @@ def sha256(path):
 
 
 def django(script, payload):
-    r = sh(['podman', 'exec', '-i', API, 'python', 'manage.py', 'shell', '-c', script], input=json.dumps(payload))
+    r = sh([ENGINE, 'exec', '-i', API, 'python', 'manage.py', 'shell', '-c', script], input=json.dumps(payload))
     tag = next((line for line in r.stdout.splitlines() if line.startswith('TA_')), None)
     if r.returncode or not tag:
         sys.exit('Django step failed: ' + (r.stderr or r.stdout)[-800:].replace('\n', ' '))
@@ -195,10 +199,19 @@ def django(script, payload):
 
 def mc(command):
     """Run `mc` inside the MinIO container with its own root credentials (never read on the host)."""
-    r = sh(['podman', 'exec', MINIO, 'sh', '-c', 'mc alias set ta http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null && ' + command])
+    r = sh([ENGINE, 'exec', MINIO, 'sh', '-c', 'mc alias set ta http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null && ' + command])
     if r.returncode:
         sys.exit('MinIO step failed: ' + str(r.stderr)[-400:])
     return r
+
+
+def h264_encoder():
+    result = sh(['ffmpeg', '-hide_banner', '-encoders'], check=True)
+    names = {line.split()[1] for line in result.stdout.splitlines() if line.startswith(' V') and len(line.split()) > 1}
+    for name in ('libx264', 'libopenh264', 'h264_videotoolbox'):
+        if name in names:
+            return name
+    raise RuntimeError('ffmpeg needs libx264, libopenh264 or h264_videotoolbox')
 
 
 def ensure_media():
@@ -207,12 +220,14 @@ def ensure_media():
     for name, args in MEDIA_SPECS.items():
         target = MEDIA / name
         if not target.exists():
-            r = sh(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', *args, str(target)])
+            encoder = h264_encoder() if 'ta-h264' in args else None
+            options = [encoder if arg == 'ta-h264' else arg for arg in args]
+            r = sh(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', *options, str(target)])
             if r.returncode:
                 sys.exit(f'ffmpeg could not create {name}: {r.stderr[-300:]}')
         digests[name] = sha256(target)
         require_isolated(MINIO)
-        sh(['podman', 'cp', str(target), f'{MINIO}:/tmp/ta-{name}'], check=True)
+        sh([ENGINE, 'cp', str(target), f'{MINIO}:/tmp/ta-{name}'], check=True)
         mc(f'mc cp --quiet /tmp/ta-{name} ta/nepolive-media/{PREFIX}/{name} >/dev/null && rm -f /tmp/ta-{name}')
     return digests
 
@@ -257,14 +272,14 @@ def verify(digests=None):
 
 
 def app_containers():
-    r = sh(['podman', 'ps', '--filter', f'label=com.docker.compose.project={PROJECT}', '--format', '{{.Names}}\t{{index .Labels "com.docker.compose.service"}}'])
+    r = sh([ENGINE, 'ps', '--filter', f'label=com.docker.compose.project={PROJECT}', '--format', '{{.Names}}\t{{index .Labels "com.docker.compose.service"}}'])
     pairs = [line.split('\t') for line in r.stdout.splitlines() if '\t' in line]
     return [name for name, service in pairs if service not in KEEP_RUNNING]
 
 
 def pg(command, **kw):
     require_isolated(PG)
-    return sh(['podman', 'exec', '-i', PG, 'sh', '-c', command], **kw)
+    return sh([ENGINE, 'exec', '-i', PG, 'sh', '-c', command], **kw)
 
 
 def snapshot(name):
@@ -281,13 +296,13 @@ def snapshot(name):
             owner = pg(f'psql -U "$POSTGRES_USER" -d postgres -Atc "select pg_catalog.pg_get_userbyid(datdba) from pg_database where datname=\'{db}\'"')
             owners[db] = owner.stdout.strip()
             with open(tmp / f'{db}.dump', 'wb') as f:
-                r = subprocess.run(['podman', 'exec', PG, 'sh', '-c', f'pg_dump -U "$POSTGRES_USER" -Fc {db}'], stdout=f, stderr=subprocess.PIPE, timeout=900)
+                r = subprocess.run([ENGINE, 'exec', PG, 'sh', '-c', f'pg_dump -U "$POSTGRES_USER" -Fc {db}'], stdout=f, stderr=subprocess.PIPE, timeout=900)
             if r.returncode or not owners[db]:
                 sys.exit(f'pg_dump {db} failed: {r.stderr[-300:]!r}')
         for bucket in BUCKETS:
             mc(f'rm -rf /tmp/ta-snap && mkdir -p /tmp/ta-snap && mc mirror --quiet ta/{bucket} /tmp/ta-snap >/dev/null')
             with open(tmp / f'{bucket}.tar', 'wb') as f:
-                r = subprocess.run(['podman', 'exec', MINIO, 'tar', '-C', '/tmp/ta-snap', '-cf', '-', '.'], stdout=f, stderr=subprocess.PIPE, timeout=900)
+                r = subprocess.run([ENGINE, 'exec', MINIO, 'tar', '-C', '/tmp/ta-snap', '-cf', '-', '.'], stdout=f, stderr=subprocess.PIPE, timeout=900)
             if r.returncode:
                 sys.exit(f'archiving bucket {bucket} failed')
             mc('rm -rf /tmp/ta-snap')
@@ -324,7 +339,7 @@ print("TA_APPLIED " + json.dumps({"accounts": n}))
 def wait_api(seconds=240):
     deadline = time.time() + seconds
     while time.time() < deadline:
-        r = sh(['podman', 'exec', API, 'python', 'manage.py', 'shell', '-c', 'print("TA_UP")'], timeout=120)
+        r = sh([ENGINE, 'exec', API, 'python', 'manage.py', 'shell', '-c', 'print("TA_UP")'], timeout=120)
         if 'TA_UP' in r.stdout:
             return
         time.sleep(5)
@@ -348,7 +363,7 @@ def restore(name):
     for container in paused:
         require_isolated(container)
     if paused:
-        sh(['podman', 'stop', '-t', '20', *paused], check=True)
+        sh([ENGINE, 'stop', '-t', '20', *paused], check=True)
     try:
         for db in manifest['databases']:
             owner = manifest['owners'][db]
@@ -356,22 +371,22 @@ def restore(name):
             if r.returncode:
                 sys.exit(f'recreating {db} failed: {r.stderr[-300:]}')
             with open(source / f'{db}.dump', 'rb') as f:
-                r = subprocess.run(['podman', 'exec', '-i', PG, 'sh', '-c', f'pg_restore -U "$POSTGRES_USER" --exit-on-error -d {db}'], stdin=f, capture_output=True, timeout=900)
+                r = subprocess.run([ENGINE, 'exec', '-i', PG, 'sh', '-c', f'pg_restore -U "$POSTGRES_USER" --exit-on-error -d {db}'], stdin=f, capture_output=True, timeout=900)
             if r.returncode:
                 sys.exit(f'pg_restore {db} failed: {r.stderr[-400:]!r}')
         for bucket in manifest['buckets']:
             with open(source / f'{bucket}.tar', 'rb') as f:
-                r = subprocess.run(['podman', 'exec', '-i', MINIO, 'sh', '-c', 'rm -rf /tmp/ta-snap && mkdir -p /tmp/ta-snap && tar -C /tmp/ta-snap -xf -'], stdin=f, capture_output=True, timeout=900)
+                r = subprocess.run([ENGINE, 'exec', '-i', MINIO, 'sh', '-c', 'rm -rf /tmp/ta-snap && mkdir -p /tmp/ta-snap && tar -C /tmp/ta-snap -xf -'], stdin=f, capture_output=True, timeout=900)
             if r.returncode:
                 sys.exit(f'unpacking bucket {bucket} failed')
             mc(f'mc mirror --quiet --overwrite --remove /tmp/ta-snap ta/{bucket} >/dev/null; rm -rf /tmp/ta-snap')
         # Cached sessions, throttles and Celery state would otherwise describe the pre-restore database.
-        r = sh(['podman', 'exec', REDIS, 'redis-cli', 'FLUSHALL'])
+        r = sh([ENGINE, 'exec', REDIS, 'redis-cli', 'FLUSHALL'])
         if r.returncode or 'OK' not in r.stdout:
             sys.exit('flushing the isolated Redis failed')
     finally:
         if paused:
-            sh(['podman', 'start', *paused])
+            sh([ENGINE, 'start', *paused])
     wait_api()
     applied = django(PASSWORD_APPLY, hashes)
     result = verify()

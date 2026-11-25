@@ -1,4 +1,4 @@
-FROM docker.io/library/node@sha256:2dd9a4f758e173b65fee15388f7706af6fb01ef50cf7a2c0538711d67a6981ae
+FROM docker.io/library/node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 RUN npm install --global npm@12.2.1 --ignore-scripts && npm cache clean --force
 WORKDIR /workspace
 CMD ["node", "--version"]

@@ -97,3 +97,16 @@ def compose_command(engine=None):
             raise RuntimeError('Podman socket unavailable for docker-compose')
         return ['docker-compose']
     raise RuntimeError(f'No Compose CLI available for {engine}')
+
+
+if __name__ == '__main__':
+    action = sys.argv[1] if len(sys.argv) > 1 else ''
+    if action == 'engine':
+        print(container_engine())
+    elif action == 'selinux-label':
+        print(',z' if selinux_enforcing() else '')
+    elif action == 'compose':
+        args = [*compose_command(), *sys.argv[2:]]
+        os.execvpe(args[0], args, compose_env())
+    else:
+        raise SystemExit('Expected engine, selinux-label or compose')
