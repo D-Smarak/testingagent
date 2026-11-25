@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 2,
+  "name": "ta-bench-shop",
+  "requirements": "External portability fixture (fixtures/ta-bench-shop): a small shop web UI + REST API with planted defects. Loopback only; zero NepoLive code.",
+  "repos": [],
+  "environments": [
+    {
+      "name": "local",
+      "kind": "local",
+      "origin": "http://127.0.0.1:18480",
+      "healthPath": "/healthz",
+      "safety": {
+        "allowMutatingHttp": true
+      },
+      "fixtures": {
+        "resetHttp": {
+          "method": "POST",
+          "path": "/__reset"
+        }
+      }
+    }
+  ],
+  "targets": [
+    {
+      "kind": "web",
+      "id": "shop-web",
+      "environment": "local",
+      "basePath": "/",
+      "viewports": [
+        "web-desktop",
+        "web-mobile"
+      ],
+      "routeSeeds": [
+        "/",
+        "/products",
+        "/product/1",
+        "/product/999",
+        "/cart",
+        "/checkout",
+        "/login"
+      ],
+      "explorer": {
+        "enabled": true,
+        "maxSteps": 15,
+        "maxMinutes": 4,
+        "allowedPathPrefixes": [
+          "/"
+        ]
+      }
+    },
+    {
+      "kind": "api",
+      "id": "shop-api",
+      "environment": "local",
+      "schemaPath": "/openapi.json"
+    }
+  ]
+}

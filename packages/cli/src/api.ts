@@ -26,15 +26,74 @@ export async function waitReady() {
   throw Error('Coordinator not ready; inspect .state/logs/coordinator.log');
 }
 
-export async function waitJob(id: string) {
-  for (let i = 0; i < 900; i++) {
-    const job = await adminApi('/jobs/' + id);
-    if (!['queued', 'running'].includes(job.status)) {
-      show(job);
-      if (job.status !== 'passed') process.exitCode = 1;
-      return job;
+export type StreamFrame = {id?: string; event: string; data: any};
+
+/** Read the coordinator SSE stream (`/api/v1/events/stream`) until `signal` aborts; frames are delivered in order. */
+export async function streamEvents(query: string, onFrame: (f: StreamFrame) => void | boolean, signal: AbortSignal) {
+  const r = await fetch(server + '/api/v1/events/stream' + (query ? '?' + query : ''), {headers: {Authorization: 'Bearer ' + runtime.adminToken}, signal});
+  if (!r.ok || !r.body) throw Error('Event stream unavailable: HTTP ' + r.status);
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const {value, done} = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, {stream: true});
+    let i;
+    while ((i = buffer.indexOf('\n\n')) >= 0) {
+      const raw = buffer.slice(0, i);
+      buffer = buffer.slice(i + 2);
+      const frame: any = {};
+      for (const line of raw.split('\n')) {
+        const m = /^(id|event|data): (.*)$/.exec(line);
+        if (m) frame[m[1]] = m[1] === 'data' ? JSON.parse(m[2]) : m[2];
+      }
+      if (frame.event && onFrame(frame) === true) return;
     }
-    await new Promise(r => setTimeout(r, 1000));
+  }
+}
+
+/**
+ * Wait for a job to finish. M9: event-driven over SSE (status changes arrive in milliseconds) with a 15 s safety
+ * re-read; if the stream is unavailable (older coordinator) it falls back to the M8 1 s poll.
+ */
+export async function waitJob(id: string, opts: {onStep?: (step: any) => void; limitMs?: number} = {}) {
+  const deadline = Date.now() + (opts.limitMs ?? 900_000);
+  const finished = (job: any) => !['queued', 'running'].includes(job.status);
+  const report = (job: any) => {
+    show(job);
+    if (job.status !== 'passed') process.exitCode = 1;
+    return job;
+  };
+  let job = await adminApi('/jobs/' + id);
+  if (finished(job)) return report(job);
+  const abort = new AbortController();
+  let streamed = true;
+  const stream = streamEvents(`jobId=${id}&types=job.updated,job.step`, frame => {
+    if (frame.event === 'job.step') opts.onStep?.(frame.data?.data);
+    if ((frame.event === 'job.updated' && !['queued', 'running'].includes(frame.data?.status)) || frame.event === 'bus.reset') abort.abort();
+  }, abort.signal).catch(() => {
+    if (!abort.signal.aborted) streamed = false;
+  });
+  try {
+    while (Date.now() < deadline) {
+      await new Promise<void>(resolve => {
+        const t = setTimeout(resolve, streamed ? 15_000 : 1000);
+        abort.signal.addEventListener('abort', () => {
+          clearTimeout(t);
+          resolve();
+        }, {once: true});
+      });
+      job = await adminApi('/jobs/' + id);
+      if (finished(job)) return report(job);
+      if (abort.signal.aborted) {
+        // A bus reset or terminal frame raced the read: reopen the stream and keep waiting.
+        return await waitJob(id, {...opts, limitMs: deadline - Date.now()});
+      }
+    }
+  } finally {
+    abort.abort();
+    await stream;
   }
   throw Error('Run still active after CLI wait limit; inspect its durable status');
 }

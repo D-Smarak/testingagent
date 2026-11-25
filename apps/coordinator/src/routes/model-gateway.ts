@@ -1,5 +1,5 @@
 import type {FastifyInstance} from 'fastify';
-import {modelsCatalog, modelRequest} from '../models.ts';
+import {decisionRequest, modelsCatalog, modelRequest} from '../models.ts';
 import type {Deps} from './types.ts';
 
 export async function modelGatewayRoutes(app: FastifyInstance, _deps: Deps) {
@@ -16,5 +16,6 @@ export async function modelGatewayRoutes(app: FastifyInstance, _deps: Deps) {
     chunks.push({...base, choices: [], usage: response.usage});
     return reply.send(chunks.map(c => 'data: ' + JSON.stringify(c) + '\n\n').join('') + 'data: [DONE]\n\n');
   });
+  app.post('/model/v1/systemone', {bodyLimit: 2 * 1024 * 1024}, async (req: any) => decisionRequest(req.identity.jobId, req.body));
   app.get('/model/v1/models', async () => modelsCatalog());
 }

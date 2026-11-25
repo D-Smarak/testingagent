@@ -1,15 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {parseAllDocuments, visit} from 'yaml';
-import {assertAllowlistedPackage, PERMISSION_GROUPS} from '../../../contracts/src/index.ts';
+import {assertAllowlistedPackage, fillModuleParams, includeSpecSchema, PERMISSION_GROUPS, secretRef} from '../../../contracts/src/index.ts';
 
-type Selector = string | {text?: string; id?: string; className?: string};
+type Selector = string | {text?: string; id?: string; className?: string; intent?: string};
 export type FlowStep =
   | {launchApp: {clearState?: boolean; permissions?: Record<string, 'allow' | 'deny'>}}
-  | {inputText: string}
+  | {inputText: string; into?: Selector}
+  /** M9 flow v2: a `{{secret:<role>.<field>}}` placeholder; the value is resolved by the credential broker at run time. */
+  | {inputSecret: {role: string; field: string}; into?: Selector}
   | {tapOn: Selector}
-  | {assertVisible: Selector}
-  | {assertNotVisible: Selector}
+  | {assertVisible: Selector; soft?: true}
+  | {assertNotVisible: Selector; soft?: true}
+  | {aiAction: string}
+  | {openRoute: string}
+  | {waitForAnimationToEnd: {timeout: number}}
   | {scroll: 'DOWN' | 'UP'}
   | {pressKey: 'BACK' | 'ENTER' | 'TAB'}
   | {hideKeyboard: true}
@@ -35,7 +40,7 @@ const only = (value: Record<string, unknown>, keys: string[]) => {
 const selector = (value: unknown): Selector => {
   if (typeof value === 'string') return literal(value);
   const parsed = map(value);
-  only(parsed, ['text', 'id', 'className']);
+  only(parsed, ['text', 'id', 'className', 'intent']);
   if (!Object.keys(parsed).length) return invalid();
   return Object.fromEntries(Object.entries(parsed).map(([key, item]) => [key, literal(item)]));
 };
@@ -81,12 +86,80 @@ export function compileFlow(raw: string, pkg: string, policy: FlowPolicy = {}, s
           break;
         }
         case 'inputText':
-          // Literal text only. adb-safe ASCII is typed through the device; anything else through the in-app Unicode bridge.
-          append({inputText: literal(value)});
+        case 'typeInto': {
+          // Literal text only (the M1 contract: `inputText` takes a string, never an object). adb-safe ASCII is typed through
+          // the device; anything else through the in-app Unicode bridge. v2 `typeInto: {text, into}` focuses a target
+          // first. A whole-value `{{secret:<role>.<field>}}` becomes an inputSecret step; any other `{{` is refused.
+          if (key === 'inputText' && typeof value !== 'string') return invalid();
+          const spec = key === 'inputText' ? {text: value} : map(value);
+          only(spec, ['text', 'into']);
+          const text = literal(spec.text);
+          const into = spec.into === undefined ? undefined : selector(spec.into);
+          if (key === 'typeInto' && !into) invalid();
+          const secret = secretRef(text);
+          if (/\{\{/.test(text) && !secret) invalid();
+          append(secret ? {inputSecret: secret, ...(into ? {into} : {})} : {inputText: text, ...(into ? {into} : {})});
           break;
+        }
         case 'tapOn': append({tapOn: selector(value)}); break;
-        case 'assertVisible': append({assertVisible: selector(value)}); break;
-        case 'assertNotVisible': append({assertNotVisible: selector(value)}); break;
+        case 'assertVisible':
+        case 'assertNotVisible': {
+          // v2: `{text|id|intent, soft: true}` records a failed assertion without aborting the flow.
+          const soft = value && typeof value === 'object' && (value as any).soft === true;
+          const sel = soft ? (({soft: _s, ...rest}) => rest)(value as any) : value;
+          if (soft && Object.keys(sel).length === 0) invalid();
+          append(key === 'assertVisible' ? {assertVisible: selector(sel), ...(soft ? {soft: true as const} : {})} : {assertNotVisible: selector(sel), ...(soft ? {soft: true as const} : {})});
+          break;
+        }
+        case 'softAssert': {
+          const inner = map(value);
+          const pair = Object.entries(inner);
+          if (pair.length !== 1 || !['assertVisible', 'assertNotVisible'].includes(pair[0][0])) invalid();
+          append(pair[0][0] === 'assertVisible' ? {assertVisible: selector(pair[0][1]), soft: true} : {assertNotVisible: selector(pair[0][1]), soft: true});
+          break;
+        }
+        case 'aiAction': {
+          const goal = literal(value);
+          if (goal.length < 4 || goal.length > 300) invalid();
+          append({aiAction: goal});
+          break;
+        }
+        case 'openRoute': {
+          const route = literal(value);
+          if (!/^\/[A-Za-z0-9_./:-]{0,239}$/.test(route)) invalid();
+          append({openRoute: route});
+          break;
+        }
+        case 'waitForAnimationToEnd': {
+          const spec = value === undefined ? {} : map(value);
+          only(spec, ['timeout']);
+          const timeout = spec.timeout === undefined ? 3000 : Number(spec.timeout);
+          if (!Number.isInteger(timeout) || timeout < 100 || timeout > 10_000) invalid();
+          append({waitForAnimationToEnd: {timeout}});
+          break;
+        }
+        case 'include': {
+          // v2 reusable modules: `*.module.yaml` holds ONE document (a command list); params fill {{name}} placeholders.
+          const spec = includeSpecSchema.safeParse(value);
+          if (!spec.success || !root || !file) return invalid();
+          const {file: relative, params} = typeof spec.data === 'string' ? {file: spec.data, params: {}} : spec.data;
+          const child = fs.realpathSync(path.resolve(path.dirname(file), relative));
+          if (!child.startsWith(root + path.sep) || files.has(child) || !fs.statSync(child).isFile()) return invalid();
+          let text: string;
+          try {
+            text = fillModuleParams(fs.readFileSync(child, 'utf8'), params);
+          } catch {
+            return invalid();
+          }
+          if (text.length > 64_000) invalid();
+          const docs = parseAllDocuments(text, {version: '1.2', schema: 'core', strict: true, uniqueKeys: true});
+          if (docs.length !== 1 || docs.some(doc => doc.errors.length || doc.warnings.length)) invalid();
+          for (const doc of docs) visit(doc, {Alias: () => invalid()});
+          files.add(child);
+          commands(docs[0].toJS({maxAliasCount: 0}), child, depth + 1);
+          files.delete(child);
+          break;
+        }
         case 'scroll':
           if (value !== undefined && value !== 'UP' && value !== 'DOWN') invalid();
           append({scroll: value === 'UP' ? 'UP' : 'DOWN'});

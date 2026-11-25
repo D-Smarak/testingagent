@@ -21,6 +21,137 @@ export type BridgeNode = {id: number; label: string; hint: string; value?: strin
   rect: [number, number, number, number]; textField: boolean; focused: boolean; button: boolean; enabled: boolean; obscured: boolean; tap: boolean};
 export type BridgeSnapshot = {route: string | null; devicePixelRatio: number; nodes: BridgeNode[]};
 export type EnterTextResult = {entered: boolean; reason?: string; obscured?: boolean; length?: number; accepted?: boolean; value?: string};
+export type BridgeRoutesResult = {count: number; routes: string[]};
+export type BridgeNavigateResult = {navigated: boolean; requested: string; route: string | null; error?: string};
+
+export type BridgeUiSpinner = {type: string; rect: [number, number, number, number]};
+export type BridgeUiClippedText = {text: string; rect: [number, number, number, number]; overflow: string; didExceedMaxLines: boolean; overflowsViewport: boolean};
+export type BridgeUiBrokenImage = {type: string; rect: [number, number, number, number]; width: number; height: number; reason: string};
+export type BridgeUiRawErrorText = {text: string; rect: [number, number, number, number]};
+export type BridgeUiHealth = {
+  route: string | null;
+  devicePixelRatio: number;
+  viewport: {width: number; height: number};
+  nodesVisited: number;
+  activeSpinners: {count: number; samples: BridgeUiSpinner[]};
+  clippedTexts: {count: number; samples: BridgeUiClippedText[]};
+  brokenImages: {count: number; samples: BridgeUiBrokenImage[]};
+  rawErrorTexts: {count: number; samples: BridgeUiRawErrorText[]};
+  displayOverrides: {textScale: number | null; brightness: 'light' | 'dark' | null};
+};
+/** M9 batched observation: one RPC instead of route + semantics + uiHealth (+ one foreground dump instead of three). */
+export type BridgeStepSnapshot = BridgeSnapshot & {
+  viewport: {width: number; height: number};
+  uiHealth?: BridgeUiHealth;
+  lifecycleResumed: boolean | null;
+  timestampMs: number | null;
+  /** In-app keyboard state (physical px); undefined on APKs whose stepSnapshot predates it. */
+  ime?: {shown: boolean; insetBottom: number; physicalWidth: number; physicalHeight: number};
+  /** `batched` = one `ext.testingagent.stepSnapshot`; `fallback` = older APK, separate calls. */
+  via: 'batched' | 'fallback';
+  rpcCount: number;
+};
+
+/** Normalize raw `ext.testingagent.stepSnapshot` JSON (defensive: the app is a target, not a trusted peer). */
+export function parseStepSnapshot(raw: any): Omit<BridgeStepSnapshot, 'via' | 'rpcCount'> {
+  return {
+    route: typeof raw?.route === 'string' ? raw.route : null,
+    devicePixelRatio: typeof raw?.devicePixelRatio === 'number' && Number.isFinite(raw.devicePixelRatio) ? raw.devicePixelRatio : 1,
+    nodes: Array.isArray(raw?.nodes) ? raw.nodes : [],
+    viewport: {width: Math.max(0, Math.round(Number(raw?.viewport?.width) || 0)), height: Math.max(0, Math.round(Number(raw?.viewport?.height) || 0))},
+    ...(raw?.uiHealth && typeof raw.uiHealth === 'object' ? {uiHealth: parseUiHealthResult(raw.uiHealth)} : {}),
+    lifecycleResumed: typeof raw?.lifecycleResumed === 'boolean' ? raw.lifecycleResumed : null,
+    timestampMs: typeof raw?.timestampMs === 'number' ? raw.timestampMs : null,
+    ...(raw?.ime && typeof raw.ime === 'object' && typeof raw.ime.shown === 'boolean' ? {ime: {
+      shown: raw.ime.shown, insetBottom: Math.max(0, Math.round(Number(raw.ime.insetBottom) || 0)),
+      physicalWidth: Math.max(0, Math.round(Number(raw.ime.physicalWidth) || 0)), physicalHeight: Math.max(0, Math.round(Number(raw.ime.physicalHeight) || 0)),
+    }} : {}),
+  };
+}
+
+/**
+ * Keyboard state from a stepSnapshot in the same shape as `keyboardState()` (diagnostics.ts): the IME frame is the
+ * bottom inset band of the app's own view. Undefined when the APK does not report it (callers fall back to dumpsys).
+ */
+export function imeFromSnapshot(snap: Pick<BridgeStepSnapshot, 'ime'> | undefined): {shown: boolean; frame?: {left: number; top: number; right: number; bottom: number}} | undefined {
+  const ime = snap?.ime;
+  if (!ime) return undefined;
+  if (!ime.shown || !ime.insetBottom || !ime.physicalHeight) return {shown: ime.shown && ime.insetBottom > 0};
+  return {shown: true, frame: {left: 0, top: ime.physicalHeight - ime.insetBottom, right: ime.physicalWidth, bottom: ime.physicalHeight}};
+}
+
+/** Extensions that only read the app's own state; every other extension is treated as mutating. */
+const READ_ONLY_EXTENSIONS = new Set(['route', 'semantics', 'uiHealth', 'routes', 'stepSnapshot']);
+
+export type DisplayOverridesResult = {
+  applied: boolean;
+  route: string | null;
+  textScale: number | null;
+  brightness: 'light' | 'dark' | null;
+};
+
+/** Clamp requested Flutter text scale to the bridge's safe bounds (0.85..2.0). */
+export function clampTextScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1.0;
+  return Math.min(2.0, Math.max(0.85, Number(scale.toFixed(2))));
+}
+
+const toRect4 = (raw: unknown): [number, number, number, number] => {
+  if (Array.isArray(raw) && raw.length >= 4 && raw.every(v => typeof v === 'number' && Number.isFinite(v))) {
+    return [Math.round(raw[0]), Math.round(raw[1]), Math.round(raw[2]), Math.round(raw[3])];
+  }
+  return [0, 0, 0, 0];
+};
+
+/** Parse raw `ext.testingagent.uiHealth` JSON into a typed `BridgeUiHealth` snapshot. */
+export function parseUiHealthResult(raw: any): BridgeUiHealth {
+  const spinnersRaw = Array.isArray(raw?.activeSpinners?.samples) ? raw.activeSpinners.samples : [];
+  const clippedRaw = Array.isArray(raw?.clippedTexts?.samples) ? raw.clippedTexts.samples : [];
+  const imagesRaw = Array.isArray(raw?.brokenImages?.samples) ? raw.brokenImages.samples : [];
+  const errorsRaw = Array.isArray(raw?.rawErrorTexts?.samples) ? raw.rawErrorTexts.samples : [];
+
+  const spinners: BridgeUiSpinner[] = spinnersRaw.slice(0, 10).map((s: any) => ({
+    type: String(s?.type ?? 'Spinner').slice(0, 80),
+    rect: toRect4(s?.rect),
+  }));
+  const clippedTexts: BridgeUiClippedText[] = clippedRaw.slice(0, 15).map((c: any) => ({
+    text: String(c?.text ?? '').slice(0, 120),
+    rect: toRect4(c?.rect),
+    overflow: String(c?.overflow ?? 'clip').slice(0, 32),
+    didExceedMaxLines: Boolean(c?.didExceedMaxLines),
+    overflowsViewport: Boolean(c?.overflowsViewport),
+  }));
+  const brokenImages: BridgeUiBrokenImage[] = imagesRaw.slice(0, 15).map((img: any) => ({
+    type: String(img?.type ?? 'RenderImage').slice(0, 80),
+    rect: toRect4(img?.rect),
+    width: Math.max(0, Math.round(Number(img?.width) || 0)),
+    height: Math.max(0, Math.round(Number(img?.height) || 0)),
+    reason: String(img?.reason ?? 'null-image').slice(0, 60),
+  }));
+  const rawErrorTexts: BridgeUiRawErrorText[] = errorsRaw.slice(0, 10).map((e: any) => ({
+    text: String(e?.text ?? '').slice(0, 120),
+    rect: toRect4(e?.rect),
+  }));
+  const rawBright = raw?.displayOverrides?.brightness;
+  const brightness = rawBright === 'light' || rawBright === 'dark' ? rawBright : null;
+  const rawScale = raw?.displayOverrides?.textScale;
+  const textScale = typeof rawScale === 'number' && Number.isFinite(rawScale) ? clampTextScale(rawScale) : null;
+
+  return {
+    route: typeof raw?.route === 'string' ? raw.route : null,
+    devicePixelRatio: typeof raw?.devicePixelRatio === 'number' && Number.isFinite(raw.devicePixelRatio) ? raw.devicePixelRatio : 1,
+    viewport: {
+      width: Math.max(0, Math.round(Number(raw?.viewport?.width) || 0)),
+      height: Math.max(0, Math.round(Number(raw?.viewport?.height) || 0)),
+    },
+    nodesVisited: Math.max(0, Math.round(Number(raw?.nodesVisited) || 0)),
+    activeSpinners: {count: typeof raw?.activeSpinners?.count === 'number' ? raw.activeSpinners.count : spinners.length, samples: spinners},
+    clippedTexts: {count: typeof raw?.clippedTexts?.count === 'number' ? raw.clippedTexts.count : clippedTexts.length, samples: clippedTexts},
+    brokenImages: {count: typeof raw?.brokenImages?.count === 'number' ? raw.brokenImages.count : brokenImages.length, samples: brokenImages},
+    rawErrorTexts: {count: typeof raw?.rawErrorTexts?.count === 'number' ? raw.rawErrorTexts.count : rawErrorTexts.length, samples: rawErrorTexts},
+    displayOverrides: {textScale, brightness},
+  };
+}
 
 export class BridgeUnavailable extends Error {}
 
@@ -37,6 +168,7 @@ export class FlutterBridge {
   private ws?: WebSocket;
   private hostPort?: number;
   private isolateId?: string;
+  private registeredExtensions = new Set<string>();
   private seq = 0;
   private pending = new Map<string, {resolve: (v: any) => void; reject: (e: Error) => void}>();
   constructor(private readonly broker: DeviceBroker, private readonly signal?: AbortSignal) {}
@@ -45,59 +177,155 @@ export class FlutterBridge {
   async connect(appLog: string, timeoutMs = 15000) {
     const announced = parseVmServiceAnnouncement(appLog);
     if (!announced) throw new BridgeUnavailable('The app did not announce a Dart VM service (release build, or the bridge overlay is missing)');
-    this.hostPort = await this.broker.forward(announced.port, await freePort());
-    const ws = new WebSocket(`ws://127.0.0.1:${this.hostPort}/${announced.auth}/ws`);
-    this.ws = ws;
-    ws.onmessage = event => {
-      let message: any;
-      try { message = JSON.parse(String(event.data)); } catch { return; }
-      const waiter = typeof message?.id === 'string' ? this.pending.get(message.id) : undefined;
-      if (!waiter) return;
-      this.pending.delete(message.id);
-      if (message.error) waiter.reject(new BridgeUnavailable(String(message.error.message ?? 'VM service error').slice(0, 200)));
-      else waiter.resolve(message.result);
-    };
-    ws.onclose = () => {
-      for (const waiter of this.pending.values()) waiter.reject(new BridgeUnavailable('VM service connection closed'));
-      this.pending.clear();
-    };
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new BridgeUnavailable('VM service connection timed out')), timeoutMs);
-      ws.onopen = () => { clearTimeout(timer); resolve(); };
-      ws.onerror = () => { clearTimeout(timer); reject(new BridgeUnavailable('VM service connection failed')); };
-    });
-    // The bridge registers its extensions on the main isolate shortly after startup.
-    const deadline = Date.now() + timeoutMs;
-    while (!this.isolateId) {
-      const vm = await this.rpc('getVM', {});
-      for (const ref of vm.isolates ?? []) {
-        const isolate = await this.rpc('getIsolate', {isolateId: ref.id});
-        if ((isolate.extensionRPCs ?? []).includes('ext.testingagent.semantics')) this.isolateId = ref.id;
+    try {
+      this.hostPort = await this.broker.forward(announced.port, await freePort());
+      const ws = new WebSocket(`ws://127.0.0.1:${this.hostPort}/${announced.auth}/ws`);
+      this.ws = ws;
+      ws.onmessage = event => {
+        let message: any;
+        try { message = JSON.parse(String(event.data)); } catch { return; }
+        const waiter = typeof message?.id === 'string' ? this.pending.get(message.id) : undefined;
+        if (!waiter) return;
+        this.pending.delete(message.id);
+        if (message.error) waiter.reject(new BridgeUnavailable(String(message.error.message ?? 'VM service error').slice(0, 200)));
+        else waiter.resolve(message.result);
+      };
+      ws.onclose = () => {
+        for (const waiter of this.pending.values()) waiter.reject(new BridgeUnavailable('VM service connection closed'));
+        this.pending.clear();
+      };
+      await new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          clearTimeout(timer);
+          this.signal?.removeEventListener('abort', onAbort);
+        };
+        const onAbort = () => { cleanup(); reject(new BridgeUnavailable('VM service connection aborted')); };
+        const timer = setTimeout(() => { cleanup(); reject(new BridgeUnavailable('VM service connection timed out')); }, timeoutMs);
+        if (this.signal?.aborted) { onAbort(); return; }
+        this.signal?.addEventListener('abort', onAbort, {once: true});
+        ws.onopen = () => { cleanup(); resolve(); };
+        ws.onerror = () => { cleanup(); reject(new BridgeUnavailable('VM service connection failed')); };
+        const prevClose = ws.onclose;
+        ws.onclose = ev => {
+          cleanup();
+          reject(new BridgeUnavailable('VM service closed during handshake'));
+          if (typeof prevClose === 'function') prevClose.call(ws, ev);
+        };
+      });
+      // Restore normal post-handshake close handler.
+      ws.onclose = () => {
+        for (const waiter of this.pending.values()) waiter.reject(new BridgeUnavailable('VM service connection closed'));
+        this.pending.clear();
+      };
+      // The bridge registers its extensions on the main isolate shortly after startup.
+      const deadline = Date.now() + timeoutMs;
+      while (!this.isolateId) {
+        this.signal?.throwIfAborted();
+        const vm = await this.rpc('getVM', {});
+        for (const ref of vm.isolates ?? []) {
+          try {
+            const isolate = await this.rpc('getIsolate', {isolateId: ref.id});
+            const exts: string[] = Array.isArray(isolate.extensionRPCs) ? isolate.extensionRPCs : [];
+            if (exts.includes('ext.testingagent.semantics')) {
+              this.isolateId = ref.id;
+              this.registeredExtensions = new Set(exts);
+              break;
+            }
+          } catch {
+            // Short-lived worker isolate may exit between getVM and getIsolate; ignore and check remaining isolates.
+          }
+        }
+        if (this.isolateId) break;
+        if (Date.now() > deadline) throw new BridgeUnavailable('The TestingAgent bridge extensions are not registered in this build');
+        await new Promise(r => setTimeout(r, 500));
+        this.signal?.throwIfAborted();
       }
-      if (this.isolateId) break;
-      if (Date.now() > deadline) throw new BridgeUnavailable('The TestingAgent bridge extensions are not registered in this build');
-      await new Promise(r => setTimeout(r, 500));
-      this.signal?.throwIfAborted();
+      return this;
+    } catch (e) {
+      await this.close().catch(() => undefined);
+      throw e;
     }
-    return this;
   }
 
   private rpc(method: string, params: Record<string, unknown>, timeoutMs = 20000): Promise<any> {
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new BridgeUnavailable('VM service is not connected'));
+    if (this.signal?.aborted) return Promise.reject(new BridgeUnavailable(method + ' aborted'));
     const id = 'ta' + ++this.seq;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new BridgeUnavailable(method + ' timed out')); }, timeoutMs);
-      this.pending.set(id, {resolve: v => { clearTimeout(timer); resolve(v); }, reject: e => { clearTimeout(timer); reject(e); }});
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        this.pending.delete(id);
+        cleanup();
+        reject(new BridgeUnavailable(method + ' aborted'));
+      };
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        cleanup();
+        reject(new BridgeUnavailable(method + ' timed out'));
+      }, timeoutMs);
+      this.signal?.addEventListener('abort', onAbort, {once: true});
+      this.pending.set(id, {
+        resolve: v => { cleanup(); resolve(v); },
+        reject: e => { cleanup(); reject(e); },
+      });
       ws.send(JSON.stringify({jsonrpc: '2.0', id, method, params}));
     });
   }
 
-  private async extension(name: 'route' | 'semantics' | 'enterText', params: Record<string, string> = {}) {
+  /** M9: TTL for reusing a foreground verification on read-only extensions (0 disables reuse, i.e. M8 behavior). */
+  observeForegroundTtlMs = 750;
+  /** RPC counter for the protocol benchmark. */
+  rpcCalls = 0;
+
+  private async extension(name: 'route' | 'semantics' | 'enterText' | 'routes' | 'navigate' | 'uiHealth' | 'setDisplayOverrides' | 'stepSnapshot', params: Record<string, string> = {}) {
     if (!this.isolateId) throw new BridgeUnavailable('Bridge is not connected');
-    // Every in-app action is gated like an adb input: the granted app must still be the only resumed app.
-    await this.broker.assertForeground();
+    // Every in-app action is gated like an adb input: the granted app must still be the only resumed app. Mutating
+    // extensions always re-verify; read-only ones may reuse a verification younger than the TTL with no mutation since.
+    if (READ_ONLY_EXTENSIONS.has(name) && this.observeForegroundTtlMs > 0) await this.broker.assertForegroundFresh(this.observeForegroundTtlMs);
+    else await this.broker.assertForeground();
+    this.rpcCalls++;
     return this.rpc('ext.testingagent.' + name, {isolateId: this.isolateId, ...params});
+  }
+
+  /**
+   * M9 one-round-trip observation. Older APKs without `ext.testingagent.stepSnapshot` get the same shape from separate
+   * `semantics` (+ `uiHealth`) calls. A snapshot reporting `lifecycleResumed: false` invalidates the cached foreground
+   * verification and re-checks with `dumpsys` before the result is used (fail closed: throws `policyBlocked`).
+   */
+  async stepSnapshot(opts: {uiHealth?: boolean} = {}): Promise<BridgeStepSnapshot> {
+    const before = this.rpcCalls;
+    if (this.hasExtension('stepSnapshot')) {
+      const parsed = parseStepSnapshot(await this.extension('stepSnapshot', opts.uiHealth ? {uiHealth: 'true'} : {}));
+      if (parsed.lifecycleResumed === false) {
+        this.broker.invalidateForeground();
+        await this.broker.assertForeground();
+      }
+      return {...parsed, via: 'batched', rpcCount: this.rpcCalls - before};
+    }
+    const snap = await this.semantics();
+    const health = opts.uiHealth ? await this.uiHealth() : undefined;
+    return {
+      ...snap,
+      viewport: health?.viewport ?? {width: 0, height: 0},
+      ...(health ? {uiHealth: health} : {}),
+      lifecycleResumed: null,
+      timestampMs: null,
+      via: 'fallback',
+      rpcCount: this.rpcCalls - before,
+    };
+  }
+
+  /** True while the VM-service socket is open and the bridge isolate is known (no RPC, no device call). */
+  connected(): boolean {
+    return !!this.isolateId && this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  hasExtension(name: string): boolean {
+    return this.registeredExtensions.has(`ext.testingagent.${name}`);
   }
 
   async route(): Promise<string | null> { return (await this.extension('route')).route ?? null; }
@@ -105,6 +333,58 @@ export class FlutterBridge {
   async enterText(text: string): Promise<EnterTextResult> {
     if (!text || text.length > 500) throw Error('Bridge text must be 1–500 characters');
     return this.extension('enterText', {text});
+  }
+  async routes(): Promise<BridgeRoutesResult> {
+    const res = await this.extension('routes');
+    const routes = Array.isArray(res?.routes) ? res.routes.filter((r: unknown): r is string => typeof r === 'string') : [];
+    return {count: typeof res?.count === 'number' ? res.count : routes.length, routes};
+  }
+  async navigate(location: string, mode: 'go' | 'push' = 'go'): Promise<BridgeNavigateResult> {
+    if (!location || !location.startsWith('/') || location.length > 240) {
+      throw Error('Bridge navigate location must start with / (max 240 chars)');
+    }
+    const res = await this.extension('navigate', {location, mode});
+    return {
+      navigated: Boolean(res?.navigated),
+      requested: typeof res?.requested === 'string' ? res.requested : location,
+      route: typeof res?.route === 'string' ? res.route : null,
+      ...(typeof res?.error === 'string' ? {error: res.error} : {}),
+    };
+  }
+
+  /** Capture in-app render-tree health (spinners, clipped texts, broken images, raw error strings). Returns undefined on older APKs. */
+  async uiHealth(): Promise<BridgeUiHealth | undefined> {
+    if (this.registeredExtensions.size > 0 && !this.hasExtension('uiHealth')) return undefined;
+    try {
+      const res = await this.extension('uiHealth');
+      return parseUiHealthResult(res);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Apply app-scoped MediaQuery textScale/brightness overrides inside Flutter without modifying Android device settings. */
+  async setDisplayOverrides(opts: {textScale?: number | null; brightness?: 'light' | 'dark' | 'system' | null}): Promise<DisplayOverridesResult | undefined> {
+    if (this.registeredExtensions.size > 0 && !this.hasExtension('setDisplayOverrides')) return undefined;
+    const params: Record<string, string> = {};
+    if ('textScale' in opts) {
+      params.textScale = opts.textScale === null || opts.textScale === undefined ? 'reset' : String(clampTextScale(opts.textScale));
+    }
+    if ('brightness' in opts) {
+      params.brightness = opts.brightness === null || opts.brightness === undefined ? 'system' : opts.brightness;
+    }
+    try {
+      const res = await this.extension('setDisplayOverrides', params);
+      const rawBright = res?.brightness;
+      return {
+        applied: Boolean(res?.applied),
+        route: typeof res?.route === 'string' ? res.route : null,
+        textScale: typeof res?.textScale === 'number' && Number.isFinite(res.textScale) ? clampTextScale(res.textScale) : null,
+        brightness: rawBright === 'light' || rawBright === 'dark' ? rawBright : null,
+      };
+    } catch {
+      return undefined;
+    }
   }
 
   async close(opts: {removeForward?: boolean} = {}) {

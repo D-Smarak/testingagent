@@ -1,0 +1,1865 @@
+{
+ "version": 1,
+ "source": "live session 50a1f1d1-d263-4ba7-993f-66553822cff9 on ta-bench-shop",
+ "capturedAt": "2026-11-25T17:48:14.098Z",
+ "pages": [
+  {
+   "route": "/",
+   "viewport": {
+    "width": 1280,
+    "height": 800
+   },
+   "v1": [
+    {
+     "rect": [
+      12,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      70,
+      12,
+      67,
+      44
+     ],
+     "role": "link",
+     "text": "Products",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      148,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      192,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      248,
+      12,
+      51,
+      44
+     ],
+     "role": "link",
+     "text": "Sign in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      16,
+      208,
+      67,
+      22
+     ],
+     "role": "link",
+     "text": "Products",
+     "index": 5,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "main"
+     ]
+    }
+   ],
+   "v2": [
+    {
+     "rect": [
+      1222,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1114,
+      12,
+      97,
+      44
+     ],
+     "role": "link",
+     "text": "Browse shop",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1070,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1014,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      956,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Log in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      16,
+      208,
+      97,
+      22
+     ],
+     "role": "link",
+     "text": "Browse shop",
+     "index": 5,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Welcome to TA Bench Shop",
+     "ancestorRoles": [
+      "main"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "/products",
+   "viewport": {
+    "width": 1280,
+    "height": 800
+   },
+   "v1": [
+    {
+     "rect": [
+      12,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Products",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      70,
+      12,
+      67,
+      44
+     ],
+     "role": "link",
+     "text": "Products",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Products",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      148,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Products",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      192,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Products",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      248,
+      12,
+      51,
+      44
+     ],
+     "role": "link",
+     "text": "Sign in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Products",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      203,
+      176,
+      33
+     ],
+     "role": "link",
+     "text": "Himalayan Tea",
+     "index": 5,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      294,
+      80,
+      44
+     ],
+     "role": "button",
+     "text": "Add to cart",
+     "index": 6,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      392,
+      184,
+      33
+     ],
+     "role": "link",
+     "text": "Pashmina Scarf",
+     "index": 7,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Pashmina Scarf",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      483,
+      80,
+      44
+     ],
+     "role": "button",
+     "text": "Add to cart",
+     "index": 8,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Pashmina Scarf",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      580,
+      146,
+      33
+     ],
+     "role": "link",
+     "text": "Prayer Flags",
+     "index": 9,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Prayer Flags",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      671,
+      80,
+      44
+     ],
+     "role": "button",
+     "text": "Add to cart",
+     "index": 10,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Prayer Flags",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      769,
+      154,
+      33
+     ],
+     "role": "link",
+     "text": "Singing Bowl",
+     "index": 11,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Singing Bowl",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      860,
+      80,
+      44
+     ],
+     "role": "button",
+     "text": "Add to cart",
+     "index": 12,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Singing Bowl",
+     "ancestorRoles": [
+      "main"
+     ]
+    }
+   ],
+   "v2": [
+    {
+     "rect": [
+      1222,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Browse shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1114,
+      12,
+      97,
+      44
+     ],
+     "role": "link",
+     "text": "Browse shop",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Browse shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1070,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Browse shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1014,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Browse shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      956,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Log in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Browse shop",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      301,
+      176,
+      33
+     ],
+     "role": "link",
+     "text": "Himalayan Tea",
+     "index": 5,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      183,
+      1222,
+      44
+     ],
+     "role": "button",
+     "text": "Add to basket",
+     "index": 6,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      506,
+      184,
+      33
+     ],
+     "role": "link",
+     "text": "Pashmina Scarf",
+     "index": 7,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Pashmina Scarf",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      388,
+      1222,
+      44
+     ],
+     "role": "button",
+     "text": "Add to basket",
+     "index": 8,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Pashmina Scarf",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      710,
+      146,
+      33
+     ],
+     "role": "link",
+     "text": "Prayer Flags",
+     "index": 9,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Prayer Flags",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      593,
+      1222,
+      44
+     ],
+     "role": "button",
+     "text": "Add to basket",
+     "index": 10,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Prayer Flags",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      915,
+      154,
+      33
+     ],
+     "role": "link",
+     "text": "Singing Bowl",
+     "index": 11,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Singing Bowl",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      29,
+      797,
+      1222,
+      44
+     ],
+     "role": "button",
+     "text": "Add to basket",
+     "index": 12,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Singing Bowl",
+     "ancestorRoles": [
+      "main"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "/product/1",
+   "viewport": {
+    "width": 1280,
+    "height": 800
+   },
+   "v1": [
+    {
+     "rect": [
+      12,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      70,
+      12,
+      67,
+      44
+     ],
+     "role": "link",
+     "text": "Products",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      148,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      192,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      248,
+      12,
+      51,
+      44
+     ],
+     "role": "link",
+     "text": "Sign in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      16,
+      208,
+      80,
+      44
+     ],
+     "role": "button",
+     "text": "Add to cart",
+     "index": 5,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "main"
+     ]
+    }
+   ],
+   "v2": [
+    {
+     "rect": [
+      1222,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1114,
+      12,
+      97,
+      44
+     ],
+     "role": "link",
+     "text": "Browse shop",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1070,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1014,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      956,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Log in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      16,
+      208,
+      98,
+      44
+     ],
+     "role": "button",
+     "text": "Add to basket",
+     "index": 5,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Himalayan Tea",
+     "ancestorRoles": [
+      "main"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "/cart",
+   "viewport": {
+    "width": 1280,
+    "height": 800
+   },
+   "v1": [
+    {
+     "rect": [
+      12,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      70,
+      12,
+      67,
+      44
+     ],
+     "role": "link",
+     "text": "Products",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      148,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      192,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      248,
+      12,
+      51,
+      44
+     ],
+     "role": "link",
+     "text": "Sign in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      16,
+      246,
+      72,
+      44
+     ],
+     "role": "button",
+     "text": "Checkout",
+     "index": 5,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "main"
+     ]
+    }
+   ],
+   "v2": [
+    {
+     "rect": [
+      1222,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1114,
+      12,
+      97,
+      44
+     ],
+     "role": "link",
+     "text": "Browse shop",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1070,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1014,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      956,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Log in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      16,
+      246,
+      135,
+      44
+     ],
+     "role": "button",
+     "text": "Proceed to payment",
+     "index": 5,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Your cart",
+     "ancestorRoles": [
+      "main"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "/checkout",
+   "viewport": {
+    "width": 1280,
+    "height": 800
+   },
+   "v1": [
+    {
+     "rect": [
+      12,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      70,
+      12,
+      67,
+      44
+     ],
+     "role": "link",
+     "text": "Products",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      148,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      192,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      248,
+      12,
+      51,
+      44
+     ],
+     "role": "link",
+     "text": "Sign in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      94,
+      181,
+      185,
+      21
+     ],
+     "role": "textbox",
+     "text": "",
+     "index": 5,
+     "label": "Full name",
+     "enabled": true,
+     "editable": true,
+     "identifier": "name",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "form",
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      343,
+      181,
+      185,
+      21
+     ],
+     "role": "textbox",
+     "text": "",
+     "index": 6,
+     "label": "Address",
+     "enabled": true,
+     "editable": true,
+     "identifier": "address",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "form",
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      533,
+      170,
+      84,
+      44
+     ],
+     "role": "button",
+     "text": "Place order",
+     "index": 7,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "form",
+      "main"
+     ]
+    }
+   ],
+   "v2": [
+    {
+     "rect": [
+      1222,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1114,
+      12,
+      97,
+      44
+     ],
+     "role": "link",
+     "text": "Browse shop",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1070,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1014,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      956,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Log in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      94,
+      181,
+      185,
+      21
+     ],
+     "role": "textbox",
+     "text": "",
+     "index": 5,
+     "label": "Full name",
+     "enabled": true,
+     "editable": true,
+     "identifier": "name",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "form",
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      343,
+      181,
+      185,
+      21
+     ],
+     "role": "textbox",
+     "text": "",
+     "index": 6,
+     "label": "Address",
+     "enabled": true,
+     "editable": true,
+     "identifier": "address",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "form",
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      533,
+      170,
+      114,
+      44
+     ],
+     "role": "button",
+     "text": "Confirm and pay",
+     "index": 7,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Checkout",
+     "ancestorRoles": [
+      "form",
+      "main"
+     ]
+    }
+   ]
+  },
+  {
+   "route": "/login",
+   "viewport": {
+    "width": 1280,
+    "height": 800
+   },
+   "v1": [
+    {
+     "rect": [
+      12,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Sign in",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      70,
+      12,
+      67,
+      44
+     ],
+     "role": "link",
+     "text": "Products",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Sign in",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      148,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Sign in",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      192,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Sign in",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      248,
+      12,
+      51,
+      44
+     ],
+     "role": "link",
+     "text": "Sign in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Sign in",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      61,
+      181,
+      185,
+      21
+     ],
+     "role": "textbox",
+     "text": "",
+     "index": 5,
+     "label": "Email",
+     "enabled": true,
+     "editable": true,
+     "identifier": "email",
+     "neighborText": "Sign in",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      323,
+      181,
+      185,
+      21
+     ],
+     "role": "textbox",
+     "text": "",
+     "index": 6,
+     "label": "Password",
+     "enabled": true,
+     "editable": true,
+     "identifier": "pw",
+     "neighborText": "Sign in",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      512,
+      170,
+      57,
+      44
+     ],
+     "role": "button",
+     "text": "Sign in",
+     "index": 7,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "signin",
+     "neighborText": "Sign in",
+     "ancestorRoles": [
+      "main"
+     ]
+    }
+   ],
+   "v2": [
+    {
+     "rect": [
+      1222,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Home",
+     "index": 0,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Log in",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1114,
+      12,
+      97,
+      44
+     ],
+     "role": "link",
+     "text": "Browse shop",
+     "index": 1,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-products",
+     "neighborText": "Log in",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1070,
+      12,
+      31,
+      44
+     ],
+     "role": "link",
+     "text": "Cart",
+     "index": 2,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "nav-cart",
+     "neighborText": "Log in",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      1014,
+      12,
+      44,
+      44
+     ],
+     "role": "button",
+     "text": "🛒",
+     "index": 3,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "cart-icon",
+     "neighborText": "Log in",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      956,
+      12,
+      46,
+      44
+     ],
+     "role": "link",
+     "text": "Log in",
+     "index": 4,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "",
+     "neighborText": "Log in",
+     "ancestorRoles": [
+      "nav"
+     ]
+    },
+    {
+     "rect": [
+      61,
+      181,
+      185,
+      21
+     ],
+     "role": "textbox",
+     "text": "",
+     "index": 5,
+     "label": "Email",
+     "enabled": true,
+     "editable": true,
+     "identifier": "email",
+     "neighborText": "Log in",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      323,
+      181,
+      185,
+      21
+     ],
+     "role": "textbox",
+     "text": "",
+     "index": 6,
+     "label": "Password",
+     "enabled": true,
+     "editable": true,
+     "identifier": "pw",
+     "neighborText": "Log in",
+     "ancestorRoles": [
+      "main"
+     ]
+    },
+    {
+     "rect": [
+      512,
+      170,
+      52,
+      44
+     ],
+     "role": "button",
+     "text": "Log in",
+     "index": 7,
+     "label": "",
+     "enabled": true,
+     "editable": false,
+     "identifier": "signin",
+     "neighborText": "Log in",
+     "ancestorRoles": [
+      "main"
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -207,7 +207,8 @@
         ]
       },
       "adminPathPrefixes": [
-        "/api/v1/administrator/"
+        "/api/v1/administrator/",
+        "/api/v1/admin/"
       ],
       "idor": [
         {
@@ -283,7 +284,7 @@
       ],
       "buildOverlay": {
         "patch": "targets/nepolive/flutter/local-origin.patch",
-        "sha256": "3ca5aa45c4f83f937d34c67081cc66f50d8afdcffac29047f9d4c42ab1e7f6e9",
+        "sha256": "39160873fcba994cdb2c58c6ff045b7db684f15b9dded8b0ae272921b22bb4ee",
         "files": [
           {
             "from": "targets/nepolive/flutter/testingagent_transport-profile.dart",
@@ -293,7 +294,7 @@
           {
             "from": "targets/nepolive/flutter/testingagent_bridge.dart",
             "to": "lib/testingagent_bridge.dart",
-            "sha256": "196a2898053f134d48163466a648c4df34cbf46364cf0af24ae3a2024381167c"
+            "sha256": "ef8d97becada3ce70e23136858e2237f180b7e6f7559a44f1d51d78ca0d26286"
           },
           {
             "from": "targets/nepolive/flutter/AndroidManifest.xml",
@@ -303,9 +304,9 @@
         ]
       },
       "flavors": {
-        "dev": {
+        "prod_phase1": {
           "packageName": "com.nepolive.nepo_live.dev",
-          "entrypoint": "lib/main_dev.dart"
+          "entrypoint": "lib/main_prod_phase1.dart"
         }
       },
       "matrix": {
@@ -333,6 +334,266 @@
           "nepolive"
         ],
         "hosts": []
+      },
+      "explorer": {
+        "enabled": true,
+        "memoryFile": "targets/nepolive/MEMORY.md",
+        "maxSteps": 45,
+        "maxMinutes": 5,
+        "denyActionPattern": "delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|sign in with apple|sign in with google|sign in with facebook|call|camera|gallery|choose photo|photo library|share|go live|broadcast|withdraw|payout",
+        "authRole": "userA",
+        "authSteps": [
+          {"kind": "tap", "text": "Skip intro", "optional": true, "waitMs": 1200},
+          {"kind": "tap", "text": "Email Login", "waitMs": 1200},
+          {"kind": "type", "field": "Email", "text": "{{email}}", "waitMs": 400},
+          {"kind": "type", "field": "Password", "text": "{{password}}", "waitMs": 400},
+          {"kind": "hideKeyboard", "waitMs": 400},
+          {"kind": "tap", "text": "Sign In", "waitMs": 3000},
+          {"kind": "tap", "text": "Skip", "optional": true, "waitMs": 1200}
+        ],
+        "seedLinks": [
+          "nepolive:/invite/TA-M2-SEED"
+        ],
+        "goals": [
+          "Navigate bottom tabs (Home/Reels, Shop/E-commerce, Live/Explore, Chat/Messages, Profile) to maximize unique routes",
+          "Search for seeded products ('TA M1'), inspect product details, cart and checkout screens",
+          "Visit Profile, VIP tiers, Settings, Notifications and Messaging screens"
+        ],
+        "sampleInputs": [
+          "TA M1",
+          "VAT",
+          "Kathmandu",
+          "९८४१"
+        ],
+        "routeCatalogCount": 213,
+        "routeParamSeeds": {
+          "id": "41",
+          "productId": "41",
+          "product_id": "41",
+          "username": "ta_user_b",
+          "userId": "2",
+          "reelId": "1",
+          "reel_id": "1",
+          "storeId": "1",
+          "vendorId": "1",
+          "orderId": "1",
+          "roomId": "1",
+          "threadId": "1",
+          "chatId": "1",
+          "categoryId": "1",
+          "collectionId": "1"
+        },
+        "mailpitUrl": "http://127.0.0.1:18035",
+        "permissions": {
+          "notifications": "allow",
+          "location": "allow",
+          "medialibrary": "allow",
+          "camera": "allow",
+          "microphone": "allow",
+          "bluetooth": "allow"
+        },
+        "oracles": [
+          {
+            "kind": "vat-discount-check",
+            "id": "nepal-vat-act-2052",
+            "role": "userA",
+            "searchPath": "/api/v1/ecommerce/products/search/",
+            "searchQueryParam": "search",
+            "addToCartPath": "/api/v1/ecommerce/cart/items/",
+            "cartSummaryPath": "/api/v1/ecommerce/cart/summary/",
+            "removeItemPathTemplate": "/api/v1/ecommerce/cart/items/{id}/quantity/",
+            "vatRate": 0.13,
+            "cases": [
+              {
+                "label": "VAT-registered discounted product 100->80",
+                "productName": "TA M1 VAT discounted 100->80",
+                "originalPrice": 100,
+                "discountedPrice": 80,
+                "vendorVatRegistered": true
+              },
+              {
+                "label": "Non-VAT vendor discounted product 500->450",
+                "productName": "TA M1 non-VAT discounted 500->450",
+                "originalPrice": 500,
+                "discountedPrice": 450,
+                "vendorVatRegistered": false
+              }
+            ],
+            "brdCitation": "Nepal VAT Act 2052 Sec. 12(3) + BRD EC-05/EC-07/EC-08/EC-10"
+          },
+          {
+            "kind": "stock-zero-check",
+            "id": "ec-05-out-of-stock",
+            "role": "userA",
+            "searchPath": "/api/v1/ecommerce/products/search/",
+            "searchQueryParam": "search",
+            "addToCartPath": "/api/v1/ecommerce/cart/items/",
+            "productName": "TA M1 non-VAT out of stock 250",
+            "brdCitation": "BRD EC-05 — out-of-stock items must be rejected"
+          },
+          {
+            "kind": "api-state-check",
+            "id": "um-09-vip-user-b",
+            "role": "userB",
+            "method": "GET",
+            "path": "/api/v1/usermanagement/vip/current-vip-status/",
+            "expectStatus": [200],
+            "severity": "P2",
+            "brdCitation": "BRD UM-09 — VIP status endpoint for seeded VIP 2 member"
+          },
+          {
+            "kind": "ui-route-check",
+            "id": "checkout-3-step-gap",
+            "routePattern": "/checkout",
+            "requireLabels": ["Shipping", "Payment", "Confirm"],
+            "forbidLabels": [],
+            "ambiguous": false,
+            "defectClass": "brd-checkout-steps",
+            "severity": "P2",
+            "title": "Checkout screen missing required 3-step progression (Shipping -> Payment -> Confirm)",
+            "brdCitation": "Owner Decision + Design/Checkout.md:47 (3-step checkout)"
+          },
+          {
+            "kind": "ui-route-check",
+            "id": "checkout-static-vat-label",
+            "routePattern": "/checkout",
+            "requireLabels": [],
+            "forbidLabels": ["VAT (13%)"],
+            "ambiguous": true,
+            "defectClass": "brd-vat-label",
+            "severity": "P2",
+            "title": "Should checkout display a fixed 'VAT (13%)' label regardless of vendor VAT registration?",
+            "brdCitation": "Nepal VAT Act 2052 Sec. 12(3) — non-VAT vendors must not display 13% VAT"
+          },
+          {
+            "kind": "mailpit-check",
+            "id": "um-01-otp-email-delivery",
+            "routePattern": "/sign-in-otp-verification",
+            "role": "userA",
+            "expectMinMessages": 1,
+            "brdCitation": "BRD UM-01 — email OTP & resend delivery"
+          }
+        ],
+        "missions": [
+          {
+            "id": "buyer-cart-vat-reconcile",
+            "name": "Buyer Search -> Cart -> VAT Check-and-Balance",
+            "goal": "Open Shop/E-commerce tab, search for 'TA M1', open the VAT discounted product (100->80), add it to cart, open Cart/Checkout, and verify displayed subtotal and VAT match the backend cart summary.",
+            "role": "userA",
+            "persona": "default",
+            "maxSteps": 18,
+            "entryRoute": "/ecom-home",
+            "successRoutePattern": "/cart",
+            "successLabelsAny": ["Cart", "Checkout", "Subtotal", "Total"],
+            "reconcileChecks": [
+              {
+                "id": "cart-summary-total",
+                "role": "userA",
+                "apiPath": "/api/v1/ecommerce/cart/summary/",
+                "apiJsonPath": "data.total",
+                "uiExtractRegex": "\\b(?:Total|Subtotal)[^0-9]*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)",
+                "uiRoutePattern": "/cart",
+                "comparator": "numeric-eq",
+                "tolerance": 1,
+                "severity": "P1",
+                "title": "Displayed cart total must match backend cart summary",
+                "brdCitation": "Nepal VAT Act 2052 s.12(3) — UI and backend checkout totals must agree"
+              }
+            ],
+            "persistenceCheck": "none",
+            "brdCitation": "Nepal VAT Act 2052 s.12(3) & E-commerce cart reconciliation"
+          },
+          {
+            "id": "buyer-wishlist-persistence",
+            "name": "Buyer Wishlist / Saved State Cold-Relaunch Persistence",
+            "goal": "Open Shop/E-commerce, inspect a seeded 'TA M1' product detail screen, toggle Wishlist/Favourite, and verify the saved indicator survives cold app relaunch.",
+            "role": "userA",
+            "persona": "default",
+            "maxSteps": 14,
+            "entryRoute": "/ecom-home",
+            "successLabelsAny": ["TA M1", "Wishlist", "Saved", "Favourite"],
+            "reconcileChecks": [],
+            "persistenceCheck": "cold-relaunch",
+            "expectPersistedLabels": ["TA M1"],
+            "brdCitation": "Optimistic UI mutations must persist cleanly across cold app restart"
+          },
+          {
+            "id": "out-of-stock-ux-feedback",
+            "name": "Out-of-Stock Add-to-Cart Edge Validation UX",
+            "goal": "Search for 'TA M1 non-VAT out of stock 250', open its product detail screen, attempt Add to Cart, and verify explicit user-readable out-of-stock feedback rather than silent failure.",
+            "role": "userA",
+            "persona": "edge-input",
+            "maxSteps": 14,
+            "entryRoute": "/ecom-home",
+            "successLabelsAny": ["out of stock", "Out of stock", "Unavailable", "TA M1 non-VAT out of stock"],
+            "reconcileChecks": [],
+            "persistenceCheck": "none",
+            "brdCitation": "BRD stock-0 checkout rule — user must receive clear actionable feedback"
+          },
+          {
+            "id": "buyer-orders-and-tracking",
+            "name": "Buyer Orders History & Order Detail UI Health",
+            "goal": "Navigate to Profile -> My Orders, inspect the seeded pending, shipped, and delivered orders, open an Order Detail screen, and verify clean rendering without stuck spinners or raw errors.",
+            "role": "userA",
+            "persona": "default",
+            "maxSteps": 14,
+            "entryRoute": "/my-orders",
+            "successRoutePattern": "/my-orders",
+            "successLabelsAny": ["Orders", "Pending", "Shipped", "Delivered", "TA M1"],
+            "reconcileChecks": [],
+            "persistenceCheck": "pull-to-refresh",
+            "expectPersistedLabels": ["Orders"],
+            "brdCitation": "Order history & tracking screens must render seeded multi-status orders cleanly"
+          },
+          {
+            "id": "creator-wallet-and-vip",
+            "name": "Creator Wallet, Diamond Packages & VIP Balance Reconciliation",
+            "goal": "Open Wallet, Diamond Packages, and VIP screens, and reconcile the displayed diamonds balance against the backend wallet-info endpoint.",
+            "role": "userB",
+            "persona": "default",
+            "maxSteps": 14,
+            "entryRoute": "/wallet",
+            "successLabelsAny": ["Wallet", "Diamond", "Diamonds", "VIP"],
+            "reconcileChecks": [
+              {
+                "id": "wallet-diamonds-reconcile",
+                "role": "userB",
+                "apiPath": "/api/v1/usermanagement/wallet/wallet-info/",
+                "apiJsonPath": "data.diamonds",
+                "uiExtractRegex": "([0-9][0-9,]*)\\s*(?:Diamonds?)?",
+                "comparator": "numeric-eq",
+                "tolerance": 0.01,
+                "severity": "P1",
+                "title": "Displayed wallet diamonds must match backend wallet-info",
+                "brdCitation": "Virtual currency UI balance must reconcile with server wallet ledger"
+              }
+            ],
+            "persistenceCheck": "none",
+            "brdCitation": "Wallet, Diamond Packages & VIP UI/API consistency"
+          },
+          {
+            "id": "unauth-edge-inputs",
+            "name": "Unauth Sign-Up, Nepali Digits & OTP Validation UX",
+            "goal": "Test sign-up / login form inputs with Nepali Devanagari numerals ('९८४१', '२५'), weak passwords, and Resend OTP behavior to catch silent formatter rejections or uncaught errors.",
+            "role": "userA",
+            "persona": "unicode-a11y",
+            "maxSteps": 12,
+            "successLabelsAny": ["Sign", "Email", "Phone", "OTP", "Password"],
+            "reconcileChecks": [],
+            "persistenceCheck": "none",
+            "brdCitation": "F3-F5 internationalized input, Nepali digit acceptance, and readable validation"
+          }
+        ],
+        "monotonicRules": [
+          {
+            "id": "private-message-delivery",
+            "routePattern": "/chat*",
+            "orderedStates": ["sent", "delivered", "read"],
+            "severity": "P1",
+            "title": "Private message delivery status must never regress backward (sent -> delivered -> read)",
+            "brdCitation": "Owner Decision (PLAN.md §2.6) — delayed sent echo must never downgrade delivered or clear read"
+          }
+        ]
       }
     }
   ],
@@ -344,6 +605,101 @@
     "flutter",
     "dart",
     "android"
+  ],
+  "knowledge": {"memoryFile": "targets/nepolive/MEMORY.md", "skillsDir": "targets/nepolive/skills"},
+  "featureMap": [
+    {
+      "id": "auth-onboarding",
+      "name": "Authentication & Onboarding",
+      "summary": "Sign-in, sign-up, OTP verification, password reset, security and skippable location onboarding.",
+      "area": "auth",
+      "routes": ["/welcome", "/splash", "/sign-in*", "/sign-up*", "/verification-code", "/forgotPassword", "/reset-pw", "/security-*"],
+      "apiPrefixes": ["/api/v1/usermanagement/auth/"],
+      "keyControls": ["Skip intro", "Email Login", "Email", "Password", "Sign In", "Resend OTP"],
+      "brdRuleIds": ["UM-01", "UM-F01"],
+      "missionIds": ["unauth-edge-inputs"],
+      "ownerNotes": "Nepali digits (०–९) must work in phone/age/OTP; password requires upper/lower/digit/special; location onboarding must be skippable."
+    },
+    {
+      "id": "ecom-browse-search",
+      "name": "Shop, Search & Product Discovery",
+      "summary": "E-commerce storefront, product search, product detail, stores, categories and wishlists.",
+      "area": "commerce",
+      "routes": ["/ecom-*", "/e-store", "/product*", "/view-product", "/search-product", "/search-result", "/store", "/view-store", "/view-category", "/category-list", "/wishlist", "/following-stores"],
+      "apiPrefixes": ["/api/v1/ecommerce/", "/api/v1/ecom/"],
+      "keyControls": ["Shop", "Search", "Add to Cart", "Wishlist", "Stores"],
+      "brdRuleIds": ["EC-05"],
+      "missionIds": ["buyer-wishlist-persistence", "out-of-stock-ux-feedback"]
+    },
+    {
+      "id": "cart-vat-checkout",
+      "name": "Cart, VAT Summary & 3-Step Checkout",
+      "summary": "Shopping cart, Nepal VAT Act 2052 calculation, shipping address, payment selection and order tracking.",
+      "area": "commerce",
+      "routes": ["/cart", "/checkout", "/order-confirmed", "/order-details", "/my-order-screen", "/my-orders", "/payment-method", "/add-shipping-address", "/edit-shipping-address"],
+      "apiPrefixes": ["/api/v1/ecommerce/cart/", "/api/v1/ecom/cart", "/api/v1/ecom/orders/"],
+      "keyControls": ["Cart", "Checkout", "Subtotal", "Total", "Shipping", "Payment", "Confirm"],
+      "brdRuleIds": ["EC-07", "EC-08", "EC-10", "VAT-2052"],
+      "missionIds": ["buyer-cart-vat-reconcile", "buyer-orders-and-tracking"],
+      "ownerNotes": "13% VAT applies to discounted net subtotal for VAT-registered vendors only; checkout must have 3 steps."
+    },
+    {
+      "id": "private-messaging",
+      "name": "Private Messaging & Chat",
+      "summary": "Two-peer direct messaging over WebSocket and REST with monotonic sent/delivered/read status.",
+      "area": "messaging",
+      "routes": ["/chat*", "/chats-list", "/message-req"],
+      "apiPrefixes": ["/msg/", "/msg/ws/chat/", "/chat/api/v1/"],
+      "keyControls": ["Chat", "Messages", "Send"],
+      "brdRuleIds": ["MSG-MONOTONIC"],
+      "missionIds": [],
+      "ownerNotes": "Delayed sent echo must never downgrade delivered or clear read."
+    },
+    {
+      "id": "live-reels-games",
+      "name": "Reels Feed, Live Streams & Games",
+      "summary": "Short-video reels home feed, live streaming rooms, calls and mini-games (read-only QA).",
+      "area": "live",
+      "routes": ["/home", "/live*", "/reel*", "/create-live-stream", "/tencent-*", "/audio-call", "/video-call", "/games-list", "/game-*", "/host-hub", "/full-video-screen"],
+      "apiPrefixes": ["/api/v1/scrollreels/", "/chat/api/v1/"],
+      "keyControls": ["Home", "Live", "Comments", "Follow"],
+      "brdRuleIds": [],
+      "missionIds": []
+    },
+    {
+      "id": "vip-tiers",
+      "name": "VIP Tiers & Privileges",
+      "summary": "VIP membership tiers, frontend entitlement labels, privilege settings and user levels.",
+      "area": "vip",
+      "routes": ["/vip*", "/privilege-setting", "/level"],
+      "apiPrefixes": ["/api/v1/usermanagement/vip/"],
+      "keyControls": ["VIP", "Privileges", "Upgrade"],
+      "brdRuleIds": ["UM-09"],
+      "missionIds": ["creator-wallet-and-vip"],
+      "ownerNotes": "Frontend VIP screen permission labels are the source of truth for tier entitlements."
+    },
+    {
+      "id": "profile-wallet-settings",
+      "name": "Profile, Wallet, Diamonds & Settings",
+      "summary": "User profile, diamond wallet top-up/balances, beans, cards, notifications and account settings.",
+      "area": "profile",
+      "routes": ["/profile", "/self-profile", "/edit-*", "/settings", "/privacy-settings", "/account-security-settings", "/clear-cache-settings", "/language-setting-screen", "/notification*", "/transaction-history-screen", "/top-up-diamond", "/wallet", "/beans", "/my-cards", "/bank-*", "/blocked-accounts"],
+      "apiPrefixes": ["/api/v1/usermanagement/wallet/", "/api/v1/usermanagement/profile/"],
+      "keyControls": ["Profile", "Wallet", "Diamonds", "Settings", "Notifications"],
+      "brdRuleIds": [],
+      "missionIds": ["creator-wallet-and-vip"]
+    },
+    {
+      "id": "admin-portal",
+      "name": "Superadmin Web Portal",
+      "summary": "React admin dashboard for users, vendors, collections, gifting, reports and platform settings.",
+      "area": "admin",
+      "routes": ["/superadmin", "/admin/*"],
+      "apiPrefixes": ["/api/v1/administrator/", "/api/v1/admin/"],
+      "keyControls": ["Dashboard", "Users", "Ecommerce", "Settings"],
+      "brdRuleIds": [],
+      "missionIds": []
+    }
   ],
   "invariants": [
     {

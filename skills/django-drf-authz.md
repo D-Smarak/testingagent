@@ -1,6 +1,7 @@
 ---
 name: django-drf-authz
 tags: [django-drf, django, python]
+surfaces: [api, websocket, security]
 summary: Root-cause DRF authentication, permission, IDOR, throttling and serializer-leak findings.
 ---
 # Django REST Framework authorization triage

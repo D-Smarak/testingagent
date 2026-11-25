@@ -4,7 +4,14 @@ import {digest} from '../config.ts';
 import {applyAssertions, parseAssertions, resolveDeferredPasses, resolveLegacy} from './incidents.ts';
 import {recordDiagnoses, recordUxReviews} from './analysis.ts';
 import {recordTargetHealth} from './scheduler.ts';
-import {ENGINE_POLICY, investigationReportSchema, liveApiInventorySchema} from '../../../../packages/contracts/src/index.ts';
+import {
+  ENGINE_POLICY,
+  catalogCoverageItemSchema,
+  investigationReportSchema,
+  liveApiInventorySchema,
+  ownerDecisionCardSchema,
+  quarantinedTestPayloadSchema,
+} from '../../../../packages/contracts/src/index.ts';
 
 export const REQUIRED_REPAIR_EVIDENCE = ['repair.patch', 'before-checks.log', 'after-checks.log', 'independent-review.json', 'verified-screen.png'];
 
@@ -38,21 +45,24 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   // Phase A: per-probe assertions drive deduplicated v2 incidents.
   if (assertions.length) {
     const evidenceComplete = !clean.details?.evidencePending;
-    const summary = await applyAssertions(c, job, assertions, {resolvePasses: evidenceComplete && clean.status !== 'blocked'});
+    const summary = await applyAssertions(c, job, assertions, {resolvePasses: evidenceComplete && !recoverable && clean.status !== 'blocked'});
     await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'assertions_recorded',$2)", [job.id, summary]);
   }
 
   // Coverage of routes/screens/operations (Phase A environments only).
   if (job.environment_id && Array.isArray(clean.coverage))
-    for (const cov of clean.coverage.slice(0, 2000)) {
+    for (const cov of clean.coverage.slice(0, 3000)) {
       if (typeof cov?.location !== 'string' || typeof cov?.surface !== 'string') continue;
       await c.query(
         `INSERT INTO screen_coverage(project_id,environment_id,surface,location,device_profile,last_visited_at,visit_count,last_job_id,content_hash,discovered_by)
          VALUES($1,$2,$3,$4,$5,now(),1,$6,$7,$8)
          ON CONFLICT(project_id,environment_id,surface,location,device_profile) DO UPDATE SET last_visited_at=now(),visit_count=screen_coverage.visit_count+1,last_job_id=excluded.last_job_id,content_hash=COALESCE(excluded.content_hash,screen_coverage.content_hash)`,
-        [job.project_id, job.environment_id, cov.surface.slice(0, 40), cov.location.slice(0, 300), String(cov.deviceProfile ?? 'any').slice(0, 80), job.id, cov.contentHash ?? null, job.engine === 'web' && clean.details?.mode === 'explore' ? 'explorer' : 'scenario'],
+        [job.project_id, job.environment_id, cov.surface.slice(0, 40), cov.location.slice(0, 300), String(cov.deviceProfile ?? 'any').slice(0, 80), job.id, cov.contentHash ?? null, job.engine === 'mobile-explore' || (job.engine === 'web' && clean.details?.mode === 'explore') ? 'explorer' : 'scenario'],
       );
     }
+
+  // M3/M4/M5 structured outputs: owner decision cards, quarantined tests, and unified catalog coverage.
+  await recordQaPlatformOutputs(c, job, clean);
 
   // Phase 1: one incident per failing job without assertions.
   const modelEngine = (ENGINE_POLICY as Record<string, string>)[job.engine] === 'model';
@@ -62,7 +72,7 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   if (clean.status !== 'passed' && job.engine !== 'repair' && !modelEngine && !targetDown && !assertions.length) {
     const fingerprint = digest(job.project_id + ':' + job.engine + ':' + String(job.input.case || clean.summary).slice(0, 200) + (job.environment_id ? ':' + job.environment_id : ''));
     await c.query(
-      "INSERT INTO incidents(id,project_id,job_id,fingerprint,title,status,details,environment_id,last_job_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$3) ON CONFLICT(fingerprint) DO UPDATE SET job_id=excluded.job_id,last_job_id=excluded.last_job_id,details=excluded.details,occurrence_count=incidents.occurrence_count+1,last_seen_at=now(),status=CASE WHEN incidents.status='resolved' THEN 'detected' ELSE incidents.status END,updated_at=now()",
+      "INSERT INTO incidents(id,project_id,job_id,fingerprint,title,status,kanban_stage,details,environment_id,last_job_id) VALUES($1,$2,$3,$4,$5,$6,'triage',$7,$8,$3) ON CONFLICT(fingerprint) DO UPDATE SET job_id=excluded.job_id,last_job_id=excluded.last_job_id,details=excluded.details,occurrence_count=incidents.occurrence_count+1,last_seen_at=now(),status=CASE WHEN incidents.status='resolved' THEN 'detected' ELSE incidents.status END,kanban_stage=CASE WHEN incidents.status='resolved' THEN 'triage' ELSE incidents.kanban_stage END,updated_at=now()",
       [crypto.randomUUID(), job.project_id, job.id, fingerprint, String(clean.summary).slice(0, 240), clean.status === 'blocked' ? 'blocked' : 'detected', clean, job.environment_id],
     );
   }
@@ -72,20 +82,259 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   if (job.engine === 'repair') await recordRepair(c, job, clean);
   if (job.engine === 'diagnose') await recordDiagnoses(c, job, clean);
   if (job.engine === 'ux-review') await recordUxReviews(c, job, clean);
+  if (job.engine === 'mobile-explore' && !recoverable && (clean.status === 'passed' || clean.status === 'failed')) {
+    await maybeQueueAutoUxReview(c, job, clean);
+  }
   if (job.engine === 'api-contract' && job.environment_id) {
     const inventory = liveApiInventorySchema.safeParse(clean.details?.inventory);
-    if (inventory.success) await c.query(
-      `INSERT INTO api_operations(project_id,environment_id,method,path_template,source,source_ref,schema_sha256)
-       SELECT DISTINCT ON (operation->>'method',operation->>'path') $1,$2,operation->>'method',operation->>'path','live-schema',
-           schema->>'schemaPath',schema->>'schemaSha256'
-       FROM jsonb_array_elements($3::jsonb) schema CROSS JOIN LATERAL jsonb_array_elements(schema->'operations') operation
-       ORDER BY operation->>'method',operation->>'path',schema->>'schemaPath'
-       ON CONFLICT (project_id,environment_id,method,path_template,source) DO UPDATE SET
-         last_seen_at=now(), source_ref=excluded.source_ref, schema_sha256=excluded.schema_sha256`,
-      [job.project_id, job.environment_id, JSON.stringify(inventory.data)]);
+    if (inventory.success) {
+      const invJson = JSON.stringify(inventory.data);
+      await c.query(
+        `INSERT INTO api_operations(project_id,environment_id,method,path_template,source,source_ref,schema_sha256)
+         SELECT DISTINCT ON (operation->>'method',operation->>'path') $1,$2,operation->>'method',operation->>'path','live-schema',
+             schema->>'schemaPath',schema->>'schemaSha256'
+         FROM jsonb_array_elements($3::jsonb) schema CROSS JOIN LATERAL jsonb_array_elements(schema->'operations') operation
+         ORDER BY operation->>'method',operation->>'path',schema->>'schemaPath'
+         ON CONFLICT (project_id,environment_id,method,path_template,source) DO UPDATE SET
+           last_seen_at=now(), source_ref=excluded.source_ref, schema_sha256=excluded.schema_sha256`,
+        [job.project_id, job.environment_id, invJson],
+      );
+      await seedLiveApiCatalogCoverage(c, job, inventory.data);
+    }
   }
   if (clean.status === 'passed')
-    await c.query("UPDATE incidents SET status='resolved',resolution=$2,resolved_by_job_id=$1,updated_at=now() WHERE job_id=$1 AND details->'details'->>'interrupted'='true'", [job.id, clean]);
+    await c.query("UPDATE incidents SET status='resolved',kanban_stage='resolved',resolution=$2,resolved_by_job_id=$1,updated_at=now() WHERE job_id=$1 AND status NOT IN ('resolved','dismissed') AND details->'details'->>'interrupted'='true'", [job.id, clean]);
+}
+
+async function recordQaPlatformOutputs(c: pg.PoolClient, job: any, clean: any) {
+  const details = clean?.details;
+
+  if (Array.isArray(details?.decisionCards)) {
+    for (const raw of details.decisionCards.slice(0, 100)) {
+      const parsed = ownerDecisionCardSchema.safeParse(raw);
+      if (!parsed.success) continue;
+      const card = parsed.data;
+      await c.query(
+        `INSERT INTO decision_cards(
+           id, project_id, environment_id, job_id, card_key, title, route, state_id,
+           summary, minimal_steps, screenshot_ref, api_observation, brd_citation, choices
+         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12::jsonb,$13,$14::jsonb)
+         ON CONFLICT (project_id, card_key) DO UPDATE SET
+           environment_id = COALESCE(excluded.environment_id, decision_cards.environment_id),
+           job_id = excluded.job_id,
+           title = excluded.title,
+           route = excluded.route,
+           state_id = excluded.state_id,
+           summary = excluded.summary,
+           minimal_steps = excluded.minimal_steps,
+           screenshot_ref = COALESCE(excluded.screenshot_ref, decision_cards.screenshot_ref),
+           api_observation = COALESCE(excluded.api_observation, decision_cards.api_observation),
+           brd_citation = excluded.brd_citation,
+           choices = excluded.choices,
+           updated_at = now()`,
+        [
+          crypto.randomUUID(),
+          job.project_id,
+          job.environment_id ?? null,
+          job.id,
+          card.id,
+          card.title,
+          card.screen.route,
+          card.screen.stateId,
+          card.summary,
+          JSON.stringify(card.minimalSteps),
+          card.screenshotRef ?? null,
+          card.apiObservation ? JSON.stringify(card.apiObservation) : null,
+          card.brdCitation,
+          JSON.stringify(card.choices),
+        ],
+      );
+    }
+  }
+
+  if (Array.isArray(details?.quarantinedTests)) {
+    for (const raw of details.quarantinedTests.slice(0, 100)) {
+      const parsed = quarantinedTestPayloadSchema.safeParse(raw);
+      if (!parsed.success) continue;
+      const t = parsed.data;
+      await c.query(
+        `INSERT INTO quarantined_tests(
+           id, project_id, environment_id, job_id, test_key, name, kind, format,
+           device_profile, requires_auth, steps_count, original_steps, shrink_trials, content
+         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         ON CONFLICT (project_id, test_key) DO UPDATE SET
+           environment_id = COALESCE(excluded.environment_id, quarantined_tests.environment_id),
+           job_id = CASE WHEN quarantined_tests.status = 'promoted' THEN quarantined_tests.job_id ELSE excluded.job_id END,
+           name = CASE WHEN quarantined_tests.status = 'promoted' THEN quarantined_tests.name ELSE excluded.name END,
+           kind = CASE WHEN quarantined_tests.status = 'promoted' THEN quarantined_tests.kind ELSE excluded.kind END,
+           format = CASE WHEN quarantined_tests.status = 'promoted' THEN quarantined_tests.format ELSE excluded.format END,
+           device_profile = CASE WHEN quarantined_tests.status = 'promoted' THEN quarantined_tests.device_profile ELSE excluded.device_profile END,
+           requires_auth = CASE WHEN quarantined_tests.status = 'promoted' THEN quarantined_tests.requires_auth ELSE excluded.requires_auth END,
+           steps_count = CASE WHEN quarantined_tests.status = 'promoted' THEN quarantined_tests.steps_count ELSE excluded.steps_count END,
+           original_steps = CASE WHEN quarantined_tests.status = 'promoted' THEN quarantined_tests.original_steps ELSE COALESCE(excluded.original_steps, quarantined_tests.original_steps) END,
+           shrink_trials = CASE WHEN quarantined_tests.status = 'promoted' THEN quarantined_tests.shrink_trials ELSE COALESCE(excluded.shrink_trials, quarantined_tests.shrink_trials) END,
+           content = CASE WHEN quarantined_tests.status = 'promoted' THEN quarantined_tests.content ELSE excluded.content END,
+           -- Changing generated test content invalidates any prior 3/3 replay verification so unverified code cannot bypass promotion.
+           replay_trials = CASE WHEN quarantined_tests.status <> 'promoted' AND quarantined_tests.content IS DISTINCT FROM excluded.content THEN 0 ELSE quarantined_tests.replay_trials END,
+           replay_passed = CASE WHEN quarantined_tests.status <> 'promoted' AND quarantined_tests.content IS DISTINCT FROM excluded.content THEN 0 ELSE quarantined_tests.replay_passed END,
+           replay_runs = CASE WHEN quarantined_tests.status <> 'promoted' AND quarantined_tests.content IS DISTINCT FROM excluded.content THEN '[]'::jsonb ELSE quarantined_tests.replay_runs END,
+           status = CASE WHEN quarantined_tests.status <> 'promoted' AND quarantined_tests.content IS DISTINCT FROM excluded.content THEN 'quarantined' ELSE quarantined_tests.status END,
+           reviewed_at = CASE WHEN quarantined_tests.status <> 'promoted' AND quarantined_tests.content IS DISTINCT FROM excluded.content THEN NULL ELSE quarantined_tests.reviewed_at END,
+           updated_at = now()`,
+        [
+          crypto.randomUUID(),
+          job.project_id,
+          job.environment_id ?? null,
+          job.id,
+          t.testKey,
+          t.name,
+          t.kind,
+          t.format,
+          t.deviceProfile,
+          t.requiresAuth,
+          t.stepsCount,
+          t.originalSteps ?? null,
+          t.shrinkTrials ?? null,
+          t.content,
+        ],
+      );
+    }
+  }
+
+  // Deduplicate catalog coverage entries (from explicit details.catalogCoverage and web engine coverage).
+  const deduped = new Map<string, {
+    id: string;
+    catalogKind: string;
+    itemKey: string;
+    status: string;
+    source: string;
+    statusCode: number | null;
+    durationMs: number | null;
+    detail: Record<string, unknown>;
+  }>();
+
+  if (job.engine === 'web' && Array.isArray(clean.coverage)) {
+    const failedWebLocations = new Set<string>();
+    for (const a of parseAssertions(clean.assertions)) {
+      if (a.status === 'failed' && a.probe.surface === 'web') failedWebLocations.add(a.probe.location);
+    }
+    for (const cov of clean.coverage.slice(0, 3000)) {
+      if (cov?.surface !== 'web' || typeof cov?.location !== 'string' || !cov.location.trim()) continue;
+      const itemKey = cov.location.slice(0, 320);
+      deduped.set(`web-route\u001f${itemKey}`, {
+        id: crypto.randomUUID(),
+        catalogKind: 'web-route',
+        itemKey,
+        status: failedWebLocations.has(itemKey) ? 'error' : 'clean',
+        source: 'web',
+        statusCode: null,
+        durationMs: null,
+        detail: cov.deviceProfile ? {deviceProfile: String(cov.deviceProfile).slice(0, 80)} : {},
+      });
+    }
+  }
+
+  if (Array.isArray(details?.catalogCoverage)) {
+    for (const raw of details.catalogCoverage.slice(0, 5000)) {
+      const parsed = catalogCoverageItemSchema.safeParse(raw);
+      if (!parsed.success) continue;
+      const item = parsed.data;
+      deduped.set(`${item.catalogKind}\u001f${item.itemKey}`, {
+        id: crypto.randomUUID(),
+        catalogKind: item.catalogKind,
+        itemKey: item.itemKey,
+        status: item.status,
+        source: item.source,
+        statusCode: item.statusCode ?? null,
+        durationMs: item.durationMs ?? null,
+        detail: item.detail ?? {},
+      });
+    }
+  }
+
+  if (deduped.size > 0) {
+    await c.query(
+      `INSERT INTO catalog_coverage(
+         id, project_id, environment_id, catalog_kind, item_key, status, source,
+         last_job_id, last_status_code, duration_ms, hit_count, detail, last_checked_at
+       )
+       SELECT
+         (x->>'id')::uuid, $1, $2, x->>'catalogKind', x->>'itemKey', x->>'status', x->>'source',
+         CASE WHEN x->>'status' IN ('uncovered', 'skipped') THEN NULL ELSE $3::uuid END,
+         NULLIF(x->>'statusCode', '')::int,
+         NULLIF(x->>'durationMs', '')::int,
+         CASE WHEN x->>'status' IN ('uncovered', 'skipped') THEN 0 ELSE 1 END,
+         COALESCE(x->'detail', '{}'::jsonb),
+         CASE WHEN x->>'status' IN ('uncovered', 'skipped') THEN NULL ELSE now() END
+       FROM jsonb_array_elements($4::jsonb) x
+       ON CONFLICT (project_id, catalog_kind, item_key) DO UPDATE SET
+         environment_id = COALESCE(excluded.environment_id, catalog_coverage.environment_id),
+         status = CASE
+           WHEN excluded.status IN ('uncovered', 'skipped') AND catalog_coverage.status NOT IN ('uncovered', 'skipped') THEN catalog_coverage.status
+           ELSE excluded.status
+         END,
+         source = CASE
+           WHEN excluded.status IN ('uncovered', 'skipped') AND catalog_coverage.status NOT IN ('uncovered', 'skipped') THEN catalog_coverage.source
+           ELSE excluded.source
+         END,
+         last_job_id = COALESCE(excluded.last_job_id, catalog_coverage.last_job_id),
+         last_status_code = COALESCE(excluded.last_status_code, catalog_coverage.last_status_code),
+         duration_ms = COALESCE(excluded.duration_ms, catalog_coverage.duration_ms),
+         detail = CASE WHEN excluded.detail <> '{}'::jsonb THEN excluded.detail ELSE catalog_coverage.detail END,
+         last_checked_at = CASE
+           WHEN excluded.status IN ('uncovered', 'skipped') THEN catalog_coverage.last_checked_at
+           ELSE now()
+         END,
+         hit_count = CASE
+           WHEN excluded.status IN ('uncovered', 'skipped') THEN catalog_coverage.hit_count
+           ELSE catalog_coverage.hit_count + 1
+         END,
+         updated_at = now()`,
+      [job.project_id, job.environment_id ?? null, job.id, JSON.stringify([...deduped.values()])],
+    );
+  }
+}
+
+async function seedLiveApiCatalogCoverage(
+  c: pg.PoolClient,
+  job: any,
+  inventory: {schemaPath: string; schemaSha256: string; operations: {method: string; path: string}[]}[],
+) {
+  const ops = new Map<string, {id: string; key: string; schemaPath: string}>();
+  for (const schema of inventory) {
+    for (const op of schema.operations) {
+      const key = `${op.method} ${op.path}`.slice(0, 320);
+      if (!ops.has(key)) ops.set(key, {id: crypto.randomUUID(), key, schemaPath: schema.schemaPath});
+    }
+  }
+  if (!ops.size) return;
+  await c.query(
+    `INSERT INTO catalog_coverage(id, project_id, environment_id, catalog_kind, item_key, status, source, detail)
+     SELECT (x->>'id')::uuid, $1, $2, 'api-op', x->>'key', 'uncovered', 'live-schema', jsonb_build_object('schemaPath', x->>'schemaPath')
+     FROM jsonb_array_elements($3::jsonb) x
+     ON CONFLICT (project_id, catalog_kind, item_key) DO NOTHING`,
+    [job.project_id, job.environment_id ?? null, JSON.stringify([...ops.values()])],
+  );
+}
+
+async function maybeQueueAutoUxReview(c: pg.PoolClient, job: any, clean: any) {
+  if (job.input?.autoUxReview !== true) return;
+  const captured = Array.isArray(clean?.details?.capturedScreens) ? clean.details.capturedScreens : [];
+  if (!captured.length) {
+    await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'auto_ux_review_skipped',$2)", [job.id, {reason: 'no-captured-screens'}]);
+    return;
+  }
+  const breaker = (await c.query("SELECT next_probe_at FROM circuit_breakers WHERE key='models' AND state='open' AND next_probe_at > now()")).rows[0];
+  if (breaker) {
+    await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'auto_ux_review_skipped',$2)", [job.id, {reason: 'model-breaker-open', nextProbeAt: breaker.next_probe_at}]);
+    return;
+  }
+  const uxJobId = crypto.randomUUID();
+  await c.query(
+    "INSERT INTO jobs(id,project_id,engine,input,device_id,environment_id) VALUES($1,$2,'ux-review',$3,NULL,$4)",
+    [uxJobId, job.project_id, {sourceJobIds: [job.id], sourceEngines: ['mobile-explore'], maxImages: 8, automatic: true}, job.environment_id],
+  );
+  await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'auto_ux_review_queued',$2)", [job.id, {uxJobId, capturedScreens: captured.length}]);
 }
 
 async function maybeQueueAutoRepair(c: pg.PoolClient, job: any) {
@@ -105,7 +354,7 @@ async function recordRepair(c: pg.PoolClient, job: any, clean: any) {
   await c.query('INSERT INTO repair_attempts(id,incident_id,job_id,result) VALUES($1,$2,$3,$4)', [crypto.randomUUID(), incidentId || null, job.id, clean]);
   if (clean.status === 'passed' && clean.details?.verified === true && incidentId) {
     const resolved = await c.query(
-      "UPDATE incidents SET status=CASE WHEN ($2::jsonb->'details'->>'deploymentVerified')='true' THEN 'resolved' ELSE 'verified' END,resolution=$2,updated_at=now() WHERE id=$1 AND project_id=$3 RETURNING id",
+      "UPDATE incidents SET status=CASE WHEN ($2::jsonb->'details'->>'deploymentVerified')='true' THEN 'resolved' ELSE 'verified' END,kanban_stage=CASE WHEN ($2::jsonb->'details'->>'deploymentVerified')='true' THEN 'resolved' ELSE 'in_fix' END,resolution=$2,updated_at=now() WHERE id=$1 AND project_id=$3 RETURNING id",
       [incidentId, clean, job.project_id],
     );
     if (resolved.rowCount)
@@ -123,7 +372,9 @@ export async function finalizeEvidence(c: pg.PoolClient, job: any, candidate: an
   const assertions = job.engine === 'investigate' ? [] : parseAssertions(candidate.assertions);
   if (assertions.length) await resolveDeferredPasses(c, job, assertions);
   if (job.engine === 'repair' && candidate.details?.verified && job.input.incidentId) {
-    await c.query('UPDATE incidents SET status=$2,resolution=$3,updated_at=now() WHERE id=$1 AND project_id=$4', [job.input.incidentId, candidate.details.deploymentVerified ? 'resolved' : 'verified', candidate, job.project_id]);
+    const nextStatus = candidate.details.deploymentVerified ? 'resolved' : 'verified';
+    const nextStage = candidate.details.deploymentVerified ? 'resolved' : 'in_fix';
+    await c.query('UPDATE incidents SET status=$2,kanban_stage=$3,resolution=$4,updated_at=now() WHERE id=$1 AND project_id=$5', [job.input.incidentId, nextStatus, nextStage, candidate, job.project_id]);
     await c.query('UPDATE repair_attempts SET result=$2 WHERE job_id=$1', [job.id, candidate]);
     await c.query('INSERT INTO lessons(id,project_id,incident_id,content,verified) VALUES($1,$2,$3,$4,true)', [crypto.randomUUID(), job.project_id, job.input.incidentId, JSON.stringify(candidate.details.learning || {summary: candidate.summary})]);
   }

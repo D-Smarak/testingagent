@@ -30,7 +30,7 @@ export const flutterEnv = {CI: 'true', FLUTTER_SUPPRESS_ANALYTICS: 'true'};
 
 /** The package the synthetic dotenv names: the requested flavor's, else the first declared flavor's. */
 export function stagingPackage(target: FlutterTarget) {
-  return (target.flavors.dev ?? target.flavors.stg)!.packageName;
+  return (target.flavors.dev ?? target.flavors.stg ?? Object.values(target.flavors).find(Boolean))!.packageName;
 }
 
 export async function stageFlutter(job: any, target: FlutterTarget, checkout: string, signal?: AbortSignal, pkg = stagingPackage(target)) {

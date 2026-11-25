@@ -21,6 +21,7 @@ export const ENGINE_POLICY = {
   web: 'observe',
   'api-contract': 'observe',
   'api-authz': 'mutating',
+  'api-coverage': 'mutating',
   'ws-auth': 'observe',
   'ws-scenario': 'mutating',
   'infra-security': 'observe',
@@ -40,6 +41,15 @@ export const ENGINE_POLICY = {
   diagnose: 'model',
   investigate: 'model',
   'ux-review': 'model',
+  // M7 Harness² offline probe executor (golden floor, decision-point corpus, guidance proposals); no device, no target traffic.
+  'prompt-tune': 'model',
+  // M9 warm interactive sessions for the developer MCP: a web preview may click through normal product APIs (mutating);
+  // a mobile session controls a granted device (device lease, grant and foreground checks as for every device engine).
+  'session-web': 'mutating',
+  'session-mobile': 'device',
+  // M9 Clean-Room Reproducer Gate: replays shrunk candidates in a fresh context (web may click through product APIs).
+  'repro-gate': 'mutating',
+  'repro-gate-mobile': 'device',
 } as const;
 
 export type Engine = keyof typeof ENGINE_POLICY;

@@ -17,7 +17,7 @@ export class TargetClient {
   readonly exchanges: Exchange[] = [];
   private readonly dispatcher: Agent;
   private readonly minGapMs: number;
-  private last = 0;
+  private nextSlot = 0;
   constructor(
     readonly origin: string,
     private readonly job: {id: string; environment?: any},
@@ -39,9 +39,11 @@ export class TargetClient {
     this.opts.guard?.assertValid();
     if (this.opts.signal?.aborted) throw Error('Job aborted');
     if (!opts.parallel) {
-      const wait = this.last + this.minGapMs - Date.now();
+      const now = Date.now();
+      const slot = Math.max(now, this.nextSlot);
+      this.nextSlot = slot + this.minGapMs;
+      const wait = slot - now;
       if (wait > 0) await delay(wait, undefined, {signal: this.opts.signal});
-      this.last = Date.now();
     }
     const signal = AbortSignal.any([AbortSignal.timeout(opts.timeoutMs ?? 20000), ...(this.opts.signal ? [this.opts.signal] : [])]);
     signal.throwIfAborted();

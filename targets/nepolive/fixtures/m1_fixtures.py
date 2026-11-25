@@ -14,7 +14,7 @@ and a restore re-applies the *current* password hashes so OpenBao credentials ke
 Product rows record only inputs (price, discount, stock, vendor VAT registration); expected totals are computed by
 independent oracles, never copied from NepoLive code.
 """
-import hashlib, json, pathlib, shutil, subprocess, sys, tempfile, time, urllib.request, ssl
+import hashlib, json, pathlib, re, shutil, subprocess, sys, tempfile, time, urllib.request, ssl
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 STORE = ROOT / '.state/fixtures/nepolive'
@@ -23,6 +23,8 @@ PROJECT = 'nepolive-ta'
 API, PG, MINIO, REDIS = 'nepolive_ta_api', 'nepolive_ta_postgres', 'nepolive_ta_minio', 'nepolive_ta_redis'
 DATABASES = ['nepolive_db', 'private_message', 'livechat_db']
 BUCKETS = ['nepolive-media', 'nepolive-music']
+# Upstream Event Live chat keeps its state in SQLite; the TA stack mounts it from this TestingAgent-owned directory.
+CHAT_SQLITE = ROOT / '.state/targets/nepolive/chat-data/livechat_db'
 ORIGIN = 'https://localhost:8443'
 PREFIX = 'ta-fixtures/m1'
 # Datastores and fronts stay up during a restore; every other service of the project is paused (it holds DB connections).
@@ -58,6 +60,30 @@ FIXTURE = {
                 'country': 'Nepal', 'phone_number': '9800000001'},
     'vip': {'ta_user_b': 2},  # User B holds an active VIP 2 membership; User A holds none (purchase/upgrade paths).
     'reel': {'user': 'ta_user_b', 'video': 'reel-1.mp4', 'thumb': 'reel-1-thumb.png', 'description': 'TestingAgent synthetic reel (M1 fixture)', 'duration': 5},
+    # M6 rich local fixtures: populate Wallet/Diamonds, Orders, StreamerProfile/Rupins, Collections & Notifications.
+    'diamond_packages': [
+        {'name': 'TA 100 Diamonds', 'diamonds': 100, 'price': '200.00', 'currency': 'NRP', 'category': 'normal'},
+        {'name': 'TA 500 Diamonds', 'diamonds': 500, 'price': '950.00', 'currency': 'NRP', 'category': 'normal'},
+    ],
+    'wallets': {
+        'ta_user_a': {'diamonds': 100, 'rupins': 0},
+        'ta_user_b': {'diamonds': 250, 'rupins': 5000},
+    },
+    'streamer': {'user': 'ta_user_b', 'host_id': 'TA-HOST-B'},
+    'orders': [
+        {'sales_id': 'TA-M6-ORD-PENDING', 'user': 'ta_user_a', 'product': 'TA M1 VAT discounted 100->80', 'quantity': 1, 'status': 'pending'},
+        {'sales_id': 'TA-M6-ORD-SHIPPED', 'user': 'ta_user_a', 'product': 'TA M1 VAT full price 1000', 'quantity': 1, 'status': 'shipped'},
+        {'sales_id': 'TA-M6-ORD-DELIVERED', 'user': 'ta_user_a', 'product': 'TA M1 non-VAT discounted 500->450', 'quantity': 1, 'status': 'delivered'},
+    ],
+    'collections': [
+        {'vendor': 'vat', 'name': 'TA VAT Featured Collection', 'description': 'Synthetic VAT-registered showcase', 'products': ['TA M1 VAT discounted 100->80', 'TA M1 VAT full price 1000'], 'featured': True, 'order': 1},
+        {'vendor': 'novat', 'name': 'TA Value Picks Collection', 'description': 'Synthetic non-VAT showcase', 'products': ['TA M1 non-VAT discounted 500->450'], 'featured': False, 'order': 2},
+    ],
+    'notifications': [
+        {'user': 'ta_user_a', 'title': 'TA M6: Order Confirmed', 'message': 'Your synthetic order TA-M6-ORD-PENDING is being prepared.', 'type': 'ecommerce', 'status': 'sent', 'route': '/my-orders'},
+        {'user': 'ta_user_a', 'title': 'TA M6: Order Shipped', 'message': 'Your synthetic order TA-M6-ORD-SHIPPED is on the way.', 'type': 'ecommerce', 'status': 'delivered', 'route': '/my-orders'},
+        {'user': 'ta_user_a', 'title': 'TA M6: Welcome Reward', 'message': 'Synthetic local fixture reward credited for testing.', 'type': 'reward', 'status': 'read', 'route': '/notifications'},
+    ],
 }
 
 DJANGO_SEED = r'''
@@ -130,8 +156,67 @@ with transaction.atomic():
         media_type="video", video_url=cfg["media"][r["video"]], thumbnail_url=cfg["media"][r["thumb"]], duration=r["duration"],
         processing_status="ready", is_draft=False, published_at=timezone.now(), view_privacy="everyone", allow_comments=True,
         is_banned_reel=False))
+    # M6 rich local fixtures: diamond packages, wallets, streamer profile, multi-status orders, collections, notifications.
+    DiamondPackage = M("UserManagement.DiamondPackage")
+    diamond_pkgs = []
+    for dp in cfg.get("diamond_packages", []):
+        pkg, _ = DiamondPackage.objects.update_or_create(name=dp["name"], defaults=dict(
+            diamonds=dp["diamonds"], price=Decimal(dp["price"]), currency=dp["currency"], category=dp["category"], is_active=True))
+        diamond_pkgs.append({"id": pkg.id, "name": pkg.name, "diamonds": pkg.diamonds})
+    Wallet = M("UserManagement.Wallet")
+    wallets = {}
+    for uname, wspec in cfg.get("wallets", {}).items():
+        u = User.objects.get(username=uname)
+        w, _ = Wallet.objects.update_or_create(user=u, defaults=dict(diamonds=wspec["diamonds"], rupins=wspec["rupins"]))
+        wallets[uname] = {"diamonds": w.diamonds, "rupins": w.rupins}
+    s_cfg = cfg.get("streamer")
+    streamer_id = None
+    if s_cfg:
+        s_user = User.objects.get(username=s_cfg["user"])
+        sp, _ = M("Agent.StreamerProfile").objects.update_or_create(user=s_user, defaults=dict(
+            approved_by_admin=True, approved_at=timezone.now(), host_id=s_cfg["host_id"], is_active=True))
+        streamer_id = sp.id
+    Order, OrderItem = M("Ecommerce.Order"), M("Ecommerce.OrderItem")
+    products_by_name = {p["name"]: Product.objects.get(name=p["name"]) for p in cfg["products"]}
+    seeded_orders = []
+    for o_cfg in cfg.get("orders", []):
+        o_user = User.objects.get(username=o_cfg["user"])
+        prod = products_by_name[o_cfg["product"]]
+        unit = prod.discount_price if prod.discount_price is not None else prod.price
+        qty = int(o_cfg["quantity"])
+        sub = (unit * qty).quantize(Decimal("0.01"))
+        vat = (sub * Decimal("0.13")).quantize(Decimal("0.01")) if prod.vendor.is_vat_registered else Decimal("0.00")
+        delivery = Decimal("100.00")
+        total = (sub + vat + delivery).quantize(Decimal("0.01"))
+        order, _ = Order.objects.update_or_create(user=o_user, sales_id=o_cfg["sales_id"], defaults=dict(
+            total_price=total, delivery_fee=delivery, shipping_address=address, billing_address=address,
+            order_source="regular", subtotal=sub, vat_amount=vat, discount_amount=Decimal("0.00"), voucher_amount=Decimal("0.00")))
+        item, _ = OrderItem.objects.update_or_create(order=order, product=prod, defaults=dict(
+            quantity=qty, status=o_cfg["status"], price=unit, original_price=prod.price,
+            vat_amount=vat, vat_percentage=Decimal("13.00") if prod.vendor.is_vat_registered else Decimal("0.00"),
+            vendor_net=sub, vendor_amount=sub))
+        seeded_orders.append({"orderId": order.id, "itemId": item.id, "salesId": o_cfg["sales_id"], "status": item.status})
+    ProductCollection, ProductCollectionItem = M("Ecommerce.ProductCollection"), M("Ecommerce.ProductCollectionItem")
+    seeded_collections = []
+    for c_cfg in cfg.get("collections", []):
+        v_obj, v_meta = vendors[c_cfg["vendor"]]
+        col, _ = ProductCollection.objects.update_or_create(vendor=v_obj, name=c_cfg["name"], defaults=dict(
+            description=c_cfg["description"], cover_photo=cfg["media"][v_meta["image"]],
+            is_active=True, is_featured=c_cfg["featured"], featured_order=c_cfg["order"]))
+        for pname in c_cfg["products"]:
+            ProductCollectionItem.objects.get_or_create(collection=col, product=products_by_name[pname])
+        seeded_collections.append({"id": col.id, "name": col.name, "items": len(c_cfg["products"])})
+    Notification = M("notifications.Notification")
+    seeded_notifs = []
+    for n_cfg in cfg.get("notifications", []):
+        n_user = User.objects.get(username=n_cfg["user"])
+        notif, _ = Notification.objects.update_or_create(user=n_user, title=n_cfg["title"], defaults=dict(
+            message=n_cfg["message"], type=n_cfg["type"], status=n_cfg["status"], route=n_cfg["route"]))
+        seeded_notifs.append({"id": notif.id, "title": notif.title, "status": notif.status})
     out = {"category": category.id, "products": products, "addressId": address.id, "vip": vip, "reelId": reel.id,
-           "vipLevels": sorted(VIPLevel.objects.values_list("level_number", flat=True)), "vipPlans": M("UserManagement.VIPPlans").objects.count()}
+           "vipLevels": sorted(VIPLevel.objects.values_list("level_number", flat=True)), "vipPlans": M("UserManagement.VIPPlans").objects.count(),
+           "diamondPackages": diamond_pkgs, "wallets": wallets, "streamerId": streamer_id,
+           "orders": seeded_orders, "collections": seeded_collections, "notifications": seeded_notifs}
 print("TA_FIXTURE " + json.dumps(out, default=str))
 '''
 
@@ -160,6 +245,26 @@ if M("UserManagement.UserVIP").objects.filter(user__username="ta_user_a", is_act
 if not M("UserManagement.VIPLevel").objects.exists(): problems.append("no VIP levels")
 reel = M("ScrollReels.Reel").objects.filter(description=cfg["reel"]["description"]).first()
 if not reel or reel.video_url != cfg["media"][cfg["reel"]["video"]] or reel.processing_status != "ready": problems.append("reel missing or not ready")
+if cfg.get("check_m6", True):
+    for dp in cfg.get("diamond_packages", []):
+        if not M("UserManagement.DiamondPackage").objects.filter(name=dp["name"], is_active=True).exists():
+            problems.append("missing diamond package " + dp["name"])
+    s_cfg = cfg.get("streamer")
+    if s_cfg and not M("Agent.StreamerProfile").objects.filter(user__username=s_cfg["user"], is_active=True, approved_by_admin=True).exists():
+        problems.append("missing active streamer profile for " + s_cfg["user"])
+    for uname, wspec in cfg.get("wallets", {}).items():
+        w = M("UserManagement.Wallet").objects.filter(user__username=uname).first()
+        if not w or w.rupins < wspec["rupins"] or w.diamonds < wspec["diamonds"]:
+            problems.append("wallet balance too low for " + uname)
+    for o_cfg in cfg.get("orders", []):
+        if not M("Ecommerce.OrderItem").objects.filter(order__sales_id=o_cfg["sales_id"], status=o_cfg["status"]).exists():
+            problems.append("missing order " + o_cfg["sales_id"])
+    for c_cfg in cfg.get("collections", []):
+        if not M("Ecommerce.ProductCollection").objects.filter(name=c_cfg["name"], is_active=True).exists():
+            problems.append("missing collection " + c_cfg["name"])
+    for n_cfg in cfg.get("notifications", []):
+        if not M("notifications.Notification").objects.filter(user__username=n_cfg["user"], title=n_cfg["title"]).exists():
+            problems.append("missing notification " + n_cfg["title"])
 print("TA_VERIFY " + json.dumps({"problems": problems}))
 '''
 
@@ -240,18 +345,18 @@ def check_media(digests):
     return problems, {'codecs': codecs, 'duration': duration}
 
 
-def payload(digests):
-    return {**FIXTURE, 'media': {name: url(name) for name in digests}}
+def payload(digests, check_m6=True):
+    return {**FIXTURE, 'check_m6': check_m6, 'media': {name: url(name) for name in digests}}
 
 
-def verify(digests=None):
+def verify(digests=None, check_m6=True):
     for c in (API, MINIO):
         require_isolated(c)
     digests = digests or {name: sha256(MEDIA / name) for name in MEDIA_SPECS}
-    rows = django(DJANGO_VERIFY, payload(digests))
+    rows = django(DJANGO_VERIFY, payload(digests, check_m6=check_m6))
     media_problems, media = check_media(digests)
     problems = rows['problems'] + media_problems
-    result = {'ok': not problems, 'problems': problems, 'media': media, 'mediaSha256': digests}
+    result = {'ok': not problems, 'problems': problems, 'm6Checked': check_m6, 'media': media, 'mediaSha256': digests}
     print(json.dumps(result, indent=2))
     return result
 
@@ -291,9 +396,13 @@ def snapshot(name):
             if r.returncode:
                 sys.exit(f'archiving bucket {bucket} failed')
             mc('rm -rf /tmp/ta-snap')
+        if CHAT_SQLITE.exists():
+            import sqlite3  # online backup API: consistent while the chat service keeps writing
+            with sqlite3.connect(CHAT_SQLITE) as src, sqlite3.connect(tmp / 'chat-livechat_db.sqlite') as dst:
+                src.backup(dst)
         files = {p.name: {'sha256': sha256(p), 'bytes': p.stat().st_size} for p in sorted(tmp.iterdir())}
         manifest = {'name': name, 'createdAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'project': PROJECT,
-                    'databases': DATABASES, 'owners': owners, 'buckets': BUCKETS, 'files': files,
+                    'databases': DATABASES, 'owners': owners, 'buckets': BUCKETS, 'files': files, 'chatSqlite': CHAT_SQLITE.exists(),
                     'fixtureSha256': hashlib.sha256(json.dumps(FIXTURE, sort_keys=True).encode()).hexdigest()}
         (tmp / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -332,14 +441,26 @@ def wait_api(seconds=240):
 
 
 def restore(name):
-    source = STORE / 'snapshots' / name
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', name):
+        sys.exit(f'invalid snapshot name {name!r}')
+    source = (STORE / 'snapshots' / name).resolve()
+    if source.parent != (STORE / 'snapshots').resolve() or not source.is_dir():
+        sys.exit(f'snapshot {name!r} not found')
     manifest = json.loads((source / 'manifest.json').read_text())
     if manifest.get('project') != PROJECT:
         sys.exit('snapshot is not from the isolated stack')
     for file, meta in manifest['files'].items():
+        if pathlib.Path(file).name != file or '/' in file or '\\' in file:
+            sys.exit(f'invalid snapshot file entry {file!r}')
         if sha256(source / file) != meta['sha256']:
             sys.exit(f'snapshot file {file} failed its sha256 check; refusing to restore')
-    for c in (API, PG, MINIO, REDIS):
+    for db in manifest['databases']:
+        if db not in DATABASES or not re.fullmatch(r'[A-Za-z0-9_]+', str(manifest['owners'].get(db, ''))):
+            sys.exit(f'unexpected database or owner in manifest: {db!r}')
+    for bucket in manifest['buckets']:
+        if bucket not in BUCKETS:
+            sys.exit(f'unexpected bucket in manifest: {bucket!r}')
+    for c in (API, PG, MINIO, REDIS, 'nepolive_ta_nginx'):
         require_isolated(c)
     started = time.time()
     # Current synthetic-account hashes (held in memory only) keep OpenBao credentials valid after the restore.
@@ -364,18 +485,41 @@ def restore(name):
                 r = subprocess.run(['podman', 'exec', '-i', MINIO, 'sh', '-c', 'rm -rf /tmp/ta-snap && mkdir -p /tmp/ta-snap && tar -C /tmp/ta-snap -xf -'], stdin=f, capture_output=True, timeout=900)
             if r.returncode:
                 sys.exit(f'unpacking bucket {bucket} failed')
-            mc(f'mc mirror --quiet --overwrite --remove /tmp/ta-snap ta/{bucket} >/dev/null; rm -rf /tmp/ta-snap')
+            mc(f'mc mirror --quiet --overwrite --remove /tmp/ta-snap ta/{bucket} >/dev/null && rm -rf /tmp/ta-snap')
+        if manifest.get('chatSqlite'):
+            # The chat services are paused, so the file can be replaced whole (stale WAL/SHM files removed first).
+            for suffix in ('-wal', '-shm'):
+                pathlib.Path(str(CHAT_SQLITE) + suffix).unlink(missing_ok=True)
+            shutil.copyfile(source / 'chat-livechat_db.sqlite', CHAT_SQLITE)
         # Cached sessions, throttles and Celery state would otherwise describe the pre-restore database.
         r = sh(['podman', 'exec', REDIS, 'redis-cli', 'FLUSHALL'])
         if r.returncode or 'OK' not in r.stdout:
             sys.exit('flushing the isolated Redis failed')
     finally:
         if paused:
-            sh(['podman', 'start', *paused])
+            sh(['podman', 'start', *paused], check=True)
     wait_api()
+    # Restarted app containers receive new IPs on nepolive_net; reload nginx and wait until new workers serve 200.
+    sh(['podman', 'exec', 'nepolive_ta_nginx', 'nginx', '-s', 'reload'], check=True)
+    ctx = ssl._create_unverified_context()
+    deadline = time.time() + 45
+    while True:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f'{ORIGIN}/api/schema/'), context=ctx, timeout=10) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            pass
+        if time.time() > deadline:
+            sys.exit('nginx upstream did not recover HTTP 200 on /api/schema/ after reload')
+        time.sleep(1.5)
     applied = django(PASSWORD_APPLY, hashes)
-    result = verify()
-    print(json.dumps({'restored': name, 'seconds': round(time.time() - started, 1), 'pausedContainers': len(paused), 'accountsRehashed': applied['accounts'], 'ok': result['ok']}))
+    current_fixture_sha = hashlib.sha256(json.dumps(FIXTURE, sort_keys=True).encode()).hexdigest()
+    snap_fixture_sha = manifest.get('fixtureSha256')
+    # Pre-M6 snapshots (e.g. m1-seed, post-pull-seed-2026-11-23) do not contain M6 rows; verify M1 invariants cleanly.
+    check_m6 = (snap_fixture_sha == current_fixture_sha)
+    result = verify(check_m6=check_m6)
+    print(json.dumps({'restored': name, 'seconds': round(time.time() - started, 1), 'pausedContainers': len(paused), 'accountsRehashed': applied['accounts'], 'm6Checked': check_m6, 'ok': result['ok']}))
     if not result['ok']:
         sys.exit(1)
 

@@ -51,6 +51,13 @@ export function register(program: Command) {
     } catch {
       checks.push({name: 'gemini-key', optional: true, available: false, detail: 'Optional: place .secrets/gemini.key and run testingagent up to enable Google AI Studio free tier'});
     }
+    try {
+      const {providerKey} = await import('../../../../apps/coordinator/src/models.ts');
+      const value = await providerKey('explabs');
+      checks.push({name: 'explabs-key', optional: true, available: typeof value === 'string' && value.startsWith('xpl_'), detail: 'Third free provider (Experiential Labs); retrieved through scoped OpenBao access; value never displayed'});
+    } catch {
+      checks.push({name: 'explabs-key', optional: true, available: false, detail: 'Optional: run python3 -B scripts/set-provider-key.py explabs to enable Experiential Labs free tier'});
+    }
     if (opts.android !== false) {
       const attached = await run(adb, ['devices'], {timeout: 5000});
       checks.push({name: 'authorized-android', available: attached.stdout.split('\n').some(l => /\sdevice$/.test(l)), detail: 'Authorize the USB device before mobile acceptance'});

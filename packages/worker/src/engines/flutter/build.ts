@@ -6,7 +6,7 @@ import {apkPackage} from '../install.ts';
 import type {EngineContext} from '../types.ts';
 import {flutterEnv, flutterExecutable, flutterTarget, stageFlutter} from './matrix.ts';
 
-export function flutterApkOutput(checkout: string, flavor: 'dev' | 'stg', mode: 'debug' | 'profile',
+export function flutterApkOutput(checkout: string, flavor: string, mode: 'debug' | 'profile',
   result: {code: number; stderr: string; stdout: string}, gradleOutputExisted: boolean) {
   const name = `app-${flavor}-${mode}.apk`;
   const flutterOutput = path.join(checkout, 'build/app/outputs/flutter-apk', name);
@@ -22,7 +22,9 @@ export function flutterApkOutput(checkout: string, flavor: 'dev' | 'stg', mode: 
 
 export async function flutterBuild(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const target = flutterTarget(job);
-  const flavorName = (job.input?.flavor ?? 'dev') as 'dev' | 'stg';
+  const defaultFlavor = Object.keys(target.flavors).find(Boolean);
+  const flavorName = String(job.input?.flavor ?? defaultFlavor ?? '');
+  if (!/^[a-z][a-z0-9_]{0,31}$/.test(flavorName)) throw Error(`Invalid flavor name '${flavorName}'`);
   const mode = job.input?.mode ?? 'debug';
   if (mode !== 'debug' && mode !== 'profile') throw Error('Local Flutter builds support debug or profile mode');
   const flavor = target.flavors[flavorName];

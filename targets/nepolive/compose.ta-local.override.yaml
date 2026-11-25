@@ -112,10 +112,18 @@ services:
           - nepolive_messaging_beat
   nepolive_chat:
     container_name: nepolive_ta_chat
+    # Upstream keeps Event Live chat state in SQLite under ../ops (beside the owner's repos). The TA stack uses its
+    # own directory so it never shares or creates data next to the owner's checkout.
+    volumes:
+      - ${TA_CHAT_DATA}:/var/lib/nepolive-chat:rw${TA_SELINUX_LABEL}
     networks:
       nepolive_net:
         aliases:
           - nepolive_chat
+  nepolive_chat_events:
+    container_name: nepolive_ta_chat_events
+    volumes:
+      - ${TA_CHAT_DATA}:/var/lib/nepolive-chat:rw${TA_SELINUX_LABEL}
   nepolive_admin:
     container_name: nepolive_ta_admin
     # Locally NepoLive-Admin is a sibling of nepolive-infra (on the server it is nested inside it).

@@ -38,9 +38,10 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
   if (isDeviceEngine(job.engine)) {
     try {
       packageName = await assertDevicePackage(db, job.deviceId, jobPackage(job.engine, job.packageName, project.config));
-      if (job.engine === 'android-profile' && !(await db.query(
-        "SELECT id FROM devices WHERE id=$1 AND kind='emulator' AND avd_name LIKE 'ta-%'", [job.deviceId])).rowCount)
-        throw Object.assign(Error('Android profiling requires a TestingAgent-owned emulator'), {statusCode: 403});
+      // Physical Android devices have full parity for android-profile; only reject non-ta-* emulators.
+      if (job.engine === 'android-profile' && (await db.query(
+        "SELECT id FROM devices WHERE id=$1 AND kind='emulator' AND COALESCE(avd_name, '') NOT LIKE 'ta-%'", [job.deviceId])).rowCount)
+        throw Object.assign(Error('Android profiling on emulators requires a TestingAgent-owned ta-* AVD'), {statusCode: 403});
     } catch (e: any) {
       await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, deviceId: job.deviceId, packageName: job.packageName ?? project.config?.packageName, code: e.code || 'package-denied'});
       throw e;

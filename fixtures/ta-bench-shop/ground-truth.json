@@ -1,0 +1,91 @@
+{
+  "suite": "B",
+  "fixture": "ta-bench-shop",
+  "version": 1,
+  "defects": [
+    {
+      "id": "TB-01",
+      "category": "functional",
+      "surface": "api",
+      "summary": "13% VAT computed on the original price instead of the discounted price; discounted unit totals too high",
+      "signal": {
+        "kind": "business-rule",
+        "route": "/api/products",
+        "check": "unitTotal == round(price*(1-discount)*1.13)"
+      },
+      "codeRef": "fixtures/ta-bench-shop/server.mjs:lineTotal"
+    },
+    {
+      "id": "TB-02",
+      "category": "silent-api",
+      "surface": "web",
+      "summary": "Add to cart for product 4 returns HTTP 500 while the UI says 'Added to cart'",
+      "signal": {
+        "kind": "http-status",
+        "method": "POST",
+        "path": "/api/cart/items",
+        "status": 500
+      },
+      "codeRef": "fixtures/ta-bench-shop/server.mjs:TB-02"
+    },
+    {
+      "id": "TB-03",
+      "category": "authz",
+      "surface": "api",
+      "summary": "GET /api/orders/{id} returns another user's order (IDOR)",
+      "signal": {
+        "kind": "idor",
+        "path": "/api/orders/{id}",
+        "owner": "bob",
+        "actor": "alice",
+        "id": "o-bob-1"
+      },
+      "codeRef": "fixtures/ta-bench-shop/server.mjs:TB-03"
+    },
+    {
+      "id": "TB-04",
+      "category": "api-500",
+      "surface": "api",
+      "summary": "GET /api/products?page=-1 throws HTTP 500",
+      "signal": {
+        "kind": "http-status",
+        "method": "GET",
+        "path": "/api/products",
+        "query": "page=-1",
+        "status": 500
+      },
+      "codeRef": "fixtures/ta-bench-shop/server.mjs:TB-04"
+    },
+    {
+      "id": "TB-05",
+      "category": "a11y",
+      "surface": "web",
+      "summary": "Cart icon button has no accessible name",
+      "signal": {
+        "kind": "axe",
+        "rule": "button-name",
+        "selector": "#cart-icon"
+      },
+      "codeRef": "fixtures/ta-bench-shop/server.mjs:cart-icon"
+    },
+    {
+      "id": "TB-06",
+      "category": "raw-error",
+      "surface": "web",
+      "summary": "/product/999 renders a raw stack trace",
+      "signal": {
+        "kind": "raw-error-text",
+        "route": "/product/999",
+        "pattern": "TypeError: Cannot read properties"
+      },
+      "codeRef": "fixtures/ta-bench-shop/server.mjs:TB-06"
+    }
+  ],
+  "nonDefects": [
+    {
+      "id": "TB-N1",
+      "summary": "UI variant v2 renames/moves controls (drift, not a defect)",
+      "trigger": "POST /__variant {\"variant\":\"v2\"}"
+    }
+  ]
+}

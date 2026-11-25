@@ -35,6 +35,41 @@ export async function chat(session: ModelSession, body: any, opts: {timeoutMs?: 
   }
 }
 
+export type SystemOneQuestion =
+  | {type: 'noul'; instructions?: string; criteria?: Record<string, string>}
+  | {type: 'choice'; instructions?: string; criteria: Record<string, string>}
+  | {type: 'score'; instructions?: string; criteria: string[]};
+
+export type DecisionResult =
+  | {ok: true; answers: Record<string, any>; servedBy?: string; usage?: any; latencyMs?: number}
+  | {ok: false; status: number; unavailable: boolean; error: string};
+
+/** One System One decision call (`/model/v1/systemone`, e.g. `explabs/clef`): 0 output tokens, calibrated probabilities. */
+export async function decide(
+  session: ModelSession,
+  body: {model?: string; state: unknown; questions: Record<string, SystemOneQuestion>},
+  opts: {timeoutMs?: number; signal?: AbortSignal} = {},
+): Promise<DecisionResult> {
+  const signals = [AbortSignal.timeout(opts.timeoutMs ?? 60_000), ...(opts.signal ? [opts.signal] : [])];
+  try {
+    const r = await fetch(session.baseUrl + '/systemone', {
+      method: 'POST',
+      headers: {authorization: 'Bearer ' + session.token, 'content-type': 'application/json'},
+      body: JSON.stringify(body),
+      signal: AbortSignal.any(signals),
+    });
+    const json: any = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const error = redactText(String(json?.error ?? json?.message ?? 'HTTP ' + r.status)).slice(0, 300);
+      return {ok: false, status: r.status, unavailable: r.status === 429 || r.status === 503 || /quota|rate.?limit/i.test(error), error};
+    }
+    return {ok: true, answers: json.answers ?? {}, servedBy: json.testingagent?.servedBy, usage: json.usage, latencyMs: json.testingagent?.latencyMs};
+  } catch (e: any) {
+    if (opts.signal?.aborted) throw e;
+    return {ok: false, status: 0, unavailable: true, error: redactText(String(e?.message ?? e)).slice(0, 200)};
+  }
+}
+
 /** The arguments of the first call to `name`, parsed; undefined when missing or not JSON. */
 export function toolArgs(message: any, name: string): any {
   const call = (message?.tool_calls ?? []).find((t: any) => t?.function?.name === name);

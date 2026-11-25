@@ -13,6 +13,13 @@ import {workerRoutes} from './routes/workers.ts';
 import {modelGatewayRoutes} from './routes/model-gateway.ts';
 import {credentialRoutes} from './routes/credentials.ts';
 import {operationsRoutes} from './routes/operations.ts';
+import {qaPlatformRoutes} from './routes/qa-platform.ts';
+import {eventRoutes} from './routes/events.ts';
+import {sessionRoutes} from './routes/sessions.ts';
+import {experimentRoutes} from './routes/experiments.ts';
+import {locatorRoutes} from './routes/locator.ts';
+import {devVerifyRoutes} from './routes/dev-verify.ts';
+import {EventBus} from './services/event-bus.ts';
 import type {Deps} from './routes/types.ts';
 
 /** Build the HTTP application. Tests inject a throwaway database and bucket through `deps`. */
@@ -29,7 +36,15 @@ export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?
     reply.code(status).send({error: redact(e.message || String(e)).slice(0, 800), ...(e.code && typeof e.code === 'string' && !e.code.startsWith('FST_') ? {code: e.code} : {})});
   });
   registerAuth(app, deps.db, deps.allowedOrigins);
-  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, operationsRoutes]) await routes(app, deps);
+  // M9: one LISTEN connection per coordinator. If Postgres is briefly unreachable the bus reconnects in the background;
+  // long-polls still re-check on a short timer, so dispatch degrades to polling instead of failing.
+  if (!deps.events) {
+    deps.events = EventBus.fromPool(deps.db);
+    await deps.events.start().catch(e => app.log.warn('EventBus LISTEN unavailable, retrying: ' + redact(String(e))));
+    const events = deps.events;
+    app.addHook('onClose', async () => events.stop());
+  }
+  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes]) await routes(app, deps);
 
   const dashboard = path.join(root, 'apps/dashboard/dist');
   if (opts.dashboard !== false && fs.existsSync(dashboard)) {

@@ -1,6 +1,7 @@
 ---
 name: api-idor-triage
 tags: [django-drf, django, python, node, api]
+surfaces: [api, security]
 summary: Separate real cross-user data exposure from intentionally public or shared endpoints.
 ---
 # API IDOR and exposure triage

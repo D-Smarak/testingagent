@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {state, api, upload, credentials, evidenceDir, safeText, logEvidence, evidence, setAttempt, clearAttempt, run, adb} from './runtime.ts';
-import {androidDevices} from './android/adb.ts';
+import {state, api, upload, credentials, evidenceDir, safeText, logEvidence, evidence, setAttempt, clearAttempt} from './runtime.ts';
+import {DeviceTracker, deviceSerialGone} from './android/adb.ts';
 import {assertJobPolicy} from './android/policy.ts';
 import {ENGINE_REGISTRY, ENGINES, admitJob} from './engines/index.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
 import {ENGINE_POLICY, LANES, type EngineResult, type Lane} from '../../contracts/src/index.ts';
 import {captureCorrelatedLogs} from './shared/logs.ts';
+import {redactJson} from './shared/redact.ts';
 import {TargetClient} from './shared/http-client.ts';
 import {availableMemoryBytes} from './platform/memory.ts';
 
@@ -18,12 +19,22 @@ const capabilities = {engines: Object.keys(ENGINE_REGISTRY), lanes: [...LANES], 
 /** Memory admission per lane (MiB of available memory before a new job is leased). */
 const ADMIT_MIB: Record<Lane, number> = {heavy: Number(process.env.TESTINGAGENT_HEAVY_MIN_MIB || 4096), light: Number(process.env.TESTINGAGENT_LIGHT_MIN_MIB || 1536)};
 /** Engines that talk to the target environment: a declared health path is checked first (down ⇒ blocked, not a product failure). */
-const TARGET_ENGINES = new Set(['web', 'api-contract', 'api-authz', 'api-fuzz', 'api-race', 'infra-security', 'ws-auth', 'ws-scenario', 'mobile-flow', 'mobile-explore', 'load', 'fault-injection']);
+const TARGET_ENGINES = new Set(['web', 'api-contract', 'api-authz', 'api-coverage', 'api-fuzz', 'api-race', 'infra-security', 'ws-auth', 'ws-scenario', 'mobile-flow', 'mobile-explore', 'load', 'fault-injection']);
+
+/**
+ * M9 dispatch mode. `longpoll` (default): the lease request waits on the coordinator's LISTEN/NOTIFY bus (up to
+ * `TESTINGAGENT_LEASE_WAIT_MS`, 25 s) and device discovery runs in a background tracker. `poll`: the exact M8 loop
+ * (heartbeat with synchronous `adb devices` + spool flush before every lease, 2 s sleep when idle), kept as the A/B arm.
+ */
+const DISPATCH = process.env.TESTINGAGENT_DISPATCH === 'poll' ? 'poll' : 'longpoll';
+const LEASE_WAIT_MS = Math.max(1000, Math.min(25_000, Number(process.env.TESTINGAGENT_LEASE_WAIT_MS || 25_000)));
+const tracker = new DeviceTracker();
+if (DISPATCH === 'longpoll') tracker.start();
 
 /** Heartbeat renews the coordinator lease; only a successful response moves the local deadline (from request send time). */
 async function heartbeat() {
   const started = performance.now();
-  const devices = await androidDevices().catch(() => []);
+  const devices = DISPATCH === 'poll' ? await tracker.refresh().catch(() => []) : await tracker.current().catch(() => []);
   const current = [...active.values()];
   const sentAt = performance.now();
   // Slow or failing heartbeats are what expire leases under host load: make them visible with timings.
@@ -33,6 +44,7 @@ async function heartbeat() {
   };
   let r: any;
   try {
+    lastHeartbeat = Date.now();
     r = await api('/api/v1/worker/heartbeat', {capabilities, devices, jobs: current.map(c => ({jobId: c.job.id, fence: c.job.fence}))});
   } catch (e) {
     log('failed (' + safeText(String((e as any)?.cause ?? e)).slice(0, 120) + ')');
@@ -65,105 +77,118 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
   const stopWatchdog = startWatchdog(guard, abort);
   active.set(lane, {job, abort, guard});
   setAttempt(job.id, job.fence);
-  const dir = evidenceDir(job.id);
-  let result: EngineResult;
   try {
-    assertJobPolicy(job);
-    await api(`/api/v1/jobs/${job.id}/events`, {kind: 'started', data: {engine: job.engine}}, job);
-    const engine = admitJob(ENGINES, job);
-    const down = await targetDown(job, abort.signal);
-    if (down) result = {status: 'blocked', summary: 'Target unavailable; job not run: ' + down, evidence: [], details: {targetDown: true, targetChecked: true}};
-    else {
-      result = await engine.run(job, abort.signal, {guard});
-      if (down === false) result.details = {...result.details, targetChecked: true};
+    const dir = evidenceDir(job.id);
+    let result: EngineResult;
+    try {
+      assertJobPolicy(job);
+      await api(`/api/v1/jobs/${job.id}/events`, {kind: 'started', data: {engine: job.engine}}, job);
+      const engine = admitJob(ENGINES, job);
+      const down = await targetDown(job, abort.signal);
+      if (down) result = {status: 'blocked', summary: 'Target unavailable; job not run: ' + down, evidence: [], details: {targetDown: true, targetChecked: true}};
+      else {
+        result = await engine.run(job, abort.signal, {guard});
+        if (down === false) result.details = {...result.details, targetChecked: true};
+      }
+      // A killed subprocess makes engines return normally; an aborted attempt is never a product outcome.
+      if (abort.signal.aborted) throw abort.signal.reason ?? Error('Job aborted');
+    } catch (e: any) {
+      const leaseExpired = abort.signal.reason instanceof LeaseExpiredError || e instanceof LeaseExpiredError;
+      let disconnected = false;
+      if (job.device_id && !leaseExpired) {
+        disconnected = await deviceSerialGone(job.device_id);
+        if (disconnected) tracker.invalidate();
+      }
+      const files = fs.readdirSync(dir).filter(n => /\.(log|patch|png|zip)$/.test(n) ||
+        (job.engine === 'investigate' && n === 'investigation-probes.json') || (job.engine === 'ws-scenario' && n === 'ws-scenario.json'));
+      result = {
+        status: abort.signal.aborted || disconnected || e?.policyBlocked || e?.deviceUnavailable ? 'blocked' : 'failed',
+        summary: safeText(String(e)).slice(0, 500),
+        evidence: [await logEvidence(dir, 'exception.txt', String(e)), ...(await Promise.all(files.map(n => evidence(path.join(dir, n)))))],
+        details: {exception: true, cancelled: abort.signal.aborted && !leaseExpired, localLeaseExpired: leaseExpired, policyBlocked: !!e?.policyBlocked, deviceUnavailable: !!e?.deviceUnavailable, interrupted: disconnected, recoverableDevice: disconnected},
+      };
+    } finally {
+      stopWatchdog();
     }
-    // A killed subprocess makes engines return normally; an aborted attempt is never a product outcome.
-    if (abort.signal.aborted) throw abort.signal.reason ?? Error('Job aborted');
-  } catch (e: any) {
-    const leaseExpired = abort.signal.reason instanceof LeaseExpiredError || e instanceof LeaseExpiredError;
-    let disconnected = false;
-    if (job.device_id && !leaseExpired) {
+    // Backend logs rotate quickly (a schema fetch alone can evict them), so the lines carrying this job's run id are
+    // captured as durable evidence now, while they exist. Skip on aborted/lease-expired attempts so teardown stays fast.
+    if (!abort.signal.aborted && job.environment?.config?.logs && (ENGINE_POLICY as Record<string, string>)[job.engine] !== 'model') {
       try {
-        const r = await run(adb, ['-s', job.device_id, 'get-state'], {timeout: 5000});
-        disconnected = r.code !== 0 || r.stdout.trim() !== 'device';
-      } catch {
-        disconnected = true;
+        const logs = await captureCorrelatedLogs(job.environment, job.id, dir, {since: '6h', signal: AbortSignal.timeout(30_000)});
+        if (logs?.lines) result.evidence.push(await evidence(logs.file));
+        result.details = {...result.details, correlatedLogLines: logs?.lines ?? 0};
+      } catch (e) {
+        console.error('Correlated log capture failed:', safeText(String(e)).slice(0, 200));
       }
     }
-    const files = fs.readdirSync(dir).filter(n => /\.(log|patch|png|zip)$/.test(n) ||
-      (job.engine === 'investigate' && n === 'investigation-probes.json') || (job.engine === 'ws-scenario' && n === 'ws-scenario.json'));
-    result = {
-      status: abort.signal.aborted || disconnected || e?.policyBlocked || e?.deviceUnavailable ? 'blocked' : 'failed',
-      summary: safeText(String(e)).slice(0, 500),
-      evidence: [await logEvidence(dir, 'exception.txt', String(e)), ...(await Promise.all(files.map(n => evidence(path.join(dir, n)))))],
-      details: {exception: true, cancelled: abort.signal.aborted && !leaseExpired, localLeaseExpired: leaseExpired, policyBlocked: !!e?.policyBlocked, deviceUnavailable: !!e?.deviceUnavailable, interrupted: disconnected, recoverableDevice: disconnected},
-    };
+    const pending: any[] = [];
+    for (const item of result.evidence) {
+      if (!item.path) continue;
+      try {
+        const record = await upload(job, item);
+        item.id = record.id;
+        item.status = 'available';
+      } catch {
+        item.status = 'pending';
+        pending.push(item);
+      }
+    }
+    const finalize = pending.length > 0 && result.status === 'passed';
+    const candidate = finalize ? JSON.parse(JSON.stringify(result)) : undefined;
+    if (pending.length) fs.writeFileSync(path.join(dir, 'pending.json'), JSON.stringify({job: {id: job.id, fence: job.fence}, evidence: pending, finalize}, null, 2), {mode: 0o600});
+    if (pending.length && result.status === 'passed') {
+      result.status = 'blocked';
+      result.summary = 'Verification finished but evidence uploads are pending; retry after storage recovery';
+      result.details = {...result.details, verified: false, evidencePending: true, verificationCandidate: candidate};
+    }
+    fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(redactJson(result), null, 2), {mode: 0o600});
+    try {
+      await api('/api/v1/worker/result', {jobId: job.id, fence: job.fence, result});
+    } catch (e) {
+      console.error('Result acknowledgement failed; lease reconciliation will preserve job state:', safeText(String(e)));
+    }
+    console.log(new Date().toISOString(), job.engine, job.id, result.status, result.summary);
   } finally {
     stopWatchdog();
+    clearAttempt(job.id);
+    active.delete(lane);
+    if (job.device_id) tracker.invalidate();
   }
-  // Backend logs rotate quickly (a schema fetch alone can evict them), so the lines carrying this job's run id are
-  // captured as durable evidence now, while they exist. Model-class engines send no target traffic of their own.
-  if (job.environment?.config?.logs && (ENGINE_POLICY as Record<string, string>)[job.engine] !== 'model') {
-    try {
-      const logs = await captureCorrelatedLogs(job.environment, job.id, dir, {since: '6h'});
-      if (logs?.lines) result.evidence.push(await evidence(logs.file));
-      result.details = {...result.details, correlatedLogLines: logs?.lines ?? 0};
-    } catch (e) {
-      console.error('Correlated log capture failed:', safeText(String(e)).slice(0, 200));
-    }
-  }
-  const pending: any[] = [];
-  for (const item of result.evidence) {
-    if (!item.path) continue;
-    try {
-      const record = await upload(job, item);
-      item.id = record.id;
-      item.status = 'available';
-    } catch {
-      item.status = 'pending';
-      pending.push(item);
-    }
-  }
-  const finalize = pending.length > 0 && result.status === 'passed';
-  const candidate = finalize ? JSON.parse(JSON.stringify(result)) : undefined;
-  if (pending.length) fs.writeFileSync(path.join(dir, 'pending.json'), JSON.stringify({job: {id: job.id, fence: job.fence}, evidence: pending, finalize}, null, 2), {mode: 0o600});
-  if (pending.length && result.status === 'passed') {
-    result.status = 'blocked';
-    result.summary = 'Verification finished but evidence uploads are pending; retry after storage recovery';
-    result.details = {...result.details, verified: false, evidencePending: true, verificationCandidate: candidate};
-  }
-  fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(result, null, 2));
-  try {
-    await api('/api/v1/worker/result', {jobId: job.id, fence: job.fence, result});
-  } catch (e) {
-    console.error('Result acknowledgement failed; lease reconciliation will preserve job state:', safeText(String(e)));
-  }
-  console.log(new Date().toISOString(), job.engine, job.id, result.status, result.summary);
-  clearAttempt(job.id);
-  active.delete(lane);
 }
 
+const stopSignal = new AbortController();
 for (const sig of ['SIGTERM', 'SIGINT'] as const)
   process.on(sig, () => {
     stopping = true;
+    stopSignal.abort();
+    tracker.stop();
     for (const c of active.values()) c.abort.abort(Error('Worker stopping'));
   });
 fs.mkdirSync(state, {recursive: true});
 credentials();
 fs.writeFileSync(path.join(state, 'worker.pid'), String(process.pid));
-console.log('TestingAgent worker started; outbound polling only');
+console.log(`TestingAgent worker started; outbound only (dispatch ${DISPATCH}${DISPATCH === 'longpoll' ? `, wait ${LEASE_WAIT_MS} ms` : ''})`);
 const timer = setInterval(() => heartbeat().catch(e => console.error(new Date().toISOString(), 'Heartbeat:', safeText(String(e?.cause ?? e)))), 15000);
 timer.unref();
-let flushing = false;
+let flushInFlight: Promise<void> | null = null;
+let lastHeartbeat = 0;
+function runSerializedFlush(): Promise<void> {
+  if (!flushInFlight) {
+    flushInFlight = (async () => {
+      // Long-poll mode: the 15 s timer renews leases; a loop heartbeat is only sent when that timer has fallen behind.
+      if (DISPATCH === 'poll' || Date.now() - lastHeartbeat > 15_000) await heartbeat();
+      await flushSpool();
+    })().finally(() => {
+      flushInFlight = null;
+    });
+  }
+  return flushInFlight;
+}
 async function laneLoop(lane: Lane) {
   let admissionLogged = false;
   while (!stopping) {
     try {
-      if (!flushing) {
-        flushing = true;
-        await heartbeat().finally(() => {});
-        await flushSpool().finally(() => (flushing = false));
-      }
+      await runSerializedFlush();
       const availableMiB = availableMemoryBytes() / 1024 / 1024;
       if (availableMiB < ADMIT_MIB[lane]) {
         if (!admissionLogged) console.error(new Date().toISOString(), `Lane ${lane}: ${Math.round(availableMiB)} MiB available < ${ADMIT_MIB[lane]} MiB; postponing new jobs`);
@@ -173,11 +198,18 @@ async function laneLoop(lane: Lane) {
       }
       admissionLogged = false;
       const sentAt = performance.now();
-      const {job} = await api('/api/v1/worker/lease', {lane});
+      if (DISPATCH === 'poll') {
+        const {job} = await api('/api/v1/worker/lease', {lane});
+        if (job) await execute(job, sentAt, lane);
+        else await new Promise(r => setTimeout(r, 2000));
+        continue;
+      }
+      // Long-poll: the coordinator answers the instant a matching job is queued. A job leased while this request is in
+      // flight is executed with the lease deadline measured from the request send time (conservative for the watchdog).
+      const {job} = await api('/api/v1/worker/lease', {lane, waitMs: LEASE_WAIT_MS}, undefined, undefined, {timeoutMs: LEASE_WAIT_MS + 15_000, signal: stopSignal.signal});
       if (job) await execute(job, sentAt, lane);
-      else await new Promise(r => setTimeout(r, 2000));
     } catch (e) {
-      flushing = false;
+      if (stopping) break;
       console.error(new Date().toISOString(), `Worker ${lane} lane reconnect:`, safeText(String((e as any)?.cause ?? e)));
       await new Promise(r => setTimeout(r, 5000));
     }

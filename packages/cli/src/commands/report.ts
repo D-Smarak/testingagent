@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {Command} from 'commander';
 import {runtime, state} from '../../../../apps/coordinator/src/config.ts';
-import {server, show} from '../api.ts';
+import {server, show, streamEvents} from '../api.ts';
 
 /** Raw admin GET (the dossier HTML is not JSON). */
 async function adminGet(url: string, timeoutMs = 120_000) {
@@ -13,6 +13,21 @@ async function adminGet(url: string, timeoutMs = 120_000) {
 }
 
 export function register(program: Command) {
+  program
+    .command('events')
+    .description('Follow live coordinator events (M9 SSE: job.updated, job.step, incident.updated, decision_card.*, experiment.updated)')
+    .option('--job <id>', 'Only events for one job')
+    .option('--types <list>', 'Comma-separated event types')
+    .option('--seconds <n>', 'Stop after n seconds (default: until Ctrl-C)')
+    .action(async opts => {
+      const abort = new AbortController();
+      if (opts.seconds) setTimeout(() => abort.abort(), Number(opts.seconds) * 1000).unref();
+      process.once('SIGINT', () => abort.abort());
+      const query = new URLSearchParams({...(opts.job ? {jobId: String(opts.job)} : {}), ...(opts.types ? {types: String(opts.types)} : {})}).toString();
+      await streamEvents(query, f => void console.log(JSON.stringify({event: f.event, id: f.id, ...f.data})), abort.signal).catch(e => {
+        if (!abort.signal.aborted) throw e;
+      });
+    });
   program
     .command('digest')
     .description('Weekly signal digest: dismissed findings, flaky probes, slow engines, free-model health, coverage gaps')

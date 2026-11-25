@@ -8,6 +8,7 @@ import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, type Bounds} from '../../android/diagnostics.ts';
 import {compileFlow} from '../../android/flow.ts';
+import {runFlowV2Step} from './flow-v2-steps.ts';
 import {resolveDeviceProfile} from '../../android/device-profile.ts';
 import {FlutterBridge} from '../../android/flutter-bridge.ts';
 import {routesFromLog, stepChecks, stepPassAssertions} from '../../android/flow-outcomes.ts';
@@ -171,6 +172,7 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
     const assertions: Assertion[] = [];
     const checked = new Set<string>(), failedClasses = new Set<string>();
     let completed = true;
+    const v2Notes: Record<string, unknown>[] = [];
     for (const step of steps) {
       const command = Object.keys(step)[0];
       currentStep = command;
@@ -207,6 +209,16 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
           if (!entered.entered) throw new AndroidObservationError('No focused Flutter text field accepted input (' + (entered.reason ?? 'unknown') + ')');
           input = {via: 'bridge', chars: [...text].length, accepted: entered.accepted};
         }
+      } else if ('openRoute' in step || 'waitForAnimationToEnd' in step || 'aiAction' in step || 'inputSecret' in step || ('inputText' in step && (step as {into?: unknown}).into !== undefined) ||
+          (('tapOn' in step || 'assertVisible' in step || 'assertNotVisible' in step) && typeof (step as any)[command] === 'object' && (step as any)[command].intent)) {
+        // M9 flow v2 steps run on the in-app bridge (semantics + locator cache); see flow-v2-steps.ts.
+        const r = await runFlowV2Step(step, {job, broker, bridge: await connectBridge(), flowKey: flowName, signal});
+        if (r.defect) {
+          defect = r.defect;
+          continueAfterFinding = r.soft || 'aiAction' in step;
+        }
+        if (r.input) input = r.input;
+        v2Notes.push({command, ...r.note});
       } else if ('openLink' in step) {
         const res = await broker.adb(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', step.openLink, '-p', pkg]);
         if (res.code || /^Error:/m.test(res.stdout + res.stderr)) defect = 'app-link-not-opened';
@@ -245,7 +257,8 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
           }
           keyboard = await keyboardState(broker);
         } else {
-          const selected = 'tapOn' in step ? step.tapOn : 'assertVisible' in step ? step.assertVisible : step.assertNotVisible;
+          const selected = 'tapOn' in step ? step.tapOn : 'assertVisible' in step ? step.assertVisible : (step as {assertNotVisible: any}).assertNotVisible;
+          const soft = 'soft' in step && step.soft === true;
           const match = (node: Awaited<ReturnType<typeof nodes>>[number]) => typeof selected === 'string' ? node.labels.includes(selected) :
             (selected.text === undefined || node.labels.includes(selected.text)) &&
             (selected.id === undefined || node.id === selected.id || node.id === pkg + ':id/' + selected.id) &&
@@ -288,6 +301,8 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
             }
           } else if ('assertNotVisible' in step ? matches.length > 0 : matches.length !== 1) {
             defect = 'control-visibility';
+            // v2 softAssert: the failure is recorded, the flow continues.
+            if (soft) continueAfterFinding = true;
           }
         }
       }
@@ -328,7 +343,7 @@ export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineCont
     const failed = assertions.some(assertion => assertion.status === 'failed');
     const routes = routesFromLog(log);
     const evidence = await logEvidence(dir, 'android-flow.json', JSON.stringify({steps: report, errors, timing, timingSource, diagnosticsComplete,
-      deviceProfile: resolvedProfile, routes}, null, 2));
+      deviceProfile: resolvedProfile, routes, ...(v2Notes.length ? {flowV2: v2Notes} : {})}, null, 2));
     return {status: failed ? 'failed' as const : diagnosticsComplete ? 'passed' as const : 'blocked' as const,
       summary: failed ? 'Android flow found a defect' : diagnosticsComplete ? 'Android flow completed with scoped diagnostics' : 'Android flow diagnostics are incomplete',
       evidence: [evidence, ...(failureShot ? [failureShot] : [])], assertions,

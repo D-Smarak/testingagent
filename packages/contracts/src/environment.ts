@@ -69,6 +69,15 @@ export const environmentSchema = z
     forbiddenExternalHosts: z.array(z.string().regex(/^[a-z0-9.-]+$/i)).max(20).default([]),
     /** Origin-relative health check the scheduler probes before enqueueing (target down ⇒ breaker, not product incidents). */
     healthPath: z.string().startsWith('/').max(200).optional(),
+    /**
+     * M9 clean-room reproducer hooks. `resetHttp`: an origin-relative reset endpoint of a local fixture (loopback only).
+     * `restore`: a reviewed script under targets/ plus snapshot name; it runs ONLY for a job holding the exclusive
+     * `fixture:<project>:<environment>` lease, because a restore rewrites shared stack state.
+     */
+    fixtures: z.object({
+      resetHttp: z.object({method: z.enum(['POST', 'PUT']).default('POST'), path: z.string().startsWith('/').max(200)}).strict().optional(),
+      restore: z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/), snapshot: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)}).strict().optional(),
+    }).strict().optional(),
     /** Other declared secrets (e.g. the Flutter .env overlay) a job in this environment may resolve. */
     extraCredentialRefs: z.array(credentialRefSchema).default([]),
     safety: safetyPolicySchema.default(safetyPolicySchema.parse({})),

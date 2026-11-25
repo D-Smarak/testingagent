@@ -28,6 +28,8 @@ ta_server_worktree="$ta_root/.state/worktrees/nepolive-server-correlation"
 if [[ -z "${TA_NEPOLIVE_SERVER_DIR:-}" && -d "$ta_server_worktree/Nepolive" ]]; then TA_NEPOLIVE_SERVER_DIR="$ta_server_worktree"; fi
 export TA_NEPOLIVE_SERVER_DIR="${TA_NEPOLIVE_SERVER_DIR:-$infra/NepoLiveServer}"
 export TA_LETSENCRYPT_DIR="$ta_root/.state/targets/nepolive/letsencrypt"
+export TA_CHAT_DATA="$ta_root/.state/targets/nepolive/chat-data"
+mkdir -p "$TA_CHAT_DATA"
 mkdir -p "$TA_LETSENCRYPT_DIR"
 # The server mounts real push credentials (Firebase, APNs) from OPS_SECRETS_DIR. Locally we mount inert
 # placeholders instead, so tests can never send real push notifications.

@@ -50,9 +50,20 @@ export const groundedDiagnosisSchema = z.object({
 export type GroundedDiagnosis = z.infer<typeof groundedDiagnosisSchema>;
 
 /** "Fix broken UX, don't redesign": the only classes a vision review may report. */
-export const UX_DEFECT_CLASSES = ['overlap', 'clipped-content', 'distorted-media', 'unreadable-text', 'raw-error-shown', 'blank-or-broken-screen', 'missing-affordance', 'offscreen-control'] as const;
+export const UX_DEFECT_CLASSES = [
+  'overlap',
+  'clipped-content',
+  'distorted-media',
+  'unreadable-text',
+  'raw-error-shown',
+  'blank-or-broken-screen',
+  'missing-affordance',
+  'offscreen-control',
+  'stuck-loading-or-empty',
+  'broken-media-or-placeholder',
+] as const;
 export type UxDefectClass = (typeof UX_DEFECT_CLASSES)[number];
-export const UX_RUBRIC_VERSION = 2;
+export const UX_RUBRIC_VERSION = 3;
 export const uxBoxSchema = z.object({x: z.number().int().min(0).max(1000), y: z.number().int().min(0).max(1000), w: z.number().int().min(1).max(1000), h: z.number().int().min(1).max(1000)});
 export type UxBox = z.infer<typeof uxBoxSchema>;
 export const uxFindingSchema = z.object({

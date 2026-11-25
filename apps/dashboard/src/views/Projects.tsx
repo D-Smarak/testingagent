@@ -1,4 +1,5 @@
 import React, {useState} from 'react';
+import {KnowledgePanel} from './Knowledge.tsx';
 
 
 export function Projects({data, action, api, busy}: {data: any; action: (fn: () => Promise<any>) => void; api: (u: string, b?: unknown) => Promise<any>; busy: boolean}) {
@@ -11,6 +12,7 @@ export function Projects({data, action, api, busy}: {data: any; action: (fn: () 
             <h2>{p.name}</h2>
             <p>{p.config.schemaVersion === 2 ? `${p.config.targets?.length ?? 0} targets · ${p.config.schedules?.length ?? 0} schedules · ${(p.config.stackTags ?? []).join(', ')}` : p.config.baseUrl || p.config.packageName}</p>
             <small>Repair policy: {p.config.repairPolicy}</small>
+            {p.config.schemaVersion === 2 && <KnowledgePanel project={p.name} api={api} />}
           </div>
           {p.config.schemaVersion !== 2 && <div>{(p.config.packageName ? ['maestro', 'artemis'] : ['playwright']).map((engine: string) => (
             <button disabled={busy} key={engine} onClick={() => action(() => api('/jobs', {projectId: p.id, engine, deviceId: p.config.packageName ? data.devices[0]?.id : undefined, input: {}}))}>Run {engine}</button>

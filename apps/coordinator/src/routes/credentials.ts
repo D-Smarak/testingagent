@@ -6,7 +6,7 @@ import {readSecret, secretExists, writeSecret, assertTargetPath} from '../secret
 import type {Deps} from './types.ts';
 
 /** Engines that may resolve test-account credentials, and for which purposes. */
-const CREDENTIAL_ENGINES = new Set(['web', 'api-authz', 'api-contract', 'api-fuzz', 'api-race', 'ws-auth', 'infra-security', 'mobile-flow', 'flutter-build', 'investigate', 'ws-scenario']);
+const CREDENTIAL_ENGINES = new Set(['web', 'api-authz', 'api-contract', 'api-coverage', 'api-fuzz', 'api-race', 'ws-auth', 'infra-security', 'mobile-flow', 'mobile-explore', 'flutter-build', 'investigate', 'ws-scenario']);
 
 export async function credentialRoutes(app: FastifyInstance, {db}: Deps) {
   // Admin writes a target secret (e.g. a synthetic account). Values are never returned or logged.
