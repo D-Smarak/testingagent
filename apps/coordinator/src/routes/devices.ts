@@ -17,8 +17,9 @@ export async function deviceRoutes(app: FastifyInstance, {db}: Deps) {
   app.post('/api/v1/devices/:id/grants', async (req: any, reply) => {
     admin(req);
     const pkg = assertAllowlistedPackage(req.body?.packageName);
-    const device = (await db.query('SELECT id,kind,avd_name FROM devices WHERE id=$1', [req.params.id])).rows[0];
+    const device = (await db.query('SELECT id,kind,avd_name,platform FROM devices WHERE id=$1', [req.params.id])).rows[0];
     if (!device) return reply.code(404).send({error: 'Unknown device; attach it so the worker reports it first'});
+    if (device.platform !== 'android') return reply.code(403).send({error: 'Android package grants require an Android device'});
     if (device.kind === 'emulator' && !/^ta-/.test(device.avd_name ?? '')) return reply.code(403).send({error: 'Emulator grants are only for TestingAgent-owned ta-* AVDs'});
     await db.query('INSERT INTO device_package_grants(device_id,package_name,granted_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [device.id, pkg, 'admin']);
     await audit(db, 'admin', 'device.grant', device.id, {packageName: pkg, kind: device.kind, avd: device.avd_name ?? undefined});

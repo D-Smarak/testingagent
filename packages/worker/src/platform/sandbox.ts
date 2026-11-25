@@ -31,7 +31,7 @@ export function seatbeltProfile({work, cliHome, readOnly, denied}: SeatbeltOptio
     '(deny default)',
     '(allow process-fork sysctl-read)',
     `(allow process-exec ${systemPaths.map(file => filter('subpath', file)).join(' ')} ${readOnly.map(file => filter('literal', file)).join(' ')})`,
-    `(allow file-read* ${dirs} ${systemPaths.map(file => filter('subpath', file)).join(' ')} ${readOnly.map(file => filter('literal', file)).join(' ')} (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))`,
+    `(allow file-read* ${dirs} ${systemPaths.map(file => filter('subpath', file)).join(' ')} ${readOnly.map(file => filter('literal', file)).join(' ')} (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/private/var/run/mDNSResponder"))`,
     `(allow file-write* ${dirs} (literal "/dev/null"))`,
     '(allow network-outbound (remote ip "*:*"))',
     '(deny network-outbound (remote ip "localhost:*"))',

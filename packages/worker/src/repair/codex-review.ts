@@ -146,6 +146,29 @@ export function subscriptionAdmitted(model: string, now = Date.now(), probes = r
 }
 
 
+function macSignInFile(file: string) {
+  const resolved = fs.realpathSync(file);
+  if (resolved.split(path.sep).some(part => part === '.secrets' || part.startsWith('.env'))) {
+    throw Error('Subscription sign-in cannot be staged from a protected file');
+  }
+  return resolved;
+}
+
+function stageCodexSubscription(source: string, destination: string) {
+  let auth: any;
+  try {
+    auth = JSON.parse(fs.readFileSync(macSignInFile(source), 'utf8'));
+  } catch {
+    throw Error('Codex subscription sign-in is unreadable');
+  }
+  if (auth?.auth_mode !== 'chatgpt' || !auth.tokens || typeof auth.tokens.access_token !== 'string' || !auth.tokens.access_token) {
+    throw Error('Seatbelt requires a Codex ChatGPT subscription sign-in');
+  }
+  const tokens = Object.fromEntries(['id_token', 'access_token', 'refresh_token', 'account_id']
+    .filter(key => typeof auth.tokens[key] === 'string').map(key => [key, auth.tokens[key]]));
+  fs.writeFileSync(destination, JSON.stringify({auth_mode: 'chatgpt', tokens, last_refresh: auth.last_refresh}), {mode: 0o600});
+}
+
 function macLaunch(plan: Prepared, work: string, home: string, profile: string, command: string) {
   const rawEnv = seatbeltEnv(work);
   const readOnly = plan.binds.filter(bind => !bind.writable).map(bind => realSandboxPath(bind.from));
@@ -155,12 +178,13 @@ function macLaunch(plan: Prepared, work: string, home: string, profile: string, 
   for (const bind of plan.binds) {
     // Stage the Codex login inside the private CLI home. The live owner's auth file is outside the sandbox.
     if (bind.to === '/codex-home/auth.json') {
-      fs.copyFileSync(bind.from, path.join(home, 'auth.json'));
+      stageCodexSubscription(bind.from, path.join(home, 'auth.json'));
       continue;
     }
     if (bind.to === '/opt/claude-token') {
       const token = path.join(home, 'oauth-token');
-      fs.copyFileSync(bind.from, token);
+      fs.copyFileSync(macSignInFile(bind.from), token, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(token, 0o600);
       readOnly.splice(readOnly.indexOf(realSandboxPath(bind.from)), 1);
       names.set(bind.to, 'TA_SBX_OAUTH');
       rawEnv.TA_SBX_OAUTH = token;
@@ -208,6 +232,7 @@ async function sandboxed(model: string, prompt: string, schema: CliSchema, opts:
     const started = Date.now();
     const r = await run(launcher, args, {timeout: opts.timeoutMs ?? 600_000, signal: opts.signal, rawEnv, ...(mac ? {cwd: work} : {})});
     if (opts.statusOnly) return {status: r, ms: Date.now() - started};
+    if (mac && r.code !== 0) throw Error(`${cli} exited inside Seatbelt (exit ${r.code}): ` + redactText((r.stderr || r.stdout).slice(-300)));
     const tokens = Number((r.stdout + r.stderr).match(/tokens used\s+([\d,]+)/)?.[1]?.replace(/,/g, '')) || undefined;
     let value: Record<string, unknown>;
     try {

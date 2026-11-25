@@ -9,9 +9,10 @@ def stop(*_):
 signal.signal(signal.SIGTERM,stop);signal.signal(signal.SIGINT,stop)
 # Job processes are the kernel's first OOM victims (inherited by children), never the owner's desktop or browser.
 # Raising one's own oom_score_adj needs no privilege; hosts without the knob (macOS) simply skip it.
-try:
- with open('/proc/self/oom_score_adj','w') as f:f.write('1000')
-except OSError:pass
+if sys.platform == 'linux':
+ try:
+  with open('/proc/self/oom_score_adj','w') as f:f.write('1000')
+ except OSError:pass
 child=subprocess.Popen(sys.argv[1:],start_new_session=True)
 while child.poll() is None:
  if os.getppid()!=owner:stopping=True

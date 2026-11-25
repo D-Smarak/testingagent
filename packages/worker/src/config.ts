@@ -19,6 +19,7 @@ export type WorkerConfig = {
   javaHome?: string;
   toolDirs: string[];
   site?: string;
+  iosAllowedBundleIds: string[];
 };
 
 function firstExisting(candidates: string[]) {
@@ -49,6 +50,8 @@ export function loadWorkerConfig(file = workerConfigFile, env = process.env): Wo
     javaHome: saved.javaHome,
     toolDirs: saved.toolDirs ?? [],
     site: env.TESTINGAGENT_SITE || saved.site,
+    iosAllowedBundleIds: Array.isArray(saved.iosAllowedBundleIds) && saved.iosAllowedBundleIds.every(id => typeof id === 'string')
+      ? saved.iosAllowedBundleIds : [],
   };
 }
 

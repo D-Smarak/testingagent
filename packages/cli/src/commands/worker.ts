@@ -3,6 +3,7 @@ import path from 'node:path';
 import type {Command} from 'commander';
 import {secretDir, state} from '../paths.ts';
 import {loadWorkerConfig, workerConfigFile} from '../../../worker/src/config.ts';
+import {IOS_BUNDLE_ID} from '../../../worker/src/ios/policy.ts';
 import {workerCapabilities, workerName} from '../../../worker/src/capabilities.ts';
 import {adminApi, show} from '../api.ts';
 import {alive, start, stop} from '../processes.ts';
@@ -19,6 +20,7 @@ export function register(program: Command) {
     else show({paired: fs.existsSync(path.join(secretDir, 'worker.json')), running: alive('worker.pid'), capabilities: workerCapabilities()});
   });
   worker.command('start').action(() => start('worker', 'packages/worker/src/index.ts'));
+  worker.command('stop').action(async () => stop('worker'));
   worker.command('restart').action(async () => {
     await stop('worker');
     start('worker', 'packages/worker/src/index.ts');
@@ -34,6 +36,8 @@ export function register(program: Command) {
     .option('--container-engine <podman|docker>')
     .option('--java-home <dir>')
     .option('--site <name>')
+    .option('--ios-bundle-id <ids...>', 'Exact owner-approved iOS dev/stg bundle IDs')
+    .option('--clear-ios-bundle-ids', 'Disable local iOS builds')
     .option('--tool-dir <dirs...>', 'Tool search directories')
     .option('--show', 'Print the resolved configuration')
     .action(opts => {
@@ -47,6 +51,8 @@ export function register(program: Command) {
       if (opts.site && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(opts.site)) throw Error('Invalid site name');
       if (opts.javaHome && (!path.isAbsolute(opts.javaHome) || !fs.existsSync(path.join(opts.javaHome, 'bin/java')))) throw Error('Java home must contain bin/java');
       if (opts.toolDir?.some((dir: string) => !path.isAbsolute(dir) || !fs.statSync(dir).isDirectory())) throw Error('Tool directories must be existing absolute paths');
+      if (opts.iosBundleId && opts.clearIosBundleIds) throw Error('Choose either setting or clearing the iOS bundle IDs');
+      if (opts.iosBundleId?.some((id: string) => !IOS_BUNDLE_ID.test(id))) throw Error('Invalid iOS bundle ID');
       const next = {
         ...saved,
         workspaceRoots: {...(saved.workspaceRoots ?? {}), ...pairs(opts.workspace)},
@@ -56,6 +62,7 @@ export function register(program: Command) {
         ...(opts.containerEngine ? {containerEngine: opts.containerEngine} : {}),
         ...(opts.javaHome ? {javaHome: opts.javaHome} : {}),
         ...(opts.site ? {site: opts.site} : {}),
+        ...(opts.iosBundleId || opts.clearIosBundleIds ? {iosAllowedBundleIds: [...new Set<string>(opts.iosBundleId ?? [])]} : {}),
         ...(opts.toolDir ? {toolDirs: opts.toolDir} : {}),
       };
       if (!opts.show) {

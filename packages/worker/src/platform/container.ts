@@ -26,7 +26,9 @@ export function containerEngine() {
 }
 export function rootlessSocket() {
   if (process.platform === 'darwin') {
-    const inspect = spawnSync('podman', ['machine', 'inspect', '--format', '{{.ConnectionInfo.PodmanSocket.Path}}'], {encoding: 'utf8', timeout: 8000});
+    const machine = process.env.TESTINGAGENT_PODMAN_MACHINE;
+    const inspect = spawnSync('podman', ['machine', 'inspect', '--format', '{{.ConnectionInfo.PodmanSocket.Path}}', ...(machine ? [machine] : [])],
+      {encoding: 'utf8', timeout: 8000});
     const socket = inspect.stdout?.trim();
     return inspect.status === 0 && socket && path.isAbsolute(socket) ? socket : undefined;
   }

@@ -38,6 +38,14 @@ test('per-device grants are fail-closed and limited to the allowlist (API and DB
   assert.equal((await h.admin('POST', '/api/v1/devices/phone-1/grants', {packageName: 'com.nepolive.nepo_live.dev'})).status, 200);
   assert.equal((await job({engine: 'maestro', environment: 'local', deviceId: 'phone-1', packageName: 'com.nepolive.nepo_live.dev'})).status, 200);
   assert.equal((await job({engine: 'maestro', environment: 'local', deviceId: 'phone-1', packageName: 'com.nepolive.nepo_live.stg'})).status, 403);
+  const reported = await w.call('POST', '/api/v1/worker/heartbeat', {capabilities: {engines: ['maestro']}, devices: [
+    {id: 'phone-1', platform: 'android', kind: 'physical', info: {status: 'connected'}},
+    {id: 'ios:simulator:fixture', platform: 'ios', kind: 'simulator', info: {status: 'connected'}},
+  ]});
+  assert.equal(reported.status, 200);
+  assert.equal((await h.admin('POST', '/api/v1/devices/ios:simulator:fixture/grants', {packageName: 'com.nepolive.nepo_live.dev'})).status, 403);
+  assert.equal((await job({engine: 'maestro', environment: 'local', deviceId: 'ios:simulator:fixture',
+    packageName: 'com.nepolive.nepo_live.dev'})).status, 403);
   await assert.rejects(() => h.db.query("INSERT INTO device_package_grants(device_id,package_name,granted_by) VALUES('phone-1','com.android.settings','sql')"), /check constraint/);
   assert.ok((await audits('policy.denied')) >= 2);
 });

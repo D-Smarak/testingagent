@@ -342,3 +342,11 @@ Not done or limits (honest):
 ## 2026-11-23 — Gemini CLI removed from subscription models
 
 Owner decision: Google's account sign-in for the Gemini CLI is not offered for the owner's individual account, and API-key mode would only duplicate the attested AI Studio free tier that the gateway already uses. `gemini:` ids are now refused; subscription CLIs are `codex:` (owner-approved) and `claude:` (probe-gated). Unit tests 94/94.
+
+## 2026-11-25 — macOS portability and fleet foundations
+
+Four slices on `feat/macos-portability-fleet`, based on `3549e82` in the dedicated `.state/worktrees/macos-portability` checkout. Added cross-platform host probes and a fail-closed macOS subscription CLI launcher, verified 23 multi-architecture OCI indexes, moved the job image receipt into local state, and installed the pinned Linux native tool set. Both worker enrollment paths advertised identical capabilities against a disposable loopback endpoint and created only the worker credential. The approved NepoLive correlation patch exported from the locally rebased branch and passed `git apply --check` against its recorded base.
+
+The Linux gate passed typecheck, architecture lint with zero violations, build, 104 applicable unit tests, and all 99 isolated integration tests. The macOS-only Seatbelt test skipped on Linux. The first isolated attempt lacked Chromium and Python analyzers in the fresh worktree. The reruns used the installed test dependencies and passed. Redacted Gitleaks found zero leaks on the migration changes. Evidence is in `.state/reports/macos-portability-linux.log`, `.state/reports/macos-portability-isolated.log`, and `.state/reports/macos-portability-gitleaks.log` within the dedicated checkout.
+
+The Apple Silicon acceptance gate covers live Seatbelt, launchd, VM restart and OpenBao recovery, Xcode discovery, and the local Flutter build with owner-supplied bundle IDs. The iOS allowlist defaults to empty. M9 lease routing and the M9 Flutter exploration consumers await committed M9 code and rebase. Existing Android grants remain exact and refuse reported iOS devices. Phase B/C and production execution remain disabled. The Mac acceptance commands and fleet handoff are in [MACOS_OPERATIONS.md](MACOS_OPERATIONS.md).

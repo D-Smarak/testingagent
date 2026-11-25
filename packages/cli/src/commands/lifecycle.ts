@@ -106,7 +106,7 @@ export function register(program: Command) {
     await checked('bash', [path.join(root, 'scripts/bootstrap')], 1800000);
   });
 
-  program.command('up').option('--profile <name>', 'core, metrics, telemetry, sharing, resilience, health (Gatus only), mail-test (Mailpit only) or all', 'core').action(async ({profile}) => {
+  program.command('up').option('--profile <name>', 'core, metrics, telemetry, sharing, resilience, health (Gatus only), mail-test (Mailpit only) or all', 'core').option('--no-worker', 'Leave the worker under an external supervisor').action(async ({profile, worker}) => {
     if (profile === 'core' || profile === 'all') {
       if (server !== 'http://127.0.0.1:18401' && server !== 'http://localhost:18401') throw Error('Standalone stack requires its local coordinator');
       await checked('python3', ['scripts/pilots.py']);
@@ -116,7 +116,7 @@ export function register(program: Command) {
       await waitReady();
       fs.writeFileSync(path.join(state, 'model-roles.json'), JSON.stringify(await adminApi('/settings/models'), null, 2));
       if (!fs.existsSync(path.join(secretDir, 'worker.json'))) await join();
-      start('worker', 'packages/worker/src/index.ts');
+      if (worker) start('worker', 'packages/worker/src/index.ts');
       startPilotWeb();
       console.log('Core ready: ' + server);
     }

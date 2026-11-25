@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {state, api, upload, credentials, evidenceDir, safeText, logEvidence, evidence, setAttempt, clearAttempt, run, adb} from './runtime.ts';
+import {state, api, upload, credentials, evidenceDir, safeText, logEvidence, evidence, setAttempt, clearAttempt} from './runtime.ts';
+import {iosDevices} from './ios/devices.ts';
+import {DeviceBroker} from './android/broker.ts';
 import {androidDevices} from './android/adb.ts';
 import {assertJobPolicy} from './android/policy.ts';
 import {ENGINES, admitJob} from './engines/index.ts';
@@ -24,7 +26,8 @@ const TARGET_ENGINES = new Set(['web', 'api-contract', 'api-authz', 'api-fuzz', 
 /** Heartbeat renews the coordinator lease; only a successful response moves the local deadline (from request send time). */
 async function heartbeat() {
   const started = performance.now();
-  const devices = await androidDevices().catch(() => []);
+  const [android, ios] = await Promise.all([androidDevices().catch(() => []), iosDevices().catch(() => [])]);
+  const devices = [...android, ...ios];
   const current = [...active.values()];
   const sentAt = performance.now();
   // Slow or failing heartbeats are what expire leases under host load: make them visible with timings.
@@ -83,9 +86,9 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
   } catch (e: any) {
     const leaseExpired = abort.signal.reason instanceof LeaseExpiredError || e instanceof LeaseExpiredError;
     let disconnected = false;
-    if (job.device_id && !leaseExpired) {
+    if (job.device_id && !String(job.device_id).startsWith('ios:') && !leaseExpired) {
       try {
-        const r = await run(adb, ['-s', job.device_id, 'get-state'], {timeout: 5000});
+        const r = await new DeviceBroker(job.device_id, null).adb(['get-state'], {timeout: 5000});
         disconnected = r.code !== 0 || r.stdout.trim() !== 'device';
       } catch {
         disconnected = true;

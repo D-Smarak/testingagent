@@ -70,7 +70,9 @@ def volume(host, target, mode='ro', shared=True):
 
 def podman_socket():
     if sys.platform == 'darwin':
-        socket = command_output(['podman', 'machine', 'inspect', '--format', '{{.ConnectionInfo.PodmanSocket.Path}}'])
+        machine = os.environ.get('TESTINGAGENT_PODMAN_MACHINE')
+        args = ['podman', 'machine', 'inspect', '--format', '{{.ConnectionInfo.PodmanSocket.Path}}']
+        socket = command_output([*args, machine] if machine else args)
         return socket if socket.startswith('/') else None
     if sys.platform == 'linux':
         runtime = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')

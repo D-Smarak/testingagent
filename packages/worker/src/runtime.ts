@@ -21,7 +21,7 @@ export const safeText = (s: string) =>
 /** Environment variables a child may inherit. Everything else in the caller's environment is dropped. */
 const ENV_ALLOW = new Set([
   'HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'LANG', 'LANGUAGE', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'DISPLAY', 'WAYLAND_DISPLAY',
-  'JAVA_HOME', 'DOCKER_HOST', 'DEVELOPER_DIR', 'HOMEBREW_PREFIX', 'FLUTTER_ROOT', 'CP_HOME_DIR',
+  'JAVA_HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'CONTAINER_CONNECTION', 'DEVELOPER_DIR', 'HOMEBREW_PREFIX', 'FLUTTER_ROOT', 'CP_HOME_DIR',
   'ADB_PATH', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH', 'GRADLE_USER_HOME', 'PUB_CACHE',
 ]);
 const ENV_ALLOW_PREFIX = ['LC_', 'TESTINGAGENT_'];

@@ -45,3 +45,8 @@ export function resolveJavaHome() {
   const java = findTool('java');
   return java && !(process.platform === 'darwin' && java === '/usr/bin/java') ? path.dirname(path.dirname(java)) : undefined;
 }
+
+export function hasIOSRuntimeTools() {
+  return process.platform === 'darwin' &&
+    spawnSync('/usr/bin/xcrun', ['--find', 'simctl'], {stdio: 'ignore', timeout: 3000}).status === 0;
+}
