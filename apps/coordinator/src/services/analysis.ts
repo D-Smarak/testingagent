@@ -105,7 +105,7 @@ export async function diagnoseInputs(db: Q, job: any) {
 const slug = (s: string) => s.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'root';
 const artifactName = (s: string) => s.replace(/[^a-zA-Z0-9._-]/g, '_');
 export const shotName = (deviceProfile: string, location: string) => artifactName(`shot-${deviceProfile}-${slug(location)}.png`);
-const SURFACE: Record<string, string> = {web: 'web', 'flutter-test': 'flutter', 'mobile-flow': 'android'};
+const SURFACE: Record<string, string> = {web: 'web', 'flutter-test': 'flutter', 'mobile-flow': 'android', 'mobile-explore': 'android', 'api-coverage': 'api'};
 
 /**
  * Screenshots a ux-review job may read. Source jobs come from `sourceJobIds` (same project) or the latest
@@ -116,14 +116,15 @@ const SURFACE: Record<string, string> = {web: 'web', 'flutter-test': 'flutter', 
 export async function uxInputs(db: Q, job: any) {
   const input = job.input ?? {};
   const maxImages = clamp(input.maxImages, 1, 24, 12);
-  const engines: string[] = (Array.isArray(input.sourceEngines) ? input.sourceEngines : ['web', 'flutter-test']).filter((e: string) => e in SURFACE);
+  const engines: string[] = (Array.isArray(input.sourceEngines) ? input.sourceEngines : ['web', 'flutter-test', 'mobile-explore']).filter((e: string) => e in SURFACE);
   const explicit: string[] = Array.isArray(input.sourceJobIds) ? input.sourceJobIds.filter((x: unknown) => typeof x === 'string' && uuid.test(x)).slice(0, 5) : [];
   const sources = explicit.length
-    ? (await db.query("SELECT id,engine FROM jobs WHERE project_id=$1 AND id=ANY($2::uuid[]) AND engine=ANY($3) AND status IN ('passed','failed')", [job.project_id, explicit, Object.keys(SURFACE)])).rows
+    ? (await db.query("SELECT id,engine,result->'details'->'capturedScreens' AS captured_screens FROM jobs WHERE project_id=$1 AND id=ANY($2::uuid[]) AND engine=ANY($3) AND status IN ('passed','failed')", [job.project_id, explicit, Object.keys(SURFACE)])).rows
     // Per engine: among the 5 most recent finished jobs with screenshots, the one with the most (a full route matrix
     // beats a short explorer run), newest first on ties.
-    : (await db.query(`SELECT DISTINCT ON (engine) id, engine FROM (
-          SELECT j.id, j.engine, j.created_at, (SELECT count(*) FROM artifacts a WHERE a.job_id=j.id AND a.name LIKE 'shot-%' AND a.status='available') AS shots,
+    : (await db.query(`SELECT DISTINCT ON (engine) id, engine, captured_screens FROM (
+          SELECT j.id, j.engine, j.result->'details'->'capturedScreens' AS captured_screens, j.created_at,
+                 (SELECT count(*) FROM artifacts a WHERE a.job_id=j.id AND a.name LIKE 'shot-%' AND a.status='available') AS shots,
                  row_number() OVER (PARTITION BY j.engine ORDER BY j.created_at DESC) AS recency
           FROM jobs j WHERE j.project_id=$1 AND j.engine=ANY($2) AND j.status IN ('passed','failed') AND j.environment_id IS NOT DISTINCT FROM $3
             AND EXISTS (SELECT 1 FROM artifacts a WHERE a.job_id=j.id AND a.name LIKE 'shot-%' AND a.status='available')) c
@@ -132,8 +133,23 @@ export async function uxInputs(db: Q, job: any) {
   const all: any[] = [];
   for (const source of sources) {
     const probes = (await db.query("SELECT DISTINCT details->'probe'->>'location' AS location, details->'probe'->>'deviceProfile' AS profile FROM job_assertions WHERE job_id=$1", [source.id])).rows;
-    const byName = new Map<string, {location: string; deviceProfile: string}>();
+    const byName = new Map<string, {location: string; deviceProfile: string; imeShown?: boolean; displayMode?: string}>();
     for (const p of probes) if (p.location && p.profile) byName.set(shotName(p.profile, p.location), {location: p.location, deviceProfile: p.profile});
+    // M6: `mobile-explore` records every clean/interesting screenshot in `details.capturedScreens` (zero-false-passes means clean screens do not emit assertions).
+    if (Array.isArray(source.captured_screens)) {
+      for (const s of source.captured_screens.slice(0, 60)) {
+        if (typeof s?.artifactName !== 'string' || typeof s?.route !== 'string' || typeof s?.deviceProfile !== 'string') continue;
+        const cleanName = artifactName(s.artifactName);
+        if (!byName.has(cleanName)) {
+          byName.set(cleanName, {
+            location: s.route.slice(0, 200),
+            deviceProfile: s.deviceProfile.slice(0, 80),
+            ...(typeof s.imeShown === 'boolean' ? {imeShown: s.imeShown} : {}),
+            ...(typeof s.displayMode === 'string' ? {displayMode: s.displayMode.slice(0, 60)} : {}),
+          });
+        }
+      }
+    }
     const shots = (await db.query("SELECT id,name,sha256,size FROM artifacts WHERE job_id=$1 AND status='available' AND name LIKE 'shot-%' AND name ~ '\\.png$' ORDER BY name", [source.id])).rows;
     for (const a of shots) {
       const probe = byName.get(a.name);

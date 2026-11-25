@@ -1,0 +1,29 @@
+# Temporary lightweight Codemagic iOS workflow template for Flutter QA builds
+# (Retire once local Mac mini build host replaces cloud macOS builds).
+# Copy to the target Flutter repo ONLY with explicit owner approval; never commit signing secrets.
+workflows:
+  ios-qa-dev:
+    name: iOS Dev QA Build (Temporary Codemagic)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Get Flutter packages
+        script: flutter pub get
+      - name: Install CocoaPods
+        script: |
+          find . -name "Podfile" -execdir pod install \;
+      - name: Build iOS IPA (unsigned/ad-hoc for local QA device signing)
+        script: |
+          flutter build ipa --debug --no-codesign || flutter build ios --debug --no-codesign
+          mkdir -p build/ios/ipa
+          if [ -d build/ios/iphoneos/Runner.app ]; then
+            mkdir -p build/ios/Payload
+            cp -R build/ios/iphoneos/Runner.app build/ios/Payload/
+            (cd build/ios && zip -qry ipa/Runner-debug-unsigned.ipa Payload)
+          fi
+    artifacts:
+      - build/ios/ipa/*.ipa

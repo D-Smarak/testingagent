@@ -1,5 +1,7 @@
 import {z} from 'zod';
 import {investigationRecipeSchema} from './investigation.ts';
+import {flutterExplorerConfigSchema} from './mobile-explore.ts';
+import {featureMapEntrySchema} from './feature-map.ts';
 import {isAllowlistedPackage} from './android.ts';
 import {environmentSchema} from './environment.ts';
 import {engineSchema} from './engines.ts';
@@ -152,7 +154,7 @@ export const flutterTargetSchema = z.object({
   kind: z.literal('flutter'), id, environment: z.string(), repo: z.string(),
   sdkVersion: z.string().regex(/^\d+\.\d+\.\d+$/).optional(),
   androidPlatforms: z.array(z.enum(['android-arm', 'android-arm64', 'android-x64'])).min(1).optional(),
-  flavors: z.partialRecord(z.enum(['dev', 'stg']), z.object({packageName, entrypoint: z.string()})).refine(f => Object.keys(f).length > 0, 'At least one flavor is required'),
+  flavors: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/), z.object({packageName, entrypoint: z.string()})).refine(f => Object.keys(f).length > 0, 'At least one flavor is required'),
   buildOverlay: z.object({
     patch: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
     /** Reviewed files copied into the staged checkout; `{flavor}` in `to` is replaced. Sources must live under targets/. */
@@ -168,6 +170,7 @@ export const flutterTargetSchema = z.object({
   })).max(20).refine(rows => new Set(rows.map(r => r.id)).size === rows.length, 'Widget journey IDs must be unique').default([]),
   maestroFlowsDir: z.string().optional(),
   deepLinks: z.object({schemes: z.array(z.string()), hosts: z.array(z.string())}).default({schemes: [], hosts: []}),
+  explorer: flutterExplorerConfigSchema.optional(),
 });
 export const targetSchema = z.discriminatedUnion('kind', [webTargetSchema, apiTargetSchema, websocketTargetSchema, flutterTargetSchema]);
 export type TargetConfig = z.infer<typeof targetSchema>;
@@ -227,6 +230,13 @@ export const projectV2Schema = z
     scanning: z.object({secretExcludePaths: z.array(z.string()).default([]), apkExcludePaths: z.array(z.string()).default([])}).default({secretExcludePaths: [], apkExcludePaths: []}),
     requirements: z.string().max(10000).optional(),
     stackTags: z.array(stackTagSchema).max(20).default([]),
+    /** M7 target knowledge (SkillTree + Hermes memory), repo-relative under `targets/`; confined again at load time. */
+    knowledge: z.strictObject({
+      memoryFile: z.string().regex(/^targets\/[A-Za-z0-9_./-]{1,180}\.md$/).refine(p => !p.includes('..'), 'no ..').optional(),
+      skillsDir: z.string().regex(/^targets\/[A-Za-z0-9_./-]{1,180}$/).refine(p => !p.includes('..'), 'no ..').optional(),
+    }).optional(),
+    /** M8 user-facing Feature Map: maps product features to routes, backing API prefixes, key UI controls, BRD rules & missions. */
+    featureMap: z.array(featureMapEntrySchema).max(60).default([]),
     invariants: z.array(invariantSchema).max(100).default([]),
     suppressions: z.array(suppressionSchema).max(200).default([]),
     investigations: z.array(investigationRecipeSchema).max(40).default([]),
@@ -246,7 +256,7 @@ export const projectV2Schema = z
       if (!envs.has(s.environment)) ctx.addIssue({code: 'custom', message: `Unknown environment ${s.environment}`, path: ['schedules', i, 'environment']});
       for (const [j, job] of s.jobs.entries()) if (job.target && !targets.has(job.target)) ctx.addIssue({code: 'custom', message: `Unknown target ${job.target}`, path: ['schedules', i, 'jobs', j, 'target']});
     }
-    for (const key of ['invariants', 'suppressions', 'schedules', 'investigations'] as const) {
+    for (const key of ['featureMap', 'invariants', 'suppressions', 'schedules', 'investigations'] as const) {
       const ids = (project[key] as {id?: string; name?: string}[]).map(x => x.id ?? x.name);
       if (new Set(ids).size !== ids.length) ctx.addIssue({code: 'custom', message: `${key} ids must be unique`, path: [key]});
     }

@@ -9,6 +9,7 @@ import {repair} from '../repair/index.ts';
 import {web} from './web/index.ts';
 import {apiContract} from './api/contract.ts';
 import {apiAuthz} from './api/authz.ts';
+import {apiCoverage} from './api/coverage.ts';
 import {apiFuzz} from './api/fuzz.ts';
 import {apiRace} from './api/race.ts';
 import {infraSecurity} from './api/infra.ts';
@@ -19,12 +20,16 @@ import {flutterTest} from './flutter/matrix.ts';
 import {flutterJourneys} from './flutter/journeys.ts';
 import {flutterBuild} from './flutter/build.ts';
 import {mobileFlow} from './flutter/mobile.ts';
+import {mobileExplore} from './flutter/explore.ts';
 import {androidProfile} from './flutter/profile.ts';
 import {staticAnalysis} from './static/index.ts';
 import {diagnose} from './diagnose/index.ts';
 import {investigate} from './investigate/index.ts';
 import {uxReview} from './ux-review/index.ts';
+import {promptTune} from './tune/index.ts';
 import {apkAudit} from './apk/index.ts';
+import {sessionEngine} from '../sessions/manager.ts';
+import {reproGate} from './repro-gate.ts';
 
 import {admitJob, registerEngines, type EngineFn} from './registry.ts';
 
@@ -45,6 +50,7 @@ export const ENGINES = registerEngines([
   [m('web', 'observe', ['web'], 'Route x viewport matrix, quality checks and bounded explorer', {timeoutMinutes: 30, memoryMiB: 1024}), web as EngineFn],
   [m('api-contract', 'observe', ['api'], 'Live schema vs client call sites and committed specs', {timeoutMinutes: 10, memoryMiB: 512}), apiContract as EngineFn],
   [m('api-authz', 'mutating', ['api'], 'Four-role authentication/authorization matrix and IDOR probes', {timeoutMinutes: 20, memoryMiB: 512}), apiAuthz as EngineFn],
+  [m('api-coverage', 'mutating', ['api'], 'Full-catalog live OpenAPI operation sweep across primary and service schemas', {timeoutMinutes: 25, memoryMiB: 512}), apiCoverage as EngineFn],
   [m('api-fuzz', 'destructive', ['api'], 'Bounded Schemathesis shards in a container', {timeoutMinutes: 30, memoryMiB: 1024}, {containerEngine: true}), apiFuzz as EngineFn],
   [m('api-race', 'destructive', ['api'], 'Parallel identical requests against declared race probes', {timeoutMinutes: 10, memoryMiB: 256}), apiRace as EngineFn],
   [m('infra-security', 'observe', ['api'], 'Django/nginx/storage hardening and login abuse probes', {timeoutMinutes: 10, memoryMiB: 256}), infraSecurity as EngineFn],
@@ -56,11 +62,17 @@ export const ENGINES = registerEngines([
     (job, signal, ctx) => job.input?.mode === 'widget-journeys' ? flutterJourneys(job, signal, ctx) : flutterTest(job, signal, ctx)],
   [m('flutter-build', 'source', ['flutter'], 'Local dev APK build with the reviewed overlay and synthetic environment', {timeoutMinutes: 20, memoryMiB: 4096}, {flutterSdk: true}), flutterBuild as EngineFn],
   [m('mobile-flow', 'device', ['flutter'], 'Reviewed Maestro subset through the package-scoped broker', {timeoutMinutes: 15, memoryMiB: 512}, {device: true}), mobileFlow as EngineFn],
-  [m('android-profile', 'device', ['flutter'], 'Frame phases, memory and CPU on a granted local emulator', {timeoutMinutes: 3, memoryMiB: 256}, {device: true}), androidProfile],
+  [m('mobile-explore', 'device', ['flutter'], 'Screen-graph, fast-check and AI-assisted mobile exploration with independent oracles', {timeoutMinutes: 25, memoryMiB: 1024}, {device: true}), mobileExplore as EngineFn],
+  [m('android-profile', 'device', ['flutter'], 'Frame phases, memory and CPU on a granted physical device or ta-* emulator', {timeoutMinutes: 3, memoryMiB: 256}, {device: true}), androidProfile],
   [m('static-analysis', 'observe', ['project'], 'Semgrep plus stack-native analyzers on a private export', {timeoutMinutes: 20, memoryMiB: 2048}), staticAnalysis as EngineFn],
   [m('diagnose', 'model', ['project'], 'Read-only cross-repo diagnosis of open incidents with grounded citations', {timeoutMinutes: 30, memoryMiB: 512}, {modelGateway: true}), diagnose as EngineFn],
   [m('investigate', 'model', ['project'], 'Reviewed local probes with separately grounded model synthesis', {timeoutMinutes: 15, memoryMiB: 1024}, {modelGateway: true}), investigate],
   [m('ux-review', 'model', ['project'], 'Two-pass visual UX review of stored web and Flutter screenshots', {timeoutMinutes: 30, memoryMiB: 1024}, {modelGateway: true}), uxReview as EngineFn],
+  [m('session-web', 'mutating', ['web'], 'M9 warm interactive web session for the developer MCP (preview steps, locator cache, oracles)', {timeoutMinutes: 60, memoryMiB: 768}), sessionEngine as EngineFn],
+  [m('session-mobile', 'device', ['flutter'], 'M9 warm interactive Flutter/Android session for the developer MCP (DeviceBroker + bridge)', {timeoutMinutes: 60, memoryMiB: 512}, {device: true}), sessionEngine as EngineFn],
+  [m('repro-gate', 'mutating', ['web', 'api', 'project'], 'M9 Clean-Room Reproducer Gate for web/API candidates (fresh context, 0-model replay)', {timeoutMinutes: 30, memoryMiB: 768}), reproGate as EngineFn],
+  [m('repro-gate-mobile', 'device', ['flutter', 'project'], 'M9 Clean-Room Reproducer Gate for Flutter candidates (cleared app data, 0-model replay)', {timeoutMinutes: 45, memoryMiB: 512}, {device: true}), reproGate as EngineFn],
+  [m('prompt-tune', 'model', ['project'], 'Offline Harness² prompt probes: golden floor, decision-point corpus replay, guidance proposals', {timeoutMinutes: 30, memoryMiB: 256}, {modelGateway: true}), promptTune as EngineFn],
   [m('apk-audit', 'observe', ['flutter'], 'Deterministic manifest, signing and bundled-content audit of a local APK', {timeoutMinutes: 20, memoryMiB: 2048}), apkAudit as EngineFn],
 ]);
 

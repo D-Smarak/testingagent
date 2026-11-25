@@ -6,12 +6,22 @@ export function redactText(s: string): string {
   return s
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED-JWT]')
     .replace(/\bsk-(?:or-v1-)?[a-zA-Z0-9_-]{12,}\b/g, '[REDACTED]')
+    .replace(/\bxpl_[A-Za-z0-9._-]{12,}/g, '[REDACTED-EXPLABS-KEY]')
     .replace(/\bAIza[0-9A-Za-z_-]{30,}/g, '[REDACTED-GOOGLE-KEY]')
     .replace(/\bAQ\.[0-9A-Za-z_-]{30,}/g, '[REDACTED-GOOGLE-KEY]')
     .replace(/((?:Bearer|Token|Basic)\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED-EMAIL]')
-    // Phone numbers, but not ISO dates/times ("2026-11-21 03:50:32" in log lines is evidence, not PII).
-    .replace(/(?<![\w/.:-])\+?\d[\d -]{8,14}\d(?![\w/.:-])/g, m => (/^\d{4}-\d{2}-\d{2}(?:[ T]\d{2})?$/.test(m) ? m : '[REDACTED-PHONE]'));
+    // Phone numbers, preserving ISO dates/times, epoch ms timestamps, and Android logcat PID/TID headers.
+    .replace(/(?<![\w/.:-])\+?\d[\d -]{8,14}\d(?![\w/.:-])/g, (m, offset: number, full: string) => {
+      if (/^\d{4}-\d{2}-\d{2}(?:[ T]\d{2})?$/.test(m)) return m;
+      // Preserve 13-digit Unix epoch ms timestamps (e.g. 1763954123456).
+      if (/^1[6-9]\d{11}$/.test(m)) return m;
+      // Preserve Android logcat "<epoch.ms> <pid> <tid> <level>" header pairs.
+      const before = full.slice(Math.max(0, offset - 20), offset);
+      const after = full.slice(offset + m.length, offset + m.length + 12);
+      if (/\d{9,10}\.\d{3}\s+$/.test(before) && /^\s+[VDIWEFA]\s/.test(after)) return m;
+      return '[REDACTED-PHONE]';
+    });
 }
 
 export function redactHeaders(headers: Record<string, string> | {name: string; value: string}[]) {
@@ -22,8 +32,19 @@ export function redactHeaders(headers: Record<string, string> | {name: string; v
 export function redactJson(value: unknown, depth = 0): unknown {
   if (depth > 12) return '[TRUNCATED]';
   if (Array.isArray(value)) return value.slice(0, 50).map(v => redactJson(v, depth + 1));
-  if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, SENSITIVE_KEY.test(k) && v !== null && typeof v !== 'object' ? '[REDACTED]' : redactJson(v, depth + 1)]));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => {
+        if (SENSITIVE_KEY.test(k) && v !== null) {
+          if (typeof v !== 'object') return [k, '[REDACTED]'];
+          if (Array.isArray(v)) {
+            return [k, v.slice(0, 50).map(item => (item !== null && typeof item !== 'object' ? '[REDACTED]' : redactJson(item, depth + 1)))];
+          }
+        }
+        return [k, redactJson(v, depth + 1)];
+      }),
+    );
+  }
   return typeof value === 'string' ? redactText(value) : value;
 }
 
@@ -55,8 +76,21 @@ export function redactHar(har: any) {
 export function redactUrl(url: string) {
   try {
     const u = new URL(url);
-    for (const [k] of u.searchParams) if (SENSITIVE_KEY.test(k)) u.searchParams.set(k, '[REDACTED]');
-    return u.toString();
+    if (u.username) u.username = 'REDACTED';
+    if (u.password) u.password = 'REDACTED';
+    for (const [k, v] of [...u.searchParams.entries()]) {
+      if (SENSITIVE_KEY.test(k)) u.searchParams.set(k, '[REDACTED]');
+      else u.searchParams.set(k, redactText(v));
+    }
+    if (u.hash) {
+      const frag = u.hash.slice(1);
+      if (SENSITIVE_KEY.test(frag) || /(?:access_token|id_token|token|code|secret)=/i.test(frag)) {
+        u.hash = '#[REDACTED]';
+      } else {
+        u.hash = '#' + redactText(frag);
+      }
+    }
+    return redactText(u.toString());
   } catch {
     return redactText(url);
   }

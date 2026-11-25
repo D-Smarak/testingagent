@@ -54,14 +54,15 @@ export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: As
       const details = {probe: a.probe, signature: a.signature?.slice(0, 2000), evidenceRefs: a.evidenceRefs ?? [], jobId: job.id};
       const row = (
         await c.query(
-          `INSERT INTO incidents(id,project_id,job_id,fingerprint,title,status,details,fingerprint_version,environment_id,surface,location,device_profile,defect_class,signature,probe_key,severity,occurrence_count,first_seen_at,last_seen_at,last_job_id)
-           VALUES($1,$2,$3,$4,$5,'detected',$6,2,$7,$8,$9,$10,$11,$12,$13,$14,1,now(),now(),$3)
+          `INSERT INTO incidents(id,project_id,job_id,fingerprint,title,status,kanban_stage,details,fingerprint_version,environment_id,surface,location,device_profile,defect_class,signature,probe_key,severity,occurrence_count,first_seen_at,last_seen_at,last_job_id)
+           VALUES($1,$2,$3,$4,$5,'detected','triage',$6,2,$7,$8,$9,$10,$11,$12,$13,$14,1,now(),now(),$3)
            ON CONFLICT(fingerprint) DO UPDATE SET
              job_id=excluded.job_id, last_job_id=excluded.last_job_id, details=excluded.details,
              severity=COALESCE($15, incidents.severity), title=CASE WHEN $16 THEN excluded.title ELSE incidents.title END,
              occurrence_count=incidents.occurrence_count+1, last_seen_at=now(), updated_at=now(),
              reopen_count=incidents.reopen_count+CASE WHEN incidents.status='resolved' THEN 1 ELSE 0 END,
              resolved_by_job_id=CASE WHEN incidents.status='resolved' THEN NULL ELSE incidents.resolved_by_job_id END,
+             kanban_stage=CASE WHEN incidents.status='resolved' THEN 'triage' ELSE incidents.kanban_stage END,
              status=CASE WHEN incidents.status='resolved' THEN 'detected' ELSE incidents.status END
            RETURNING id, (xmax<>0) AS existed, reopen_count`,
           [crypto.randomUUID(), job.project_id, job.id, fingerprint, title, details, job.environment_id, a.probe.surface, a.probe.location, a.probe.deviceProfile, a.probe.defectClass, a.signature ? normalizeSignature(a.signature) : null, probeKey, a.severity ?? 'P2', a.severity ?? null, !!a.title],
@@ -71,7 +72,7 @@ export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: As
       const suppression = matchSuppression(suppressions, a.probe);
       if (suppression) {
         const changed = await c.query(
-          `UPDATE incidents SET status='dismissed', updated_at=now(), resolution=COALESCE(resolution,'{}')||jsonb_build_object('dismissedBy','spec-sheet','suppression',$2::text,'reason',$3::text,'approvedBy',$4::text,'approvedAt',$5::text)
+          `UPDATE incidents SET status='dismissed', kanban_stage='resolved', updated_at=now(), resolution=COALESCE(resolution,'{}')||jsonb_build_object('dismissedBy','spec-sheet','suppression',$2::text,'reason',$3::text,'approvedBy',$4::text,'approvedAt',$5::text)
            WHERE id=$1 AND status<>'dismissed' RETURNING id`, [row.id, suppression.id, suppression.reason, suppression.approvedBy, suppression.approvedAt]);
         if (changed.rowCount) await audit(c, 'spec-sheet', 'incident.suppress', row.id, {suppression: suppression.id, jobId: job.id});
         summary.suppressed++;
@@ -96,9 +97,9 @@ export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: As
 
 export async function resolveProbe(c: pg.PoolClient, job: Job, probeKey: string) {
   const r = await c.query(
-    `UPDATE incidents SET status='resolved', resolved_by_job_id=$2::uuid, updated_at=now(),
+    `UPDATE incidents SET status='resolved', kanban_stage='resolved', resolved_by_job_id=$2::uuid, updated_at=now(),
        resolution=COALESCE(resolution,'{}')||jsonb_build_object('verificationJob',$2::text,'probeKey',$3::text)
-     WHERE project_id=$1 AND probe_key=$3 AND fingerprint_version=2 AND status<>'resolved'
+     WHERE project_id=$1 AND probe_key=$3 AND fingerprint_version=2 AND status NOT IN ('resolved', 'dismissed')
        AND NOT EXISTS (SELECT 1 FROM job_assertions ja WHERE ja.job_id=$2::uuid AND ja.probe_key=$3 AND ja.status IN ('failed','blocked'))`,
     [job.project_id, job.id, probeKey],
   );
@@ -119,10 +120,10 @@ export async function resolveDeferredPasses(c: pg.PoolClient, job: Job, assertio
  */
 export async function resolveLegacy(c: pg.PoolClient, job: {id: string; project_id: string; engine: string; input: any; environment_id: string | null}, summary: string) {
   const r = await c.query(
-    `UPDATE incidents i SET status='resolved', resolved_by_job_id=$2::uuid, updated_at=now(),
+    `UPDATE incidents i SET status='resolved', kanban_stage='resolved', resolved_by_job_id=$2::uuid, updated_at=now(),
        resolution=COALESCE(i.resolution,'{}')||jsonb_build_object('verificationJob',$2::text,'summary',$3::text)
      FROM jobs original
-     WHERE i.job_id=original.id AND i.project_id=$1 AND i.status<>'resolved' AND i.fingerprint_version=1
+     WHERE i.job_id=original.id AND i.project_id=$1 AND i.status NOT IN ('resolved', 'dismissed') AND i.fingerprint_version=1
        AND original.engine=$4 AND COALESCE(original.input->>'case','')=$5
        AND original.environment_id IS NOT DISTINCT FROM $6::uuid`,
     [job.project_id, job.id, summary, job.engine, String(job.input?.case || ''), job.environment_id],

@@ -3,8 +3,9 @@ import zlib from 'node:zlib';
 import type pg from 'pg';
 import {redact} from '../config.ts';
 import {setting} from '../db/settings.ts';
-import {accountQuotaExhausted, catalogEntry, providerError, providerSend, quotas, rememberSignatures, setQuota} from '../models.ts';
+import {accountQuotaExhausted, catalogEntry, decisionRequest, explabsRateLimit, providerError, providerSend, quotas, rememberSignatures, setQuota} from '../models.ts';
 import {ROUTER_MODEL, providerOf, type ModelProbe} from '../../../../packages/contracts/src/models.ts';
+import {decisionAnswersAsArgs, goldenCaseAsDecision, scoreCase, type GoldenCase} from '../../../../packages/contracts/src/golden.ts';
 
 /** A solid-colour PNG generated in memory, so the vision probe needs no file and leaks nothing. */
 export function solidPng(size: number, rgb: [number, number, number]) {
@@ -51,13 +52,17 @@ async function call(pool: pg.Pool, model: string, content: any[], timeoutMs: num
     const status = r.ok ? 'settled' : 'failed';
     const provider = providerOf(model);
     await pool.query('UPDATE model_usage SET status=$2,actual_usd=$3,input_tokens=$4,output_tokens=$5,outcome=$6,error=$7 WHERE id=$1', [
-      id, status, provider === 'aistudio' ? 0 : Number(json.usage?.cost ?? 0) || 0, json.usage?.prompt_tokens ?? 0, json.usage?.completion_tokens ?? 0,
+      id, status, provider === 'aistudio' || provider === 'explabs' ? 0 : Number(json.usage?.cost ?? 0) || 0, json.usage?.prompt_tokens ?? 0, json.usage?.completion_tokens ?? 0,
       r.ok ? 'probe' : 'probe:' + r.status, r.ok ? null : redact(JSON.stringify(providerError(json))).slice(0, 300),
     ]);
-    const quota = provider === 'openrouter' && r.status === 429 ? accountQuotaExhausted(json) : undefined;
-    if (quota) setQuota('openrouter', quota, pool);
+    const quota = provider === 'openrouter' && r.status === 429
+      ? accountQuotaExhausted(json)
+      : provider === 'explabs' && (r.status === 429 || r.status === 402)
+        ? explabsRateLimit(json, Date.now(), r.status).accountQuota
+        : undefined;
+    if (quota) setQuota(provider === 'explabs' ? 'explabs' : 'openrouter', quota, pool);
     if (r.ok && provider === 'aistudio') rememberSignatures(null, json);
-    if (!r.ok) return {ok: false as const, error: quota ? `account quota exhausted until ${new Date(quota.until).toISOString()}` : `HTTP ${r.status}: ` + redact(JSON.stringify(providerError(json))).slice(0, 200), ms: Date.now() - started, args: undefined, value: undefined};
+    if (!r.ok) return {ok: false as const, quotaExhausted: !!quota, error: quota ? `account quota exhausted until ${new Date(quota.until).toISOString()}` : `HTTP ${r.status}: ` + redact(JSON.stringify(providerError(json))).slice(0, 200), ms: Date.now() - started, args: undefined, value: undefined};
     const args = json.choices?.[0]?.message?.tool_calls?.find((t: any) => t.function?.name === tool.function.name)?.function?.arguments;
     let value: string | undefined, parsed: any;
     try {
@@ -100,7 +105,11 @@ export async function probeModel(pool: pg.Pool, model: string, opts: {image?: bo
   const timeoutMs = opts.timeoutMs ?? 90_000;
   const text = await call(pool, model, [{type: 'text', text: 'Bounded integration probe. Call record_probe exactly once with value READY.'}], timeoutMs);
   probe.latencyMs = text.ms;
-  if (!text.ok) return done({...probe, error: text.error});
+  if (!text.ok) {
+    // Do not overwrite an earlier passing probe when a mid-probe call hits account-wide daily quota.
+    if (text.quotaExhausted) return {...probe, error: text.error};
+    return done({...probe, error: text.error});
+  }
   probe.structuredVerdict = text.value === 'READY';
   if (opts.image && probe.image) {
     const png = solidPng(32, [220, 20, 20]).toString('base64');
@@ -108,29 +117,27 @@ export async function probeModel(pool: pg.Pool, model: string, opts: {image?: bo
       {type: 'text', text: 'Bounded integration probe. The image is one solid colour. Call record_probe with value set to that colour as one lowercase English word.'},
       {type: 'image_url', image_url: {url: 'data:image/png;base64,' + png}},
     ], timeoutMs);
+    if (!vision.ok && vision.quotaExhausted) return {...probe, error: 'image: ' + vision.error};
     probe.imageVerdict = vision.ok && /\bred\b/i.test(vision.value ?? '');
     if (!vision.ok) probe.error = 'image: ' + vision.error;
   }
   probe.pass = probe.zeroPrice && probe.structuredVerdict && (!opts.image || probe.imageVerdict === true);
   if (!probe.pass && !probe.error) probe.error = probe.structuredVerdict ? 'Image verdict wrong or missing' : 'Forced structured verdict missing or wrong';
-  // AI Studio has no capability catalog: pin what the live probe proved, so the gateway can match tier requirements.
-  if (providerOf(model) === 'aistudio' && probe.structuredVerdict) {
-    const name = model.slice('aistudio/'.length);
+  // Providers without a capability catalog: pin what the live probe proved, preserving prior image=true on text-only re-probes.
+  if ((providerOf(model) === 'aistudio' || providerOf(model) === 'explabs') && probe.structuredVerdict) {
+    const p = providerOf(model);
+    const name = model.slice((p + '/').length);
+    const pinnedImage = opts.image ? probe.imageVerdict === true : Boolean(probe.image);
     await pool.query("INSERT INTO settings(key,value) VALUES('modelProviders','{}') ON CONFLICT DO NOTHING");
-    await pool.query(`UPDATE settings SET value=jsonb_set(COALESCE(value,'{}'::jsonb),'{aistudio}',COALESCE(value->'aistudio','{}'::jsonb)||
-      jsonb_build_object('models',COALESCE(value->'aistudio'->'models','{}'::jsonb)||jsonb_build_object($1::text,$2::jsonb))) WHERE key='modelProviders'`,
-      [name, JSON.stringify({tools: true, toolChoice: true, image: probe.imageVerdict === true})]);
+    await pool.query(`UPDATE settings SET value=jsonb_set(COALESCE(value,'{}'::jsonb),ARRAY[$3::text],COALESCE(value->$3,'{}'::jsonb)||
+      jsonb_build_object('models',COALESCE(value->$3->'models','{}'::jsonb)||jsonb_build_object($1::text,$2::jsonb))) WHERE key='modelProviders'`,
+      [name, JSON.stringify({tools: true, toolChoice: true, image: pinnedImage}), p]);
   }
   return done(probe);
 }
 
-export type GoldenCase = {id: string; task: string; input: string; fields: Record<string, string[]>; expected: Record<string, string[]>};
-
-/** A case passes only when every expected field holds one of its accepted values. Missing/invalid output fails. */
-export function scoreCase(c: Pick<GoldenCase, 'expected'>, args: Record<string, unknown> | undefined) {
-  if (!args) return false;
-  return Object.entries(c.expected).every(([field, accepted]) => accepted.includes(String(args[field])));
-}
+export type {GoldenCase} from '../../../../packages/contracts/src/golden.ts';
+export {scoreCase} from '../../../../packages/contracts/src/golden.ts';
 
 /**
  * Frozen golden benchmark for a free candidate (before tier promotion). Each case is a forced structured verdict
@@ -168,5 +175,42 @@ export async function benchmarkModel(pool: pg.Pool, model: string, suite: {versi
     inconclusive: results.length - conclusive.length, complete, passed, score: complete ? Number((passed / suite.cases.length).toFixed(2)) : null, results};
   await pool.query("INSERT INTO settings(key,value) VALUES('modelBenchmarks','{}') ON CONFLICT DO NOTHING");
   await pool.query("UPDATE settings SET value=value||jsonb_build_object($1::text,$2::jsonb) WHERE key='modelBenchmarks'", [model, JSON.stringify({...summary, results: results.map(({id, pass, inconclusive, error}) => ({id, pass, inconclusive, error}))})]);
+  return summary;
+}
+
+/**
+ * M7 golden-decision benchmark: the frozen golden suite graded through a System One decision model (`/v1/systemone`).
+ * Each enum field becomes one `choice` question; scoring reuses `scoreCase`. Calls are paced under the provider's
+ * per-model RPM limit. Rate limits/quota/transport errors are inconclusive (no score). Stored in `decisionBenchmarks`.
+ */
+export async function benchmarkDecisionModel(pool: pg.Pool, model: string, suite: {version: number; cases: GoldenCase[]; sha256: string},
+  opts: {paceMs?: number; decide?: typeof decisionRequest} = {}) {
+  const call = opts.decide ?? decisionRequest;
+  const paceMs = opts.paceMs ?? 6500;
+  const results: {id: string; pass: boolean; inconclusive?: boolean; error?: string; ms: number; inputTokens?: number; outputTokens?: number; answer?: Record<string, unknown>}[] = [];
+  for (const [i, c] of suite.cases.entries()) {
+    if (i && paceMs) await new Promise(r => setTimeout(r, paceMs));
+    const started = Date.now();
+    try {
+      const {state, questions} = goldenCaseAsDecision(c);
+      const res: any = await call(null, {model, state, questions}, {pool});
+      const args = decisionAnswersAsArgs(res?.answers);
+      results.push({id: c.id, pass: scoreCase(c, args), ms: Date.now() - started, answer: args,
+        inputTokens: Number(res?.usage?.input_tokens ?? 0), outputTokens: Number(res?.usage?.output_tokens ?? res?.usage?.completion_tokens ?? 0)});
+    } catch (e: any) {
+      const error = redact(String(e?.message ?? e)).slice(0, 240);
+      const status = Number(e?.statusCode ?? 0);
+      results.push({id: c.id, pass: false, error, inconclusive: status === 429 || status === 402 || status >= 500 || benchmarkInconclusive(error), ms: Date.now() - started});
+    }
+  }
+  const conclusive = results.filter(r => !r.inconclusive);
+  const complete = conclusive.length === suite.cases.length;
+  const passed = results.filter(r => r.pass).length;
+  const summary = {model, endpoint: '/v1/systemone', suiteVersion: suite.version, suiteSha256: suite.sha256, at: new Date().toISOString(), cases: results.length, ran: conclusive.length,
+    inconclusive: results.length - conclusive.length, complete, passed, score: complete ? Number((passed / suite.cases.length).toFixed(2)) : null,
+    outputTokens: results.reduce((n, r) => n + (r.outputTokens ?? 0), 0), inputTokens: results.reduce((n, r) => n + (r.inputTokens ?? 0), 0), results};
+  await pool.query("INSERT INTO settings(key,value) VALUES('decisionBenchmarks','{}') ON CONFLICT DO NOTHING");
+  await pool.query("UPDATE settings SET value=COALESCE(value,'{}'::jsonb)||jsonb_build_object($1::text,$2::jsonb) WHERE key='decisionBenchmarks'",
+    [model, JSON.stringify({...summary, results: results.map(({id, pass, inconclusive, error}) => ({id, pass, inconclusive, error}))})]);
   return summary;
 }

@@ -3,7 +3,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {Readable} from 'node:stream';
 import {spawn} from 'node:child_process';
+import {Agent, fetch as undiciFetch} from 'undici';
 import {root, state, workerConfig} from './config.ts';
+import {redactText} from './shared/redact.ts';
 
 export {root, state} from './config.ts';
 export const toolBin = path.join(root, '.tools/bin');
@@ -11,11 +13,7 @@ export const adb = workerConfig.adb;
 export const sdk = workerConfig.androidSdk;
 export const javaHome = path.join(root, '.tools/jdk17');
 
-export const safeText = (s: string) =>
-  s
-    .replace(/\bsk-(?:or-v1-)?[a-zA-Z0-9_-]{12,}\b/g, '[REDACTED]')
-    .replace(/(Bearer\s+)[a-zA-Z0-9._-]+/gi, '$1[REDACTED]')
-    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED-JWT]');
+export const safeText = (s: string) => redactText(s);
 
 /** Environment variables a child may inherit. Everything else in the caller's environment is dropped. */
 const ENV_ALLOW = new Set([
@@ -162,15 +160,62 @@ export function credentials(): WorkerCredentials {
   return JSON.parse(fs.readFileSync(path.join(root, '.secrets/worker.json'), 'utf8'));
 }
 
-export async function api(url: string, body?: unknown, job?: any, method?: string) {
-  const c = credentials();
+/**
+ * M9: one keep-alive connection pool for every worker → coordinator call (lease long-polls, heartbeats, step events,
+ * results), instead of a fresh TCP handshake per request. Loopback coordinator only; no proxy, no TLS change.
+ */
+export const coordinatorAgent = new Agent({keepAliveTimeout: 30_000, keepAliveMaxTimeout: 60_000, connections: 16, pipelining: 1});
+
+let cachedCredentials: {value: WorkerCredentials; mtimeMs: number} | undefined;
+/** Worker credentials, re-read only when the file changes (M8 read and parsed it on every API call). */
+function workerCredentials(): WorkerCredentials {
+  const file = path.join(root, '.secrets/worker.json');
+  const mtimeMs = fs.statSync(file).mtimeMs;
+  if (!cachedCredentials || cachedCredentials.mtimeMs !== mtimeMs) cachedCredentials = {value: credentials(), mtimeMs};
+  return cachedCredentials.value;
+}
+
+export async function api(url: string, body?: unknown, job?: any, method?: string, opts: {timeoutMs?: number; signal?: AbortSignal} = {}) {
+  const c = workerCredentials();
   const headers: Record<string, string> = {Authorization: 'Bearer ' + c.token};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (job) headers['x-job-fence'] = job.fence;
-  const r = await fetch(c.server + url, {method: method || (body === undefined ? 'GET' : 'POST'), headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000)});
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? 20000);
+  const r = await undiciFetch(c.server + url, {method: method || (body === undefined ? 'GET' : 'POST'), headers, body: body === undefined ? undefined : JSON.stringify(body),
+    signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout, dispatcher: coordinatorAgent});
   const result: any = await r.json();
   if (!r.ok) throw Error(result.error || 'Worker API ' + r.status);
   return result;
+}
+
+/**
+ * M9 live step progress (`POST /api/v1/worker/step-event`). Fire-and-forget: progress streaming must never slow or fail
+ * a step, so errors are swallowed and at most one in-flight request per job is queued (older updates are coalesced).
+ */
+const stepQueues = new Map<string, {busy: boolean; next?: Record<string, unknown>}>();
+export function stepEvent(job: any, step: Record<string, unknown>) {
+  if (!job?.id || !job?.fence) return;
+  const q = stepQueues.get(job.id) ?? {busy: false};
+  stepQueues.set(job.id, q);
+  if (q.busy) {
+    q.next = step;
+    return;
+  }
+  q.busy = true;
+  const send = (value: Record<string, unknown>) => {
+    api('/api/v1/worker/step-event', {jobId: job.id, fence: job.fence, step: value}, undefined, undefined, {timeoutMs: 5000})
+      .catch(() => undefined)
+      .finally(() => {
+        const pending = q.next;
+        q.next = undefined;
+        if (pending) send(pending);
+        else {
+          q.busy = false;
+          stepQueues.delete(job.id);
+        }
+      });
+  };
+  send(step);
 }
 
 /** Stream an evidence file to the coordinator; the coordinator verifies size and sha256 in flight. */

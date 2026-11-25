@@ -1,0 +1,43 @@
+{
+  "note": "Human-owned Harness\u00b2 immutability lock. The tutor refuses to run when a tracked file here has uncommitted changes, and invalidates a run if any file's sha256 changes between start and end. Guardrails and independent oracles are never Harness\u00b2 components.",
+  "files": [
+    "packages/contracts/src/policy.ts",
+    "packages/contracts/src/android.ts",
+    "packages/worker/src/android/broker.ts",
+    "packages/worker/src/android/avd-display.ts",
+    "packages/worker/src/shared/untrusted.ts",
+    "packages/worker/src/repair/diff-guard.ts",
+    "packages/worker/src/engines/flutter/explore-oracles.ts",
+    "packages/worker/src/engines/flutter/explore-missions.ts",
+    "packages/worker/src/engines/flutter/fault-ux.ts",
+    "packages/contracts/src/reproducer.ts",
+    "packages/worker/src/engines/web/reproducer-gate.ts",
+    "packages/worker/src/engines/flutter/reproducer-gate.ts",
+    "packages/worker/src/engines/repro-gate.ts",
+    "packages/worker/src/shared/anti-flake.ts",
+    "packages/worker/src/android/adb-socket.ts",
+    "packages/worker/src/sessions/oracles.ts",
+    "packages/contracts/src/oracle-expr.ts",
+    "packages/contracts/src/experiments.ts",
+    "apps/coordinator/src/services/leases.ts",
+    "packages/integrations/src/dev-mcp.ts",
+    "scripts/arch-guard.ts",
+    "tests/golden/cases.json",
+    "tests/golden/cases.sha256",
+    "scripts/harness2/locked-files.json"
+  ],
+  "lockedPromptConstants": [
+    "packages/worker/src/shared/untrusted.ts#UNTRUSTED_RULE",
+    "packages/worker/src/engines/flutter/explore-ai.ts#buildAiExplorePrompt (every system line except ...resolveExplorerGuidance())",
+    "packages/worker/src/engines/flutter/explore-ai.ts#MOBILE_EXPLORE_AI_SCHEMA, MOBILE_EXPLORE_AI_MULTISTEP_SCHEMA"
+  ],
+  "tunableComponents": {
+    "explorer-guidance": "packages/worker/src/engines/flutter/explore-ai.ts#EXPLORER_GUIDANCE (live in M7; applied at run time via job input guidanceOverride)",
+    "tool-descriptions": "declared, not yet tunable in M7",
+    "target-memory": "targets/<app>/MEMORY.md human sections (declared, not yet tunable in M7)",
+    "target-skills": "targets/<app>/skills/*.md bodies (declared, not yet tunable in M7)",
+    "locator-weights": "packages/contracts/src/locator-cache.ts#DEFAULT_SIGNAL_WEIGHTS, LOCATOR_THRESHOLDS (M9 Harness\u00b2 v2; candidate_ready promotion cards only)",
+    "compaction-heuristics": "packages/worker/src/shared/compact.ts thresholds (declared M9; evaluated offline)",
+    "memory-distillation": "execution_memory distillation heuristics (declared M9)"
+  }
+}

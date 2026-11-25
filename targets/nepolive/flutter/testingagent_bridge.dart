@@ -21,9 +21,59 @@ RouterDelegate<Object?>? _delegate;
 String? _lastRoute;
 SemanticsHandle? _semantics;
 
+class TaDisplayOverrides {
+  const TaDisplayOverrides({this.textScale, this.brightness});
+  final double? textScale;
+  final Brightness? brightness;
+}
+
+final ValueNotifier<TaDisplayOverrides> taDisplayOverrides =
+    ValueNotifier<TaDisplayOverrides>(const TaDisplayOverrides());
+
+class TestingAgentDisplayHost extends StatelessWidget {
+  const TestingAgentDisplayHost({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<TaDisplayOverrides>(
+      valueListenable: taDisplayOverrides,
+      builder: (context, ov, _) {
+        final mq = MediaQuery.maybeOf(context);
+        if (mq == null || (ov.textScale == null && ov.brightness == null)) {
+          return child;
+        }
+        return MediaQuery(
+          data: mq.copyWith(
+            textScaler: ov.textScale != null
+                ? TextScaler.linear(ov.textScale!)
+                : mq.textScaler,
+            platformBrightness: ov.brightness ?? mq.platformBrightness,
+          ),
+          child: child,
+        );
+      },
+    );
+  }
+}
+
 void installTestingAgentBridge() {
   if (_installed || kReleaseMode) return;
   _installed = true;
+  // Preserve exception type/message even in --profile builds where Flutter strips full diagnostics.
+  final prevOnError = FlutterError.onError;
+  FlutterError.onError = (FlutterErrorDetails details) {
+    try {
+      final ex = details.exception;
+      final summary = '${ex.runtimeType}: ${details.exceptionAsString()}'.replaceAll(RegExp(r'\s+'), ' ');
+      debugPrint('TA_FLUTTER_ERROR ${summary.length > 260 ? summary.substring(0, 260) : summary}');
+    } catch (_) {}
+    if (prevOnError != null) {
+      prevOnError(details);
+    } else {
+      FlutterError.presentError(details);
+    }
+  };
   // Route logging: attach to the router's delegate once the app has built one; a cheap poll catches rebuilds.
   Timer.periodic(const Duration(milliseconds: 750), (_) => _watchRouter());
   developer.registerExtension('ext.testingagent.route', (method, params) async =>
@@ -40,7 +90,89 @@ void installTestingAgentBridge() {
     if (text == null || text.isEmpty || text.length > 500) {
       return developer.ServiceExtensionResponse.error(developer.ServiceExtensionResponse.invalidParams, 'text is required');
     }
-    return developer.ServiceExtensionResponse.result(jsonEncode(_enterText(text)));
+    try {
+      return developer.ServiceExtensionResponse.result(jsonEncode(_enterText(text)));
+    } catch (error) {
+      return developer.ServiceExtensionResponse.result(jsonEncode({'entered': false, 'reason': '${error.runtimeType}'}));
+    }
+  });
+  developer.registerExtension('ext.testingagent.routes', (method, params) async {
+    try {
+      final list = _collectRegisteredRoutes();
+      return developer.ServiceExtensionResponse.result(jsonEncode({'count': list.length, 'routes': list}));
+    } catch (error) {
+      return developer.ServiceExtensionResponse.error(developer.ServiceExtensionResponse.extensionError, 'routes unavailable: ${error.runtimeType}');
+    }
+  });
+  developer.registerExtension('ext.testingagent.navigate', (method, params) async {
+    final location = params['location'];
+    if (location == null || !location.startsWith('/') || location.length > 240) {
+      return developer.ServiceExtensionResponse.error(developer.ServiceExtensionResponse.invalidParams, 'location must start with / (max 240 chars)');
+    }
+    final mode = params['mode'] == 'push' ? 'push' : 'go';
+    try {
+      return developer.ServiceExtensionResponse.result(jsonEncode(await _navigate(location, mode)));
+    } catch (error) {
+      final msg = '${error.runtimeType}: $error';
+      return developer.ServiceExtensionResponse.result(jsonEncode({
+        'navigated': false,
+        'requested': location,
+        'route': _currentRoute(),
+        'error': msg.length > 200 ? msg.substring(0, 200) : msg,
+      }));
+    }
+  });
+  developer.registerExtension('ext.testingagent.uiHealth', (method, params) async {
+    try {
+      return developer.ServiceExtensionResponse.result(jsonEncode(_uiHealthSnapshot()));
+    } catch (error) {
+      return developer.ServiceExtensionResponse.error(
+        developer.ServiceExtensionResponse.extensionError,
+        'uiHealth unavailable: ${error.runtimeType}',
+      );
+    }
+  });
+  // M9: one round-trip step observation (route + semantics + optional uiHealth + lifecycle), replacing 2-3 serial RPCs.
+  // `lifecycleResumed` lets the host skip a redundant `dumpsys` for read-only observation; mutating actions still run
+  // the host's fail-closed foreground + focused-window checks.
+  developer.registerExtension('ext.testingagent.stepSnapshot', (method, params) async {
+    try {
+      final semantics = await _semanticsSnapshot();
+      final views = RendererBinding.instance.renderViews;
+      final view = views.isEmpty ? null : views.first.flutterView;
+      final ratio = view?.devicePixelRatio ?? 1.0;
+      return developer.ServiceExtensionResponse.result(jsonEncode({
+        'route': semantics['route'],
+        'devicePixelRatio': ratio,
+        'viewport': {
+          'width': view == null ? 0 : (view.physicalSize.width / ratio).round(),
+          'height': view == null ? 0 : (view.physicalSize.height / ratio).round(),
+        },
+        'nodes': semantics['nodes'],
+        'uiHealth': params['uiHealth'] == 'true' ? _uiHealthSnapshot() : null,
+        // Keyboard state as the app itself sees it (physical px): replaces a 4+ s, 670 KB `dumpsys input_method` per step.
+        'ime': {
+          'insetBottom': view == null ? 0 : view.viewInsets.bottom.round(),
+          'shown': view != null && view.viewInsets.bottom > 0,
+          'physicalHeight': view == null ? 0 : view.physicalSize.height.round(),
+          'physicalWidth': view == null ? 0 : view.physicalSize.width.round(),
+        },
+        'lifecycleResumed': WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+        'timestampMs': DateTime.now().millisecondsSinceEpoch,
+      }));
+    } catch (error) {
+      return developer.ServiceExtensionResponse.error(developer.ServiceExtensionResponse.extensionError, 'stepSnapshot unavailable: ${error.runtimeType}');
+    }
+  });
+  developer.registerExtension('ext.testingagent.setDisplayOverrides', (method, params) async {
+    try {
+      return developer.ServiceExtensionResponse.result(jsonEncode(await _setDisplayOverrides(params)));
+    } catch (error) {
+      return developer.ServiceExtensionResponse.error(
+        developer.ServiceExtensionResponse.extensionError,
+        'setDisplayOverrides failed: ${error.runtimeType}',
+      );
+    }
   });
 }
 
@@ -59,7 +191,7 @@ Element? _find(bool Function(Element element) test) {
   return found;
 }
 
-void _watchRouter() {
+void _attachRouter() {
   final element = _find((element) => element.widget is Router);
   final delegate = element == null ? null : (element.widget as Router<Object?>).routerDelegate;
   if (delegate != null && !identical(delegate, _delegate)) {
@@ -67,19 +199,44 @@ void _watchRouter() {
     _delegate = delegate;
     delegate.addListener(_logRoute);
   }
+}
+
+void _watchRouter() {
+  _attachRouter();
   _logRoute();
 }
 
 /// The route pattern (go_router `fullPath`, e.g. `/product/:id`), never concrete ids or query strings.
+/// Unwraps `ShellRouteMatch` and `ImperativeRouteMatch` (`context.push(...)`) so pushed screens are logged accurately.
 String? _currentRoute() {
+  if (_delegate == null) _attachRouter();
   final config = _delegate?.currentConfiguration;
   if (config == null) return null;
   try {
-    final dynamic matches = config;
-    final Object? pattern = matches.fullPath;
+    dynamic activeList = config;
+    dynamic cursor = activeList.matches;
+    for (int depth = 0; depth < 12; depth++) {
+      if (cursor is List && cursor.isNotEmpty) {
+        final dynamic top = cursor.last;
+        try {
+          final dynamic sub = top.matches;
+          if (sub is List) {
+            cursor = sub;
+            continue;
+          }
+          if (sub != null) {
+            activeList = sub;
+            cursor = sub.matches;
+            continue;
+          }
+        } catch (_) {}
+      }
+      break;
+    }
+    final Object? pattern = activeList.fullPath;
     if (pattern is String && pattern.isNotEmpty) return pattern;
   } catch (_) {}
-  return config.runtimeType.toString();
+  return null;
 }
 
 void _logRoute() {
@@ -88,6 +245,155 @@ void _logRoute() {
     _lastRoute = route;
     debugPrint('TA_ROUTE $route');
   }
+}
+
+/// Resolve the live `GoRouter` instance via pure `dynamic` reflection (no direct `go_router` import).
+dynamic _resolveGoRouter() {
+  _attachRouter();
+  if (_delegate != null) {
+    try {
+      final dynamic cfg = (_delegate as dynamic).builder.configuration;
+      final dynamic router = cfg?.router;
+      if (router != null) return router;
+    } catch (_) {}
+  }
+  final inherited = _find((element) => element.widget.runtimeType.toString() == 'InheritedGoRouter');
+  if (inherited != null) {
+    try {
+      return (inherited.widget as dynamic).goRouter;
+    } catch (_) {}
+  }
+  return null;
+}
+
+/// Resolve GoRouter's `RouteConfiguration` via dynamic reflection across go_router 17.x / delegate layouts.
+dynamic _resolveRouteConfiguration() {
+  _watchRouter();
+  final dynamic router = _resolveGoRouter();
+  if (router != null) {
+    try {
+      final dynamic cfg = router.configuration;
+      if (cfg != null) return cfg;
+    } catch (_) {}
+  }
+  if (_delegate != null) {
+    try {
+      final dynamic cfg = (_delegate as dynamic).builder.configuration;
+      if (cfg != null) return cfg;
+    } catch (_) {}
+    try {
+      final dynamic cfg = (_delegate as dynamic).configuration;
+      if (cfg != null) return cfg;
+    } catch (_) {}
+  }
+  return null;
+}
+
+String _joinRoutePaths(String parentPath, String childPath) {
+  final segments = <String>[
+    ...parentPath.split('/'),
+    ...childPath.split('/'),
+  ].where((segment) => segment.isNotEmpty);
+  return '/${segments.join('/')}';
+}
+
+/// Recursively collect all registered GoRoute paths across `GoRoute`, `ShellRoute`, and `StatefulShellRoute` branches.
+List<String> _collectRegisteredRoutes() {
+  final dynamic cfg = _resolveRouteConfiguration();
+  if (cfg == null) return const <String>[];
+  final routes = <String>{};
+  void visit(dynamic list, String parentPath, int depth) {
+    if (list is! Iterable || depth > 24) return;
+    for (final dynamic route in list) {
+      var nextPath = parentPath;
+      try {
+        final Object? p = route.path;
+        if (p is String && p.isNotEmpty) {
+          nextPath = _joinRoutePaths(parentPath, p);
+          routes.add(nextPath);
+        }
+      } catch (_) {}
+      try {
+        final dynamic branches = route.branches;
+        if (branches is Iterable) {
+          for (final dynamic branch in branches) {
+            try {
+              visit(branch.routes, nextPath, depth + 1);
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+      try {
+        final dynamic children = route.routes;
+        if (children is Iterable) {
+          visit(children, nextPath, depth + 1);
+        }
+      } catch (_) {}
+    }
+  }
+  try {
+    visit(cfg.routes, '', 0);
+  } catch (_) {}
+  final sorted = routes.toList()..sort();
+  return sorted;
+}
+
+/// Navigate programmatically via GoRouter (`go` or `push`) scheduled on a post-frame callback so builds never collide.
+Future<Map<String, Object?>> _navigate(String location, String mode) async {
+  final dynamic router = _resolveGoRouter();
+  if (router == null) {
+    return {
+      'navigated': false,
+      'requested': location,
+      'route': _currentRoute(),
+      'error': 'GoRouter instance unavailable',
+    };
+  }
+  final completer = Completer<Map<String, Object?>>();
+  void perform() {
+    try {
+      if (mode == 'push') {
+        final Object? pending = router.push(location);
+        if (pending is Future) {
+          pending.then<void>((_) {}, onError: (Object _) {});
+        }
+      } else {
+        router.go(location);
+      }
+      SchedulerBinding.instance.scheduleFrame();
+      Future<void>.delayed(const Duration(milliseconds: 120), () {
+        _logRoute();
+        if (!completer.isCompleted) {
+          completer.complete({
+            'navigated': true,
+            'requested': location,
+            'route': _currentRoute(),
+          });
+        }
+      });
+    } catch (error) {
+      final msg = '${error.runtimeType}: $error';
+      if (!completer.isCompleted) {
+        completer.complete({
+          'navigated': false,
+          'requested': location,
+          'route': _currentRoute(),
+          'error': msg.length > 200 ? msg.substring(0, 200) : msg,
+        });
+      }
+    }
+  }
+  WidgetsBinding.instance.addPostFrameCallback((_) => perform());
+  SchedulerBinding.instance.scheduleFrame();
+  return completer.future.timeout(
+    const Duration(seconds: 4),
+    onTimeout: () => {
+      'navigated': false,
+      'requested': location,
+      'route': _currentRoute(),
+      'error': 'navigation callback timed out',
+    },
+  );
 }
 
 Future<Map<String, Object?>> _semanticsSnapshot() async {
@@ -147,9 +453,11 @@ Map<String, Object?> _enterText(String text) {
       : context.findAncestorStateOfType<EditableTextState>());
   if (state == null || !state.mounted) return {'entered': false, 'reason': 'no focused editable text'};
   final current = state.textEditingValue;
-  final selection = current.selection.isValid ? current.selection : TextSelection.collapsed(offset: current.text.length);
-  final updated = current.text.replaceRange(selection.start, selection.end, text);
-  state.updateEditingValue(TextEditingValue(text: updated, selection: TextSelection.collapsed(offset: selection.start + text.length)));
+  final rawSel = current.selection.isValid ? current.selection : TextSelection.collapsed(offset: current.text.length);
+  final start = rawSel.start.clamp(0, current.text.length).toInt();
+  final end = rawSel.end.clamp(start, current.text.length).toInt();
+  final updated = current.text.replaceRange(start, end, text);
+  state.updateEditingValue(TextEditingValue(text: updated, selection: TextSelection.collapsed(offset: start + text.length)));
   final after = state.textEditingValue.text;
   final obscured = state.widget.obscureText;
   return {
@@ -159,5 +467,200 @@ Map<String, Object?> _enterText(String text) {
     // Formatters may drop or rewrite characters; report whether the typed text survived without echoing secrets.
     'accepted': after.contains(text),
     if (!obscured) 'value': after,
+  };
+}
+
+final RegExp _taRawErrorRe = RegExp(
+  r"\b(?:DioException|SocketException|FormatException|RangeError|TypeError|Null check operator|Instance of '|Unhandled Exception|Traceback|undefined|NaN|Lorem ipsum)\b",
+  caseSensitive: false,
+);
+
+final RegExp _taShimmerRe = RegExp(r'shimmer|skeleton', caseSensitive: false);
+
+String _taRedactSnippet(String raw) {
+  final compact = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final masked = compact
+      .replaceAll(RegExp(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'), '[redacted-email]')
+      .replaceAll(RegExp(r'Bearer\s+[A-Za-z0-9._-]+', caseSensitive: false), 'Bearer [redacted]');
+  return masked.length > 96 ? masked.substring(0, 96) : masked;
+}
+
+List<int>? _taPaintRect(RenderObject? ro) {
+  if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
+  try {
+    final offset = ro.localToGlobal(Offset.zero);
+    final size = ro.size;
+    if (!offset.dx.isFinite || !offset.dy.isFinite || !size.width.isFinite || !size.height.isFinite) {
+      return null;
+    }
+    return [
+      offset.dx.round(),
+      offset.dy.round(),
+      (offset.dx + size.width).round(),
+      (offset.dy + size.height).round(),
+    ];
+  } catch (_) {
+    return null;
+  }
+}
+
+bool _taRectVisible(List<int> rect, double vw, double vh) {
+  final w = rect[2] - rect[0];
+  final h = rect[3] - rect[1];
+  if (w <= 0 || h <= 0) return false;
+  if (vw <= 0 || vh <= 0) return true;
+  return rect[2] > 0 && rect[3] > 0 && rect[0] < vw && rect[1] < vh;
+}
+
+Map<String, Object?> _uiHealthSnapshot() {
+  double vw = 0;
+  double vh = 0;
+  double ratio = 1;
+  for (final view in RendererBinding.instance.renderViews) {
+    ratio = view.flutterView.devicePixelRatio;
+    final sz = view.size;
+    if (sz.width > vw) vw = sz.width;
+    if (sz.height > vh) vh = sz.height;
+  }
+
+  final spinners = <Map<String, Object?>>[];
+  final clippedTexts = <Map<String, Object?>>[];
+  final brokenImages = <Map<String, Object?>>[];
+  final rawErrorTexts = <Map<String, Object?>>[];
+  final seenRaw = <String>{};
+  final seenClipped = <String>{};
+  final seenImages = <String>{};
+  int visited = 0;
+  const maxNodes = 2000;
+
+  void visit(Element element) {
+    if (visited >= maxNodes) return;
+    visited++;
+    final widget = element.widget;
+    final typeName = widget.runtimeType.toString();
+    final ro = element.renderObject;
+    final rect = _taPaintRect(ro);
+
+    // 1. Active loading spinners & shimmers visible in viewport.
+    final isSpinner = typeName == 'CircularProgressIndicator' ||
+        typeName == 'LinearProgressIndicator' ||
+        typeName == 'CupertinoActivityIndicator' ||
+        _taShimmerRe.hasMatch(typeName);
+    if (isSpinner && rect != null && _taRectVisible(rect, vw, vh)) {
+      if (spinners.length < 10) {
+        spinners.add({'type': typeName, 'rect': rect});
+      }
+    }
+
+    // 2. RenderParagraph text clipping + raw developer error string detection.
+    if (ro is RenderParagraph && rect != null && _taRectVisible(rect, vw, vh)) {
+      final plain = ro.text.toPlainText().trim();
+      if (plain.isNotEmpty) {
+        if (_taRawErrorRe.hasMatch(plain)) {
+          final snippet = _taRedactSnippet(plain);
+          if (seenRaw.add(snippet) && rawErrorTexts.length < 10) {
+            rawErrorTexts.add({'text': snippet, 'rect': rect});
+          }
+        }
+        final overflowsViewport = vw > 0 && (rect[2] > vw.round() + 4);
+        if ((ro.didExceedMaxLines || overflowsViewport) && clippedTexts.length < 15) {
+          final snippet = _taRedactSnippet(plain);
+          final key = '$snippet|${rect[0]}|${rect[1]}';
+          if (seenClipped.add(key)) {
+            clippedTexts.add({
+              'text': snippet,
+              'rect': rect,
+              'overflow': ro.overflow.name,
+              'didExceedMaxLines': ro.didExceedMaxLines,
+              'overflowsViewport': overflowsViewport,
+            });
+          }
+        }
+      }
+    }
+
+    // 3. Broken/empty visible RenderImage elements.
+    if (ro is RenderImage && rect != null && _taRectVisible(rect, vw, vh)) {
+      final w = rect[2] - rect[0];
+      final h = rect[3] - rect[1];
+      if (ro.image == null && w >= 24 && h >= 24) {
+        final key = '$typeName|${rect[0]}|${rect[1]}|$w|$h';
+        if (seenImages.add(key) && brokenImages.length < 15) {
+          brokenImages.add({
+            'type': typeName,
+            'rect': rect,
+            'width': w,
+            'height': h,
+            'reason': 'null-image',
+          });
+        }
+      }
+    }
+
+    element.visitChildElements(visit);
+  }
+
+  final root = WidgetsBinding.instance.rootElement;
+  if (root != null) visit(root);
+
+  final ov = taDisplayOverrides.value;
+  return {
+    'route': _currentRoute(),
+    'devicePixelRatio': ratio,
+    'viewport': {'width': vw.round(), 'height': vh.round()},
+    'nodesVisited': visited,
+    'activeSpinners': {'count': spinners.length, 'samples': spinners},
+    'clippedTexts': {'count': clippedTexts.length, 'samples': clippedTexts},
+    'brokenImages': {'count': brokenImages.length, 'samples': brokenImages},
+    'rawErrorTexts': {'count': rawErrorTexts.length, 'samples': rawErrorTexts},
+    'displayOverrides': {
+      'textScale': ov.textScale,
+      'brightness': ov.brightness?.name,
+    },
+  };
+}
+
+Future<Map<String, Object?>> _setDisplayOverrides(Map<String, String> params) async {
+  final cur = taDisplayOverrides.value;
+  double? nextScale = cur.textScale;
+  Brightness? nextBrightness = cur.brightness;
+
+  if (params.containsKey('textScale')) {
+    final raw = (params['textScale'] ?? '').trim().toLowerCase();
+    if (raw.isEmpty || raw == 'reset' || raw == 'null' || raw == 'system') {
+      nextScale = null;
+    } else {
+      final parsed = double.tryParse(raw);
+      if (parsed != null && parsed.isFinite) {
+        nextScale = parsed.clamp(0.85, 2.0).toDouble();
+      }
+    }
+  }
+
+  if (params.containsKey('brightness')) {
+    final raw = (params['brightness'] ?? '').trim().toLowerCase();
+    if (raw == 'dark') {
+      nextBrightness = Brightness.dark;
+    } else if (raw == 'light') {
+      nextBrightness = Brightness.light;
+    } else {
+      nextBrightness = null;
+    }
+  }
+
+  taDisplayOverrides.value = TaDisplayOverrides(
+    textScale: nextScale,
+    brightness: nextBrightness,
+  );
+  SchedulerBinding.instance.scheduleFrame();
+  try {
+    await SchedulerBinding.instance.endOfFrame.timeout(const Duration(seconds: 2));
+  } catch (_) {}
+
+  return {
+    'applied': true,
+    'route': _currentRoute(),
+    'textScale': nextScale,
+    'brightness': nextBrightness?.name,
   };
 }

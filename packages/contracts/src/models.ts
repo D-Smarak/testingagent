@@ -54,9 +54,9 @@ export const ROUTER_MODEL = /^openrouter\/|(^|\/)auto(:|$)/i;
  * Model providers. The id prefix selects the provider: `aistudio/<model>` is Google AI Studio (OpenAI-compatible
  * endpoint, free tier); every other id is an OpenRouter catalog id. Pools, roles and tiers stay provider-agnostic.
  */
-export const MODEL_PROVIDERS = ['openrouter', 'aistudio', 'deepseek'] as const;
+export const MODEL_PROVIDERS = ['openrouter', 'aistudio', 'explabs', 'deepseek'] as const;
 export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
-const PREFIX: Partial<Record<ModelProvider, string>> = {aistudio: 'aistudio/', deepseek: 'deepseek-api/'};
+const PREFIX: Partial<Record<ModelProvider, string>> = {aistudio: 'aistudio/', explabs: 'explabs/', deepseek: 'deepseek-api/'};
 export const providerOf = (model: string): ModelProvider => (Object.entries(PREFIX).find(([, p]) => model.startsWith(p!))?.[0] as ModelProvider | undefined) ?? 'openrouter';
 /** The provider's own model name (prefix removed). */
 export const providerModelName = (model: string) => model.slice((PREFIX[providerOf(model)] ?? '').length);
@@ -68,17 +68,34 @@ export const AISTUDIO_PAID_ONLY = /(^|[-/])(pro|ultra)([-.]|$)/i;
  * the owner declared `billing: 'free-tier'` and a live attestation (a paid-only model refused with a free-tier
  * 429) passed within `attestationMaxAgeHours`. Capabilities are pinned per model and verified by live probes.
  */
+const providerBaseUrlSchema = z.url().refine(raw => {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || (u.protocol === 'http:' && ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(u.hostname));
+  } catch {
+    return false;
+  }
+}, 'Provider baseUrl must use https:// (or loopback http:// for local tests)');
+
 export const modelProvidersSchema = z.object({
   aistudio: z.object({
     enabled: z.boolean().default(false),
     billing: z.enum(['free-tier', 'unknown']).default('unknown'),
-    baseUrl: z.url().default('https://generativelanguage.googleapis.com/v1beta/openai'),
+    baseUrl: providerBaseUrlSchema.default('https://generativelanguage.googleapis.com/v1beta/openai'),
     /** A paid-only model used to prove the key has no billing (it must answer 429 with a free-tier quota). */
     attestationModel: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/).refine(m => AISTUDIO_PAID_ONLY.test(m), 'The attestation model must be a paid-only (pro/ultra) model').default('gemini-3.1-pro-preview'),
     attestationMaxAgeHours: z.number().int().min(1).max(168).default(24),
     attestation: z.object({at: z.string(), freeTier: z.boolean(), detail: z.string().max(300)}).optional(),
     models: z.record(z.string().regex(/^[a-z0-9][a-z0-9.-]{0,63}$/), z.object({tools: z.boolean(), toolChoice: z.boolean(), image: z.boolean()})).default({}),
   }).default({enabled: false, billing: 'unknown', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', attestationModel: 'gemini-3.1-pro-preview', attestationMaxAgeHours: 24, models: {}}),
+  explabs: z.object({
+    enabled: z.boolean().default(false),
+    billing: z.enum(['free-tier', 'unknown']).default('unknown'),
+    baseUrl: providerBaseUrlSchema.default('https://api.experientiallabs.ai/v1'),
+    /** Models explicitly approved by the owner as part of the daily included free allowance ($0 credit balance). */
+    allowedFreeModels: z.array(z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,80}$/i)).max(30).default([]),
+    models: z.record(z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,80}$/i), z.object({tools: z.boolean(), toolChoice: z.boolean(), image: z.boolean()})).default({}),
+  }).default({enabled: false, billing: 'unknown', baseUrl: 'https://api.experientiallabs.ai/v1', allowedFreeModels: [], models: {}}),
 });
 export type ModelProviders = z.infer<typeof modelProvidersSchema>;
 
@@ -98,7 +115,7 @@ export const paidProvidersSchema = z.object({
   deepseek: paidProviderSchema.default({enabled: false, baseUrl: 'https://api.deepseek.com', zdr: false, models: {}}),
 });
 
-const modelId = z.string().regex(/^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:-]*$/i).refine(id => !ROUTER_MODEL.test(id), 'Auto routers are not admissible');
+const modelId = z.string().regex(/^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:/-]*$/i).refine(id => !ROUTER_MODEL.test(id), 'Auto routers are not admissible');
 
 export const modelTiersSchema = z.object({
   tiers: z.object({

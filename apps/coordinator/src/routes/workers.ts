@@ -10,12 +10,40 @@ import {decideJob, resolveEnvironment} from '../services/policy.ts';
 import {completeJob, finalizeEvidence, REQUIRED_REPAIR_EVIDENCE} from '../services/results.ts';
 import {diagnoseInputs, incidentHistory, investigationHistory, investigationProfiles, investigationSocketHistory, uxInputs} from '../services/analysis.ts';
 import {GetObjectCommand} from '@aws-sdk/client-s3';
+import {z} from 'zod';
+import type {BusEvent} from '../services/event-bus.ts';
+import {acquireLease, declaredLeasesSchema} from '../services/leases.ts';
 import type {Deps} from './types.ts';
 
 const LEASE = "interval '90 seconds'";
 export const LEASE_SECONDS = 90;
+export const MAX_LEASE_WAIT_MS = 25_000;
+const LEASE_RECHECK_MS = 5_000;
 
-export async function workerRoutes(app: FastifyInstance, {db, s3, bucket}: Deps) {
+/** Which bus events can make a queued job leasable for this lane: a queued/finished job or a released resource lease. */
+export function leaseRelevant(e: BusEvent, lane: Lane | undefined) {
+  if (e.type === 'bus.reset' || e.type === 'lease.released') return true;
+  if (e.type !== 'job.updated') return false;
+  const status = e.data.status;
+  if (status === 'queued') return !lane || !e.data.lane || e.data.lane === lane;
+  return ['passed', 'failed', 'blocked', 'cancelled'].includes(String(status));
+}
+
+/** Per-step progress envelope streamed by long-running engines (`POST /api/v1/worker/step-event`). */
+const stepEventSchema = z.object({
+  index: z.number().int().min(0).max(100_000),
+  phase: z.string().max(40).optional(),
+  route: z.string().max(240).optional(),
+  action: z.string().max(240).optional(),
+  source: z.string().max(40).optional(),
+  cacheHit: z.boolean().optional(),
+  healed: z.boolean().optional(),
+  latencyMs: z.number().min(0).max(3_600_000).optional(),
+  defects: z.array(z.string().max(200)).max(20).optional(),
+  note: z.string().max(400).optional(),
+}).strict();
+
+export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events}: Deps) {
   app.post('/api/v1/pairing', async (req: any) => {
     admin(req);
     const code = crypto.randomBytes(12).toString('hex');
@@ -71,15 +99,14 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket}: Deps)
         jobs[h.jobId] = {active: true, leaseSeconds: LEASE_SECONDS};
       }
     }
+    events?.publish('worker.heartbeat', {workerId: id, devices: devices.length, jobs: held.length});
     if (!Array.isArray(req.body?.jobs) && req.body?.jobId && !jobs[req.body.jobId]?.active) return {ok: true, jobActive: false};
     return {ok: true, jobActive: true, leaseSeconds: LEASE_SECONDS, jobs};
   });
 
-  app.post('/api/v1/worker/lease', async (req: any) => {
-    const workerId = req.identity.workerId;
-    if (!workerId) throw Error('Worker required');
+  /** One lease attempt (unchanged M8 semantics): the next eligible queued job, or `{job: null}`. */
+  async function tryLease(workerId: string, lane: Lane | undefined): Promise<{job: any}> {
     const worker = (await db.query('SELECT capabilities FROM workers WHERE id=$1', [workerId])).rows[0];
-    const lane = LANES.includes(req.body?.lane) ? (req.body.lane as Lane) : undefined;
     const engines = (worker.capabilities.engines || []).filter((e: string) => !lane || laneOf(e) === lane);
     const c = await db.connect();
     try {
@@ -91,6 +118,8 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket}: Deps)
            AND (j.device_id IS NULL OR EXISTS(SELECT 1 FROM devices d WHERE d.id=j.device_id AND d.worker_id=$2 AND d.info->>'status'='connected' AND d.last_seen>now()-interval '60 seconds'))
            AND (j.engine!='repair' OR NOT EXISTS(SELECT 1 FROM resource_leases WHERE name='source:'||j.project_id::text))
            AND (j.device_id IS NULL OR NOT EXISTS(SELECT 1 FROM resource_leases WHERE name='device:'||j.device_id))
+           AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(j.input->'resourceLeases')='array' THEN j.input->'resourceLeases' ELSE '[]'::jsonb END) rl
+             JOIN resource_leases r ON r.name = rl->>'name' AND r.expires_at > now() WHERE r.lease_mode='exclusive' OR rl->>'mode'='exclusive')
          ORDER BY j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1`,
         [engines, workerId],
       );
@@ -115,8 +144,19 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket}: Deps)
         return {job: null};
       }
       const fence = crypto.randomUUID();
-      for (const name of [job.device_id ? 'device:' + job.device_id : null, job.engine === 'repair' ? 'source:' + job.project_id : null]) {
-        if (!name) continue;
+      // Device and source trees are always exclusive; declared account/fixture leases may be shared (M9 cooperative leases).
+      const declared = declaredLeasesSchema.safeParse(job.input?.resourceLeases ?? []);
+      if (!declared.success) {
+        await c.query("UPDATE jobs SET status='blocked',result=$2,updated_at=now() WHERE id=$1", [job.id, {status: 'blocked', summary: 'Invalid resourceLeases declaration', evidence: [], details: {policyBlocked: true}}]);
+        await c.query('COMMIT');
+        return {job: null};
+      }
+      const wanted: {name: string; mode: 'shared' | 'exclusive'}[] = [
+        ...(job.device_id ? [{name: 'device:' + job.device_id, mode: 'exclusive' as const}] : []),
+        ...(job.engine === 'repair' ? [{name: 'source:' + job.project_id, mode: 'exclusive' as const}] : []),
+        ...declared.data,
+      ];
+      for (const {name, mode} of wanted) {
         if (name.startsWith('device:')) {
           const device = (await c.query("SELECT 1 FROM devices WHERE id=$1 AND worker_id=$2 AND last_seen>now()-interval '60 seconds'", [job.device_id, workerId])).rows[0];
           if (!device) {
@@ -124,8 +164,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket}: Deps)
             return {job: null};
           }
         }
-        const lock = await c.query(`INSERT INTO resource_leases(name,job_id,fence,expires_at) VALUES($1,$2,$3,now()+${LEASE}) ON CONFLICT DO NOTHING RETURNING name`, [name, job.id, fence]);
-        if (!lock.rowCount) {
+        if (!(await acquireLease(c, name, mode, job.id, fence, LEASE))) {
           await c.query('ROLLBACK');
           return {job: null};
         }
@@ -165,6 +204,67 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket}: Deps)
     } finally {
       c.release();
     }
+  }
+
+  /**
+   * M9 long-poll lease. `waitMs` 0 (default) keeps the M8 single-attempt contract. With `waitMs` up to 25 s the request
+   * stays open: a matching `job.updated` / `lease.released` notification from the EventBus re-runs the
+   * `FOR UPDATE SKIP LOCKED` attempt immediately, and a short re-check timer covers time-based eligibility (device
+   * heartbeats, lease expiry) and a lost LISTEN connection. No pool connection is held while waiting, and the listener
+   * is removed when the client disconnects.
+   */
+  app.post('/api/v1/worker/lease', async (req: any, reply) => {
+    const workerId = req.identity.workerId;
+    if (!workerId) throw Error('Worker required');
+    const lane = LANES.includes(req.body?.lane) ? (req.body.lane as Lane) : undefined;
+    const waitMs = Math.max(0, Math.min(MAX_LEASE_WAIT_MS, Math.floor(Number(req.body?.waitMs) || 0)));
+    if (!waitMs || !events) return tryLease(workerId, lane);
+    let dirty = false;
+    let wake: (() => void) | undefined;
+    const onEvent = (e: BusEvent) => {
+      if (!leaseRelevant(e, lane)) return;
+      dirty = true;
+      wake?.();
+    };
+    const gone = new AbortController();
+    const onClose = () => { if (!reply.raw.writableFinished) gone.abort(); };
+    events.on('event', onEvent);
+    reply.raw.on('close', onClose);
+    try {
+      const deadline = Date.now() + waitMs;
+      for (;;) {
+        dirty = false;
+        const result = await tryLease(workerId, lane);
+        if (result.job || gone.signal.aborted) return result;
+        const left = deadline - Date.now();
+        if (left <= 0) return {job: null};
+        if (!dirty) {
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(() => { wake = undefined; resolve(); }, Math.min(left, LEASE_RECHECK_MS));
+            wake = () => { clearTimeout(timer); wake = undefined; resolve(); };
+            gone.signal.addEventListener('abort', () => wake?.(), {once: true});
+          });
+        }
+        if (gone.signal.aborted) return {job: null};
+      }
+    } finally {
+      events.off('event', onEvent);
+      reply.raw.off('close', onClose);
+    }
+  });
+
+  /**
+   * M9 live step progress for long-running engines, fenced to the holding worker. Stored as a `step` job event (the
+   * insert trigger fans it out over SSE). Bounded and redacted; never changes job state.
+   */
+  app.post('/api/v1/worker/step-event', {bodyLimit: 64 * 1024}, async (req: any) => {
+    const {jobId, fence, step} = req.body || {};
+    const job = await ownsJob(db, req, jobId, fence);
+    if (job.status !== 'running') throw Object.assign(Error('Job no longer running'), {statusCode: 409});
+    const parsed = stepEventSchema.parse(step);
+    const clean = JSON.parse(redact(JSON.stringify(parsed)));
+    const r = await db.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'step',$2) RETURNING id", [jobId, clean]);
+    return {ok: true, id: Number(r.rows[0].id)};
   });
 
   app.post('/api/v1/worker/result', {bodyLimit: 8 * 1024 * 1024}, async (req: any) => {

@@ -20,7 +20,7 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
     return r.job;
   });
 
-  app.get('/api/v1/jobs/:id', async (req: any) => {
+  app.get('/api/v1/jobs/:id', async (req: any, reply) => {
     admin(req);
     const id = req.params.id;
     const [job, events, artifacts, assertions] = await Promise.all([
@@ -29,6 +29,7 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
       db.query('SELECT * FROM artifacts WHERE job_id=$1 ORDER BY created_at', [id]),
       db.query('SELECT probe_key,status,fingerprint,details FROM job_assertions WHERE job_id=$1 ORDER BY id', [id]),
     ]);
+    if (!job.rows[0]) return reply.code(404).send({error: 'Unknown job'});
     return {...job.rows[0], events: events.rows, artifacts: artifacts.rows, assertions: assertions.rows};
   });
 
@@ -96,7 +97,7 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
     const reason = String(req.body?.reason ?? '').trim();
     if (reason.length < 10) throw Error('A dismissal reason (at least 10 characters) is required');
     const r = await db.query(
-      "UPDATE incidents SET status='dismissed', resolution=COALESCE(resolution,'{}')||jsonb_build_object('dismissedBy','admin','reason',$2::text,'dismissedAt',now()), updated_at=now() WHERE id=$1 AND status<>'resolved' RETURNING id",
+      "UPDATE incidents SET status='dismissed', kanban_stage='resolved', resolution=COALESCE(resolution,'{}')||jsonb_build_object('dismissedBy','admin','reason',$2::text,'dismissedAt',now()), updated_at=now() WHERE id=$1 AND status<>'resolved' RETURNING id",
       [req.params.id, reason.slice(0, 500)],
     );
     if (!r.rowCount) throw Object.assign(Error('Incident not found or already resolved'), {statusCode: 404});

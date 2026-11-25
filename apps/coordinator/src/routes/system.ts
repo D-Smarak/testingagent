@@ -3,8 +3,8 @@ import type {FastifyInstance} from 'fastify';
 import {digest, equal, redact, runtime} from '../config.ts';
 import {admin} from '../auth/guards.ts';
 import {setting} from '../db/settings.ts';
-import {accountQuota, attestFreeTier, catalogEntry, cooldowns, gateway, modelProbes, modelsCatalog, probeFresh, providerSettings, quotas, tierSettings} from '../models.ts';
-import {benchmarkModel, probeModel} from '../services/model-probe.ts';
+import {accountQuota, attestFreeTier, catalogEntry, cooldowns, decisionRequest, gateway, modelProbes, modelsCatalog, probeDecisionModel, probeFresh, providerSettings, quotas, tierSettings} from '../models.ts';
+import {benchmarkDecisionModel, benchmarkModel, probeModel} from '../services/model-probe.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import {root} from '../config.ts';
@@ -41,6 +41,9 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     ];
     if (baoStatus.ttlSeconds !== null) lines.push(`testingagent_bao_token_ttl_seconds ${baoStatus.ttlSeconds}`);
     lines.push(`testingagent_model_quota_exhausted ${accountQuota.until > Date.now() ? 1 : 0}`);
+    for (const provider of MODEL_PROVIDERS) {
+      lines.push(`testingagent_provider_quota_exhausted{provider="${provider}"} ${quotas[provider].until > Date.now() ? 1 : 0}`);
+    }
     const sealed = await baoSealed();
     if (sealed !== null) lines.push('# HELP testingagent_bao_sealed 1 when OpenBao is sealed (credentials and model calls unavailable)', `testingagent_bao_sealed ${sealed ? 1 : 0}`);
     return reply.type('text/plain; version=0.0.4').send(lines.join('\n') + '\n');
@@ -129,11 +132,39 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     const now = Date.now();
     return {
       ...(await tierSettings(db)), probes: await modelProbes(db),
+      decisionProbes: (await setting('decisionProbes', db)) ?? {},
       cooldowns: Object.fromEntries([...cooldowns].filter(([, c]) => c.until > now).map(([m, c]) => [m, {reason: c.reason, secondsLeft: Math.round((c.until - now) / 1000)}])),
       accountQuota: accountQuota.until > now ? {exhausted: true, resetsAt: new Date(accountQuota.until).toISOString(), limitPerDay: accountQuota.limit, reason: accountQuota.reason} : {exhausted: false},
       providerQuotas: Object.fromEntries(MODEL_PROVIDERS.map(p => [p, quotas[p].until > now ? {exhausted: true, resetsAt: new Date(quotas[p].until).toISOString(), reason: quotas[p].reason} : {exhausted: false}])),
       providers: await providerSettings(db),
     };
+  });
+
+  /** Live admission probe for System One decision models (`explabs/clef` via `/v1/systemone`). */
+  app.post('/api/v1/models/decision-probe', async (req: any) => {
+    admin(req);
+    const model = String(req.body?.model || 'explabs/clef');
+    const result = await probeDecisionModel(db, model);
+    await audit(db, 'admin', 'models.decision-probe', model, {pass: result.pass, latencyMs: result.latencyMs});
+    return result;
+  });
+
+  /** M7: frozen golden suite graded through a System One decision model (refuses if the suite was edited). */
+  app.post('/api/v1/models/decision-benchmark', async (req: any) => {
+    admin(req);
+    const model = String(req.body?.model || 'explabs/clef');
+    const raw = fs.readFileSync(path.join(root, 'tests/golden/cases.json'));
+    const sha256 = crypto.createHash('sha256').update(raw).digest('hex');
+    if (sha256 !== fs.readFileSync(path.join(root, 'tests/golden/cases.sha256'), 'utf8').trim()) throw Object.assign(Error('Golden suite changed; scores would not be comparable'), {statusCode: 409});
+    const result = await benchmarkDecisionModel(db, model, {...JSON.parse(raw.toString()), sha256});
+    await audit(db, 'admin', 'models.decision-benchmark', model, {score: result.score, complete: result.complete});
+    return result;
+  });
+
+  /** Admin bounded System One decision call (triage, routing, offline calibration checks). */
+  app.post('/api/v1/models/decide', async (req: any) => {
+    admin(req);
+    return decisionRequest(null, req.body ?? {}, {pool: db});
   });
 
   /** Live admission probes. Each probe is metered in model_usage (tier 'probe'); free-only prevents calling priced models. */
@@ -204,10 +235,22 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     admin(req);
     const current = await providerSettings(db);
     const body = req.body ?? {};
-    const next = modelProvidersSchema.parse({...current, aistudio: {...current.aistudio, ...(body.aistudio ?? {}), attestation: current.aistudio.attestation, models: current.aistudio.models}});
+    const next = modelProvidersSchema.parse({
+      ...current,
+      aistudio: {...current.aistudio, ...(body.aistudio ?? {}), attestation: current.aistudio.attestation, models: current.aistudio.models},
+      explabs: {...current.explabs, ...(body.explabs ?? {}), models: current.explabs.models},
+    });
     await db.query("INSERT INTO settings(key,value) VALUES('modelProviders',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [next]);
-    await audit(db, 'admin', 'model-providers.update', 'aistudio', {enabled: next.aistudio.enabled, billing: next.aistudio.billing});
+    const target = body.explabs ? 'explabs' : 'aistudio';
+    await audit(db, 'admin', 'model-providers.update', target, {aistudio: {enabled: next.aistudio.enabled, billing: next.aistudio.billing}, explabs: {enabled: next.explabs.enabled, billing: next.explabs.billing, allowedFreeModels: next.explabs.allowedFreeModels}});
     return next;
+  });
+  app.get('/api/v1/models/providers/explabs/catalog', async (req: any) => {
+    admin(req);
+    const settings = (await providerSettings(db)).explabs;
+    const {explabsModels} = await import('../models.ts');
+    const ids = [...(await explabsModels(settings.baseUrl, req.query?.refresh === 'true'))].sort();
+    return {provider: 'explabs', baseUrl: settings.baseUrl, count: ids.length, models: ids};
   });
   app.post('/api/v1/models/providers/aistudio/attest', async (req: any) => {
     admin(req);
@@ -250,10 +293,10 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     for (const alert of req.body.alerts || [req.body]) {
       const fingerprint = digest(JSON.stringify(alert.labels || alert.name || alert));
       if (alert.status === 'resolved') {
-        await db.query("UPDATE incidents SET status='resolved',resolution=$2,updated_at=now() WHERE fingerprint=$1", [fingerprint, {source: 'monitor', alert}]);
+        await db.query("UPDATE incidents SET status='resolved',kanban_stage='resolved',resolution=$2,updated_at=now() WHERE fingerprint=$1 AND status NOT IN ('resolved','dismissed')", [fingerprint, {source: 'monitor', alert}]);
       } else {
         await db.query(
-          "INSERT INTO incidents(id,fingerprint,title,details) VALUES($1,$2,$3,$4) ON CONFLICT(fingerprint) DO UPDATE SET details=excluded.details,status='detected',updated_at=now()",
+          "INSERT INTO incidents(id,fingerprint,title,kanban_stage,details) VALUES($1,$2,$3,'triage',$4) ON CONFLICT(fingerprint) DO UPDATE SET details=excluded.details,status='detected',kanban_stage='triage',updated_at=now()",
           [crypto.randomUUID(), fingerprint, String(alert.annotations?.summary || alert.labels?.alertname || alert.name || 'Monitoring alert').slice(0, 240), alert],
         );
         added++;

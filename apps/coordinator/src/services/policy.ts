@@ -19,13 +19,16 @@ export async function resolveEnvironment(q: Querier, project: {id: string; confi
 }
 
 export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: Engine, project: any, input: Record<string, unknown>): Promise<PolicyDecision> {
+  // mobile-explore defaults clearState to true when omitted (mobileExploreInputSchema); reflect that here so
+  // coordinator admission stays fail-closed on environments with allowClearState=false.
+  const clearState = engine === 'mobile-explore' ? input.clearState !== false : input.clearState === true;
   return decide(
     env.kind,
     env.safety,
     {
       engine,
       repairPolicy: engine === 'repair' ? project.config?.repairPolicy : undefined,
-      clearState: input.clearState === true,
+      clearState,
       mutatingHttp: input.mutatingHttp === true,
     },
     await executionSettings(q),

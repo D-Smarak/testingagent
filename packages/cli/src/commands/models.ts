@@ -30,6 +30,17 @@ export function register(program: Command) {
       if (results.some((r: any) => !r.pass)) process.exitCode = 1;
     });
   models
+    .command('probe-decision')
+    .description('Live System One decision probe (noul/choice/score, 0 output tokens) for explabs/clef')
+    .option('--model <id>', 'Approved explabs decision model id', 'explabs/clef')
+    .option('--out <file>', 'Write the probe result as JSON')
+    .action(async opts => {
+      const result = await adminApi('/models/decision-probe', {model: opts.model}, 'POST', 60_000);
+      if (opts.out) fs.writeFileSync(path.resolve(opts.out), JSON.stringify(result, null, 2) + '\n');
+      show(result);
+      if (!result.pass) process.exitCode = 1;
+    });
+  models
     .command('benchmark')
     .description('Score up to 3 free candidates on the frozen golden suite (tests/golden) before tier promotion')
     .argument('<models...>')
@@ -42,21 +53,49 @@ export function register(program: Command) {
         inconclusive: r.results?.filter((x: any) => x.inconclusive).map((x: any) => x.id + ' (' + (x.error ?? '').slice(0, 60) + ')')})));
     });
   models
+    .command('benchmark-decision')
+    .description('M7: grade a System One decision model (default explabs/clef) on the frozen golden suite via /v1/systemone')
+    .argument('[model]', 'decision model', 'explabs/clef')
+    .option('--out <file>', 'Write the result as JSON')
+    .action(async (model: string, opts) => {
+      const r = await adminApi('/models/decision-benchmark', {model}, 'POST', 15 * 60_000);
+      if (opts.out) fs.writeFileSync(path.resolve(opts.out), JSON.stringify({time: new Date().toISOString(), result: r}, null, 2) + '\n');
+      show({model: r.model, score: r.score, complete: r.complete, passed: r.passed, ran: r.ran, cases: r.cases, outputTokens: r.outputTokens, inputTokens: r.inputTokens,
+        failed: r.results?.filter((x: any) => !x.pass && !x.inconclusive).map((x: any) => x.id),
+        inconclusive: r.results?.filter((x: any) => x.inconclusive).map((x: any) => x.id + ' (' + (x.error ?? '').slice(0, 60) + ')')});
+      if (!r.complete) process.exitCode = 2;
+    });
+  models
     .command('provider')
-    .description('Declare the Google AI Studio free-tier provider (aistudio/<model>). Under free-only it also needs a fresh attestation')
-    .argument('<name>', 'aistudio')
+    .description('Declare a free-tier model provider (aistudio or explabs)')
+    .argument('<name>', 'aistudio or explabs')
     .option('--enable')
     .option('--disable')
     .option('--billing <kind>', 'free-tier (owner declaration that the key has no billing) or unknown')
-    .option('--attestation-model <id>', 'A paid-only model id that must be refused with a free-tier 429 (e.g. gemini-3.1-pro-preview)')
+    .option('--base-url <url>', 'Override provider OpenAI-compatible base URL')
+    .option('--attestation-model <id>', 'AI Studio: paid-only model id that must answer 429 on free tier')
+    .option('--allow-models <csv>', 'Experiential Labs: comma-separated list of owner-approved free model ids')
     .action(async (name, opts) => {
-      if (name !== 'aistudio') throw Error('Only the aistudio provider is configurable');
-      const aistudio: Record<string, unknown> = {};
-      if (opts.enable) aistudio.enabled = true;
-      if (opts.disable) aistudio.enabled = false;
-      if (opts.billing) aistudio.billing = opts.billing;
-      if (opts.attestationModel) aistudio.attestationModel = opts.attestationModel;
-      show(await adminApi('/settings/model-providers', {aistudio}, 'PUT'));
+      if (name !== 'aistudio' && name !== 'explabs') throw Error('Only aistudio and explabs providers are configurable');
+      const patch: Record<string, unknown> = {};
+      if (opts.enable) patch.enabled = true;
+      if (opts.disable) patch.enabled = false;
+      if (opts.billing) patch.billing = opts.billing;
+      if (opts.baseUrl) patch.baseUrl = opts.baseUrl;
+      if (name === 'aistudio' && opts.attestationModel) patch.attestationModel = opts.attestationModel;
+      if (name === 'explabs' && opts.allowModels !== undefined) {
+        patch.allowedFreeModels = String(opts.allowModels).split(',').map(s => s.trim()).filter(Boolean);
+      }
+      show(await adminApi('/settings/model-providers', {[name]: patch}, 'PUT'));
+    });
+  models
+    .command('catalog')
+    .description('List live model IDs available from a configured provider')
+    .argument('<name>', 'explabs')
+    .option('--refresh', 'Bypass the 1-hour cache')
+    .action(async (name, opts) => {
+      if (name !== 'explabs') throw Error('Catalog listing supports explabs');
+      show(await adminApi('/models/providers/explabs/catalog' + (opts.refresh ? '?refresh=true' : '')));
     });
   models
     .command('attest')

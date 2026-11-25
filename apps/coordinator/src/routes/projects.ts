@@ -4,6 +4,7 @@ import {isAllowlistedPackage, PACKAGE_DENIED_MESSAGE, parseProject} from '../../
 import {digest} from '../config.ts';
 import {admin, transaction} from '../auth/guards.ts';
 import {audit} from '../services/audit.ts';
+import {syncManifestBrdRules} from '../services/qa-platform.ts';
 import {syncSchedules} from '../services/scheduler.ts';
 import type {Deps} from './types.ts';
 
@@ -44,6 +45,7 @@ export async function projectRoutes(app: FastifyInstance, {db}: Deps) {
         if (before && before.kind !== env.kind) await audit(c, 'admin', 'environment.kind-changed', `${value.name}/${env.name}`, {from: before.kind, to: env.kind});
       }
       const schedules = await syncSchedules(c, project.id, value);
+      await syncManifestBrdRules(c, project.id, value, {force: true});
       await audit(c, 'admin', 'project.upsert', value.name, {schemaVersion: 2, environments: value.environments.map(e => ({name: e.name, kind: e.kind})), targets: value.targets.map(t => t.id), schedules});
       return {...project, environments: (await c.query('SELECT id,name,kind,config_sha256 FROM environments WHERE project_id=$1 ORDER BY name', [project.id])).rows};
     });

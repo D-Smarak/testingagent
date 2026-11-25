@@ -105,3 +105,44 @@ bin/testingagent retry <job-id> --wait
   - `npm run test:integration` or `python3 -B scripts/phase-a/verify-isolated.py <log>` (isolated throwaway DB/bucket)
   - `bin/testingagent verify --scope core` and `scripts/queue-checks.ts`
   - Logs to check on trouble: `.state/logs/worker.log`, `.state/logs/container-up.log`, `podman logs testingagent-coordinator-1`.
+
+## 7. M7 knowledge, System One, Harness², display matrix and iOS seam
+
+```sh
+# Grade System One on the frozen golden suite (0 output tokens, $0); a new coordinator image also serves the CLI route
+npx tsx scripts/phase-a/m7-clef-golden.ts
+bin/testingagent models benchmark-decision explabs/clef
+
+# mobile-explore extras (raw job input): systemOne mode, AVD-only display override, decision-point corpus, Harness² guidance
+#   {"systemOne":{"mode":"shadow"|"act"|"off"}, "displayOverride":"persona"|"off"|{"fontScale":"2.0","night":true},
+#    "recordDecisionPoints":true, "guidanceOverride":"- rule\n- rule"}
+npx tsx scripts/phase-a/m2-pilot.ts --build-job <id> --build-sha256 <sha> --arms ai --report-subdir reports/phase-a/M7/<name> \
+  --extra-input '{"model":"explabs/deepseek-v4.1-flash","systemOne":{"mode":"shadow"}}'
+
+# Harness² offline tutor (writes only .state/harness2/<runId>/; refuses if locked files are uncommitted unless --allow-dirty-lock)
+npx tsx scripts/harness2/tutor.ts --project nepolive --corpus .state/reports/phase-a/M7 [--dry-run]
+
+# iOS build artifacts (producer-neutral; empty bundle allowlist = fail closed until the owner names bundle ids)
+node scripts/ios-codemagic.mjs download <buildId> --bundle-id <id> --flavor dev
+npx tsx scripts/ios-build-verify.ts .state/ios-builds/<buildId>
+```
+
+- **Knowledge:** edit `targets/<app>/skills/*.md` and the human sections of `MEMORY.md` in Git; `npm test` runs the hygiene guard. The Dashboard **Projects** view shows the SkillTree, audit chips, and Learned lessons with a prune button (sha256-checked; human sections never change).
+- **Display overrides** touch only `ta-*` AVDs and are restored after the run. If a worker dies mid-run, the next run on that AVD restores from `.state/avd-display/<avd>.json` first.
+
+## 8. M8 AST guardrails, Feature Map drift, Statecharts & formal model checking
+
+```sh
+# Deterministic AST architecture & boundary linter (layer imports, DeviceBroker ADB chokepoint, eval/XSS/secrets)
+npm run lint:arch
+npx tsx scripts/arch-guard.ts --json
+
+# Run M8 unit checks (AST guard, Feature Map + skill drift, Statechart + temporal invariants, exhaustive BFS formal model checker)
+npx tsx --test tests/unit/architecture-guard.test.ts tests/unit/target-knowledge-hygiene.test.ts tests/unit/m8-statechart-temporal.test.ts tests/unit/formal-model-check.test.ts
+
+# Sync updated Feature Map & monotonic rules into the running coordinator
+bin/testingagent project add --file /home/dabs/coding/testingagent/targets/nepolive/project.json
+```
+
+- **Dashboard views:** Open `Projects` → **Target knowledge & Feature Map** to inspect Feature Map coverage and skill-catalog drift warnings; open `Replay Inspector` → **Statechart** tab to navigate discovered routes/states interactively (click any node or transition to jump directly to its step and screenshot, or export Mermaid `.mmd`).
+- **Formal TLA+ specs:** `specs/formal/CoordinatorLifecycle.{tla,cfg}` and `specs/formal/PrivateMessagingMonotonicity.{tla,cfg}` are verified on every `npm test` run via the deterministic exhaustive BFS model checker in `tests/unit/formal-model-check.test.ts`.

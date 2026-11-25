@@ -24,6 +24,69 @@ export async function androidDevices() {
   return devices;
 }
 
+type TrackedDevice = Awaited<ReturnType<typeof androidDevices>>[number];
+
+/**
+ * M9: device discovery off the dispatch path. M8 ran `adb devices -l` (+ one `emu avd name` per emulator) inside every
+ * lease poll; the tracker refreshes in the background every `refreshMs` (default 10 s) and immediately after `invalidate()`
+ * (an ADB error, a job ending on a device). Readers get the last known list without waiting; the first read blocks once.
+ */
+export class DeviceTracker {
+  private devices: TrackedDevice[] = [];
+  private refreshedAt = 0;
+  private inFlight?: Promise<TrackedDevice[]>;
+  private timer?: NodeJS.Timeout;
+  failures = 0;
+  constructor(private readonly discover: () => Promise<TrackedDevice[]> = androidDevices, readonly refreshMs = 10_000) {}
+
+  start() {
+    if (this.timer) return this;
+    this.timer = setInterval(() => void this.refresh().catch(() => undefined), this.refreshMs);
+    this.timer.unref();
+    return this;
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  refresh(): Promise<TrackedDevice[]> {
+    if (!this.inFlight) {
+      this.inFlight = this.discover()
+        .then(list => {
+          this.devices = list;
+          this.refreshedAt = Date.now();
+          this.failures = 0;
+          return list;
+        })
+        .catch(e => {
+          this.failures++;
+          throw e;
+        })
+        .finally(() => {
+          this.inFlight = undefined;
+        });
+    }
+    return this.inFlight;
+  }
+
+  /** Last known devices; blocks only when never refreshed or older than 3 refresh periods (tracker stalled). */
+  async current(): Promise<TrackedDevice[]> {
+    if (!this.refreshedAt || Date.now() - this.refreshedAt > this.refreshMs * 3) return this.refresh().catch(() => this.devices);
+    return this.devices;
+  }
+
+  /** Force a background refresh soon (ADB error, device job finished, USB event). */
+  invalidate() {
+    void this.refresh().catch(() => undefined);
+  }
+
+  ageMs() {
+    return this.refreshedAt ? Date.now() - this.refreshedAt : Infinity;
+  }
+}
+
 export async function deviceReady(broker: DeviceBroker) {
   const r = await broker.adb(['get-state'], {timeout: 5000});
   if (r.stdout.trim() !== 'device') throw Object.assign(Error('Authorized Android device is disconnected'), {deviceUnavailable: true});
@@ -70,12 +133,17 @@ export async function androidCapture(broker: DeviceBroker, dir: string, name = '
   return evidence(file, 'image/png');
 }
 
-/** True when the device is no longer attached and authorized (USB drop, revoked authorization, adb restart). */
-export async function deviceGone(broker: DeviceBroker) {
+/** True when the device serial is no longer attached and authorized (USB drop, revoked authorization, adb restart). */
+export async function deviceSerialGone(serial: string): Promise<boolean> {
   try {
-    const r = await run(adb, ['-s', broker.serial, 'get-state'], {timeout: 5000});
+    const r = await run(adb, ['-s', serial, 'get-state'], {timeout: 5000});
     return r.code !== 0 || r.stdout.trim() !== 'device';
   } catch {
     return true;
   }
+}
+
+/** True when the device is no longer attached and authorized (USB drop, revoked authorization, adb restart). */
+export async function deviceGone(broker: DeviceBroker) {
+  return deviceSerialGone(broker.serial);
 }

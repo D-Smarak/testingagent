@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-import json,pathlib,re,urllib.request,urllib.error,time
+import json,os,pathlib,re,urllib.request,urllib.error,time
 ROOT=pathlib.Path(__file__).resolve().parents[1];D=ROOT/'.secrets';URL='http://127.0.0.1:18200/v1/'
+D.mkdir(mode=0o700,exist_ok=True);D.chmod(0o700)
 def write(name,value):
- p=D/name;p.write_text(value);p.chmod(0o600)
+ p=D/name
+ fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+ with os.fdopen(fd,'w',encoding='utf-8') as f:f.write(value)
+ p.chmod(0o600)
 def call(method,p,data=None,token=None):
  body=json.dumps(data).encode() if data is not None else None
  headers={'Content-Type':'application/json'}
@@ -35,7 +39,7 @@ for _ in range(60):
 else:raise SystemExit('OpenBao is unsealed but its active storage is not ready; resume testingagent up after checking its logs')
 mounts=call('GET','sys/mounts',token=root_token)
 if 'secret/' not in mounts:call('POST','sys/mounts/secret',{'type':'kv','options':{'version':'2'}},root_token)
-policy='path "secret/data/providers/openrouter" { capabilities = ["read"] }\npath "secret/data/providers/gemini" { capabilities = ["read"] }\npath "secret/data/testingagent/*" { capabilities = ["create", "read", "update", "delete"] }\n'
+policy='path "secret/data/providers/openrouter" { capabilities = ["read"] }\npath "secret/data/providers/gemini" { capabilities = ["read"] }\npath "secret/data/providers/explabs" { capabilities = ["read"] }\npath "secret/data/providers/codemagic" { capabilities = ["read"] }\npath "secret/data/testingagent/*" { capabilities = ["create", "read", "update", "delete"] }\n'
 call('PUT','sys/policies/acl/testingagent-app',{'policy':policy},root_token)
 app_token=D/'bao-app-token'
 # Periodic tokens can be renewed indefinitely (the coordinator renews every 12h), unlike a ttl token whose
@@ -68,6 +72,22 @@ if gemini.exists():
  call('POST','secret/data/providers/gemini',{'data':{'apiKey':key}},root_token);gemini.chmod(0o600)
  print('Google AI Studio credential imported into persistent OpenBao; value not displayed')
 else:print('Google AI Studio credential not present; the second free provider stays unavailable')
+# Third free provider (Experiential Labs, 1M free tokens/day UTC). Validated by shape only and never printed.
+explabs=D/'explabs.key'
+if explabs.exists():
+ key=explabs.read_text().strip()
+ if '\n' in key or '=' in key or not key.startswith('xpl_') or not 20<=len(key)<=200 or not re.fullmatch(r'[A-Za-z0-9._-]+',key):raise SystemExit('Experiential Labs key file must contain one xpl_ API key, not an environment assignment')
+ call('POST','secret/data/providers/explabs',{'data':{'apiKey':key}},root_token);explabs.chmod(0o600)
+ print('Experiential Labs credential imported into persistent OpenBao; value not displayed')
+else:print('Experiential Labs credential not present; the third free provider stays unavailable')
+# Temporary remote macOS iOS build helper (Codemagic, until local Mac mini arrives). Value is never printed.
+codemagic=D/'codemagic.key'
+if codemagic.exists():
+ key=codemagic.read_text().strip()
+ if '\n' in key or '=' in key or not 20<=len(key)<=120 or not re.fullmatch(r'[A-Za-z0-9._-]+',key):raise SystemExit('Codemagic key file must contain one API token, not an environment assignment')
+ call('POST','secret/data/providers/codemagic',{'data':{'apiKey':key}},root_token);codemagic.chmod(0o600)
+ print('Codemagic credential imported into persistent OpenBao; value not displayed')
+else:print('Codemagic credential not present; temporary remote iOS build helper stays inactive')
 call('POST','secret/data/testingagent/bootstrap',{'data':{'value':'synthetic-roundtrip'}},root_token)
 assert call('GET','secret/data/testingagent/bootstrap',token=app_token.read_text().strip())['data']['data']['value']=='synthetic-roundtrip'
 try:

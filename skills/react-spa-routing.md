@@ -1,6 +1,7 @@
 ---
 name: react-spa-routing
 tags: [react-spa, typescript, node]
+surfaces: [web]
 summary: Diagnose SPA dead routes, auth redirects, persisted-state races and drawer/modal layout findings.
 ---
 # React SPA routing and layout triage

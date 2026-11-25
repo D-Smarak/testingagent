@@ -1,6 +1,7 @@
 ---
 name: flutter-ergonomics
 tags: [flutter, dart, android]
+surfaces: [flutter, android]
 summary: Diagnose Flutter layout, keyboard, safe-area and frame-time findings without redesigning the app.
 ---
 # Flutter ergonomics triage
