@@ -40,7 +40,8 @@
       "kind": "local",
       "origin": "https://localhost:8443",
       "tls": {
-        "allowSelfSigned": true
+        "allowSelfSigned": true,
+        "pinnedSha256": "18db1b586160c8976065b4625b86c192c261c64009d9647c3955fbb18975078d"
       },
       "logs": {
         "kind": "container",
@@ -255,7 +256,11 @@
             "messageId": "message_id",
             "status": "delivery_status"
           },
-          "heartbeat": {"request": "ping", "response": "pong", "nonce": "client_ts"},
+          "heartbeat": {
+            "request": "ping",
+            "response": "pong",
+            "nonce": "client_ts"
+          },
           "timeoutMs": 65000
         }
       ],
@@ -320,13 +325,53 @@
       },
       "screenRegistry": "targets/nepolive/flutter/screens-expanded.json",
       "widgetJourneys": [
-        {"id": "onboarding", "files": ["test/features/auth/onboarding_location_test.dart"]},
-        {"id": "reels", "files": ["test/features/tiktok_feed/reel_comments_disabled_test.dart", "test/features/tiktok_feed/reel_horizontal_swipe_test.dart"]},
-        {"id": "live-room-chat", "files": ["test/features/live_streaming/live_deep_link_screen_test.dart", "test/features/live_streaming/live_chat_connection_test.dart"]},
-        {"id": "private-messaging", "files": ["test/features/messaging/message_delivery_meta_test.dart", "test/features/messaging/chat_command_confirmation_test.dart"]},
-        {"id": "vip-virtual-purchase", "files": ["test/features/vip/vip_member_navigation_test.dart", "test/features/e_store/estore_purchase_contract_test.dart"]},
-        {"id": "checkout", "files": ["test/features/ecom/checkout_recovery_widget_test.dart", "test/features/e_store/estore_checkout_flow_test.dart"]},
-        {"id": "profile", "files": ["test/features/profile_visit/profile_reel_feed_test.dart"]}
+        {
+          "id": "onboarding",
+          "files": [
+            "test/features/auth/onboarding_location_test.dart"
+          ]
+        },
+        {
+          "id": "reels",
+          "files": [
+            "test/features/tiktok_feed/reel_comments_disabled_test.dart",
+            "test/features/tiktok_feed/reel_horizontal_swipe_test.dart"
+          ]
+        },
+        {
+          "id": "live-room-chat",
+          "files": [
+            "test/features/live_streaming/live_deep_link_screen_test.dart",
+            "test/features/live_streaming/live_chat_connection_test.dart"
+          ]
+        },
+        {
+          "id": "private-messaging",
+          "files": [
+            "test/features/messaging/message_delivery_meta_test.dart",
+            "test/features/messaging/chat_command_confirmation_test.dart"
+          ]
+        },
+        {
+          "id": "vip-virtual-purchase",
+          "files": [
+            "test/features/vip/vip_member_navigation_test.dart",
+            "test/features/e_store/estore_purchase_contract_test.dart"
+          ]
+        },
+        {
+          "id": "checkout",
+          "files": [
+            "test/features/ecom/checkout_recovery_widget_test.dart",
+            "test/features/e_store/estore_checkout_flow_test.dart"
+          ]
+        },
+        {
+          "id": "profile",
+          "files": [
+            "test/features/profile_visit/profile_reel_feed_test.dart"
+          ]
+        }
       ],
       "maestroFlowsDir": "targets/nepolive/flutter/flows",
       "deepLinks": {
@@ -343,13 +388,44 @@
         "denyActionPattern": "delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|sign in with apple|sign in with google|sign in with facebook|call|camera|gallery|choose photo|photo library|share|go live|broadcast|withdraw|payout",
         "authRole": "userA",
         "authSteps": [
-          {"kind": "tap", "text": "Skip intro", "optional": true, "waitMs": 1200},
-          {"kind": "tap", "text": "Email Login", "waitMs": 1200},
-          {"kind": "type", "field": "Email", "text": "{{email}}", "waitMs": 400},
-          {"kind": "type", "field": "Password", "text": "{{password}}", "waitMs": 400},
-          {"kind": "hideKeyboard", "waitMs": 400},
-          {"kind": "tap", "text": "Sign In", "waitMs": 3000},
-          {"kind": "tap", "text": "Skip", "optional": true, "waitMs": 1200}
+          {
+            "kind": "tap",
+            "text": "Skip intro",
+            "optional": true,
+            "waitMs": 1200
+          },
+          {
+            "kind": "tap",
+            "text": "Email Login",
+            "waitMs": 1200
+          },
+          {
+            "kind": "type",
+            "field": "Email",
+            "text": "{{email}}",
+            "waitMs": 400
+          },
+          {
+            "kind": "type",
+            "field": "Password",
+            "text": "{{password}}",
+            "waitMs": 400
+          },
+          {
+            "kind": "hideKeyboard",
+            "waitMs": 400
+          },
+          {
+            "kind": "tap",
+            "text": "Sign In",
+            "waitMs": 3000
+          },
+          {
+            "kind": "tap",
+            "text": "Skip",
+            "optional": true,
+            "waitMs": 1200
+          }
         ],
         "seedLinks": [
           "nepolive:/invite/TA-M2-SEED"
@@ -363,7 +439,7 @@
           "TA M1",
           "VAT",
           "Kathmandu",
-          "९८४१"
+          "\u096f\u096e\u096a\u0967"
         ],
         "routeCatalogCount": 213,
         "routeParamSeeds": {
@@ -429,7 +505,7 @@
             "searchQueryParam": "search",
             "addToCartPath": "/api/v1/ecommerce/cart/items/",
             "productName": "TA M1 non-VAT out of stock 250",
-            "brdCitation": "BRD EC-05 — out-of-stock items must be rejected"
+            "brdCitation": "BRD EC-05 \u2014 out-of-stock items must be rejected"
           },
           {
             "kind": "api-state-check",
@@ -437,15 +513,21 @@
             "role": "userB",
             "method": "GET",
             "path": "/api/v1/usermanagement/vip/current-vip-status/",
-            "expectStatus": [200],
+            "expectStatus": [
+              200
+            ],
             "severity": "P2",
-            "brdCitation": "BRD UM-09 — VIP status endpoint for seeded VIP 2 member"
+            "brdCitation": "BRD UM-09 \u2014 VIP status endpoint for seeded VIP 2 member"
           },
           {
             "kind": "ui-route-check",
             "id": "checkout-3-step-gap",
             "routePattern": "/checkout",
-            "requireLabels": ["Shipping", "Payment", "Confirm"],
+            "requireLabels": [
+              "Shipping",
+              "Payment",
+              "Confirm"
+            ],
             "forbidLabels": [],
             "ambiguous": false,
             "defectClass": "brd-checkout-steps",
@@ -458,12 +540,14 @@
             "id": "checkout-static-vat-label",
             "routePattern": "/checkout",
             "requireLabels": [],
-            "forbidLabels": ["VAT (13%)"],
+            "forbidLabels": [
+              "VAT (13%)"
+            ],
             "ambiguous": true,
             "defectClass": "brd-vat-label",
             "severity": "P2",
             "title": "Should checkout display a fixed 'VAT (13%)' label regardless of vendor VAT registration?",
-            "brdCitation": "Nepal VAT Act 2052 Sec. 12(3) — non-VAT vendors must not display 13% VAT"
+            "brdCitation": "Nepal VAT Act 2052 Sec. 12(3) \u2014 non-VAT vendors must not display 13% VAT"
           },
           {
             "kind": "mailpit-check",
@@ -471,7 +555,7 @@
             "routePattern": "/sign-in-otp-verification",
             "role": "userA",
             "expectMinMessages": 1,
-            "brdCitation": "BRD UM-01 — email OTP & resend delivery"
+            "brdCitation": "BRD UM-01 \u2014 email OTP & resend delivery"
           }
         ],
         "missions": [
@@ -484,7 +568,12 @@
             "maxSteps": 18,
             "entryRoute": "/ecom-home",
             "successRoutePattern": "/cart",
-            "successLabelsAny": ["Cart", "Checkout", "Subtotal", "Total"],
+            "successLabelsAny": [
+              "Cart",
+              "Checkout",
+              "Subtotal",
+              "Total"
+            ],
             "reconcileChecks": [
               {
                 "id": "cart-summary-total",
@@ -497,7 +586,7 @@
                 "tolerance": 1,
                 "severity": "P1",
                 "title": "Displayed cart total must match backend cart summary",
-                "brdCitation": "Nepal VAT Act 2052 s.12(3) — UI and backend checkout totals must agree"
+                "brdCitation": "Nepal VAT Act 2052 s.12(3) \u2014 UI and backend checkout totals must agree"
               }
             ],
             "persistenceCheck": "none",
@@ -511,10 +600,17 @@
             "persona": "default",
             "maxSteps": 14,
             "entryRoute": "/ecom-home",
-            "successLabelsAny": ["TA M1", "Wishlist", "Saved", "Favourite"],
+            "successLabelsAny": [
+              "TA M1",
+              "Wishlist",
+              "Saved",
+              "Favourite"
+            ],
             "reconcileChecks": [],
             "persistenceCheck": "cold-relaunch",
-            "expectPersistedLabels": ["TA M1"],
+            "expectPersistedLabels": [
+              "TA M1"
+            ],
             "brdCitation": "Optimistic UI mutations must persist cleanly across cold app restart"
           },
           {
@@ -525,10 +621,15 @@
             "persona": "edge-input",
             "maxSteps": 14,
             "entryRoute": "/ecom-home",
-            "successLabelsAny": ["out of stock", "Out of stock", "Unavailable", "TA M1 non-VAT out of stock"],
+            "successLabelsAny": [
+              "out of stock",
+              "Out of stock",
+              "Unavailable",
+              "TA M1 non-VAT out of stock"
+            ],
             "reconcileChecks": [],
             "persistenceCheck": "none",
-            "brdCitation": "BRD stock-0 checkout rule — user must receive clear actionable feedback"
+            "brdCitation": "BRD stock-0 checkout rule \u2014 user must receive clear actionable feedback"
           },
           {
             "id": "buyer-orders-and-tracking",
@@ -539,10 +640,18 @@
             "maxSteps": 14,
             "entryRoute": "/my-orders",
             "successRoutePattern": "/my-orders",
-            "successLabelsAny": ["Orders", "Pending", "Shipped", "Delivered", "TA M1"],
+            "successLabelsAny": [
+              "Orders",
+              "Pending",
+              "Shipped",
+              "Delivered",
+              "TA M1"
+            ],
             "reconcileChecks": [],
             "persistenceCheck": "pull-to-refresh",
-            "expectPersistedLabels": ["Orders"],
+            "expectPersistedLabels": [
+              "Orders"
+            ],
             "brdCitation": "Order history & tracking screens must render seeded multi-status orders cleanly"
           },
           {
@@ -553,7 +662,12 @@
             "persona": "default",
             "maxSteps": 14,
             "entryRoute": "/wallet",
-            "successLabelsAny": ["Wallet", "Diamond", "Diamonds", "VIP"],
+            "successLabelsAny": [
+              "Wallet",
+              "Diamond",
+              "Diamonds",
+              "VIP"
+            ],
             "reconcileChecks": [
               {
                 "id": "wallet-diamonds-reconcile",
@@ -574,11 +688,17 @@
           {
             "id": "unauth-edge-inputs",
             "name": "Unauth Sign-Up, Nepali Digits & OTP Validation UX",
-            "goal": "Test sign-up / login form inputs with Nepali Devanagari numerals ('९८४१', '२५'), weak passwords, and Resend OTP behavior to catch silent formatter rejections or uncaught errors.",
+            "goal": "Test sign-up / login form inputs with Nepali Devanagari numerals ('\u096f\u096e\u096a\u0967', '\u0968\u096b'), weak passwords, and Resend OTP behavior to catch silent formatter rejections or uncaught errors.",
             "role": "userA",
             "persona": "unicode-a11y",
             "maxSteps": 12,
-            "successLabelsAny": ["Sign", "Email", "Phone", "OTP", "Password"],
+            "successLabelsAny": [
+              "Sign",
+              "Email",
+              "Phone",
+              "OTP",
+              "Password"
+            ],
             "reconcileChecks": [],
             "persistenceCheck": "none",
             "brdCitation": "F3-F5 internationalized input, Nepali digit acceptance, and readable validation"
@@ -588,10 +708,14 @@
           {
             "id": "private-message-delivery",
             "routePattern": "/chat*",
-            "orderedStates": ["sent", "delivered", "read"],
+            "orderedStates": [
+              "sent",
+              "delivered",
+              "read"
+            ],
             "severity": "P1",
             "title": "Private message delivery status must never regress backward (sent -> delivered -> read)",
-            "brdCitation": "Owner Decision (PLAN.md §2.6) — delayed sent echo must never downgrade delivered or clear read"
+            "brdCitation": "Owner Decision (PLAN.md \u00a72.6) \u2014 delayed sent echo must never downgrade delivered or clear read"
           }
         ]
       }
@@ -606,41 +730,124 @@
     "dart",
     "android"
   ],
-  "knowledge": {"memoryFile": "targets/nepolive/MEMORY.md", "skillsDir": "targets/nepolive/skills"},
+  "knowledge": {
+    "memoryFile": "targets/nepolive/MEMORY.md",
+    "skillsDir": "targets/nepolive/skills"
+  },
   "featureMap": [
     {
       "id": "auth-onboarding",
       "name": "Authentication & Onboarding",
       "summary": "Sign-in, sign-up, OTP verification, password reset, security and skippable location onboarding.",
       "area": "auth",
-      "routes": ["/welcome", "/splash", "/sign-in*", "/sign-up*", "/verification-code", "/forgotPassword", "/reset-pw", "/security-*"],
-      "apiPrefixes": ["/api/v1/usermanagement/auth/"],
-      "keyControls": ["Skip intro", "Email Login", "Email", "Password", "Sign In", "Resend OTP"],
-      "brdRuleIds": ["UM-01", "UM-F01"],
-      "missionIds": ["unauth-edge-inputs"],
-      "ownerNotes": "Nepali digits (०–९) must work in phone/age/OTP; password requires upper/lower/digit/special; location onboarding must be skippable."
+      "routes": [
+        "/welcome",
+        "/splash",
+        "/sign-in*",
+        "/sign-up*",
+        "/verification-code",
+        "/forgotPassword",
+        "/reset-pw",
+        "/security-*"
+      ],
+      "apiPrefixes": [
+        "/api/v1/usermanagement/auth/"
+      ],
+      "keyControls": [
+        "Skip intro",
+        "Email Login",
+        "Email",
+        "Password",
+        "Sign In",
+        "Resend OTP"
+      ],
+      "brdRuleIds": [
+        "UM-01",
+        "UM-F01"
+      ],
+      "missionIds": [
+        "unauth-edge-inputs"
+      ],
+      "ownerNotes": "Nepali digits (\u0966\u2013\u096f) must work in phone/age/OTP; password requires upper/lower/digit/special; location onboarding must be skippable."
     },
     {
       "id": "ecom-browse-search",
       "name": "Shop, Search & Product Discovery",
       "summary": "E-commerce storefront, product search, product detail, stores, categories and wishlists.",
       "area": "commerce",
-      "routes": ["/ecom-*", "/e-store", "/product*", "/view-product", "/search-product", "/search-result", "/store", "/view-store", "/view-category", "/category-list", "/wishlist", "/following-stores"],
-      "apiPrefixes": ["/api/v1/ecommerce/", "/api/v1/ecom/"],
-      "keyControls": ["Shop", "Search", "Add to Cart", "Wishlist", "Stores"],
-      "brdRuleIds": ["EC-05"],
-      "missionIds": ["buyer-wishlist-persistence", "out-of-stock-ux-feedback"]
+      "routes": [
+        "/ecom-*",
+        "/e-store",
+        "/product*",
+        "/view-product",
+        "/search-product",
+        "/search-result",
+        "/store",
+        "/view-store",
+        "/view-category",
+        "/category-list",
+        "/wishlist",
+        "/following-stores"
+      ],
+      "apiPrefixes": [
+        "/api/v1/ecommerce/",
+        "/api/v1/ecom/"
+      ],
+      "keyControls": [
+        "Shop",
+        "Search",
+        "Add to Cart",
+        "Wishlist",
+        "Stores"
+      ],
+      "brdRuleIds": [
+        "EC-05"
+      ],
+      "missionIds": [
+        "buyer-wishlist-persistence",
+        "out-of-stock-ux-feedback"
+      ]
     },
     {
       "id": "cart-vat-checkout",
       "name": "Cart, VAT Summary & 3-Step Checkout",
       "summary": "Shopping cart, Nepal VAT Act 2052 calculation, shipping address, payment selection and order tracking.",
       "area": "commerce",
-      "routes": ["/cart", "/checkout", "/order-confirmed", "/order-details", "/my-order-screen", "/my-orders", "/payment-method", "/add-shipping-address", "/edit-shipping-address"],
-      "apiPrefixes": ["/api/v1/ecommerce/cart/", "/api/v1/ecom/cart", "/api/v1/ecom/orders/"],
-      "keyControls": ["Cart", "Checkout", "Subtotal", "Total", "Shipping", "Payment", "Confirm"],
-      "brdRuleIds": ["EC-07", "EC-08", "EC-10", "VAT-2052"],
-      "missionIds": ["buyer-cart-vat-reconcile", "buyer-orders-and-tracking"],
+      "routes": [
+        "/cart",
+        "/checkout",
+        "/order-confirmed",
+        "/order-details",
+        "/my-order-screen",
+        "/my-orders",
+        "/payment-method",
+        "/add-shipping-address",
+        "/edit-shipping-address"
+      ],
+      "apiPrefixes": [
+        "/api/v1/ecommerce/cart/",
+        "/api/v1/ecom/cart",
+        "/api/v1/ecom/orders/"
+      ],
+      "keyControls": [
+        "Cart",
+        "Checkout",
+        "Subtotal",
+        "Total",
+        "Shipping",
+        "Payment",
+        "Confirm"
+      ],
+      "brdRuleIds": [
+        "EC-07",
+        "EC-08",
+        "EC-10",
+        "VAT-2052"
+      ],
+      "missionIds": [
+        "buyer-cart-vat-reconcile",
+        "buyer-orders-and-tracking"
+      ],
       "ownerNotes": "13% VAT applies to discounted net subtotal for VAT-registered vendors only; checkout must have 3 steps."
     },
     {
@@ -648,10 +855,24 @@
       "name": "Private Messaging & Chat",
       "summary": "Two-peer direct messaging over WebSocket and REST with monotonic sent/delivered/read status.",
       "area": "messaging",
-      "routes": ["/chat*", "/chats-list", "/message-req"],
-      "apiPrefixes": ["/msg/", "/msg/ws/chat/", "/chat/api/v1/"],
-      "keyControls": ["Chat", "Messages", "Send"],
-      "brdRuleIds": ["MSG-MONOTONIC"],
+      "routes": [
+        "/chat*",
+        "/chats-list",
+        "/message-req"
+      ],
+      "apiPrefixes": [
+        "/msg/",
+        "/msg/ws/chat/",
+        "/chat/api/v1/"
+      ],
+      "keyControls": [
+        "Chat",
+        "Messages",
+        "Send"
+      ],
+      "brdRuleIds": [
+        "MSG-MONOTONIC"
+      ],
       "missionIds": [],
       "ownerNotes": "Delayed sent echo must never downgrade delivered or clear read."
     },
@@ -660,9 +881,29 @@
       "name": "Reels Feed, Live Streams & Games",
       "summary": "Short-video reels home feed, live streaming rooms, calls and mini-games (read-only QA).",
       "area": "live",
-      "routes": ["/home", "/live*", "/reel*", "/create-live-stream", "/tencent-*", "/audio-call", "/video-call", "/games-list", "/game-*", "/host-hub", "/full-video-screen"],
-      "apiPrefixes": ["/api/v1/scrollreels/", "/chat/api/v1/"],
-      "keyControls": ["Home", "Live", "Comments", "Follow"],
+      "routes": [
+        "/home",
+        "/live*",
+        "/reel*",
+        "/create-live-stream",
+        "/tencent-*",
+        "/audio-call",
+        "/video-call",
+        "/games-list",
+        "/game-*",
+        "/host-hub",
+        "/full-video-screen"
+      ],
+      "apiPrefixes": [
+        "/api/v1/scrollreels/",
+        "/chat/api/v1/"
+      ],
+      "keyControls": [
+        "Home",
+        "Live",
+        "Comments",
+        "Follow"
+      ],
       "brdRuleIds": [],
       "missionIds": []
     },
@@ -671,11 +912,25 @@
       "name": "VIP Tiers & Privileges",
       "summary": "VIP membership tiers, frontend entitlement labels, privilege settings and user levels.",
       "area": "vip",
-      "routes": ["/vip*", "/privilege-setting", "/level"],
-      "apiPrefixes": ["/api/v1/usermanagement/vip/"],
-      "keyControls": ["VIP", "Privileges", "Upgrade"],
-      "brdRuleIds": ["UM-09"],
-      "missionIds": ["creator-wallet-and-vip"],
+      "routes": [
+        "/vip*",
+        "/privilege-setting",
+        "/level"
+      ],
+      "apiPrefixes": [
+        "/api/v1/usermanagement/vip/"
+      ],
+      "keyControls": [
+        "VIP",
+        "Privileges",
+        "Upgrade"
+      ],
+      "brdRuleIds": [
+        "UM-09"
+      ],
+      "missionIds": [
+        "creator-wallet-and-vip"
+      ],
       "ownerNotes": "Frontend VIP screen permission labels are the source of truth for tier entitlements."
     },
     {
@@ -683,20 +938,59 @@
       "name": "Profile, Wallet, Diamonds & Settings",
       "summary": "User profile, diamond wallet top-up/balances, beans, cards, notifications and account settings.",
       "area": "profile",
-      "routes": ["/profile", "/self-profile", "/edit-*", "/settings", "/privacy-settings", "/account-security-settings", "/clear-cache-settings", "/language-setting-screen", "/notification*", "/transaction-history-screen", "/top-up-diamond", "/wallet", "/beans", "/my-cards", "/bank-*", "/blocked-accounts"],
-      "apiPrefixes": ["/api/v1/usermanagement/wallet/", "/api/v1/usermanagement/profile/"],
-      "keyControls": ["Profile", "Wallet", "Diamonds", "Settings", "Notifications"],
+      "routes": [
+        "/profile",
+        "/self-profile",
+        "/edit-*",
+        "/settings",
+        "/privacy-settings",
+        "/account-security-settings",
+        "/clear-cache-settings",
+        "/language-setting-screen",
+        "/notification*",
+        "/transaction-history-screen",
+        "/top-up-diamond",
+        "/wallet",
+        "/beans",
+        "/my-cards",
+        "/bank-*",
+        "/blocked-accounts"
+      ],
+      "apiPrefixes": [
+        "/api/v1/usermanagement/wallet/",
+        "/api/v1/usermanagement/profile/"
+      ],
+      "keyControls": [
+        "Profile",
+        "Wallet",
+        "Diamonds",
+        "Settings",
+        "Notifications"
+      ],
       "brdRuleIds": [],
-      "missionIds": ["creator-wallet-and-vip"]
+      "missionIds": [
+        "creator-wallet-and-vip"
+      ]
     },
     {
       "id": "admin-portal",
       "name": "Superadmin Web Portal",
       "summary": "React admin dashboard for users, vendors, collections, gifting, reports and platform settings.",
       "area": "admin",
-      "routes": ["/superadmin", "/admin/*"],
-      "apiPrefixes": ["/api/v1/administrator/", "/api/v1/admin/"],
-      "keyControls": ["Dashboard", "Users", "Ecommerce", "Settings"],
+      "routes": [
+        "/superadmin",
+        "/admin/*"
+      ],
+      "apiPrefixes": [
+        "/api/v1/administrator/",
+        "/api/v1/admin/"
+      ],
+      "keyControls": [
+        "Dashboard",
+        "Users",
+        "Ecommerce",
+        "Settings"
+      ],
       "brdRuleIds": [],
       "missionIds": []
     }
@@ -1162,7 +1456,9 @@
           "arrayAt": "results",
           "media": {
             "field": "video_url",
-            "pathPrefixes": ["/media/"]
+            "pathPrefixes": [
+              "/media/"
+            ]
           }
         },
         {
@@ -1182,7 +1478,7 @@
         }
       ],
       "boundaries": [
-        "Capture a seeded playable reel through nginx and MinIO plus an Android profile build’s request-to-first-frame interval with the same run marker. The existing October performance baseline came from a different deployment."
+        "Capture a seeded playable reel through nginx and MinIO plus an Android profile build\u2019s request-to-first-frame interval with the same run marker. The existing October performance baseline came from a different deployment."
       ],
       "references": []
     },
@@ -1233,12 +1529,12 @@
         {
           "label": "Material touch target guidance",
           "url": "https://m3.material.io/foundations/designing/structure",
-          "scope": "Material recommends at least 48 × 48 dp for most platforms."
+          "scope": "Material recommends at least 48 \u00d7 48 dp for most platforms."
         },
         {
           "label": "Apple HIG button guidance",
           "url": "https://developer.apple.com/design/human-interface-guidelines/buttons",
-          "scope": "Apple generally recommends a 44 × 44 pt hit region."
+          "scope": "Apple generally recommends a 44 \u00d7 44 pt hit region."
         }
       ]
     },
@@ -1642,7 +1938,7 @@
     },
     {
       "id": "message-status",
-      "question": "Why does a sent message flip sent → delivered → sent?",
+      "question": "Why does a sent message flip sent \u2192 delivered \u2192 sent?",
       "match": [
         [
           "message",

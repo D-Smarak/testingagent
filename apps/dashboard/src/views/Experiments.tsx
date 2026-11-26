@@ -99,7 +99,7 @@ export function Experiments({api, projectName}: {api: Api; projectName?: string}
           </label>
         </div>
         <div style={{overflowX: 'auto'}}>
-          <table className="table">
+          <table className="data-table">
             <thead><tr><th>Experiment</th><th>Verdict</th><th>Hypothesis</th><th>Measured</th><th>When</th><th /></tr></thead>
             <tbody>
               {rows.map(r => (

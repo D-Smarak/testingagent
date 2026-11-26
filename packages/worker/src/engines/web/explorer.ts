@@ -50,7 +50,7 @@ async function chooseWithModel(ctx: Ctx, route: string, snapshot: string, action
     tool_choice: {type: 'function', function: {name: 'choose_action'}},
     messages: [
       {role: 'system', content: 'You explore a web app to find broken pages, dead buttons and errors. Never choose destructive actions. Prefer unvisited areas. Reply only with the choose_action tool. ' + UNTRUSTED_RULE},
-      {role: 'user', content: `Route: ${untrustedLabel(route, 200)}\nAccessibility snapshot of the current page:\n${untrustedSnippet(snapshot, 'dom:accessibility-snapshot', 6000)}\nCandidate actions (choose one id):\n${untrustedSnippet(JSON.stringify(actions.map(a => ({id: a.id, role: a.role, name: untrustedLabel(a.name)}))), 'dom:actions', 4000)}`},
+      {role: 'user', content: `${ctx.spec.explorer?.goal ? `Operator goal for this run (prefer actions that make progress on it): ${ctx.spec.explorer.goal}\n` : ''}Route: ${untrustedLabel(route, 200)}\nAccessibility snapshot of the current page:\n${untrustedSnippet(snapshot, 'dom:accessibility-snapshot', 6000)}\nCandidate actions (choose one id):\n${untrustedSnippet(JSON.stringify(actions.map(a => ({id: a.id, role: a.role, name: untrustedLabel(a.name)}))), 'dom:actions', 4000)}`},
     ],
   };
   try {
@@ -126,7 +126,13 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
     const probe = {surface: 'web' as const, location: route, deviceProfile: ctx.spec.viewports[0], defectClass: 'dead-control'};
     if (changed) provenLive.add(route + action.name);
     // Decided at the end: a control proven live anywhere on this route later is not dead.
-    if (!changed && clicked && !action.href) deadCandidates.set(route + action.name, {route, action});
+    // A submit control on a form the browser itself reports as invalid (empty required fields) is blocked by native
+    // validation — expected behaviour, not a dead control. (Found as a false positive on a checkout form, 2026-11-26.)
+    const blockedByValidation = !changed && clicked && !action.href && await page.locator(`[data-ta-explore-id="${action.index}"]`).first()
+      .evaluate((el: any) => !!(el.form ?? el.closest?.('form')) && ['submit', ''].includes(String(el.type ?? '').toLowerCase()) && !(el.form ?? el.closest('form')).checkValidity())
+      .catch(() => false);
+    if (blockedByValidation) (trace[trace.length - 1] as any).blockedByValidation = true;
+    if (!changed && clicked && !action.href && !blockedByValidation) deadCandidates.set(route + action.name, {route, action});
     for (const r of events.responses.slice(errorsBefore.responses).filter((r: any) => r.status >= 500))
       ctx.add({probe: {...probe, defectClass: 'http-5xx'}, status: 'failed', severity: 'P1', signature: `${r.method} ${r.template} ${r.status}`, title: `${r.method} ${r.template} returned ${r.status} after "${action.name}"`});
     for (const m of events.pageErrors.slice(errorsBefore.pageErrors))

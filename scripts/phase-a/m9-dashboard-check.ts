@@ -9,8 +9,8 @@ import {runtime, state} from '../../apps/coordinator/src/config.ts';
 
 const out = path.join(state, 'reports/phase-a/M9/dashboard');
 fs.mkdirSync(out, {recursive: true});
-const VIEWS = ['Overview', 'Replays', 'Board', 'Incidents', 'Dossier', 'Rules', 'Runs', 'Coverage', 'Matrix', 'Insights', 'Benchmarks & Experiments',
-  'Devices', 'Schedules', 'Projects', 'Integrations', 'Settings'];
+const VIEWS = ['New session', 'Sessions', 'Findings', 'Schedules', 'Knowledge', 'Overview', 'Replays', 'Board', 'Rules', 'Coverage', 'Insights',
+  'Benchmarks & Experiments', 'Devices', 'Integrations', 'Run launcher', 'Incident details', 'Dossier', 'Matrix', 'Projects', 'Settings'];
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 // Nav items may carry count badges ("Incidents 12"): match the label prefix.
 const navName = (v: string) => new RegExp('^\\s*' + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\s|$)');
@@ -38,6 +38,8 @@ try {
     };
     for (const view of VIEWS) {
       await openNav();
+      const more = page.locator('.sidebar-toggle');
+      if (await more.getAttribute('aria-expanded') === 'false' && !(await page.locator('.sidebar').getByRole('button', {name: navName(view)}).first().isVisible().catch(() => false))) await more.click();
       await page.locator('.sidebar').getByRole('button', {name: navName(view)}).first().click();
       await page.waitForTimeout(view === 'Dossier' || view === 'Matrix' ? 2500 : 700);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -48,7 +50,7 @@ try {
     await openNav();
     await page.locator('.sidebar').getByRole('button', {name: navName('Benchmarks & Experiments')}).first().click();
     await page.getByRole('heading', {name: /Benchmarks & Experiments/}).waitFor();
-    const rows = await page.locator('table.table tbody tr').count();
+    const rows = await page.locator('table.data-table tbody tr').count();
     checks.experimentRows = String(rows);
     const approve = page.getByRole('button', {name: 'Approve'}).first();
     if (await approve.isVisible().catch(() => false)) {

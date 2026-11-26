@@ -38,10 +38,19 @@ import {Schedules} from './views/Schedules.tsx';
 import {Projects} from './views/Projects.tsx';
 import {Integrations} from './views/Integrations.tsx';
 import {Experiments} from './views/Experiments.tsx';
+import {NewSession} from './views/NewSession.tsx';
+import {Findings} from './views/Findings.tsx';
+import {Sessions, describeSession} from './views/Sessions.tsx';
+import {KnowledgePanel} from './views/Knowledge.tsx';
+import {BookOpen, ChevronDown, ChevronRight, CircleDot, LayoutList, Plus} from 'lucide-react';
 import {Settings} from './views/Settings.tsx';
 import {DetailDrawer} from './views/DetailDrawer.tsx';
 
 export type TabId =
+  | 'New'
+  | 'Sessions'
+  | 'Findings'
+  | 'Knowledge'
   | 'Overview'
   | 'Replays'
   | 'Kanban'
@@ -60,7 +69,7 @@ export type TabId =
   | 'Settings';
 
 const VALID_TABS: readonly TabId[] = [
-  'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
+  'New', 'Sessions', 'Findings', 'Knowledge', 'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
   'Runs', 'Coverage', 'Matrix', 'Analytics', 'Experiments',
   'Devices', 'Schedules', 'Projects', 'Integrations', 'Settings',
 ];
@@ -75,7 +84,7 @@ type NavEntry = {
 
 function initialTabFromHash(): TabId {
   const hash = location.hash.replace(/^#/, '');
-  return (VALID_TABS as readonly string[]).includes(hash) ? (hash as TabId) : 'Overview';
+  return (VALID_TABS as readonly string[]).includes(hash) ? (hash as TabId) : 'New';
 }
 
 export function App() {
@@ -100,6 +109,13 @@ export function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
+  const [moreOpen, setMoreOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ta_more') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -217,7 +233,7 @@ export function App() {
   };
 
   const go = (next: string) => {
-    const target = (VALID_TABS as readonly string[]).includes(next) ? (next as TabId) : 'Overview';
+    const target = (VALID_TABS as readonly string[]).includes(next) ? (next as TabId) : 'New';
     if (target === 'Dossier') {
       setTab('Dossier');
     } else if (target === 'Matrix') {
@@ -298,39 +314,42 @@ export function App() {
   const openIssuesCount = projectIncidents.filter((i: any) => !['resolved', 'dismissed'].includes(i.status)).length;
   const activeRunsCount = (data.jobs ?? []).filter((j: any) => j.status === 'running' || j.status === 'queued').length;
 
-  const navGroups: {label: string; items: NavEntry[]}[] = [
-    {
-      label: 'QA Studio',
-      items: [
-        {id: 'Overview', label: 'Overview', icon: <IconHome size={16} />},
-        {id: 'Replays', label: 'Replays', icon: <IconFilm size={16} />},
-        {id: 'Kanban', label: 'Board', icon: <IconBoard size={16} />},
-        {id: 'Incidents', label: 'Incidents', icon: <IconBug size={16} />, badge: openIssuesCount || undefined, badgeTone: openIssuesCount > 0 ? 'bad' : undefined},
-        {id: 'Dossier', label: 'Dossier', icon: <IconSparkles size={16} />},
-        {id: 'BRD', label: 'Rules', icon: <IconCheckSquare size={16} />},
-      ],
-    },
-    {
-      label: 'Testing',
-      items: [
-        {id: 'Runs', label: 'Runs', icon: <IconTerminal size={16} />, badge: activeRunsCount || undefined, badgeTone: 'warn'},
-        {id: 'Coverage', label: 'Coverage', icon: <IconLayers size={16} />},
-        {id: 'Matrix', label: 'Matrix', icon: <IconShield size={16} />},
-        {id: 'Analytics', label: 'Insights', icon: <IconBarChart size={16} />},
-        {id: 'Experiments', label: 'Benchmarks & Experiments', icon: <IconSparkles size={16} />},
-      ],
-    },
-    {
-      label: 'System',
-      items: [
-        {id: 'Devices', label: 'Devices', icon: <IconPhone size={16} />},
-        {id: 'Schedules', label: 'Schedules', icon: <IconClock size={16} />},
-        {id: 'Projects', label: 'Projects', icon: <IconFolder size={16} />},
-        {id: 'Integrations', label: 'Integrations', icon: <IconPlug size={16} />},
-        {id: 'Settings', label: 'Settings', icon: <IconSliders size={16} />},
-      ],
-    },
+  // Momentic-style primary navigation; everything else lives under "More" (collapsed by default).
+  const primaryNav: NavEntry[] = [
+    {id: 'Sessions', label: 'Sessions', icon: <LayoutList size={16} />, badge: activeRunsCount || undefined, badgeTone: 'warn'},
+    {id: 'Findings', label: 'Findings', icon: <CircleDot size={16} />, badge: openIssuesCount || undefined, badgeTone: openIssuesCount > 0 ? 'bad' : undefined},
+    {id: 'Schedules', label: 'Schedules', icon: <IconClock size={16} />},
+    {id: 'Knowledge', label: 'Knowledge', icon: <BookOpen size={16} />},
   ];
+  const moreNav: NavEntry[] = [
+    {id: 'Overview', label: 'Overview', icon: <IconHome size={16} />},
+    {id: 'Replays', label: 'Replays', icon: <IconFilm size={16} />},
+    {id: 'Kanban', label: 'Board', icon: <IconBoard size={16} />},
+    {id: 'BRD', label: 'Rules', icon: <IconCheckSquare size={16} />},
+    {id: 'Coverage', label: 'Coverage', icon: <IconLayers size={16} />},
+    {id: 'Analytics', label: 'Insights', icon: <IconBarChart size={16} />},
+    {id: 'Experiments', label: 'Benchmarks & Experiments', icon: <IconSparkles size={16} />},
+    {id: 'Devices', label: 'Devices', icon: <IconPhone size={16} />},
+    {id: 'Integrations', label: 'Integrations', icon: <IconPlug size={16} />},
+    {id: 'Runs', label: 'Run launcher', icon: <IconTerminal size={16} />},
+    {id: 'Incidents', label: 'Incident details', icon: <IconBug size={16} />},
+    {id: 'Dossier', label: 'Dossier', icon: <IconSparkles size={16} />},
+    {id: 'Matrix', label: 'Matrix', icon: <IconShield size={16} />},
+    {id: 'Projects', label: 'Projects', icon: <IconFolder size={16} />},
+  ];
+  const navGroups: {label: string; items: NavEntry[]}[] = [
+    {label: 'Main', items: [{id: 'New', label: 'New session', icon: <Plus size={16} />}, ...primaryNav]},
+    {label: 'More', items: moreNav},
+    {label: 'Settings', items: [{id: 'Settings', label: 'Settings', icon: <IconSliders size={16} />}]},
+  ];
+  const recentSessions = (data.jobs ?? []).filter((j: any) => !activeProjectRow || j.project_id === activeProjectRow.id).slice(0, 6);
+  const navButton = (item: NavEntry) => (
+    <button key={item.id} type="button" className={`nav-item ${tab === item.id ? 'active' : ''}`} aria-current={tab === item.id ? 'page' : undefined} onClick={() => go(item.id)}>
+      {item.icon}
+      <span>{item.label}</span>
+      {item.badge != null && <span className={`nav-badge ${item.badgeTone ?? ''}`}>{item.badge}</span>}
+    </button>
+  );
 
   // Cmd+K quick search items
   const qLower = cmdQuery.trim().toLowerCase();
@@ -352,41 +371,60 @@ export function App() {
 
       <aside className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`} aria-label="Main navigation">
         <div className="sidebar-brand">
-          <div className="brand-mark">
+          <div className="project-picker" style={{width: '100%'}}>
             <span className="brand-dot">TA</span>
-            <span>TestingAgent</span>
+            <select aria-label="Active project" value={activeProject} onChange={e => setSelectedProject(e.target.value)} style={{flex: 1, fontWeight: 600}}>
+              {projects.map((p: any) => <option key={p.id} value={p.name}>{p.name}</option>)}
+            </select>
           </div>
-          <span className="chip" style={{fontSize: 10.5}}>Local</span>
         </div>
 
         <nav className="sidebar-nav">
-          {navGroups.map(group => (
-            <div key={group.label} className="sidebar-group">
-              <div className="sidebar-group-label">{group.label}</div>
-              {group.items.map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`nav-item ${tab === item.id ? 'active' : ''}`}
-                  onClick={() => go(item.id)}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                  {item.badge != null && (
-                    <span className={`nav-badge ${item.badgeTone ?? ''}`}>{item.badge}</span>
-                  )}
+          <div className="sidebar-group">
+            <button type="button" className={`nav-item nav-primary ${tab === 'New' ? 'active' : ''}`} aria-current={tab === 'New' ? 'page' : undefined} onClick={() => go('New')}>
+              <Plus size={16} /><span>New session</span>
+            </button>
+            {primaryNav.map(navButton)}
+          </div>
+
+          {recentSessions.length > 0 && (
+            <div className="sidebar-group">
+              <div className="sidebar-group-label">Your sessions</div>
+              {recentSessions.map((j: any) => (
+                <button key={j.id} type="button" className="nav-item nav-recent" title={describeSession(j)} onClick={() => openRun(j.id)}>
+                  <span className={`status-dot ${j.status}`} aria-hidden />
+                  <span className="truncate">{describeSession(j)}</span>
                 </button>
               ))}
             </div>
-          ))}
+          )}
+
+          <div className="sidebar-group">
+            <button type="button" className="sidebar-group-label sidebar-toggle" aria-expanded={moreOpen} onClick={() => {
+              setMoreOpen(v => {
+                try {
+                  localStorage.setItem('ta_more', v ? '0' : '1');
+                } catch {
+                  // ignore
+                }
+                return !v;
+              });
+            }}>
+              {moreOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />} More
+            </button>
+            {(moreOpen || moreNav.some(i => i.id === tab)) && moreNav.map(navButton)}
+          </div>
         </nav>
 
         <div className="sidebar-foot">
           <div className="row-between">
-            <span>{data.budget?.freeOnly ? 'Free models only' : 'Paid routing'}</span>
-            <strong className="tabular">${Number(data.actualUsd ?? data.spendUsd ?? 0).toFixed(4)}</strong>
+            <span>Usage</span>
+            <strong className="tabular">{data.budget?.freeOnly ? 'Free models' : 'Paid'} · ${Number(data.actualUsd ?? data.spendUsd ?? 0).toFixed(2)}</strong>
           </div>
-          <span>Loopback only · prod disabled</span>
+          <span>Local stack only · production off</span>
+          <button type="button" className={`nav-item ${tab === 'Settings' ? 'active' : ''}`} onClick={() => go('Settings')}>
+            <IconSliders size={16} /><span>Settings</span>
+          </button>
         </div>
       </aside>
 
@@ -402,24 +440,6 @@ export function App() {
               <IconMenu size={18} />
             </button>
 
-            <div className="project-picker">
-              <span className="small-copy muted hide-sm">Project</span>
-              <select
-                aria-label="Active project"
-                value={activeProject}
-                onChange={e => setSelectedProject(e.target.value)}
-              >
-                {projects.map((p: any) => (
-                  <option key={p.id} value={p.name}>{p.name}</option>
-                ))}
-                {(data.projects ?? [])
-                  .filter((p: any) => p.config?.schemaVersion !== 2)
-                  .map((p: any) => (
-                    <option key={p.id} value={p.name}>{p.name} (legacy)</option>
-                  ))}
-              </select>
-            </div>
-
             <div
               className={`live-pill ${live.connected ? 'on' : 'off'}`}
               title={live.lastEventAt ? 'Last event ' + new Date(live.lastEventAt).toLocaleTimeString() : 'Live event stream'}
@@ -434,10 +454,6 @@ export function App() {
               <IconSearch size={14} />
               <span>Jump</span>
               <span className="kbd-hint">⌘K</span>
-            </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={openAgentExport}>
-              <IconSparkles size={14} />
-              <span className="hide-sm">Export for Agent</span>
             </button>
             <button
               type="button"
@@ -459,6 +475,13 @@ export function App() {
             </div>
           )}
 
+          {tab === 'New' && (
+            <NewSession data={data} projectName={activeProject} api={api}
+              onStarted={ids => { void refresh(); if (ids.length) { go('Sessions'); openRun(ids[0]); } }} />
+          )}
+          {tab === 'Sessions' && <Sessions data={data} projectName={activeProject} live={live} api={api} action={action} openRun={openRun} openReplay={openReplay} />}
+          {tab === 'Findings' && <Findings data={data} projectName={activeProject} api={api} openIncident={openIncident} openExport={openAgentExport} />}
+          {tab === 'Knowledge' && (activeProject ? <KnowledgePanel project={activeProject} api={api} /> : null)}
           {tab === 'Overview' && (
             <Overview
               data={data}

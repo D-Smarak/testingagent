@@ -637,3 +637,14 @@ See `.state/reports/phase-a/M9/m9-summary.md`. Highlights: ADB socket v1 rejecte
 
 ### Verification
 `npm run typecheck` 0 errors; `npm run lint:arch` 274 files, 0 violations; `npm test` 217 pass, 0 fail, 1 platform skip; `npm run build` clean; isolated integration suite **122/122** (`integration-m9.log`, 343 s); redacted Gitleaks: no real leaks (synthetic test fixtures and one annotated false positive); `doctor` 22/22.
+
+---
+
+## 2026-11-26 — Clean start, Momentic-style dashboard, Momentic prep (awaiting owner review)
+
+- **History cleared** (owner request) in one transaction after a full backup (`.state/backups/clean-start/before-clean-20261126-1520.dump`): jobs, events, assertions, incidents, evidence records, decision cards, quarantined tests, coverage, locator cache, experiments, sessions, devices + grants, 6 revoked test workers, 12 probe projects. Kept: projects `nepolive`, `ta-bench-shop` (+ hidden Phase 1 pilots), environments, BRD rules, schedules, settings, the spend ledger (job links cleared) and the audit log. Evidence files in object storage and `.state/` reports were not deleted. Physical phones need a fresh grant (dashboard **Allow TestingAgent on …**, or `testingagent device grant`).
+- **Dashboard** reorganised after Momentic's Mo: **New session** home (Web / Android / iOS, "Describe what to test", effort, six task cards wired to real jobs: explore-with-goal, verify-change, Feature Map bug bash, incident reproduce, verify a fix, BRD spec), **Sessions**, **Findings** (search, group by, triage/severity/platform/date filters), **Schedules**, **Knowledge**, recent sessions, everything else under **More**. Android setup inline (connect / allow device / build the app). `scripts/phase-a/m9-dashboard-check.ts`: 20 views × desktop + mobile, 0 page/console errors.
+- **Web explorer:** accepts an operator `goal`; a submit blocked by native form validation is no longer reported as a dead control (false positive found by the first clean session; regression test added, finding dismissed with reason; re-run: 0 findings).
+- **NepoLive manifest:** local TLS pin added so "Build the app" is one click.
+- **Momentic:** not run — no credential on this host and the docs forbid agents from running `qa login`/`qa tunnel`. Runbook and the Android build gaps (≤500 MB, x86_64, tunnelled origin): `docs/MOMENTIC.md`.
+- **Devices:** TestingAgent runs Android on real devices (USB phones) and local `ta-*` AVDs through one `DeviceBroker`; nothing is emulator-only. Still unproven on a physical phone: the M9 socket transport, in-app keyboard signal, Flutter locator cache and mobile clean-room gate (no phone attached during these runs).

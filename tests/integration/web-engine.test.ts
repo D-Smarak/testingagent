@@ -57,6 +57,13 @@ test('explorer without a model finds the dead button and never presses the denie
   assert.equal(r.details.explorer.modelChoices, 0);
 });
 
+test('explorer: a submit blocked by native form validation is not a dead control; a real dead button still is', async () => {
+  const r: any = await web(job({mode: 'explore', routes: ['/required-form'], useModel: false, maxSteps: 6}));
+  assert.ok(!failed(r, 'dead-control').some((a: any) => /Place order/.test(a.signature)), JSON.stringify(r.assertions.filter((a: any) => a.status === 'failed')));
+  assert.ok(failed(r, 'dead-control').some((a: any) => /Another dead button/.test(a.signature)));
+  assert.ok(r.details.explorer.trace.some((t: any) => t.blockedByValidation));
+});
+
 test('explorer does not loop on a self-relabelling toggle when a live element changes the snapshot every step', async () => {
   const r: any = await web(job({mode: 'explore', routes: ['/toggle'], useModel: false, maxSteps: 6}));
   const trace = r.details.explorer.trace.filter((t: any) => t.route === '/toggle');

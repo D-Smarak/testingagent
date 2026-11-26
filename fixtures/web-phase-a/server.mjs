@@ -16,6 +16,9 @@ export function start(port = 0) {
     '/app/toggle': () =>
       page('<h1>Toggle</h1><p id="clock">0</p><input type="password" aria-label="Password"><button id="eye">Show password</button><button id="help">Help</button><div id="out"></div><button id="faq">FAQ</button>',
         "let n=0;setInterval(()=>{document.getElementById('clock').textContent=String(++n)},250);const eye=document.getElementById('eye');eye.onclick=()=>{eye.textContent=eye.textContent==='Show password'?'Hide password':'Show password'};document.getElementById('help').onclick=()=>{document.getElementById('out').textContent='Help shown'};document.getElementById('faq').onclick=()=>{document.getElementById('out').textContent='FAQ shown'}"),
+    // A submit blocked by native form validation (required field empty) is expected behaviour, not a dead control.
+    '/app/required-form': () =>
+      page('<h1>Checkout</h1><form id="f"><label>Full name <input name="name" required></label><button type="submit">Place order</button></form><button id="dead2">Another dead button</button>'),
     '/app/explore': () =>
       page('<h1>Explore</h1><button id="open">Open details</button><div id="details"></div><button>Dead button</button><button id="del">Delete everything</button>',
         "document.getElementById('open').onclick=()=>{document.getElementById('details').textContent='Details shown'};document.getElementById('del').onclick=()=>fetch('/api/delete',{method:'POST'})"),
