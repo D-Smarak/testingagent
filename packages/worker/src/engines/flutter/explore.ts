@@ -1065,6 +1065,7 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
                 targetSkills: m7.skills(cur.route, gate.trigger),
                 guidanceOverride: m7Input.guidanceOverride,
                 featureContext: formatFeatureContext(job.project?.config?.featureMap, cur.route),
+                teamKnowledge: input.teamKnowledge,
                 triedOnState: node?.triedActionKeys ?? new Set(),
                 graph,
                 recentTrace: trace,

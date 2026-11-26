@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
-import {ENGINE_POLICY, investigationInputSchema, investigationPlan, jobSchema, laneOf, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, knowledgePromptBlock, investigationInputSchema, investigationPlan, jobSchema, laneOf, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
 import {audit} from './audit.ts';
 import {assertDevicePackage, isDeviceEngine, jobPackage} from './devices.ts';
 import {decideJob, resolveEnvironment} from './policy.ts';
@@ -46,6 +46,16 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
       await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, deviceId: job.deviceId, packageName: job.packageName ?? project.config?.packageName, code: e.code || 'package-denied'});
       throw e;
     }
+  }
+  // Owner-authored knowledge items (Knowledge page) reach the explorers through the job input, scoped by platform and
+  // environment. Composed here so every creation path (dashboard, CLI, scheduler) gets the same block.
+  const surface = job.engine === 'mobile-explore' ? 'android' : job.engine === 'web' && (job.input as any)?.mode === 'explore' ? 'web' : undefined;
+  if (surface && (job.input as any)?.teamKnowledge === undefined) {
+    const items = (await db.query(
+      `SELECT category,term,definition,examples FROM knowledge_items WHERE project_id=$1 AND enabled AND platform_scope IN ('any',$2) AND environment_scope IN ('any',$3)
+       ORDER BY array_position(ARRAY['known-behavior','rule','terminology','navigation','test-data'], category), term LIMIT 40`, [project.id, surface, env.name])).rows;
+    const block = knowledgePromptBlock(items);
+    if (block) job.input = {...(job.input as any), teamKnowledge: block};
   }
   const snapshot = {environment: env.name, kind: env.kind, engineClass: ENGINE_POLICY[job.engine], packageName, decidedAt: new Date().toISOString(), actor};
   const id = crypto.randomUUID();

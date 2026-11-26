@@ -49,7 +49,8 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
     quality: {...(target.quality ?? {}), ...(job.input?.quality ?? {})},
     explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: gatewayExplorerModel(job.modelRoles),
       // Operator goal from the dashboard "Describe what to test" box (admin-authored, capped); it steers, never grades.
-      ...(typeof job.input?.goal === 'string' && job.input.goal.trim() ? {goal: job.input.goal.trim().slice(0, 300)} : {})} : undefined,
+      ...(typeof job.input?.goal === 'string' && job.input.goal.trim() ? {goal: job.input.goal.trim().slice(0, 300)} : {}),
+      ...(typeof job.input?.teamKnowledge === 'string' && job.input.teamKnowledge ? {teamKnowledge: job.input.teamKnowledge.slice(0, 2000)} : {})} : undefined,
   };
   const specPath = path.join(dir, 'web-spec.json');
   fs.writeFileSync(specPath, JSON.stringify(spec, null, 2));

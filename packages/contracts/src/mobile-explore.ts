@@ -212,6 +212,8 @@ export const mobileExploreInputSchema = z.object({
   runOracles: z.boolean().default(true),
   permissions: permissionStateMap.optional(),
   goals: z.array(z.string().min(4).max(240)).max(12).optional(),
+  /** Owner-authored knowledge items (glossary, rules, navigation), composed and audited by the coordinator at job creation. */
+  teamKnowledge: z.string().max(2000).optional(),
   /** Optional API target id for matching correlated requests against live OpenAPI operations. */
   apiTargetId: z.string().max(80).optional(),
   /** M9: `batched` = one `stepSnapshot` RPC per observation + read-only foreground TTL; `legacy` = M8 serial calls (A/B arm). */

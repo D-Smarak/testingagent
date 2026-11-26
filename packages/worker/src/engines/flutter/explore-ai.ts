@@ -258,6 +258,8 @@ export function buildAiExplorePrompt(opts: {
   guidanceOverride?: string;
   /** M8 Feature Map: user-facing feature context matching the current route (injected into user prompt only). */
   featureContext?: string;
+  /** Owner-authored team knowledge (Knowledge page): trusted, hygiene-audited at creation. */
+  teamKnowledge?: string;
 }) {
   const candidates = opts.actions.slice(0, 35).map(a => ({
     id: a.id,
@@ -302,6 +304,7 @@ export function buildAiExplorePrompt(opts: {
     `Current screen:\n${untrustedSnippet(opts.route, 'app:route', 240)}`,
     ...(opts.featureContext ? [opts.featureContext] : []),
     `Exploration goals: ${opts.goals.length ? opts.goals.join(' | ') : 'Maximize unique routes and core user journeys'}`,
+    ...(opts.teamKnowledge ? [`Team knowledge (owner-authored terms, rules and known behaviour; do not report known behaviour as a bug):\n${opts.teamKnowledge}`] : []),
     ...(opts.relevantBrdRules?.length ? [`Screen-relevant BRD rules:\n${opts.relevantBrdRules.slice(0, 5).map(r => `- ${r}`).join('\n')}`] : []),
     ...(opts.targetMemory ? [`Target memory (lessons from prior runs):\n${untrustedSnippet(opts.targetMemory, 'target:memory', 1200)}`] : []),
     `Visited routes (${opts.graph.routes.size}): ${untrustedSnippet([...opts.graph.routes].slice(-20).join(', '), 'app:routes', 1200)}`,
@@ -485,6 +488,7 @@ export class MobileAiPlanner {
     targetSkills?: string;
     guidanceOverride?: string;
     featureContext?: string;
+    teamKnowledge?: string;
   }): Promise<AiPlanOutcome> {
     const started = Date.now();
     this.stats.calls++;

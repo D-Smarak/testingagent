@@ -11,7 +11,7 @@ export type WebSpec = {
   login?: {scenario: string}; storageStatePath?: string; storageTtlMinutes: number;
   maxParallelViewports?: 1 | 2;
   quality?: {axe: 'off' | 'first-viewport' | 'all'; vitals: boolean; headers: boolean};
-  explorer?: {maxSteps: number; startRoutes: string[]; allowedPathPrefixes: string[]; denyActionPattern: string; model?: string; goal?: string};
+  explorer?: {maxSteps: number; startRoutes: string[]; allowedPathPrefixes: string[]; denyActionPattern: string; model?: string; goal?: string; teamKnowledge?: string};
 };
 export type WebOutcome = {
   assertions: WebAssertion[]; coverage: {surface: 'web'; location: string; deviceProfile: string; contentHash?: string}[];

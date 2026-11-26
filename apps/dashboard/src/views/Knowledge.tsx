@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {ago} from '../api.ts';
 import {Badge, EmptyState, Modal, Scroll} from '../components.tsx';
+import {KnowledgeItems} from './KnowledgeItems.tsx';
 
 type Api = (u: string, b?: unknown, m?: string) => Promise<any>;
 
@@ -8,7 +9,7 @@ type Api = (u: string, b?: unknown, m?: string) => Promise<any>;
  * Target knowledge panel: Feature Map (human product areas -> routes & APIs), SkillTree playbooks,
  * Learned auto-distilled notes (prunable via accessible modal), and M9 30-day Execution Memory.
  */
-export function KnowledgePanel({project, api}: {project: string; api: Api}) {
+export function KnowledgePanel({project, api, environments = []}: {project: string; api: Api; environments?: string[]}) {
   const [k, setK] = useState<any>(null);
   const [execMem, setExecMem] = useState<any[]>([]);
   const [error, setError] = useState('');
@@ -17,7 +18,7 @@ export function KnowledgePanel({project, api}: {project: string; api: Api}) {
   const [notice, setNotice] = useState('');
   const [confirmPrune, setConfirmPrune] = useState(false);
   const [deleteMemTarget, setDeleteMemTarget] = useState<any>(null);
-  const [subTab, setSubTab] = useState<'features' | 'skills' | 'memory' | 'execmem'>('features');
+  const [subTab, setSubTab] = useState<'items' | 'features' | 'skills' | 'memory' | 'execmem'>('items');
 
   const load = useCallback(async () => {
     setError('');
@@ -123,6 +124,9 @@ export function KnowledgePanel({project, api}: {project: string; api: Api}) {
       )}
 
       <div className="tab-bar" style={{marginBottom: 4}}>
+        <button type="button" className={'tab-btn ' + (subTab === 'items' ? 'active' : '')} onClick={() => setSubTab('items')}>
+          Team knowledge
+        </button>
         <button type="button" className={'tab-btn ' + (subTab === 'features' ? 'active' : '')} onClick={() => setSubTab('features')}>
           Feature Map ({featureMap.length})
         </button>
@@ -136,6 +140,8 @@ export function KnowledgePanel({project, api}: {project: string; api: Api}) {
           Runtime Memory ({execMem.length})
         </button>
       </div>
+
+      {subTab === 'items' && <KnowledgeItems project={project} api={api} environments={environments} />}
 
       {subTab === 'features' && (
         featureMap.length ? (

@@ -35,6 +35,7 @@ import {Matrix} from './views/Matrix.tsx';
 import {Analytics} from './views/Analytics.tsx';
 import {Devices} from './views/Devices.tsx';
 import {Schedules} from './views/Schedules.tsx';
+import {Usage} from './views/Usage.tsx';
 import {Projects} from './views/Projects.tsx';
 import {Integrations} from './views/Integrations.tsx';
 import {Experiments} from './views/Experiments.tsx';
@@ -62,6 +63,7 @@ export type TabId =
   | 'Matrix'
   | 'Analytics'
   | 'Experiments'
+  | 'Usage'
   | 'Devices'
   | 'Schedules'
   | 'Projects'
@@ -70,7 +72,7 @@ export type TabId =
 
 const VALID_TABS: readonly TabId[] = [
   'New', 'Sessions', 'Findings', 'Knowledge', 'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
-  'Runs', 'Coverage', 'Matrix', 'Analytics', 'Experiments',
+  'Runs', 'Coverage', 'Matrix', 'Analytics', 'Experiments', 'Usage',
   'Devices', 'Schedules', 'Projects', 'Integrations', 'Settings',
 ];
 
@@ -417,8 +419,8 @@ export function App() {
         </nav>
 
         <div className="sidebar-foot">
-          <div className="row-between">
-            <span>Usage</span>
+          <div className="row-between" role="button" tabIndex={0} style={{cursor: 'pointer'}} onClick={() => go('Usage')} onKeyDown={e => { if (e.key === 'Enter') go('Usage'); }}>
+            <span>Usage →</span>
             <strong className="tabular">{data.budget?.freeOnly ? 'Free models' : 'Paid'} · ${Number(data.actualUsd ?? data.spendUsd ?? 0).toFixed(2)}</strong>
           </div>
           <span>Local stack only · production off</span>
@@ -481,7 +483,8 @@ export function App() {
           )}
           {tab === 'Sessions' && <Sessions data={data} projectName={activeProject} live={live} api={api} action={action} openRun={openRun} openReplay={openReplay} />}
           {tab === 'Findings' && <Findings data={data} projectName={activeProject} api={api} openIncident={openIncident} openExport={openAgentExport} />}
-          {tab === 'Knowledge' && (activeProject ? <KnowledgePanel project={activeProject} api={api} /> : null)}
+          {tab === 'Knowledge' && (activeProject ? <KnowledgePanel project={activeProject} api={api}
+            environments={(data.environments ?? []).filter((e: any) => e.project_id === activeProjectRow?.id && e.kind !== 'production').map((e: any) => e.name)} /> : null)}
           {tab === 'Overview' && (
             <Overview
               data={data}
@@ -584,7 +587,8 @@ export function App() {
             />
           )}
           {tab === 'Devices' && <Devices data={data} action={action} api={api} />}
-          {tab === 'Schedules' && <Schedules api={api} action={action} lastEventAt={live.lastEventAt} />}
+          {tab === 'Schedules' && <Schedules api={api} action={action} lastEventAt={live.lastEventAt} project={activeProject || undefined}
+            environments={(data.environments ?? []).filter((e: any) => e.project_id === activeProjectRow?.id && e.kind !== 'production').map((e: any) => e.name)} />}
           {tab === 'Projects' && (
             <Projects
               data={data}
@@ -597,6 +601,7 @@ export function App() {
           )}
           {tab === 'Integrations' && <Integrations data={data} projectName={activeProject} />}
           {tab === 'Experiments' && <Experiments api={api} projectName={activeProject} />}
+          {tab === 'Usage' && <Usage api={api} projectName={activeProject} />}
           {tab === 'Settings' && <Settings data={data} action={action} api={api} />}
         </main>
       </div>

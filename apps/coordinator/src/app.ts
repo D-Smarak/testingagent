@@ -19,6 +19,7 @@ import {sessionRoutes} from './routes/sessions.ts';
 import {experimentRoutes} from './routes/experiments.ts';
 import {locatorRoutes} from './routes/locator.ts';
 import {devVerifyRoutes} from './routes/dev-verify.ts';
+import {workspaceRoutes} from './routes/workspace.ts';
 import {EventBus} from './services/event-bus.ts';
 import type {Deps} from './routes/types.ts';
 
@@ -44,7 +45,7 @@ export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?
     const events = deps.events;
     app.addHook('onClose', async () => events.stop());
   }
-  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes]) await routes(app, deps);
+  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes]) await routes(app, deps);
 
   const dashboard = path.join(root, 'apps/dashboard/dist');
   if (opts.dashboard !== false && fs.existsSync(dashboard)) {

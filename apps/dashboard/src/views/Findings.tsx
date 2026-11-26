@@ -2,13 +2,14 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {Search, Sparkles} from 'lucide-react';
 import {ago, humanSurface} from '../api.ts';
 import {Severity} from '../components.tsx';
+import {CLASS_LABEL} from './Classification.tsx';
 
 /**
  * Findings: every confirmed issue and open decision for the project in one table — search, group by and filter chips.
  * Rows open the detail drawer; "Export for agent" hands the list to a coding agent.
  */
 type Api = (url: string, body?: unknown, method?: string) => Promise<any>;
-type Row = {id: string; kind: 'issue' | 'decision'; title: string; severity: string | null; triage: string; platform: string; session: string | null; reported: string};
+type Row = {id: string; kind: 'issue' | 'decision'; title: string; severity: string | null; triage: string; classification: string | null; action: string | null; platform: string; session: string | null; reported: string};
 const TRIAGE: Record<string, string> = {detected: 'Needs review', verified: 'Confirmed', resolved: 'Resolved', dismissed: 'Dismissed', open: 'Needs decision', answered: 'Decided'};
 const DATE: Record<string, number> = {'24h': 1, '7d': 7, '30d': 30};
 
@@ -20,6 +21,9 @@ export function Findings({data, projectName, api, openIncident, openExport}: {da
   const [triage, setTriage] = useState('Needs review');
   const [severity, setSeverity] = useState('');
   const [platform, setPlatform] = useState('');
+  const [klass, setKlass] = useState('');
+  const reclassify = (id: string, classification: string) =>
+    api(`/incidents/${id}/classify`, {classification}).then(r => setIncidents(list => list.map(i => (i.id === id ? {...i, classification: r.category, triage_action: r.action, classified_by: 'owner'} : i)))).catch(() => undefined);
   const [date, setDate] = useState('');
   const [groupBy, setGroupBy] = useState<'none' | 'severity' | 'platform' | 'triage'>('none');
 
@@ -30,12 +34,13 @@ export function Findings({data, projectName, api, openIncident, openExport}: {da
 
   const rows: Row[] = useMemo(() => [
     ...incidents.filter(i => !project || i.project_id === project.id).map(i => ({id: i.id, kind: 'issue' as const, title: i.title, severity: i.severity ?? null,
+      classification: i.classification ?? null, action: i.triage_action ?? null,
       triage: TRIAGE[i.status] ?? i.status, platform: humanSurface(i.surface), session: i.last_job_id ?? i.job_id ?? null, reported: i.last_seen_at ?? i.updated_at})),
-    ...cards.map(c => ({id: c.id, kind: 'decision' as const, title: c.title, severity: null, triage: TRIAGE[c.status] ?? 'Needs decision', platform: 'Decision', session: null, reported: c.created_at})),
+    ...cards.map(c => ({id: c.id, kind: 'decision' as const, title: c.title, severity: null, classification: null, action: null, triage: TRIAGE[c.status] ?? 'Needs decision', platform: 'Decision', session: null, reported: c.created_at})),
   ], [incidents, cards, project?.id]);
 
   const shown = rows.filter(r => (!q || r.title.toLowerCase().includes(q.toLowerCase()))
-    && (!triage || r.triage === triage) && (!severity || r.severity === severity) && (!platform || r.platform === platform)
+    && (!triage || r.triage === triage) && (!severity || r.severity === severity) && (!klass || r.classification === klass) && (!platform || r.platform === platform)
     && (!date || Date.now() - new Date(r.reported).getTime() <= DATE[date] * 86_400_000))
     .sort((a, b) => String(a.severity ?? 'P9').localeCompare(String(b.severity ?? 'P9')) || b.reported.localeCompare(a.reported));
   const groups = groupBy === 'none' ? [['', shown] as const] : [...shown.reduce((m, r) => {
@@ -73,6 +78,11 @@ export function Findings({data, projectName, api, openIncident, openExport}: {da
             <option value="">Any</option>{['P0', 'P1', 'P2', 'P3'].map(s => <option key={s}>{s}</option>)}
           </select>
         </label>
+        <label className="filter-chip">Classification
+          <select aria-label="Classification" value={klass} onChange={e => setKlass(e.target.value)}>
+            <option value="">Any</option>{Object.entries(CLASS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </label>
         <label className="filter-chip">Platform
           <select aria-label="Platform" value={platform} onChange={e => setPlatform(e.target.value)}>
             <option value="">Any</option>{platforms.map(p => <option key={p}>{p}</option>)}
@@ -86,16 +96,25 @@ export function Findings({data, projectName, api, openIncident, openExport}: {da
       </div>
       <div className="card" style={{padding: 0, overflowX: 'auto'}}>
         <table className="data-table">
-          <thead><tr><th>Finding</th><th>Severity</th><th>Triage</th><th>Platform</th><th>Session</th><th>Reported</th></tr></thead>
+          <thead><tr><th>Finding</th><th>Severity</th><th>Triage</th><th>Classification</th><th>Platform</th><th>Session</th><th>Reported</th></tr></thead>
           {groups.map(([label, list]) => (
             <tbody key={label || 'all'}>
-              {label && <tr><td colSpan={6} className="muted text-xs font-semibold uppercase tracking-wide">{label} · {list.length}</td></tr>}
+              {label && <tr><td colSpan={7} className="muted text-xs font-semibold uppercase tracking-wide">{label} · {list.length}</td></tr>}
               {list.map(r => (
                 <tr key={r.kind + r.id} className="clickable" onClick={() => r.kind === 'issue' && openIncident(r.id)} tabIndex={0}
                   onKeyDown={e => { if (e.key === 'Enter' && r.kind === 'issue') openIncident(r.id); }}>
                   <td style={{maxWidth: 520}}>{r.title}</td>
                   <td>{r.severity ? <Severity value={r.severity} /> : <span className="muted">—</span>}</td>
                   <td><span className={`pill ${r.triage === 'Resolved' ? 'ok' : r.triage === 'Needs review' || r.triage === 'Needs decision' ? 'warn' : r.triage === 'Confirmed' ? 'bad' : ''}`}>{r.triage}</span></td>
+                  <td onClick={e => e.stopPropagation()}>
+                    {r.kind === 'issue' ? (
+                      <select aria-label={`Classification for ${r.title}`} value={r.classification ?? ''} onChange={e => void reclassify(r.id, e.target.value)}
+                        title={r.action ? `Action: ${r.action}` : 'Unclassified'} style={{fontSize: 12}}>
+                        <option value="" disabled>Unclassified</option>{Object.entries(CLASS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                      </select>
+                    ) : <span className="muted">—</span>}
+                    {r.action && r.action !== 'fail' && <span className={`pill ${r.action === 'warn' ? 'warn' : 'info'}`} style={{marginLeft: 4}}>{r.action === 'warn' ? 'Warning' : 'Needs heal'}</span>}
+                  </td>
                   <td>{r.platform}</td>
                   <td>{r.session ? <code className="text-xs">{r.session.slice(0, 8)}</code> : <span className="muted">—</span>}</td>
                   <td className="muted tnum text-sm">{ago(r.reported)}</td>

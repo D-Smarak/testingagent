@@ -5,7 +5,8 @@ Status 2026-11-26: prepared, **not yet run** — no Momentic credential exists o
 
 ## What you (the owner) must do — Momentic forbids agents from doing it
 1. Sign in once: `npx -y qa login --server https://api.momentic.ai` (browser), **or** create a key at
-   https://app.momentic.ai/settings/api-keys and `export MOMENTIC_API_KEY=…` in the shell that runs the agent. Never paste it in chat.
+   https://app.momentic.ai/settings/api-keys and `export MOMENTIC_API_KEY=…` in the terminal *before* starting the agent.
+   Never paste the key into chat: chat text is sent to the model and kept in the session transcript (AGENTS.md: no secrets in model prompts).
 2. Momentic's cloud cannot reach `127.0.0.1`. Start a tunnel on this machine (keep it open):
    `npx -y qa tunnel start --name nepolive-ta https://localhost:8443` (web admin) or `… --name ta-bench-shop http://127.0.0.1:18480` (benchmark fixture).
    This is an explicit owner exception to "loopback only": it exposes the isolated synthetic stack, never the owner's real data.

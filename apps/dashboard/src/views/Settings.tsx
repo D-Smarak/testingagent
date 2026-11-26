@@ -1,3 +1,4 @@
+import {Classification} from './Classification.tsx';
 import React, {useEffect, useState} from 'react';
 import {Badge, Scroll, StatCard} from '../components.tsx';
 import {IconRefresh, IconShield} from '../icons.tsx';
@@ -59,6 +60,8 @@ export function Settings({
         <StatCard label="Parallel Calls" value={budget.maxParallel ?? 1} meta="Max concurrent model requests" />
         <StatCard label="Request Timeout" value={`${budget.requestTimeoutSeconds ?? 120}s`} meta={`Max ${budget.maxOutputTokens ?? 4096} output tokens`} />
       </div>
+
+      <Classification api={api} />
 
       <div className="card">
         <div className="card-header">
