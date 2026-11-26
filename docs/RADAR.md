@@ -1,6 +1,6 @@
 # TestingAgent tool and model radar
 
-Last review: 2026-11-24. Review the radar after each weekly `testingagent digest` and prune it every quarter.
+Last review: 2026-11-26. Review the radar after each weekly `testingagent digest` and prune it every quarter.
 
 TestingAgent is an internal QA and debugging platform. Open-source tools, plugins, and spec sheets are encouraged when they improve reliability, coverage, or autonomy. Because the system is strictly internal, tools are evaluated on **engineering quality, real-device safety, and live proof** — not on disk/RAM size or license restrictions alone.
 
@@ -36,7 +36,15 @@ Hosted API models enter a tier pool only after `testingagent models probe` passe
 | `fast-check` 4.11.0 (MIT) | Seeded stateful command walks (`fc.commands` + `fc.asyncModelRun`), Nepali Unicode/edge inputs, double-tap/rapid-back stresses, and bounded minimal-repro trace shrinking inside `mobile-explore` | `M2/pilot-3arm.json`, `M2/arm-fast-check.json` |
 | TestingAgent Flutter bridge (`ext.testingagent.*`) | Dependency-free, SHA-256-pinned VM-service bridge (`route`, `semantics`, `enterText`, `routes`, `navigate`) + `ImperativeRouteMatch`-aware `TA_ROUTE` logging + chained `TA_FLUTTER_ERROR` capture; swept 210 live GoRouter paths on `ta-small-phone` (`180` clean, `1` redirect, `29` error/`requires-extra`) and drove 3/3 deterministic replays at 0 LLM calls. Bridge updated 2026-11-24 (SHA-256 `3a94d766…`); rebuild dev APK before next on-device run | `M1/summary.md`, `M3/m3-live-proof.json`, `M3/route-catalog-audit.json` |
 
+| M9 Postgres LISTEN/NOTIFY + SSE (in-house) | Dispatch p50 1,552 → 11.7 ms, dashboard lag 5,536 → 9.9 ms; admin-only, loopback, redacted payloads | `M9/9a-dispatch-*.json`, `M9/m9-summary.md` |
+| M9 ADB smart-socket transport (zero-dependency, behind DeviceBroker) | Observe 434 → 159 ms, actions 513 → 164 ms, 0/901 errors on `ta-small-phone` (v1 rejected, v2 adopted after the in-app IME pivot). **Physical-phone proof pending**; `TESTINGAGENT_ADB_TRANSPORT=subprocess` is the rollback | `M9/9a-protocol-bench*.json` |
+| M9 intent locator cache + clean-room gate | Web warm 100% hit at 10 ms with in-run healing; Flutter 100% at 18 ms; ta-bench B 5/6 at 100% precision, gated 3/3 | `M9/9b-*.json`, `M9/ta-bench-scorecard.md` |
+| Tailwind CSS v4 + lucide-react (dashboard, build-time, bundled) | M9 Benchmarks & Experiments view; no preflight so earlier views are untouched; no CDN | `M9/dashboard/dashboard-check.json` |
+
 ## Trial (integrated or approved for immediate live trial; value being measured)
+
+- **M9 Harness² v2 structural rescue (candidate_ready, owner gate).** Live: heal-run model calls 5 → 3 with equal success; default off. Weight/threshold mutations: no live gain (pivoted); one structural-weight mutation rejected for 2 false hits.
+- **M9 developer MCP (`testingagent mcp`) and agent skills.** Integration-tested; full coding-agent session proof is an open item.
 
 - **Scheduler and retention.** 6.25-hour soak passed (374 samples, zero false-pass closures, $0 spend); scheduled-only retention removed 34 artifacts while 778 protected artifacts matched. See `A5/soak-verdict.json` and `A5/retention-run.json`.
 - **Investigation, two-peer messaging and dossier replay.** Eleven local recipes ran; synthetic WS delivery/reconnect passed; 6-route dossier replay matched. Keep model synthesis strictly grounded. See `overnight/product-questions.md` and `overnight/live-verification.md`.

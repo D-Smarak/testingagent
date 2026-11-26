@@ -1,6 +1,6 @@
 # Milestone M9 — Momentic-Class Workflow, Sub-300ms Protocols, Self-Improving Outcome Harness & Verification Studio
 
-**Status:** Planned (`2026-11-25`) on `feat/phase-a-nepolive` — ready for implementation (Claude Code handoff).  
+**Status:** Implemented 2026-11-26 on `feat/phase-a-nepolive`, awaiting owner review (results, failures and open items: `docs/IMPLEMENTATION.md` M9 and `.state/reports/phase-a/M9/m9-summary.md`).  
 **Builds directly on:** M1–M5 core QA platform, M6 (in-app Flutter `uiHealth`/missions/vision UX v3/fault-UX), M7 (SkillTree/Hermes memory, `explabs/clef` System One, Harness² offline tutor), and M8 (AST boundary guard, Feature Map, SVG Statechart, Bombadil temporal invariants, TLA+ formal model checking).
 
 ---

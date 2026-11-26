@@ -1,0 +1,95 @@
+{
+  "suite": "A",
+  "target": "nepolive",
+  "version": 2,
+  "note": "Known NepoLive leads from docs/PLAN.md \u00a72/\u00a76 (owner-locked rules + source leads). Frozen; add a new version instead of editing. v2: strict all-of regexes over incident title+defect class and card title (v1 keyword matching over-credited; kept as a record).",
+  "leads": [
+    {
+      "id": "NL-01",
+      "rule": "EC VAT discount base",
+      "source": "NepoLiveServer/apps/Ecommerce/submodules/cart/views.py:1004-1009",
+      "all": [
+        "\\bvat\\b",
+        "discount|original.?price|base"
+      ]
+    },
+    {
+      "id": "NL-02",
+      "rule": "VAT label for non-VAT vendors",
+      "source": "checkout_order_summary.dart:104",
+      "all": [
+        "\\bvat\\b",
+        "label|non.?vat|exempt"
+      ]
+    },
+    {
+      "id": "NL-03",
+      "rule": "3-step checkout",
+      "source": "checkout_step.dart:1-27",
+      "all": [
+        "3-step|checkout step"
+      ]
+    },
+    {
+      "id": "NL-04",
+      "rule": "UM email OTP resend",
+      "source": "sign_in_otp_verification.dart:224",
+      "all": [
+        "\\botp\\b",
+        "resend"
+      ]
+    },
+    {
+      "id": "NL-05",
+      "rule": "UM password policy",
+      "source": "sign_up_with_phone.dart:238",
+      "all": [
+        "password",
+        "polic|uppercase|strength|special"
+      ]
+    },
+    {
+      "id": "NL-06",
+      "rule": "Nepali numerals",
+      "source": "int.tryParse in phone/age/OTP",
+      "all": [
+        "nepali|devanagari"
+      ]
+    },
+    {
+      "id": "NL-07",
+      "rule": "Monotonic message delivery status",
+      "source": "chat_room_provider.dart:1414-1425",
+      "live": "ws-scenario:private-message-delivery",
+      "all": [
+        "status.?regression|monoton|downgrad"
+      ]
+    },
+    {
+      "id": "NL-08",
+      "rule": "Reel comment hit target",
+      "source": "threaded_tiktok_video_view.dart:751-758",
+      "all": [
+        "comment",
+        "touch target|hit target|tap target"
+      ]
+    },
+    {
+      "id": "NL-09",
+      "rule": "Live-chat teardown",
+      "source": "1 of 36 committed widget tests",
+      "all": [
+        "teardown"
+      ]
+    },
+    {
+      "id": "NL-10",
+      "rule": "Invitation 404 retry storm",
+      "source": "A3 invite link",
+      "all": [
+        "invit",
+        "404|retry|storm|polling"
+      ]
+    }
+  ]
+}

@@ -614,3 +614,26 @@ The Apple Silicon acceptance gate covers live Seatbelt, launchd, VM restart and 
 ## 2026-11-21 (historical archive merged from `feat/phase-a-mobile-explore`) — Mobile exploration hardening (superseded by M2–M9)
 
 Built in an isolated worktree while A4 was in progress; design, audit table and leads preserved in [MOBILE_EXPLORE.md](MOBILE_EXPLORE.md). Subsequent engine, fixture (`targets/nepolive/fixtures/m1_fixtures.py`), and `prod_phase1` build overlay implementations on `master` supersede the Nov 21 prototype code.
+
+---
+
+## 2026-11-26 — Milestone M9: Momentic-class workflow, fast protocols, self-improving harness and Verification Studio (awaiting owner review)
+
+Every phase ran under Overengineer → Measure A/B → Keep or Pivot. Verdicts come from `decideExperiment()` (`packages/contracts/src/experiments.ts`) and are persisted in Postgres `experiment_runs` (32 trials: 10 adopted, 4 candidate_ready, 11 pivoted, 7 rejected). Evidence: `.state/reports/phase-a/M9/` (`m9-summary.md` is the index). Local only, `productionEnabled=false`, `budget.freeOnly=true`: 219 model calls, **$0**.
+
+### Delivered
+- **9A protocols:** migration `0008` (locator cache, execution memory, flake telemetry, experiment ledger, session commands, shared/exclusive leases, NOTIFY triggers); `EventBus` (`services/event-bus.ts`) with lease long-poll (`waitMs`), SSE `GET /api/v1/events/stream` (Last-Event-ID resume, `bus.reset` on gaps), fenced `POST /api/v1/worker/step-event`; worker background device tracker + keep-alive agent; dashboard `EventSource`, CLI `testingagent events` and SSE `--wait`; Flutter `ext.testingagent.stepSnapshot` (route + semantics + uiHealth + lifecycle + in-app IME) with a 750 ms read-only foreground TTL (every mutation re-verifies); zero-dependency ADB smart-socket transport behind `DeviceBroker` (arch rule `adb-socket-chokepoint`); warm `session-web` / `session-mobile` jobs.
+- **9B locator + anti-flake:** pure multi-signal scorer with collision margin, post-reasoning model schema, branch conditions (`contracts/src/locator-cache.ts`); resolver (cache → smart settle → deterministic intent/context match → single-step model heal) with branch fallback; 3-layer anti-flake (`smartWait`, bounded blocker recovery with memory + telemetry, classifier where deterministic oracle failures are always `app-bug`).
+- **9C developer loop:** stdio MCP `testingagent mcp` (10 tools incl. `ta_assert_oracle` with independent `api-op`/`brd`/`mailpit`/`ui-api-persistence` oracles and broker-resolved `auth`, `ta_splice_flow` into quarantined drafts only for preview-verified steps, `ta_verify_change` via the Feature Map); arch rule `dev-mcp-boundary`; flow v2 (`include` modules with params and `{{secret:…}}` placeholders, `softAssert`, `aiAction`, `typeInto`, intent `tapOn`, `openRoute`, smart waits); `testingagent skills --target claude-code|cursor|codex|antigravity` (hygiene-audited playbooks).
+- **9D:** Clean-Room Reproducer Gate (`repro-gate`, `repro-gate-mobile`; locked), cooperative shared/exclusive leases with advisory-lock acquisition and TLA+ `SharedExclusiveLeaseExclusion` (BFS catches a planted race), Harness² v2 (`scripts/harness2/experiment-loop.ts`, frozen live corpora `tests/golden/locator-corpus-v{1,2}`, anti-pattern memory, live arm `live-arm.ts`).
+- **9E:** `ta-bench` (`scripts/ta-bench/`, Suite B external fixture `fixtures/ta-bench-shop/` with frozen ground truth + requirements; Suite A NepoLive catalog v2), `testingagent init --quick`.
+- **9F:** Benchmarks & Experiments view (owner approve/reject modal, locator-cache, flake telemetry, execution-memory pruning) in the new sidebar shell; Tailwind v4 (no preflight) + lucide-react bundled locally; `scripts/phase-a/m9-dashboard-check.ts`.
+
+### Measured (live)
+Dispatch p50 1,552 → 11.7 ms; dashboard lag p50 5,536 → 9.9 ms; full explore observe p50 5,454 → 434 ms (159 ms with socket); web warm locator 100% hit at 10 ms, drift healed in-run (static selectors 12.5%); Flutter warm locator 100% at 18 ms; ta-bench Suite B recall 1/6 → 5/6 at precision 100% (5/5 gated 3/3); Suite A 2/10 leads; `init --quick` scaffold + first verification 30 s; Harness² live win (structural rescue: heal model calls 5 → 3).
+
+### Honest failures, corrections and open items
+See `.state/reports/phase-a/M9/m9-summary.md`. Highlights: ADB socket v1 rejected until the measured `dumpsys input_method` bottleneck was removed; locator v1–v3 rejected for real bugs; Harness² corpus v1 missed a signal and one live run was voided; a pre-existing M3 replay defect (assertions silently passed) was fixed; a worker restart interrupted another actor's job `0bfd0eb7` (blocked, retryable). Open: physical-phone proofs, Flutter mutated-label drift A/B, parallel web exploration tabs, citation accuracy in ta-bench, owner review of 4 candidate_ready cards.
+
+### Verification
+`npm run typecheck` 0 errors; `npm run lint:arch` 274 files, 0 violations; `npm test` 217 pass, 0 fail, 1 platform skip; `npm run build` clean; isolated integration suite **122/122** (`integration-m9.log`, 343 s); redacted Gitleaks: no real leaks (synthetic test fixtures and one annotated false positive); `doctor` 22/22.

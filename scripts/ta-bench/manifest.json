@@ -2,8 +2,20 @@
   "version": 1,
   "note": "Frozen ta-bench manifest. Never edit a ground-truth file in place: add a new version and a new sha256.",
   "suites": {
-    "A": {"name": "NepoLive full-stack + Flutter (catalog reconciliation)", "groundTruth": "scripts/ta-bench/suite-a-nepolive.json"},
-    "B": {"name": "External portability fixture", "fixture": "fixtures/ta-bench-shop/server.mjs", "requirements": "fixtures/ta-bench-shop/requirements.md",
-      "groundTruth": "fixtures/ta-bench-shop/ground-truth.json", "groundTruthSha256": "1b5d4025846b7c814ba65cfa5134e5cf709d34eaa0625260146c816113cef55a"}
+    "A": {
+      "name": "NepoLive full-stack + Flutter (catalog reconciliation)",
+      "groundTruth": "scripts/ta-bench/suite-a-nepolive-v2.json",
+      "groundTruthSha256": "1f77ca1856ac6ba2669adc49a0dc0b482b1e92219af20c75b0cfc56397092c92",
+      "superseded": [
+        "scripts/ta-bench/suite-a-nepolive.json (v1, loose keywords over-credited)"
+      ]
+    },
+    "B": {
+      "name": "External portability fixture",
+      "fixture": "fixtures/ta-bench-shop/server.mjs",
+      "requirements": "fixtures/ta-bench-shop/requirements.md",
+      "groundTruth": "fixtures/ta-bench-shop/ground-truth.json",
+      "groundTruthSha256": "1b5d4025846b7c814ba65cfa5134e5cf709d34eaa0625260146c816113cef55a"
+    }
   }
 }

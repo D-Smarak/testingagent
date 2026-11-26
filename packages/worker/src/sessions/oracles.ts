@@ -2,6 +2,7 @@ import {z} from 'zod';
 import {evaluateExpression, jsonPath, normalizeText} from '../../../contracts/src/index.ts';
 import {TargetClient} from '../shared/http-client.ts';
 import {Mailpit} from '../shared/mailpit.ts';
+import {resolveAccounts} from '../shared/credentials.ts';
 import {redactJson} from '../shared/redact.ts';
 import {untrustedLabel} from '../shared/untrusted.ts';
 
@@ -14,8 +15,10 @@ const httpSource = z.object({
   method: z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']).default('GET'),
   path: z.string().startsWith('/').max(500),
   body: z.unknown().optional(),
-  /** Local environments only: fixture bearer tokens / accept header. Values are never echoed back. */
-  headers: z.partialRecord(z.enum(['authorization', 'accept']), z.string().max(300)).optional(),
+  /** Local environments only: an accept header. Values are never echoed back. */
+  headers: z.partialRecord(z.enum(['accept']), z.string().max(300)).optional(),
+  /** Act as a declared environment account; its bearer token is resolved by the fenced credential broker, never passed in. */
+  auth: z.object({role: z.enum(['userA', 'userB', 'admin', 'creator'])}).strict().optional(),
 }).strict();
 
 export const oracleSpecs = {
@@ -48,8 +51,13 @@ export type OracleResult = {kind: OracleKind; holds: boolean; summary: string; d
 
 async function call(client: TargetClient, job: any, src: z.infer<typeof httpSource>) {
   if (src.headers && job.environment?.kind !== 'local') throw Error('Custom oracle headers are only allowed in local environments');
-  const r = await client.request(src.method, src.path, {body: src.body, headers: src.headers, timeoutMs: 20_000});
-  return r;
+  let token: string | undefined;
+  if (src.auth) {
+    const {found, missing} = await resolveAccounts(job, [src.auth.role]);
+    token = found[src.auth.role]?.token ?? found[src.auth.role]?.accessToken;
+    if (missing.length || !token) throw Error(`Account ${src.auth.role} has no bearer token in the credential broker`);
+  }
+  return client.request(src.method, src.path, {body: src.body, headers: src.headers, timeoutMs: 20_000, ...(token ? {token} : {})});
 }
 
 export async function runOracle(kind: OracleKind, rawSpec: unknown, ctx: {job: any; signal?: AbortSignal; screenTexts?: () => Promise<string[]>}): Promise<OracleResult> {

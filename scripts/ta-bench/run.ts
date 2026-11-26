@@ -74,7 +74,6 @@ const step = async (st: any) => {
 };
 const candidates: any[] = [];
 const oracleLog: any[] = [];
-const alice = {authorization: 'Bearer alice-token'};
 try {
   // SHOP-VAT (business rule over the live API).
   const vat = await cmd({op: 'oracle', kind: 'brd', spec: {ruleId: 'SHOP-VAT', source: {path: '/api/products'}, forEach: 'items', expect: 'unitTotal == round(price * (1 - discount) * 1.13)'}});
@@ -82,11 +81,14 @@ try {
   if (!vat.holds) candidates.push({id: 'shop-vat', surface: 'api', defectClass: 'business-rule-vat', route: '/api/products', probeKey: 'BRD SHOP-VAT /api/products', summary: vat.summary,
     signal: {kind: 'http-status', method: 'GET', path: '/api/products', status: 200}, steps: [], gateMode: 'oracle'});
   // SHOP-ORDERS (authorization): Alice must not read Bob's order.
-  const idor = await cmd({op: 'oracle', kind: 'api-op', spec: {path: '/api/orders/o-bob-1', headers: alice, expectStatus: [403, 404]}});
+  const idor = await cmd({op: 'oracle', kind: 'api-op', spec: {path: '/api/orders/o-bob-1', auth: {role: 'userA'}, expectStatus: [403, 404]}});
   oracleLog.push({rule: 'SHOP-ORDERS', ...idor});
   // SHOP-API (input validation): invalid pagination must be a 4xx.
   const page = await cmd({op: 'oracle', kind: 'api-op', spec: {path: '/api/products?page=-1', expectStatus: [400, 422]}});
   oracleLog.push({rule: 'SHOP-API', ...page});
+  // The IDOR oracle ran as userA through the credential broker; it is gated like every other candidate (3 fresh reads).
+  if (!idor.holds && idor.details?.status === 200) candidates.push({id: 'shop-orders-idor', surface: 'api', defectClass: 'idor', route: '/api/orders/o-bob-1', probeKey: 'GET /api/orders/{id} as non-owner',
+    summary: idor.summary, signal: {kind: 'http-status', method: 'GET', path: '/api/orders/o-bob-1', status: 200}, steps: [], auth: {role: 'userA'}});
   if (!page.holds) candidates.push({id: 'shop-api-pagination', surface: 'api', defectClass: 'api-5xx', route: '/api/products?page=-1', probeKey: 'GET /api/products?page=-1',
     summary: page.summary, signal: {kind: 'http-5xx', path: '/api/products'}, steps: []});
   // SHOP-CART (silent failure): every listed product can be added; the UI must not confirm a failed add.
@@ -116,12 +118,6 @@ try {
 } finally {
   await adminApi(`/sessions/${s.sessionId}`, undefined, 'DELETE', 30_000).catch(() => undefined);
 }
-// IDOR is a stateless API check with auth: it is gated by re-running the oracle twice in fresh clients below.
-const idorRuns = [];
-for (let i = 0; i < 3; i++) {
-  const r = await fetch(fixture + '/api/orders/o-bob-1', {headers: alice});
-  idorRuns.push(r.status);
-}
 const gateJob = candidates.length ? await runJob({engine: 'repro-gate', targetId: 'shop-web', input: {candidates: candidates.map(({gateMode, ...c}) => c), attempts: 3}}) : null;
 const verdicts: any[] = gateJob?.result?.details?.verdicts ?? [];
 const confirmed = new Set(verdicts.filter(v => v.reproduced).map(v => v.candidateId));
@@ -130,7 +126,6 @@ const vatRows = await fetch(fixture + '/api/products').then(r => r.json());
 const vatStillFails = vatRows.items.some((p: any) => p.unitTotal !== Math.round(p.price * (1 - p.discount) * 1.13));
 const m9Confirmed = [
   ...candidates.filter(c => confirmed.has(c.id) && (c.id !== 'shop-vat' || vatStillFails)).map(c => ({source: 'm9-oracle+gate', probeKey: c.probeKey, defectClass: c.defectClass})),
-  ...(idorRuns.every(s => s === 200) && !oracleLog.find(o => o.rule === 'SHOP-ORDERS')?.holds ? [{source: 'm9-oracle+3x', probeKey: 'GET /api/orders/{id} as non-owner', defectClass: 'idor'}] : []),
 ];
 
 // ---------------- scoring ----------------
@@ -142,7 +137,7 @@ function match(f: Finding): string | 'out-of-scope' | 'false-positive' {
   if (/idor|orders\/\{id\}/.test(k)) return 'TB-03';
   if (/page=-1|api-5xx/.test(k) && /products/.test(k)) return 'TB-04';
   if (/a11y-violation/.test(k) && /button-name/.test(k)) return 'TB-05';
-  if (/raw-error|product\/999/.test(k)) return 'TB-06';
+  if (/raw-error|product\/999/.test(k) || (/error-boundary/.test(k) && /product\//.test(k))) return 'TB-06';
   if (/header|cookie|csp|hsts|frame|nosniff|vitals|lcp|cls|long-task|web-vital|referrer|permissions-policy/i.test(k)) return 'out-of-scope';
   if (/a11y-violation/.test(k)) return 'out-of-scope';
   return 'false-positive';

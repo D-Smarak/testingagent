@@ -103,7 +103,17 @@ export class MobileDriver implements SessionDriver {
       }
     }
     if (!pid) throw Object.assign(Error('The granted app did not start'), {deviceUnavailable: true});
-    await broker.assertForeground();
+    // A cold Flutter start (ARM translation on AVDs) resumes our activity seconds after the pid appears: wait up to 30 s,
+    // then fail closed exactly as before.
+    for (let deadline = Date.now() + 30_000; ;) {
+      try {
+        await broker.assertForeground();
+        break;
+      } catch (e: any) {
+        if (!e?.policyBlocked || Date.now() > deadline) throw e;
+        await new Promise(r => setTimeout(r, 750));
+      }
+    }
     const log = await broker.adb(['logcat', '--pid=' + pid, '-d', '-s', 'flutter:V'], {timeout: 8000});
     const bridge = await new FlutterBridge(broker, signal).connect(log.stdout, 15_000);
     const d = new MobileDriver(broker, bridge, dir);
