@@ -5,6 +5,8 @@ import {root, state} from '../../config.ts';
 import {isSubscriptionModel} from '../../../../contracts/src/models.ts';
 import {api, credentials, evidence, evidenceDir, logEvidence} from '../../runtime.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
+import {loadSessionSecrets, type SessionSecretSet} from '../../shared/session-secrets.ts';
+import {redactSecretValuesDeep} from '../../shared/redact.ts';
 import {runNodeChild, scriptTrust} from '../../runners/process-runner.ts';
 import type {EngineContext} from '../types.ts';
 import type {WebOutcome, WebSpec} from './types.ts';
@@ -13,6 +15,17 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** Web matrix / exploration for a Phase A web target. */
 export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
+  const sessionSecrets = job.input?.mode === 'explore' && Array.isArray(job.input?.sessionSecrets) && job.input.sessionSecrets.length ? await loadSessionSecrets(job) : undefined;
+  try {
+    const result = await runWeb(job, signal, ctx, sessionSecrets);
+    // Every string leaving this process for the job (summary, notes, trace, assertions) is scrubbed of secret values.
+    return sessionSecrets ? redactSecretValuesDeep(result) : result;
+  } finally {
+    sessionSecrets?.dispose();
+  }
+}
+
+async function runWeb(job: any, signal: AbortSignal | undefined, ctx: EngineContext, sessionSecrets?: SessionSecretSet & {missing: string[]}) {
   const env = job.environment;
   if (!env?.config) throw Error('The web engine requires a Phase A (schemaVersion 2) environment');
   const target = (job.project.targets ?? []).find((t: any) => t.kind === 'web' && (job.target_id ? t.id === job.target_id : t.environment === env.name));
@@ -40,6 +53,7 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
       Object.assign(secrets, {modelToken: token.token, gatewayUrl: credentials().server + '/model/v1'});
     } catch {}
   }
+  if (sessionSecrets?.secrets.length) secrets.sessionSecrets = sessionSecrets.secrets.map(({name, kind, value}) => ({name, kind, value}));
   const spec: WebSpec = {
     jobId: job.id, mode, origin: env.config.origin, basePath: target.basePath, routes, viewports,
     ignoreHTTPSErrors: env.kind === 'local' && env.config.tls?.allowSelfSigned === true,
@@ -50,6 +64,7 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
     explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: gatewayExplorerModel(job.modelRoles),
       // Operator goal from the dashboard "Describe what to test" box (admin-authored, capped); it steers, never grades.
       ...(typeof job.input?.goal === 'string' && job.input.goal.trim() ? {goal: job.input.goal.trim().slice(0, 300)} : {}),
+      ...(sessionSecrets?.secrets.length ? {secrets: sessionSecrets.describe()} : {}),
       ...(typeof job.input?.teamKnowledge === 'string' && job.input.teamKnowledge ? {teamKnowledge: job.input.teamKnowledge.slice(0, 2000)} : {})} : undefined,
   };
   const specPath = path.join(dir, 'web-spec.json');

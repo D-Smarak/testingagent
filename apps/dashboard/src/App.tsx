@@ -602,7 +602,7 @@ export function App() {
           {tab === 'Integrations' && <Integrations data={data} projectName={activeProject} />}
           {tab === 'Experiments' && <Experiments api={api} projectName={activeProject} />}
           {tab === 'Usage' && <Usage api={api} projectName={activeProject} />}
-          {tab === 'Settings' && <Settings data={data} action={action} api={api} />}
+          {tab === 'Settings' && <Settings data={data} action={action} api={api} projectName={activeProject} />}
         </main>
       </div>
 

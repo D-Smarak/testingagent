@@ -1,4 +1,5 @@
 import {Classification} from './Classification.tsx';
+import {SavedSecretsCard} from './SessionSecrets.tsx';
 import React, {useEffect, useState} from 'react';
 import {Badge, Scroll, StatCard} from '../components.tsx';
 import {IconRefresh, IconShield} from '../icons.tsx';
@@ -16,7 +17,9 @@ export function Settings({
   data,
   action,
   api,
+  projectName,
 }: {
+  projectName?: string;
   data: any;
   action: (fn: () => Promise<any>) => Promise<void> | void;
   api: (u: string, b?: unknown, m?: string) => Promise<any>;
@@ -62,6 +65,8 @@ export function Settings({
       </div>
 
       <Classification api={api} />
+
+      {projectName && <SavedSecretsCard projectName={projectName} api={api} />}
 
       <div className="card">
         <div className="card-header">

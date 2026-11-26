@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {chromium, type BrowserContext, type Page} from 'playwright';
 import {WEB_VIEWPORTS} from '../../../../contracts/src/device-profiles.ts';
-import {redactBody, redactHar, redactText} from '../../shared/redact.ts';
+import {redactBody, redactHar, redactSecretValuesDeep, redactText, registerSecretValues} from '../../shared/redact.ts';
 import {pathTemplate, RUN_HEADER, traceparent} from '../../shared/correlation.ts';
 import {explore} from './explorer.ts';
 import {DEFAULT_QUALITY, POOR, brokenImages, cookieFindings, headerFindings, installVitals, readVitals, runAxe} from './quality.ts';
@@ -18,6 +18,7 @@ const secrets = JSON.parse((await new Promise<string>(r => {
   let s = '';
   process.stdin.on('data', d => (s += d)).on('end', () => r(s));
 })) || '{}');
+if (Array.isArray(secrets.sessionSecrets)) registerSecretValues('child', secrets.sessionSecrets);
 const outcome: WebOutcome = {assertions: [], coverage: [], files: [], notes: [], blockedThirdParty: []};
 const deadline = Date.now() + spec.maxMinutes * 60_000;
 const origin = new URL(spec.origin).origin;
@@ -264,5 +265,5 @@ try {
 } finally {
   matrix.truncated = matrix.completedProbes < matrix.requestedProbes;
   await browser.close();
-  fs.writeFileSync(path.join(spec.outDir, 'outcome.json'), JSON.stringify(outcome));
+  fs.writeFileSync(path.join(spec.outDir, 'outcome.json'), JSON.stringify(redactSecretValuesDeep(outcome)));
 }

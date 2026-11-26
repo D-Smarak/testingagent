@@ -240,6 +240,8 @@ export const mobileExploreInputSchema = z.object({
   adaptabilityPass: z.boolean().default(false),
   /** M6: opt-in local Toxiproxy degraded-network UX pass (`slow-3g`, `http-500`, `timeout`). */
   faultProfile: mobileFaultProfileSchema.default('none'),
+  /** Per-session/project secrets attached at job creation: names and kinds only (values resolve on the worker, never reach a model). */
+  sessionSecrets: z.array(z.object({id: z.string().uuid(), name: z.string().min(1).max(60), kind: z.enum(['password', 'api-key', 'token', 'otp', 'other'])})).max(10).optional(),
 });
 export type MobileExploreInput = z.infer<typeof mobileExploreInputSchema>;
 

@@ -1,6 +1,8 @@
-import React, {useMemo, useState} from 'react';
-import {Bug, FileText, FlaskConical, GitPullRequest, Globe, Rocket, ShieldCheck, Smartphone, Apple, ArrowUp, Hammer, Plug} from 'lucide-react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {Bug, FileText, FlaskConical, GitPullRequest, Globe, Rocket, ShieldCheck, Smartphone, Apple, ArrowUp, Hammer, KeyRound, Plug, Upload} from 'lucide-react';
 import {ago, parseDeviceInfo} from '../api.ts';
+import {UploadBuildModal} from './UploadBuild.tsx';
+import {AttachMenu, SecretChips, SecretModal, type AttachMenuItem, type SecretMeta} from './SessionSecrets.tsx';
 
 /**
  * New session (home). One box: describe what to test, pick a platform and effort, or start from a task card. Every
@@ -44,12 +46,37 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
   const [ruleKey, setRuleKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Secrets attached to this session: metadata only (the value goes straight to the coordinator and is never kept here).
+  const [attached, setAttached] = useState<SecretMeta[]>([]);
+  const [secretOpen, setSecretOpen] = useState(false);
+  const secretIds = attached.map(s => s.id);
+  const attachItems: AttachMenuItem[] = [
+    {id: 'secret', label: 'Secret', hint: 'Give TestingAgent a password or API key for this session', icon: <KeyRound size={14} />, onSelect: () => setSecretOpen(true)},
+    ...(platform === 'android' ? [{id: 'build', label: 'Upload build', hint: 'Use an APK built elsewhere (dev or staging, pointing at the local test stack)', icon: <Upload size={14} />, onSelect: () => setUploadOpen(true)}] : []),
+  ];
+  const removeSecret = (id: string) => {
+    const s = attached.find(x => x.id === id);
+    setAttached(list => list.filter(x => x.id !== id));
+    if (s?.scope === 'session') api(`/projects/${encodeURIComponent(projectName)}/session-secrets/${id}`, undefined, 'DELETE').catch(() => undefined);
+  };
 
   const openIncidents = useMemo(() => (data.incidents ?? []).filter((i: any) => i.project_id === project?.id && !['resolved', 'dismissed'].includes(i.status)).slice(0, 50), [data.incidents, project?.id]);
   const devices: any[] = data.devices ?? [];
   const connected = devices.filter(d => parseDeviceInfo(d).connected);
   const granted = connected.filter(d => (d.grants ?? []).includes(pkg));
-  const builds = useMemo(() => (data.jobs ?? []).filter((j: any) => j.project_id === project?.id && j.engine === 'flutter-build' && j.status === 'passed' && j.result?.details?.sha256), [data.jobs, project?.id]);
+  // Usable builds: built here (flutter-build) and uploaded (apk-import), newest first, from GET /builds. Re-fetched when
+  // a build/import job changes (live job updates keep data.jobs current) or after an upload finishes.
+  const [builds, setBuilds] = useState<any[]>([]);
+  const [buildId, setBuildId] = useState('');
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const buildSignature = (data.jobs ?? []).filter((j: any) => j.project_id === project?.id && ['flutter-build', 'apk-import'].includes(j.engine)).map((j: any) => j.id + j.status).join(',');
+  const refreshBuilds = useCallback(() => {
+    if (!project) return;
+    api(`/projects/${encodeURIComponent(projectName)}/builds?environment=local`).then(r => setBuilds(Array.isArray(r) ? r : [])).catch(() => setBuilds([]));
+  }, [project?.id, projectName]); // `api` is intentionally omitted: its identity may change per render
+  useEffect(() => { refreshBuilds(); }, [refreshBuilds, buildSignature]);
+  const build = builds.find(b => b.jobId === buildId) ?? builds[0];
+  const buildLabel = (b: any) => `${b.source === 'uploaded' ? 'Uploaded' : 'Built here'} · ${b.source === 'uploaded' ? (b.fileName ?? 'app.apk') : (b.mode ?? 'debug')}${b.versionName ? ' · v' + b.versionName : ''} · ${ago(b.createdAt)}`;
   const buildRunning = (data.jobs ?? []).some((j: any) => j.project_id === project?.id && j.engine === 'flutter-build' && ['queued', 'running'].includes(j.status));
   const [deviceId, setDeviceId] = useState('');
   const device = granted.find(d => d.id === deviceId) ?? granted[0];
@@ -75,6 +102,7 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
     setError('');
     try {
       const ids: string[] = [];
+      if (secretIds.length && ['pr', 'reproduce', 'verify'].includes(template)) throw Error('Secrets work with web and Android exploration tasks. Remove them or pick another task.');
       if (template === 'pr') {
         const files = text.split(/\s+/).filter(s => s && !/^https?:/i.test(s));
         if (!files.length) throw Error('Paste the changed file paths (one per line). PR links need a GitHub connection, which is not set up.');
@@ -100,17 +128,17 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
         if (platform === 'web') {
           if (!webTarget) throw Error('This project has no local web target.');
           const routes = template === 'bugbash' && feature ? feature.routes.filter((r: string) => !r.includes('*') && !r.includes(':')) : undefined;
-          ids.push(await job('web', {targetId: webTarget.id, input: {mode: 'explore', goal, ...EFFORT.web[effort], ...(routes?.length ? {routes} : {})}}));
+          ids.push(await job('web', {targetId: webTarget.id, input: {mode: 'explore', goal, ...EFFORT.web[effort], ...(routes?.length ? {routes} : {}), ...(secretIds.length ? {secrets: secretIds} : {})}}));
         } else if (platform === 'android') {
           if (!flutterTarget) throw Error('This project has no Android app target.');
           if (!device) throw Error('Connect and allow an Android device first.');
-          const build = builds[0];
-          if (!build) throw Error('Build the app first.');
-          ids.push(await job('mobile-explore', {targetId: flutterTarget.id, deviceId: device.id, packageName: pkg, input: {buildJobId: build.id, buildSha256: build.result.details.sha256,
-            strategy: 'ai', goals: [goal.slice(0, 240)], ...EFFORT.android[effort], ...(template === 'bugbash' && feature?.missionIds?.length ? {missionIds: feature.missionIds.slice(0, 4)} : {})}}));
+          if (!build) throw Error('Build the app or upload a build first.');
+          ids.push(await job('mobile-explore', {targetId: flutterTarget.id, deviceId: device.id, packageName: pkg, input: {buildJobId: build.jobId, buildSha256: build.sha256,
+            strategy: 'ai', goals: [goal.slice(0, 240)], ...EFFORT.android[effort], ...(secretIds.length ? {secrets: secretIds} : {}), ...(template === 'bugbash' && feature?.missionIds?.length ? {missionIds: feature.missionIds.slice(0, 4)} : {})}}));
         } else throw Error('iOS runs on the Mac mini build host once it is connected.');
       }
       setText('');
+      setAttached([]);
       onStarted(ids);
     } catch (e: any) {
       setError(String(e?.message ?? e));
@@ -165,7 +193,9 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
         <textarea aria-label="What to test" rows={3} value={text} onChange={e => setText(e.target.value)} placeholder={placeholder}
           onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void start(); }}
           style={{border: 0, resize: 'vertical', background: 'transparent', font: 'inherit', fontSize: 15, outline: 'none'}} />
+        <SecretChips secrets={attached} onRemove={removeSecret} />
         <div className="flex flex-wrap items-center gap-2">
+          <AttachMenu items={attachItems} />
           <span className="chip">{TEMPLATES.find(t => t.id === template)?.title}</span>
           {platform === 'android' && granted.length > 1 && (
             <select aria-label="Device" value={device?.id ?? ''} onChange={e => setDeviceId(e.target.value)}>
@@ -195,13 +225,20 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Hammer size={14} aria-hidden />
-                {builds[0] ? <span>App build <code>{builds[0].id.slice(0, 8)}</code> from {ago(builds[0].created_at)}</span> : <span>No app build yet.</span>}
-                <button type="button" className="btn btn-secondary btn-sm" disabled={buildRunning} onClick={() => void buildApp()}>{buildRunning ? 'Building…' : builds[0] ? 'Rebuild app' : 'Build the app'}</button>
+                {builds.length > 1 ? (
+                  <select aria-label="Build" value={build?.jobId ?? ''} onChange={e => setBuildId(e.target.value)}>
+                    {builds.map(b => <option key={b.jobId} value={b.jobId}>{buildLabel(b)}</option>)}
+                  </select>
+                ) : build ? <span>{buildLabel(build)}</span> : <span>No app build yet.</span>}
+                <button type="button" className="btn btn-secondary btn-sm" disabled={buildRunning} onClick={() => void buildApp()}>{buildRunning ? 'Building…' : build ? 'Rebuild app' : 'Build the app'}</button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setUploadOpen(true)}><Upload size={13} /> Upload build</button>
               </div>
             </>
           )}
         </div>
       )}
+      <SecretModal open={secretOpen} onClose={() => setSecretOpen(false)} projectName={projectName} api={api} attachedIds={secretIds} onAttach={m => setAttached(list => list.some(x => x.id === m.id) ? list : [...list, m])} />
+      <UploadBuildModal open={uploadOpen} projectName={projectName} onClose={() => setUploadOpen(false)} onReady={refreshBuilds} />
       {platform === 'ios' && <div className="card text-sm muted" style={{padding: 16}}>iOS sessions run on the Mac mini build host. It is not connected yet.</div>}
       {error && <div className="alert alert-error" role="alert">{error}</div>}
 

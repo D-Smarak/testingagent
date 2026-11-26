@@ -9,7 +9,7 @@ import {findTool} from '../platform/tools.ts';
 import type {EngineContext} from './types.ts';
 
 /** Verify an APK's manifest package against the job's allowlisted, granted package, then install it. */
-export async function apkPackage(file: string, signal?: AbortSignal) {
+export async function apkBadging(file: string, signal?: AbortSignal) {
   const dir = path.join(sdk, 'build-tools');
   const versions = fs.existsSync(dir) ? fs.readdirSync(dir).filter(v => /^\d+\.\d+\.\d+(?:-.*)?$/.test(v)) : [];
   versions.sort((a, b) => {
@@ -22,7 +22,11 @@ export async function apkPackage(file: string, signal?: AbortSignal) {
   if (!aapt) throw Error('Android build-tools (aapt or aapt2) missing');
   const info = await run(aapt, ['dump', 'badging', file], {timeout: 15000, signal});
   if (info.code !== 0) throw Error('Could not read APK manifest');
-  return info.stdout.match(/package: name='([^']+)'/)?.[1];
+  return info.stdout;
+}
+
+export async function apkPackage(file: string, signal?: AbortSignal) {
+  return (await apkBadging(file, signal)).match(/package: name='([^']+)'/)?.[1];
 }
 
 export async function install(job: any, signal?: AbortSignal, ctx: EngineContext = {}): Promise<EngineResult> {

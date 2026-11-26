@@ -2,7 +2,7 @@ import type {FastifyInstance} from 'fastify';
 import type pg from 'pg';
 import {config, digest, equal, runtime} from '../config.ts';
 
-const WORKER_JOB_ROUTE = /^\/api\/v1\/jobs\/[^/]+\/(events|artifacts|model-token|credentials)$/;
+const WORKER_JOB_ROUTE = /^\/api\/v1\/jobs\/[^/]+\/(events|artifacts|model-token|credentials|build-upload|session-secrets\/[^/]+)$/;
 
 /** Authenticate admin (token/cookie), job-scoped model tokens and worker tokens; enforce worker capability scope and CSRF origin. */
 export function registerAuth(app: FastifyInstance, db: pg.Pool, allowedOrigins = config.allowedOrigins) {

@@ -1,20 +1,37 @@
 import crypto from 'node:crypto';
 import type {Page} from 'playwright';
+import {redactSecretValues} from '../../shared/redact.ts';
+import {onlySecretPlaceholders, secretsPromptBlock, substituteSecretPlaceholders, type SecretEntry} from '../../shared/secret-placeholders.ts';
 import {UNTRUSTED_RULE, untrustedLabel, untrustedSnippet} from '../../shared/untrusted.ts';
 import type {WebAssertion, WebOutcome, WebSpec} from './types.ts';
 
-type Action = {id: string; role: string; name: string; index: number; href?: string};
+type Action = {id: string; role: string; name: string; index: number; href?: string; password?: boolean};
 type Ctx = {spec: WebSpec; secrets: any; url: (r: string) => string; routeOf: (u: string) => string; add: (a: WebAssertion) => void; outcome: WebOutcome; deadline: number};
 
 const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
 /** Screen fingerprint for change detection: visible text plus accessibility tree. */
 const fingerprint = async (page: Page) =>
   hash((await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')) + '\u0000' + (await page.locator('body').ariaSnapshot().catch(() => '')));
+const INPUT_SELECTOR = 'input:not([type]), input[type=text], input[type=email], input[type=password], input[type=search], input[type=tel], input[type=url], input[type=number], textarea';
+const INPUT_ID_BASE = 10000;
 const SELECTOR = 'a[href], button, [role=button], [role=tab], [role=menuitem], [role=link], [role=switch], [role=checkbox]';
 
 /** Enumerate visible, allowed controls. The model may only pick one of these ids. */
-async function enumerate(page: Page, ctx: Ctx): Promise<Action[]> {
+async function enumerate(page: Page, ctx: Ctx, withInputs = false): Promise<Action[]> {
   const deny = new RegExp(ctx.spec.explorer!.denyActionPattern, 'i');
+  // Typing candidates: visible, enabled, writable text inputs. Offered only when a model chooses (it supplies the text).
+  const inputs = !withInputs ? [] : (await page.$$eval(INPUT_SELECTOR, (els, base) =>
+    els.slice(0, 20).map((el: any, i) => {
+      const index = base + i;
+      el.setAttribute('data-ta-explore-id', String(index));
+      const r = el.getBoundingClientRect();
+      const visible = r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+      const label = el.labels?.[0]?.innerText || '';
+      const name = (el.getAttribute('aria-label') || label || el.getAttribute('placeholder') || el.getAttribute('name') || el.getAttribute('id') || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+      return {index, visible, name, disabled: el.disabled || el.readOnly, password: String(el.type).toLowerCase() === 'password'};
+    }), INPUT_ID_BASE).catch(() => []))
+    .filter(a => a.visible && !a.disabled && a.name && !deny.test(a.name))
+    .map(a => ({id: `textbox:${a.name}:${a.index}`, role: 'textbox', name: a.name, index: a.index, password: a.password} as Action));
   const raw = await page.$$eval(SELECTOR, els =>
     els.slice(0, 400).map((el, index) => {
       el.setAttribute('data-ta-explore-id', String(index));
@@ -37,20 +54,21 @@ async function enumerate(page: Page, ctx: Ctx): Promise<Action[]> {
       }
     })
     .slice(0, 60)
-    .map(a => ({id: `${a.role}:${a.name}:${a.index}`, role: a.role, name: a.name, index: a.index, href: a.href}));
+    .map(a => ({id: `${a.role}:${a.name}:${a.index}`, role: a.role, name: a.name, index: a.index, href: a.href} as Action))
+    .concat(inputs);
 }
 
-async function chooseWithModel(ctx: Ctx, route: string, snapshot: string, actions: Action[]): Promise<string | null> {
+async function chooseWithModel(ctx: Ctx, route: string, snapshot: string, actions: Action[]): Promise<{id: string; text?: string} | null> {
   const {modelToken, gatewayUrl} = ctx.secrets;
   const model = ctx.spec.explorer?.model;
   if (!modelToken || !gatewayUrl || !model) return null;
   const body = {
     model, max_tokens: 400,
-    tools: [{type: 'function', function: {name: 'choose_action', description: 'Choose the next UI action most likely to reveal a bug or unvisited screen.', parameters: {type: 'object', properties: {actionId: {type: 'string', enum: actions.map(a => a.id)}, reason: {type: 'string'}}, required: ['actionId', 'reason'], additionalProperties: false}}}],
+    tools: [{type: 'function', function: {name: 'choose_action', description: 'Choose the next UI action most likely to reveal a bug or unvisited screen.', parameters: {type: 'object', properties: {actionId: {type: 'string', enum: actions.map(a => a.id)}, reason: {type: 'string'}, text: {type: 'string', maxLength: 200, description: 'Only for textbox actions: the text to type. Use {{secret:NAME}} for a listed secret.'}}, required: ['actionId', 'reason'], additionalProperties: false}}}],
     tool_choice: {type: 'function', function: {name: 'choose_action'}},
     messages: [
-      {role: 'system', content: 'You explore a web app to find broken pages, dead buttons and errors. Never choose destructive actions. Prefer unvisited areas. Reply only with the choose_action tool. ' + UNTRUSTED_RULE},
-      {role: 'user', content: `${ctx.spec.explorer?.teamKnowledge ? `Team knowledge (owner-authored terms, rules and known behaviour; do not report known behaviour as a bug):\n${ctx.spec.explorer.teamKnowledge}\n` : ''}${ctx.spec.explorer?.goal ? `Operator goal for this run (prefer actions that make progress on it): ${ctx.spec.explorer.goal}\n` : ''}Route: ${untrustedLabel(route, 200)}\nAccessibility snapshot of the current page:\n${untrustedSnippet(snapshot, 'dom:accessibility-snapshot', 6000)}\nCandidate actions (choose one id):\n${untrustedSnippet(JSON.stringify(actions.map(a => ({id: a.id, role: a.role, name: untrustedLabel(a.name)}))), 'dom:actions', 4000)}`},
+      {role: 'system', content: 'You explore a web app to find broken pages, dead buttons and errors. Never choose destructive actions. Prefer unvisited areas. Reply only with the choose_action tool. For textbox actions also give the text to type; never invent credentials, use only listed {{secret:NAME}} placeholders for passwords. ' + UNTRUSTED_RULE},
+      {role: 'user', content: redactSecretValues(`${secretsPromptBlock(ctx.spec.explorer?.secrets ?? [])}${ctx.spec.explorer?.teamKnowledge ? `Team knowledge (owner-authored terms, rules and known behaviour; do not report known behaviour as a bug):\n${ctx.spec.explorer.teamKnowledge}\n` : ''}${ctx.spec.explorer?.goal ? `Operator goal for this run (prefer actions that make progress on it): ${ctx.spec.explorer.goal}\n` : ''}Route: ${untrustedLabel(route, 200)}\nAccessibility snapshot of the current page:\n${untrustedSnippet(snapshot, 'dom:accessibility-snapshot', 6000)}\nCandidate actions (choose one id):\n${untrustedSnippet(JSON.stringify(actions.map(a => ({id: a.id, role: a.role, name: untrustedLabel(a.name), ...(a.role === 'textbox' ? {password: a.password === true} : {})}))), 'dom:actions', 4000)}`)},
     ],
   };
   try {
@@ -58,8 +76,8 @@ async function chooseWithModel(ctx: Ctx, route: string, snapshot: string, action
     if (!r.ok) return null;
     const j: any = await r.json();
     const call = j.choices?.[0]?.message?.tool_calls?.find((t: any) => t.function?.name === 'choose_action');
-    const id = call ? JSON.parse(call.function.arguments).actionId : null;
-    return actions.some(a => a.id === id) ? id : null;
+    const args = call ? JSON.parse(call.function.arguments) : null;
+    return args && actions.some(a => a.id === args.actionId) ? {id: args.actionId, text: typeof args.text === 'string' ? args.text.slice(0, 200) : undefined} : null;
   } catch {
     return null;
   }
@@ -79,7 +97,11 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
   const deadCandidates = new Map<string, {route: string; action: Action}>();
   // A control that changed the screen once on a route is proven live; idempotent re-clicks are not dead.
   const provenLive = new Set<string>();
-  const trace: {route: string; action: string; changed: boolean; clicked: boolean; landed: string}[] = [];
+  const trace: {route: string; action: string; changed: boolean; clicked: boolean; landed: string; typed?: string}[] = [];
+  const refusals = new Map<string, number>();
+  const secretEntries: SecretEntry[] = Array.isArray(ctx.secrets?.sessionSecrets) ? ctx.secrets.sessionSecrets : [];
+  const secretsByName = new Map(secretEntries.map(e => [e.name.toLowerCase(), e]));
+  const modelAvailable = Boolean(ctx.secrets?.modelToken && ctx.secrets?.gatewayUrl && ex.model);
   await page.goto(ctx.url(frontier.shift() ?? '/'), {waitUntil: 'networkidle', timeout: 25000}).catch(() => {});
   while (stats.steps < ex.maxSteps && Date.now() < ctx.deadline) {
     const route = ctx.routeOf(page.url());
@@ -94,7 +116,7 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
     // Deterministic order: controls on this screen first, then links to unvisited routes, then other links.
     // Links to the current page are skipped. Each action is tried at most once per screen state and per route.
     const rank = (a: Action) => (!a.href ? 0 : stats.routes.has(ctx.routeOf(a.href)) ? 2 : 1);
-    const actions = (await enumerate(page, ctx))
+    const actions = (await enumerate(page, ctx, modelAvailable))
       .filter(a => !done.has(a.id) && !routeDone.has(control(a)) && !(a.href && ctx.routeOf(a.href) === route))
       .sort((a, b) => rank(a) - rank(b));
     if (!actions.length || (visits.get(key) ?? 0) > 6) {
@@ -103,15 +125,46 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
       await page.goto(ctx.url(next), {waitUntil: 'networkidle', timeout: 25000}).catch(() => {});
       continue;
     }
-    let id = await chooseWithModel(ctx, route, snapshot, actions);
+    const choice = await chooseWithModel(ctx, route, redactSecretValues(snapshot), actions);
+    let id = choice?.id;
     if (id) stats.modelChoices++;
-    else (id = actions[0].id), stats.fallbackChoices++;
+    else {
+      // Without a model nothing supplies text, so the deterministic fallback only clicks.
+      const clickable = actions.filter(a => a.role !== 'textbox');
+      if (!clickable.length) {
+        for (const a of actions) done.add(a.id);
+        continue;
+      }
+      (id = clickable[0].id), stats.fallbackChoices++;
+    }
     const action = actions.find(a => a.id === id)!;
     done.add(action.id);
     routeDone.add(control(action));
     stats.steps++;
     const before = {url: page.url(), snap: await fingerprint(page), requests: events.requests};
     const errorsBefore = {responses: events.responses.length, pageErrors: events.pageErrors.length};
+    let typed: string | undefined;
+    if (action.role === 'textbox') {
+      // Typing: placeholders are substituted here and nowhere else; the trace keeps the placeholder, never the value.
+      const raw = (choice?.text ?? (action.password ? '' : 'TA-Check')).slice(0, 200);
+      const sub = substituteSecretPlaceholders(raw, secretsByName);
+      const refuse = !raw.trim() || sub.unknown.length > 0 || (action.password && !onlySecretPlaceholders(raw)) || (!action.password && sub.kinds.includes('password'));
+      if (refuse) {
+        trace.push({route, action: `textbox "${action.name}"`, changed: false, clicked: false, landed: route, typed: '[refused]'});
+        stats.steps--;
+        // A refused attempt must not burn the field: the model may retry with a valid placeholder (twice at most).
+        const n = (refusals.get(control(action)) ?? 0) + 1;
+        refusals.set(control(action), n);
+        if (n < 3) (done.delete(action.id), routeDone.delete(control(action)));
+        continue;
+      }
+      typed = redactSecretValues(raw);
+      const ok = await page.locator(`[data-ta-explore-id="${action.index}"]`).first().fill(sub.text, {timeout: 5000}).then(() => true, () => false);
+      await page.waitForTimeout(500);
+      const changedByTyping = page.url() !== before.url || events.requests > before.requests;
+      trace.push({route, action: `textbox "${action.name}"`, changed: changedByTyping, clicked: ok, landed: ctx.routeOf(page.url()), typed});
+      continue;
+    }
     // A failed click (element hidden/detached) is "not actionable", never evidence of a dead control.
     const click = async () => page.locator(`[data-ta-explore-id="${action.index}"]`).first().click({timeout: 5000}).then(() => true, () => false);
     let clicked = await click();

@@ -12,6 +12,7 @@ import {deviceRoutes} from './routes/devices.ts';
 import {workerRoutes} from './routes/workers.ts';
 import {modelGatewayRoutes} from './routes/model-gateway.ts';
 import {credentialRoutes} from './routes/credentials.ts';
+import {sessionSecretRoutes} from './routes/session-secrets.ts';
 import {operationsRoutes} from './routes/operations.ts';
 import {qaPlatformRoutes} from './routes/qa-platform.ts';
 import {eventRoutes} from './routes/events.ts';
@@ -20,13 +21,14 @@ import {experimentRoutes} from './routes/experiments.ts';
 import {locatorRoutes} from './routes/locator.ts';
 import {devVerifyRoutes} from './routes/dev-verify.ts';
 import {workspaceRoutes} from './routes/workspace.ts';
+import {buildRoutes} from './routes/builds.ts';
 import {EventBus} from './services/event-bus.ts';
 import type {Deps} from './routes/types.ts';
 
 /** Build the HTTP application. Tests inject a throwaway database and bucket through `deps`. */
 export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?: string} = {}) {
   const app = Fastify({
-    logger: {level: opts.logLevel ?? 'warn', redact: ['req.headers.authorization', 'req.headers.cookie', 'req.body.token', 'req.body.apiKey']},
+    logger: {level: opts.logLevel ?? 'warn', redact: ['req.headers.authorization', 'req.headers.cookie', 'req.body.token', 'req.body.apiKey', 'req.body.value']},
     bodyLimit: 1024 * 1024,
   });
   await app.register(cookie);
@@ -45,7 +47,7 @@ export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?
     const events = deps.events;
     app.addHook('onClose', async () => events.stop());
   }
-  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes]) await routes(app, deps);
+  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, sessionSecretRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes, buildRoutes]) await routes(app, deps);
 
   const dashboard = path.join(root, 'apps/dashboard/dist');
   if (opts.dashboard !== false && fs.existsSync(dashboard)) {

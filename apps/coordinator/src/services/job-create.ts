@@ -4,6 +4,7 @@ import {ENGINE_POLICY, knowledgePromptBlock, investigationInputSchema, investiga
 import {audit} from './audit.ts';
 import {assertDevicePackage, isDeviceEngine, jobPackage} from './devices.ts';
 import {decideJob, resolveEnvironment} from './policy.ts';
+import {bindSecrets, resolveSecretInput} from './session-secrets.ts';
 
 /**
  * The single job-creation path (admin API, CI runs and the scheduler): schema, environment policy, device package
@@ -47,6 +48,9 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
       throw e;
     }
   }
+  // Per-session/project secrets: ids in, names-only refs out (values stay in OpenBao and resolve on the worker).
+  const attached = await resolveSecretInput(db, project, job.engine, job.input);
+  job.input = attached.input;
   // Owner-authored knowledge items (Knowledge page) reach the explorers through the job input, scoped by platform and
   // environment. Composed here so every creation path (dashboard, CLI, scheduler) gets the same block.
   const surface = job.engine === 'mobile-explore' ? 'android' : job.engine === 'web' && (job.input as any)?.mode === 'explore' ? 'web' : undefined;
@@ -65,6 +69,13 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
      ON CONFLICT (project_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING *`,
     [id, job.projectId, job.engine, job.input, job.deviceId || null, job.maxAttempts, env.id, job.targetId ?? null, job.scenarioId ?? null, job.idempotencyKey ?? null, snapshot, laneOf(job.engine), extra.scheduleRunId ?? null, extra.parentJobId ?? null],
   );
-  if (inserted.rowCount) return {job: inserted.rows[0]};
+  if (inserted.rowCount) {
+    if (!(await bindSecrets(db, id, attached.bind))) {
+      await db.query('DELETE FROM jobs WHERE id=$1', [id]);
+      throw Object.assign(Error('A session secret was claimed by another session; create it again'), {statusCode: 409});
+    }
+    if (attached.refs.length) await audit(db, actor, 'session-secret.attached', id, {names: attached.refs.map(r => r.name)});
+    return {job: inserted.rows[0]};
+  }
   return {job: {...(await db.query('SELECT * FROM jobs WHERE project_id=$1 AND idempotency_key=$2', [job.projectId, job.idempotencyKey])).rows[0], deduplicated: true}};
 }

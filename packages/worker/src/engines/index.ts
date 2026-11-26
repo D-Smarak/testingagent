@@ -28,6 +28,7 @@ import {investigate} from './investigate/index.ts';
 import {uxReview} from './ux-review/index.ts';
 import {promptTune} from './tune/index.ts';
 import {apkAudit} from './apk/index.ts';
+import {apkImport} from './flutter/apk-import.ts';
 import {sessionEngine} from '../sessions/manager.ts';
 import {reproGate} from './repro-gate.ts';
 
@@ -74,6 +75,7 @@ export const ENGINES = registerEngines([
   [m('repro-gate-mobile', 'device', ['flutter', 'project'], 'M9 Clean-Room Reproducer Gate for Flutter candidates (cleared app data, 0-model replay)', {timeoutMinutes: 45, memoryMiB: 512}, {device: true}), reproGate as EngineFn],
   [m('prompt-tune', 'model', ['project'], 'Offline Harness² prompt probes: golden floor, decision-point corpus replay, guidance proposals', {timeoutMinutes: 30, memoryMiB: 256}, {modelGateway: true}), promptTune as EngineFn],
   [m('apk-audit', 'observe', ['flutter'], 'Deterministic manifest, signing and bundled-content audit of a local APK', {timeoutMinutes: 20, memoryMiB: 2048}), apkAudit as EngineFn],
+  [m('apk-import', 'observe', ['flutter'], 'Verify an uploaded dev/staging APK (package allowlist, synthetic environment, identity) so mobile jobs can use it', {timeoutMinutes: 20, memoryMiB: 1024}), apkImport as EngineFn],
 ]);
 
 /** Name → implementation, kept for callers that only need the engine list (worker join, CLI). */

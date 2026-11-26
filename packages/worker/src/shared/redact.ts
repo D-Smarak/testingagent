@@ -2,8 +2,37 @@
 const SENSITIVE_KEY = /pass(word)?|token|secret|access|refresh|otp|pin|authorization|cookie|session|api[_-]?key|private|email|phone|mobile/i;
 const SENSITIVE_HEADER = /^(authorization|cookie|set-cookie|proxy-authorization|x-csrf.*|x-xsrf.*|.*token.*|.*secret.*|.*api[-_]?key.*)$/i;
 
+/**
+ * Per-process registry of live session-secret values (typed in the dashboard). Every redactText() call replaces them
+ * with [SECRET:NAME], so prompts, evidence logs, step events and results cannot carry a value. Values shorter than 4
+ * characters are not registered (they would corrupt unrelated text); the JSON-escaped form is replaced too.
+ */
+const secretValues = new Map<string, {name: string; values: string[]}[]>();
+export function registerSecretValues(owner: string, entries: {name: string; value: string}[]) {
+  const list = entries.filter(e => e.value.length >= 4).map(e => ({name: e.name, values: [...new Set([e.value, JSON.stringify(e.value).slice(1, -1), encodeURIComponent(e.value)])]}));
+  if (list.length) secretValues.set(owner, list);
+}
+export function unregisterSecretValues(owner: string) {
+  secretValues.delete(owner);
+}
+export function redactSecretValues(s: string): string {
+  if (!secretValues.size || !s) return s;
+  const all = [...secretValues.values()].flat().flatMap(e => e.values.map(v => ({v, name: e.name}))).sort((a, b) => b.v.length - a.v.length);
+  let out = s;
+  for (const {v, name} of all) if (out.includes(v)) out = out.split(v).join(`[SECRET:${name}]`);
+  return out;
+}
+/** Redact every string inside a JSON-able value (keys untouched). */
+export function redactSecretValuesDeep<T>(value: T, depth = 0): T {
+  if (!secretValues.size || depth > 40) return value;
+  if (typeof value === 'string') return redactSecretValues(value) as T;
+  if (Array.isArray(value)) return value.map(v => redactSecretValuesDeep(v, depth + 1)) as T;
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactSecretValuesDeep(v, depth + 1)])) as T;
+  return value;
+}
+
 export function redactText(s: string): string {
-  return s
+  return redactSecretValues(s)
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED-JWT]')
     .replace(/\bsk-(?:or-v1-)?[a-zA-Z0-9_-]{12,}\b/g, '[REDACTED]')
     .replace(/\bxpl_[A-Za-z0-9._-]{12,}/g, '[REDACTED-EXPLABS-KEY]')

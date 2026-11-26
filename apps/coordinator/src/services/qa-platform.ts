@@ -1286,9 +1286,9 @@ export async function enqueueCoverageSweep(db: Q, project: any, body: any = {}) 
           await db.query(
             `SELECT result->'details'->>'sha256' AS sha
              FROM jobs
-             WHERE id=$1 AND project_id=$2 AND engine='flutter-build' AND status='passed'
+             WHERE id=$1 AND project_id=$2 AND engine IN ('flutter-build','apk-import') AND status='passed'
                AND ($3::uuid IS NULL OR environment_id = $3::uuid)
-               AND COALESCE(result->'details'->>'mode', 'debug') = 'debug'`,
+               AND COALESCE(result->'details'->>'mode', 'debug') IN ('debug', 'uploaded')`,
             [buildJobId, project.id, chosenEnv.id ?? null],
           )
         ).rows[0];
@@ -1301,11 +1301,11 @@ export async function enqueueCoverageSweep(db: Q, project: any, body: any = {}) 
           await db.query(
             `SELECT id, result->'details'->>'sha256' AS sha
              FROM jobs
-             WHERE project_id=$1 AND engine='flutter-build' AND status='passed'
+             WHERE project_id=$1 AND engine IN ('flutter-build','apk-import') AND status='passed'
                AND ($2::uuid IS NULL OR environment_id = $2::uuid)
                AND ($3::text IS NULL OR target_id IS NULL OR target_id = $3::text)
                AND result->'details'->>'sha256' IS NOT NULL
-               AND COALESCE(result->'details'->>'mode', 'debug') = 'debug'
+               AND COALESCE(result->'details'->>'mode', 'debug') IN ('debug', 'uploaded')
              ORDER BY created_at DESC LIMIT 1`,
             [project.id, chosenEnv.id ?? null, flutterTarget.id ?? null],
           )

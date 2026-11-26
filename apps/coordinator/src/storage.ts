@@ -83,8 +83,8 @@ const PART_BYTES = 8 * 1024 ** 2;
  * upload grew it by ~180 MB and its 384 MiB cgroup killed it). Multipart keeps both sides bounded to
  * one part. Abandoned uploads are aborted so no orphaned parts remain.
  */
-async function multipartPut(client: S3Client, bucket: string, key: string, body: Readable, mime: string, sha256: string) {
-  const {UploadId} = await client.send(new CreateMultipartUploadCommand({Bucket: bucket, Key: key, ContentType: mime, Metadata: {sha256}}));
+async function multipartPut(client: S3Client, bucket: string, key: string, body: Readable, mime: string, sha256?: string) {
+  const {UploadId} = await client.send(new CreateMultipartUploadCommand({Bucket: bucket, Key: key, ContentType: mime, ...(sha256 ? {Metadata: {sha256}} : {})}));
   const parts: {ETag: string; PartNumber: number}[] = [];
   try {
     let pending: Buffer[] = [], pendingBytes = 0;
@@ -107,4 +107,38 @@ async function multipartPut(client: S3Client, bucket: string, key: string, body:
     await client.send(new AbortMultipartUploadCommand({Bucket: bucket, Key: key, UploadId})).catch(() => {});
     throw e;
   }
+}
+
+/**
+ * Stream a body of unknown size and digest straight to `key` (multipart, bounded parts), hashing and counting in flight.
+ * `inspect` sees every chunk first and may throw (e.g. ZIP magic, size cap) to abort without leaving an object.
+ */
+export async function putStreamHashed(opts: {key: string; body: Readable; mime: string; inspect?: (chunk: Buffer, seenBefore: number) => void; bucket?: string; client?: S3Client}) {
+  const hash = crypto.createHash('sha256');
+  let seen = 0;
+  const meter = new Transform({
+    transform(chunk: Buffer, _enc, done) {
+      try { opts.inspect?.(chunk, seen); } catch (e: any) { return done(e); }
+      seen += chunk.length;
+      hash.update(chunk);
+      done(null, chunk);
+    },
+  });
+  // The meter can fail (inspect throws) before multipartPut starts iterating it, i.e. while CreateMultipartUpload is
+  // still in flight; without our own listener that 'error' event is unhandled and kills the coordinator process.
+  let failure: Error | undefined;
+  meter.on('error', e => { failure ??= e; });
+  opts.body.on('error', e => meter.destroy(e));
+  opts.body.pipe(meter);
+  try {
+    await multipartPut(opts.client || s3, opts.bucket || config.bucket, opts.key, meter, opts.mime);
+  } catch (e) {
+    throw failure ?? e;
+  }
+  if (failure) throw failure;
+  return {size: seen, sha256: hash.digest('hex')};
+}
+
+export async function deleteObject(key: string, bucket = config.bucket, client = s3) {
+  await client.send(new DeleteObjectCommand({Bucket: bucket, Key: key}));
 }

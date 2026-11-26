@@ -47,6 +47,7 @@ const ENGINE_LABELS: Record<string, {label: string; short: string; category: str
   'flutter-test': {label: 'Flutter Widget Tests', short: 'Widget Tests', category: 'Mobile'},
   'android-profile': {label: 'Android Performance Profile', short: 'Perf Profile', category: 'Mobile'},
   'apk-audit': {label: 'APK Security Audit', short: 'APK Audit', category: 'Security'},
+  'apk-import': {label: 'Uploaded Build Import', short: 'Build Import', category: 'Mobile'},
   web: {label: 'Web App Check', short: 'Web Check', category: 'Web'},
   'api-coverage': {label: 'Full API Endpoint Sweep', short: 'API Sweep', category: 'API'},
   'api-contract': {label: 'API Contract Check', short: 'API Contract', category: 'API'},

@@ -32,6 +32,8 @@ import {resolveAccounts} from '../../shared/credentials.ts';
 import {apkPackage} from '../install.ts';
 import type {EngineContext} from '../types.ts';
 import {flutterEngineAbis} from './build-artifact.ts';
+import {loadSessionSecrets, type SessionSecretSet} from '../../shared/session-secrets.ts';
+import {redactSecretValuesDeep} from '../../shared/redact.ts';
 import {MobileAiPlanner, buildSetOfMarkImage, resolvePlaceholders, shouldConsultAi, shouldUseSetOfMark, type AiPlannedStep} from './explore-ai.ts';
 import {captureTargetMemorySnapshot, distillExplorationLessons, persistTargetMemoryReflection, sliceTargetMemory} from './memory-reflect.ts';
 import {M7Explore, computeFalsePasses, m7ApplyDisplay, m7RestoreDisplay, parseM7Input, systemOnePlan} from './explore-m7.ts';
@@ -202,6 +204,17 @@ function defaultExplorerConfig(): FlutterExplorerConfig {
  * declarative backend BRD & Mailpit checks) grade every outcome. The explorer never emits pass assertions.
  */
 export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
+  const set = Array.isArray(job.input?.sessionSecrets) && job.input.sessionSecrets.length ? await loadSessionSecrets(job) : undefined;
+  try {
+    const result = await mobileExploreRun(job, signal, ctx, set);
+    // Every string leaving this process for the job is scrubbed of secret values (also registered with redactText for evidence logs).
+    return set ? redactSecretValuesDeep(result) : result;
+  } finally {
+    set?.dispose();
+  }
+}
+
+async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: EngineContext, sessionSecrets?: SessionSecretSet) {
   const target = flutterTarget(job);
   const pkg = jobPackage(job);
   const dir = evidenceDir(job.id);
@@ -309,6 +322,7 @@ export async function mobileExplore(job: any, signal?: AbortSignal, ctx: EngineC
       email: typeof account.email === 'string' ? account.email : undefined,
       password: typeof account.password === 'string' ? account.password : undefined,
       phone: typeof account.phone === 'string' ? account.phone : undefined,
+      secrets: sessionSecrets?.secrets.length ? sessionSecrets.byName : undefined,
     };
 
     // Clean state + runtime permissions + initial launch.
