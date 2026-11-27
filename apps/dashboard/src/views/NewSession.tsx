@@ -1,3 +1,4 @@
+import {goalTargetsSignIn} from '../../../../packages/contracts/src/web-goal.ts';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Bug, FileText, FlaskConical, GitPullRequest, Globe, Rocket, ShieldCheck, Smartphone, Apple, ArrowUp, Hammer, KeyRound, Plug, Upload} from 'lucide-react';
 import {ago, parseDeviceInfo} from '../api.ts';
@@ -50,6 +51,9 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
   const [attached, setAttached] = useState<SecretMeta[]>([]);
   const [secretOpen, setSecretOpen] = useState(false);
   const secretIds = attached.map(s => s.id);
+  // "Start signed out" follows the goal text (sign-in page goals default on) until the user ticks or unticks it.
+  const [signedOutPick, setSignedOutPick] = useState<boolean | null>(null);
+  const signedOut = signedOutPick ?? goalTargetsSignIn(text);
   const attachItems: AttachMenuItem[] = [
     {id: 'secret', label: 'Secret', hint: 'Give TestingAgent a password or API key for this session', icon: <KeyRound size={14} />, onSelect: () => setSecretOpen(true)},
     ...(platform === 'android' ? [{id: 'build', label: 'Upload build', hint: 'Use an APK built elsewhere (dev or staging, pointing at the local test stack)', icon: <Upload size={14} />, onSelect: () => setUploadOpen(true)}] : []),
@@ -128,7 +132,7 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
         if (platform === 'web') {
           if (!webTarget) throw Error('This project has no local web target.');
           const routes = template === 'bugbash' && feature ? feature.routes.filter((r: string) => !r.includes('*') && !r.includes(':')) : undefined;
-          ids.push(await job('web', {targetId: webTarget.id, input: {mode: 'explore', goal, ...EFFORT.web[effort], ...(routes?.length ? {routes} : {}), ...(secretIds.length ? {secrets: secretIds} : {})}}));
+          ids.push(await job('web', {targetId: webTarget.id, input: {mode: 'explore', goal, ...EFFORT.web[effort], ...(routes?.length ? {routes} : {}), ...(secretIds.length ? {secrets: secretIds} : {}), ...(signedOut ? {signedOut: true} : {})}}));
         } else if (platform === 'android') {
           if (!flutterTarget) throw Error('This project has no Android app target.');
           if (!device) throw Error('Connect and allow an Android device first.');
@@ -201,6 +205,11 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
             <select aria-label="Device" value={device?.id ?? ''} onChange={e => setDeviceId(e.target.value)}>
               {granted.map(d => <option key={d.id} value={d.id}>{parseDeviceInfo(d).title}</option>)}
             </select>
+          )}
+          {platform === 'web' && ['flow', 'bugbash', 'spec'].includes(template) && (
+            <label className="flex items-center gap-2 text-sm muted" title="Skip the saved sign-in so the run starts on the public sign-in page">
+              <input type="checkbox" aria-label="Start signed out" checked={signedOut} onChange={e => setSignedOutPick(e.target.checked)} />Start signed out
+            </label>
           )}
           <label className="ml-auto flex items-center gap-2 text-sm muted">Effort
             <select aria-label="Effort" value={effort} onChange={e => setEffort(e.target.value as Effort)}>

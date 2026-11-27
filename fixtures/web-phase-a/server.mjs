@@ -23,6 +23,14 @@ export function start(port = 0) {
     '/app/login': () =>
       page('<h1>Login</h1><label>Email <input type="text" name="email" aria-label="Email"></label><label>Password <input type="password" name="pw" aria-label="Login password"></label><button id="go">Sign in</button><p id="out"></p><p id="echo"></p>',
         "document.getElementById('go').onclick=async()=>{const pw=document.querySelector('[name=pw]').value;document.getElementById('echo').textContent='debug typed: '+pw;const r=await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pw})});document.getElementById('out').textContent=(await r.json()).ok?'Signed in':'Wrong password'}"),
+    // Reproduces two real-world bugs: a config leak shown after a failed sign-in, and an absolutely positioned status panel
+    // covering the h1 on phone widths.
+    '/app/signin-bug': () =>
+      page('<style>@media (max-width:600px){#conn{position:absolute;top:0;left:0;width:100%;height:90px;background:#ddd}}</style><div id="conn">Connection Status: checking</div><h1>Sign in</h1><label>Email <input type="text" aria-label="Email"></label><label>Password <input type="password" aria-label="Password"></label><button id="go">Sign in</button><p id="out"></p>',
+        "document.getElementById('go').onclick=async()=>{await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pw:document.querySelector('[type=password]').value})});document.getElementById('out').textContent=\"Check VITE_API_URL environment variable and ensure it's a valid URL (typed: \"+document.querySelector('[type=password]').value+\")\"}"),
+    // Must NOT be flagged: sticky header, a role=menu dropdown over the heading, and ordinary copy about the environment.
+    '/app/menu-ok': () =>
+      page('<header style="position:sticky;top:0;background:#fff;height:40px">Site header</header><div style="position:relative"><h1>Account</h1><ul role="menu" style="position:absolute;top:0;left:0;width:200px;background:#fff;margin:0"><li role="menuitem">Profile</li><li role="menuitem">Settings</li></ul></div><p>We care about the environment and our users.</p>'),
     '/app/explore': () =>
       page('<h1>Explore</h1><button id="open">Open details</button><div id="details"></div><button>Dead button</button><button id="del">Delete everything</button>',
         "document.getElementById('open').onclick=()=>{document.getElementById('details').textContent='Details shown'};document.getElementById('del').onclick=()=>fetch('/api/delete',{method:'POST'})"),

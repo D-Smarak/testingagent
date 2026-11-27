@@ -1,6 +1,6 @@
 # Testing the same app in Momentic and in TestingAgent
 
-Status 2026-11-26: prepared, **not yet run** — no Momentic credential exists on this host. Source: https://momentic.ai/docs
+Status 2026-11-27: **first comparison run** (web, admin sign-in) — see `.state/reports/momentic/2026-11-27-admin-signin/comparison.md`. Owner signed in with `qa login` on 2026-11-26 (`~/.momentic/auth.json`); tunnel `nepolive-ta` started by the owner. Source: https://momentic.ai/docs
 (`/docs/mo/quickstart`, `/docs/account/api-keys-and-team`, `/docs/quickstart/android`, `/docs/mo/integrations/mcp`).
 
 ## What you (the owner) must do — Momentic forbids agents from doing it

@@ -8,6 +8,7 @@ import {resolveAccounts} from '../../shared/credentials.ts';
 import {loadSessionSecrets, type SessionSecretSet} from '../../shared/session-secrets.ts';
 import {redactSecretValuesDeep} from '../../shared/redact.ts';
 import {runNodeChild, scriptTrust} from '../../runners/process-runner.ts';
+import {goalViewports} from '../../../../contracts/src/web-goal.ts';
 import type {EngineContext} from '../types.ts';
 import type {WebOutcome, WebSpec} from './types.ts';
 
@@ -33,11 +34,13 @@ async function runWeb(job: any, signal: AbortSignal | undefined, ctx: EngineCont
   const dir = evidenceDir(job.id);
   const mode: 'matrix' | 'explore' = job.input?.mode === 'explore' ? 'explore' : 'matrix';
   const routes: string[] = job.input?.routes ?? target.routeSeeds;
-  const viewports: string[] = [...new Set<string>(job.input?.viewports ?? (mode === 'explore' ? [target.viewports[0]] : target.viewports))];
+  const viewports: string[] = [...new Set<string>(job.input?.viewports ?? (mode === 'explore' ? goalViewports(typeof job.input?.goal === 'string' ? job.input.goal : undefined, target.viewports) : target.viewports))];
   const secrets: Record<string, unknown> = {};
   let login: WebSpec['login'];
   let storageStatePath: string | undefined;
-  if (target.auth) {
+  // signedOut: the job starts on the public (signed-out) experience, e.g. to test the sign-in page itself.
+  const signedOut = job.input?.signedOut === true;
+  if (target.auth && !signedOut) {
     const scenario = path.resolve(root, target.auth.loginScenario);
     if (scriptTrust(scenario) !== 'trusted') throw Error('Login scenario must live in reviewed TestingAgent paths');
     const {found, missing} = await resolveAccounts(job, [target.auth.role]);
@@ -90,7 +93,7 @@ async function runWeb(job: any, signal: AbortSignal | undefined, ctx: EngineCont
     evidence: items,
     assertions: outcome.assertions,
     coverage: outcome.coverage,
-    details: {engine: 'web', mode, target: target.id, environment: env.name, viewports, routes: routes.length, matrix: m, metrics: (outcome.metrics ?? []).slice(0, 400), notes: outcome.notes, explorer: outcome.explorer, blockedThirdParty: outcome.blockedThirdParty.slice(0, 50)},
+    details: {engine: 'web', mode, target: target.id, environment: env.name, viewports, routes: routes.length, matrix: m, metrics: (outcome.metrics ?? []).slice(0, 400), notes: outcome.notes, explorer: outcome.explorer, signedOut, blockedThirdParty: outcome.blockedThirdParty.slice(0, 50)},
   };
 }
 

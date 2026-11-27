@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import type {Page} from 'playwright';
-import {redactSecretValues} from '../../shared/redact.ts';
-import {onlySecretPlaceholders, secretsPromptBlock, substituteSecretPlaceholders, type SecretEntry} from '../../shared/secret-placeholders.ts';
+import {redactSecretValues, registerSecretValues} from '../../shared/redact.ts';
+import {pageOracleFindings} from './page-oracles.ts';
+import {describeInvalidPlaceholders, onlyPlaceholders, secretsPromptBlock, substituteInvalidPlaceholders, substituteSecretPlaceholders, type SecretEntry} from '../../shared/secret-placeholders.ts';
 import {UNTRUSTED_RULE, untrustedLabel, untrustedSnippet} from '../../shared/untrusted.ts';
 import type {WebAssertion, WebOutcome, WebSpec} from './types.ts';
 
@@ -64,10 +65,10 @@ async function chooseWithModel(ctx: Ctx, route: string, snapshot: string, action
   if (!modelToken || !gatewayUrl || !model) return null;
   const body = {
     model, max_tokens: 400,
-    tools: [{type: 'function', function: {name: 'choose_action', description: 'Choose the next UI action most likely to reveal a bug or unvisited screen.', parameters: {type: 'object', properties: {actionId: {type: 'string', enum: actions.map(a => a.id)}, reason: {type: 'string'}, text: {type: 'string', maxLength: 200, description: 'Only for textbox actions: the text to type. Use {{secret:NAME}} for a listed secret.'}}, required: ['actionId', 'reason'], additionalProperties: false}}}],
+    tools: [{type: 'function', function: {name: 'choose_action', description: 'Choose the next UI action most likely to reveal a bug or unvisited screen.', parameters: {type: 'object', properties: {actionId: {type: 'string', enum: actions.map(a => a.id)}, reason: {type: 'string'}, text: {type: 'string', maxLength: 200, description: 'Only for textbox actions: the text to type. Use {{secret:NAME}} for a listed secret; {{invalid:password}} or {{invalid:email}} for a deliberately wrong login.'}}, required: ['actionId', 'reason'], additionalProperties: false}}}],
     tool_choice: {type: 'function', function: {name: 'choose_action'}},
     messages: [
-      {role: 'system', content: 'You explore a web app to find broken pages, dead buttons and errors. Never choose destructive actions. Prefer unvisited areas. Reply only with the choose_action tool. For textbox actions also give the text to type; never invent credentials, use only listed {{secret:NAME}} placeholders for passwords. ' + UNTRUSTED_RULE},
+      {role: 'system', content: 'You explore a web app to find broken pages, dead buttons and errors. Never choose destructive actions. Prefer unvisited areas. Reply only with the choose_action tool. For textbox actions also give the text to type; never invent credentials, use only listed {{secret:NAME}} placeholders for passwords; for a negative test (wrong credentials) you may type {{invalid:password}} / {{invalid:email}}, which become obviously fake values. ' + UNTRUSTED_RULE},
       {role: 'user', content: redactSecretValues(`${secretsPromptBlock(ctx.spec.explorer?.secrets ?? [])}${ctx.spec.explorer?.teamKnowledge ? `Team knowledge (owner-authored terms, rules and known behaviour; do not report known behaviour as a bug):\n${ctx.spec.explorer.teamKnowledge}\n` : ''}${ctx.spec.explorer?.goal ? `Operator goal for this run (prefer actions that make progress on it): ${ctx.spec.explorer.goal}\n` : ''}Route: ${untrustedLabel(route, 200)}\nAccessibility snapshot of the current page:\n${untrustedSnippet(snapshot, 'dom:accessibility-snapshot', 6000)}\nCandidate actions (choose one id):\n${untrustedSnippet(JSON.stringify(actions.map(a => ({id: a.id, role: a.role, name: untrustedLabel(a.name), ...(a.role === 'textbox' ? {password: a.password === true} : {})}))), 'dom:actions', 4000)}`)},
     ],
   };
@@ -102,10 +103,17 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
   const secretEntries: SecretEntry[] = Array.isArray(ctx.secrets?.sessionSecrets) ? ctx.secrets.sessionSecrets : [];
   const secretsByName = new Map(secretEntries.map(e => [e.name.toLowerCase(), e]));
   const modelAvailable = Boolean(ctx.secrets?.modelToken && ctx.secrets?.gatewayUrl && ex.model);
+  const oracleSeen = new Set<string>();
+  let invalidCount = 0;
+  const runOracles = async (route: string) => {
+    for (const f of await pageOracleFindings(page, route, ctx.spec.viewports[0], oracleSeen))
+      ctx.add({probe: {surface: 'web', location: route, deviceProfile: ctx.spec.viewports[0], defectClass: f.defectClass}, status: 'failed', severity: 'P2', signature: f.signature, title: f.title});
+  };
   await page.goto(ctx.url(frontier.shift() ?? '/'), {waitUntil: 'networkidle', timeout: 25000}).catch(() => {});
   while (stats.steps < ex.maxSteps && Date.now() < ctx.deadline) {
     const route = ctx.routeOf(page.url());
     stats.routes.add(route);
+    await runOracles(route);
     const snapshot = await page.locator('body').ariaSnapshot().catch(() => '');
     const key = route + '#' + hash(snapshot);
     visits.set(key, (visits.get(key) ?? 0) + 1);
@@ -147,18 +155,21 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
     if (action.role === 'textbox') {
       // Typing: placeholders are substituted here and nowhere else; the trace keeps the placeholder, never the value.
       const raw = (choice?.text ?? (action.password ? '' : 'TA-Check')).slice(0, 200);
-      const sub = substituteSecretPlaceholders(raw, secretsByName);
-      const refuse = !raw.trim() || sub.unknown.length > 0 || (action.password && !onlySecretPlaceholders(raw)) || (!action.password && sub.kinds.includes('password'));
+      const secretSub = substituteSecretPlaceholders(raw, secretsByName);
+      const sub = {...secretSub, ...substituteInvalidPlaceholders(secretSub.text)};
+      const refuse = !raw.trim() || sub.unknown.length > 0 || (action.password && !onlyPlaceholders(raw)) || (!action.password && sub.kinds.includes('password'));
       if (refuse) {
         trace.push({route, action: `textbox "${action.name}"`, changed: false, clicked: false, landed: route, typed: '[refused]'});
         stats.steps--;
-        // A refused attempt must not burn the field: the model may retry with a valid placeholder (twice at most).
+        // A refused attempt does not burn the field outright: the model may retry once with a valid placeholder, never more.
         const n = (refusals.get(control(action)) ?? 0) + 1;
         refusals.set(control(action), n);
-        if (n < 3) (done.delete(action.id), routeDone.delete(control(action)));
+        if (n < 2) (done.delete(action.id), routeDone.delete(control(action)));
         continue;
       }
-      typed = redactSecretValues(raw);
+      // Generated invalid values are scrubbed from every later string (page echo in prompts, findings, outcome).
+      if (sub.generated.length) registerSecretValues(`invalid-${invalidCount++}`, sub.generated);
+      typed = describeInvalidPlaceholders(redactSecretValues(raw));
       const ok = await page.locator(`[data-ta-explore-id="${action.index}"]`).first().fill(sub.text, {timeout: 5000}).then(() => true, () => false);
       await page.waitForTimeout(500);
       const changedByTyping = page.url() !== before.url || events.requests > before.requests;
@@ -194,6 +205,7 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
     const landed = ctx.routeOf(page.url());
     if (landed !== route) ctx.outcome.coverage.push({surface: 'web', location: landed, deviceProfile: ctx.spec.viewports[0]});
   }
+  await runOracles(ctx.routeOf(page.url()));
   for (const [key, c] of deadCandidates) {
     if (provenLive.has(key)) continue;
     stats.deadControls++;

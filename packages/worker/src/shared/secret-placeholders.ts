@@ -26,3 +26,25 @@ export function secretsPromptBlock(list: {name: string; kind: string}[]): string
   if (!list.length) return '';
   return `Secrets available (values are hidden from you; type one by writing the placeholder {{secret:NAME}} as the input text, e.g. to sign in when the goal needs it): ${list.map(s => `{{secret:${s.name}}} (${s.kind})`).join(', ')}\n`;
 }
+
+/**
+ * `{{invalid:password}}` / `{{invalid:email}}`: deliberately wrong, obviously fake test input for negative tests. Unlike
+ * `{{secret:NAME}}` these are not secrets, so a password field may receive them. A fresh value is generated per use.
+ */
+const INVALID = /\{\{invalid:(password|email)\}\}/gi;
+const rand12 = () => [...globalThis.crypto.getRandomValues(new Uint8Array(12))].map(b => (b % 36).toString(36)).join('');
+export const hasInvalidPlaceholder = (text: string) => new RegExp(INVALID.source, 'i').test(text);
+/** True when the text is nothing but secret and/or invalid placeholders (at least one), the only input a password field accepts. */
+export const onlyPlaceholders = (text: string) => (hasSecretPlaceholder(text) || hasInvalidPlaceholder(text)) && text.replace(PLACEHOLDER, '').replace(INVALID, '').trim() === '';
+export function substituteInvalidPlaceholders(text: string): {text: string; generated: {name: string; value: string}[]} {
+  const generated: {name: string; value: string}[] = [];
+  const out = text.replace(INVALID, (_m, kind: string) => {
+    const k = kind.toLowerCase();
+    const value = k === 'email' ? `ta-invalid-${rand12()}@example.invalid` : `TA-invalid-${rand12()}`;
+    generated.push({name: `invalid ${k}`, value});
+    return value;
+  });
+  return {text: out, generated};
+}
+/** Trace-safe form: `{{invalid:password}}` becomes `[invalid password]`. */
+export const describeInvalidPlaceholders = (text: string) => text.replace(INVALID, (_m, kind: string) => `[invalid ${kind.toLowerCase()}]`);

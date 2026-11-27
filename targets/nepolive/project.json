@@ -139,7 +139,8 @@
         "web-desktop",
         "web-laptop",
         "web-tablet",
-        "web-mobile"
+        "web-mobile",
+        "web-mobile-small"
       ],
       "auth": {
         "role": "admin",

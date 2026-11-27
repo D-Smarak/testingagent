@@ -45,4 +45,6 @@ export const WEB_VIEWPORTS = [
   {id: 'web-laptop', w: 1024, h: 768, mobile: false},
   {id: 'web-tablet', w: 768, h: 1024, mobile: true},
   {id: 'web-mobile', w: 390, h: 844, mobile: true},
+  // Smallest common phone width (iPhone SE 1st gen / small Android); Momentic found a 320px-only overlap 2026-11-27.
+  {id: 'web-mobile-small', w: 320, h: 640, mobile: true},
 ] as const;
