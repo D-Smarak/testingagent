@@ -50,7 +50,7 @@ SHAs of deployed checkouts. You may not read its data or logs (they are Class 1)
 | Wave | Task | Short description |
 |---|---|---|
 | W0 | **K0.1** | Read-only discovery → `SITE_REPORT.md` (§6, §7). Staging baseline. |
-| W0 | **K0.2** | Round-trip times to 4–6 GCP regions (for example `curl -o /dev/null -s -w '%{time_connect}\n' https://<region>-run.googleapis.com` 5× each, or the regional endpoints from current GCP docs). |
+| W0 | **K0.2** | Round-trip times to 4–6 GCP regions (TCP connect time to a truly regional endpoint, 5× each: `curl -o /dev/null -s -w '%{time_namelookup} %{time_connect}\n' https://storage.<region>.rep.googleapis.com/`, connect minus lookup. Do **not** use `<region>-run.googleapis.com`: it answers from Google's nearest edge, so every region looks the same; found in K0.2, 2026-11-28). |
 | W1 | **K1.1**, **K1.2** | Prove tailnet allows/denies from this node. Close unexpected public ports after finding their purpose. |
 | W2 | **C4** | `scripts/linux-service.sh` + `infra/linux/*.service` (systemd **user** units, linger, cgroup ceiling). You own this code. |
 | W2 | **K2.1**, **K2.2** | `ta-svc` user, runtime checkout, `bootstrap`/`up`, `tailscale serve`, local light worker (site `contabo`), backups with restore check. |
