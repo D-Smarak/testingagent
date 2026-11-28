@@ -21,14 +21,14 @@ describe how the software works and how to run it.
 
 **When documents disagree:** the owner's latest explicit decision > `AGENTS.md` > `DECISIONS.md` >
 `CONTRACTS.md` > `PROTOCOL.md` > `WORKFLOW.md` > `sites/<site>/AGENT.md` > other docs > `BLUEPRINT.md`.
-If you find a disagreement, follow the higher one and send `fedora-lab` a handoff to fix the lower one.
+If you find a disagreement, follow the higher one and send the lead (`contabo`, D-23) a handoff to fix the lower one.
 
 ## 2. Sites
 
 | Site | Instructions | Status |
 |---|---|---|
-| `fedora-lab` (lead) | [AGENT.md](sites/fedora-lab/AGENT.md) | [STATUS.md](sites/fedora-lab/STATUS.md) |
-| `contabo` | [AGENT.md](sites/contabo/AGENT.md) | [STATUS.md](sites/contabo/STATUS.md) |
+| `fedora-lab` (no fleet role since D-23) | [AGENT.md](sites/fedora-lab/AGENT.md) | [STATUS.md](sites/fedora-lab/STATUS.md) |
+| `contabo` (**lead**, D-23) | [AGENT.md](sites/contabo/AGENT.md) | [STATUS.md](sites/contabo/STATUS.md) |
 | `mac-lab` | [AGENT.md](sites/mac-lab/AGENT.md) | [STATUS.md](sites/mac-lab/STATUS.md) |
 | `gcp-obs` | [AGENT.md](sites/gcp-obs/AGENT.md) | [STATUS.md](sites/gcp-obs/STATUS.md) |
 | `gcp-load` (no resident agent) | [AGENT.md](sites/gcp-load/AGENT.md) | [STATUS.md](sites/gcp-load/STATUS.md) |
