@@ -7,7 +7,19 @@ import type {DeviceBroker} from './broker.ts';
  * loopback, is announced only in the app's own (pid-scoped) log, and requires that launch's auth code. The host
  * reaches it through a single explicit `adb forward` that is removed on close. Identical on phones and AVDs.
  */
-const ANNOUNCE = /The Dart VM service is listening on http:\/\/127\.0\.0\.1:(\d{2,5})\/([A-Za-z0-9_=-]{4,64})\/?/g;
+const ANNOUNCE = /(?:The Dart VM service is listening on|TA_VM_SERVICE) http:\/\/127\.0\.0\.1:(\d{2,5})\/([A-Za-z0-9_=-]{4,64})\/?/g;
+
+/**
+ * What the bridge needs from a device layer: one loopback port forward and the foreground gate. `DeviceBroker`
+ * (Android, adb) and `IosBridgeHost` (iOS, usbmux tunnel or simulator loopback) both provide it.
+ */
+export type BridgeHost = Pick<DeviceBroker, 'forward' | 'removeForward' | 'assertForeground' | 'assertForegroundFresh' | 'invalidateForeground'>;
+
+/** Companion (both platforms): pointer input, back, capture, log/frame rings. */
+export type CompanionScreenshot = {ok: boolean; format?: 'png'; width?: number; height?: number; route?: string | null; png?: Buffer; reason?: string};
+export type CompanionLogs = {next: number; dropped: number; lines: {seq: number; atMs: number; text: string}[]};
+export type CompanionFrames = {next: number; frames: {seq: number; buildUs: number; rasterUs: number; totalUs: number}[]};
+export type CompanionInfo = {platform: string; mode: string; devicePixelRatio: number | null; physicalSize: [number, number] | null; locale: string; route: string | null; companion: number};
 
 /** The newest VM service announcement in the app's log: device port and auth path segment. */
 export function parseVmServiceAnnouncement(log: string): {port: number; auth: string} | undefined {
@@ -81,7 +93,9 @@ export function imeFromSnapshot(snap: Pick<BridgeStepSnapshot, 'ime'> | undefine
 }
 
 /** Extensions that only read the app's own state; every other extension is treated as mutating. */
-const READ_ONLY_EXTENSIONS = new Set(['route', 'semantics', 'uiHealth', 'routes', 'stepSnapshot']);
+const READ_ONLY_EXTENSIONS = new Set(['route', 'semantics', 'uiHealth', 'routes', 'stepSnapshot', 'screenshot', 'logs', 'frames', 'info']);
+type BridgeExtension = 'route' | 'semantics' | 'enterText' | 'routes' | 'navigate' | 'uiHealth' | 'setDisplayOverrides' | 'stepSnapshot' |
+  'tap' | 'swipe' | 'back' | 'screenshot' | 'logs' | 'frames' | 'info';
 
 export type DisplayOverridesResult = {
   applied: boolean;
@@ -171,7 +185,7 @@ export class FlutterBridge {
   private registeredExtensions = new Set<string>();
   private seq = 0;
   private pending = new Map<string, {resolve: (v: any) => void; reject: (e: Error) => void}>();
-  constructor(private readonly broker: DeviceBroker, private readonly signal?: AbortSignal) {}
+  constructor(private readonly broker: BridgeHost, private readonly signal?: AbortSignal) {}
 
   /** Connect using the announcement from the app's current process log (caller passes the pid-scoped log text). */
   async connect(appLog: string, timeoutMs = 15000) {
@@ -281,7 +295,7 @@ export class FlutterBridge {
   /** RPC counter for the protocol benchmark. */
   rpcCalls = 0;
 
-  private async extension(name: 'route' | 'semantics' | 'enterText' | 'routes' | 'navigate' | 'uiHealth' | 'setDisplayOverrides' | 'stepSnapshot', params: Record<string, string> = {}) {
+  private async extension(name: BridgeExtension, params: Record<string, string> = {}) {
     if (!this.isolateId) throw new BridgeUnavailable('Bridge is not connected');
     // Every in-app action is gated like an adb input: the granted app must still be the only resumed app. Mutating
     // extensions always re-verify; read-only ones may reuse a verification younger than the TTL with no mutation since.
@@ -386,6 +400,45 @@ export class FlutterBridge {
       return undefined;
     }
   }
+
+  /** True when this build carries the companion extensions (input, capture, logs, frames). */
+  get hasCompanion(): boolean { return this.hasExtension('tap') && this.hasExtension('screenshot'); }
+
+  /** Tap at physical-pixel coordinates (the same space as stepSnapshot rects); holdMs ≥ 500 is a long-press. */
+  async tap(x: number, y: number, holdMs = 70): Promise<{ok: boolean; route?: string | null}> {
+    return this.extension('tap', {x: String(Math.round(x)), y: String(Math.round(y)), holdMs: String(Math.round(holdMs))});
+  }
+
+  /** Pointer path in physical px: [[x, y, dtMs], ...]; real timestamps so flings and velocity work. */
+  async swipe(points: [number, number, number][]): Promise<{ok: boolean; route?: string | null}> {
+    return this.extension('swipe', {points: JSON.stringify(points.map(p => [Math.round(p[0]), Math.round(p[1]), Math.round(p[2])]))});
+  }
+
+  /** In-app back (router popRoute: dialogs, sheets, pushed pages). */
+  async back(): Promise<{ok: boolean; popped: boolean; route: string | null}> { return this.extension('back'); }
+
+  async screenshot(scale = 0.5): Promise<CompanionScreenshot> {
+    const raw = await this.extension('screenshot', {scale: String(scale)});
+    if (!raw?.ok || typeof raw.base64 !== 'string') return {ok: false, reason: String(raw?.reason ?? 'unavailable')};
+    return {ok: true, format: 'png', width: Number(raw.width) || 0, height: Number(raw.height) || 0, route: typeof raw.route === 'string' ? raw.route : null, png: Buffer.from(raw.base64, 'base64')};
+  }
+
+  async logs(since = 0): Promise<CompanionLogs> {
+    const raw = await this.extension('logs', {since: String(since)});
+    const lines = (Array.isArray(raw?.lines) ? raw.lines : []).map((l: string) => {
+      const [seq, at, ...rest] = String(l).split('\t');
+      return {seq: Number(seq) || 0, atMs: Number(at) || 0, text: rest.join('\t')};
+    });
+    return {next: Number(raw?.next) || since, dropped: Number(raw?.dropped) || 0, lines};
+  }
+
+  async frames(since = 0): Promise<CompanionFrames> {
+    const raw = await this.extension('frames', {since: String(since)});
+    const frames = (Array.isArray(raw?.frames) ? raw.frames : []).map((f: number[]) => ({seq: f[0], buildUs: f[1], rasterUs: f[2], totalUs: f[3]}));
+    return {next: Number(raw?.next) || since, frames};
+  }
+
+  async info(): Promise<CompanionInfo> { return this.extension('info'); }
 
   async close(opts: {removeForward?: boolean} = {}) {
     try { this.ws?.close(); } catch {}

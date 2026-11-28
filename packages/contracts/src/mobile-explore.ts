@@ -188,6 +188,8 @@ export const flutterExplorerConfigSchema = z.object({
   missions: z.array(mobileMissionSchema).max(20).default([]),
   /** M8: Declarative Bombadil-style monotonic status progression rules checked across trace transitions. */
   monotonicRules: z.array(monotonicStatusRuleSchema).max(16).default([]),
+  /** C6: re-rank rule-policy fallback actions with the persistent reward learner (`explore-learn.ts`). Off by default. */
+  learning: z.boolean().default(false),
 });
 export type FlutterExplorerConfig = z.infer<typeof flutterExplorerConfigSchema>;
 

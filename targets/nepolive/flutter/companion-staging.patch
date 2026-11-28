@@ -1,0 +1,27 @@
+diff --git a/lib/api/dio_instance.dart b/lib/api/dio_instance.dart
+index ee0ac0c8..ef465e41 100644
+--- a/lib/api/dio_instance.dart
++++ b/lib/api/dio_instance.dart
+@@ -43,0 +44 @@ Dio dioInstance({
++    ..options.headers['X-TestingAgent-Run'] = const String.fromEnvironment('TA_RUN_ID')
+diff --git a/lib/main_prod_phase1.dart b/lib/main_prod_phase1.dart
+index 48b9e2a4..98b26f7c 100644
+--- a/lib/main_prod_phase1.dart
++++ b/lib/main_prod_phase1.dart
+@@ -2,0 +3 @@ import 'package:nepo_live/others/app_bootstrap.dart';
++import 'testingagent_bridge.dart';
+@@ -4 +5,4 @@ import 'package:nepo_live/others/app_bootstrap.dart';
+-void main() => AppBootstrap(AppFlavor.prodPhase1);
++void main() {
++  installTestingAgentCompanion();
++  AppBootstrap(AppFlavor.prodPhase1);
++}
+diff --git a/lib/others/app_bootstrap.dart b/lib/others/app_bootstrap.dart
+index 5f2bd186..cdb90f1b 100644
+--- a/lib/others/app_bootstrap.dart
++++ b/lib/others/app_bootstrap.dart
+@@ -23,0 +24 @@ import 'package:nepo_live/others/app.dart';
++import 'package:nepo_live/testingagent_bridge.dart';
+@@ -110 +111 @@ class AppBootstrap {
+-            child: NepoLiveApp(),
++            child: TestingAgentDisplayHost(child: NepoLiveApp()),

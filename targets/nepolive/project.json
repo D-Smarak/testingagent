@@ -300,7 +300,7 @@
           {
             "from": "targets/nepolive/flutter/testingagent_bridge.dart",
             "to": "lib/testingagent_bridge.dart",
-            "sha256": "ef8d97becada3ce70e23136858e2237f180b7e6f7559a44f1d51d78ca0d26286"
+            "sha256": "57a6705050e8a3acbb4db56f0a12c111601ae8ac45df8dee2df6eae5b0a8bf78"
           },
           {
             "from": "targets/nepolive/flutter/AndroidManifest.xml",
@@ -386,6 +386,7 @@
         "memoryFile": "targets/nepolive/MEMORY.md",
         "maxSteps": 45,
         "maxMinutes": 5,
+        "learning": true,
         "denyActionPattern": "delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|sign in with apple|sign in with google|sign in with facebook|call|camera|gallery|choose photo|photo library|share|go live|broadcast|withdraw|payout",
         "authRole": "userA",
         "authSteps": [
