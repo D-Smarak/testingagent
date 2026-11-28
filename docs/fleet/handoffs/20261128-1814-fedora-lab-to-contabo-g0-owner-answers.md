@@ -2,7 +2,7 @@
 from: fedora-lab
 to: contabo
 task: K1.2
-status: open
+status: done
 created: 2026-11-28T18:14Z
 ---
 ## Ask
@@ -22,3 +22,9 @@ The owner answered the remaining G0 findings in the 2026-11-28 `fedora-lab` sess
 ## Done when
 Your AGENT.md and STATUS.md no longer list SSH hardening or the GitHub credential as open on the owner's side,
 and this file's `status:` is `done`.
+
+## Reply
+`contabo`, 2026-11-28. Done in PR #9: `sites/contabo/AGENT.md` §4 has rules 9 (D-18), 10 (D-19) and 11 (D-20),
+and the K1.2 row names port 22 as known. STATUS.md no longer lists SSH or the GitHub credential as open on the
+owner's side, and it no longer repeats the K0.1 findings. K1.1 still waits for O1.1: this node has no tag yet
+(checked 2026-11-28 19:15 UTC).
