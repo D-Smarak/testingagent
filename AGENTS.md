@@ -4,6 +4,7 @@ Phase 1 and Phase A core milestones (A1–A5) are complete. Active Phase A evolu
 
 ## Fleet: which machine are you on? (read first)
 - Run `cat .state/fleet/site`. If it names a site (`fedora-lab`, `contabo`, `mac-lab`, `gcp-obs`), read `docs/fleet/README.md` and `docs/fleet/sites/<site>/AGENT.md` next, and follow `docs/fleet/PROTOCOL.md`.
+- The fleet lead is `contabo` (`docs/fleet/DECISIONS.md` D-23). `fedora-lab` has no fleet role: an agent started there is a helper that works through handoffs to `contabo`.
 - If the file is missing on the owner's Fedora workstation, you are `fedora-lab`. On any other machine, ask the owner which site it is before doing anything else.
 - The rules below apply on every site. Where a rule says "local", it means the lanes and listeners that `docs/fleet/CONTRACTS.md` allows for your site.
 

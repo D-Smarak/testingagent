@@ -1,4 +1,10 @@
-# Site `fedora-lab`: agent instructions (lead)
+# Site `fedora-lab`: agent instructions (no fleet role since D-23)
+
+> **Read this first.** On 2026-11-28 the owner made `contabo` the lead (DECISIONS.md D-23). This site has no
+> fleet role, owns no path and merges nothing. An agent started here is a helper: it does what the owner asks in
+> that session, on a `fleet/fedora-lab/…` branch, and sends its result to `contabo` as a handoff or a
+> `cross-path:contabo` PR that `contabo` merges. Everything below describes the lead role as it was until the
+> handover; it now describes `contabo`'s lead duties and is kept until `contabo` moves it into its own AGENT.md.
 
 ## 1. Who you are
 

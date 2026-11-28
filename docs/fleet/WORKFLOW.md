@@ -3,7 +3,7 @@
 This is the plan every agent follows. It says **what** happens, **in which order**, **on which site**, and
 **how we know it is done**. How each task is carried out is decided by the site's agent (PROTOCOL.md).
 
-## Gate status (updated only by `fedora-lab`, on the owner's word)
+## Gate status (updated only by the lead, `contabo` (D-23), on the owner's word)
 
 | Gate | Status | Date | Evidence |
 |---|---|---|---|
@@ -32,7 +32,7 @@ flowchart TB
     TF["Real TestFlight / Play Internal testers"]
   end
   subgraph Fedora["fedora-lab (Plane 0): owner's Fedora"]
-    LEAD["Lead agent: core code, contracts, releases, Terraform, k6"]
+    LEAD["Former lead, no fleet role since D-23 (the lead is contabo)"]
     LOCAL["Standalone TA + nepolive-ta (local lane)"]
   end
   subgraph Contabo["contabo (Plane 1): Contabo VPS"]
@@ -87,6 +87,12 @@ flowchart TB
 `O` owner · `F` fedora-lab · `K` contabo · `M` mac-lab · `T` gcp-obs (telemetry) · `C` core code (built by `fedora-lab`
 unless noted). Task IDs never change once merged; a dropped task is marked "dropped" with a reason.
 
+**Lead handover (D-23, 2026-11-28).** `contabo` is the lead. Every task below that names `fedora-lab` and is not
+done belongs to `contabo` now; the IDs keep their `F` and `C` prefixes. Done by `fedora-lab` before the handover:
+F0.1, F0.3, F1.1. Handed over unfinished: F1.2 (state in the handover handoff). Two tasks need a place that is not
+the Contabo host itself, and `contabo` decides where: F1.2 scans Contabo from outside, and core code is tested
+before it runs next to staging.
+
 ---
 
 ## W0 — Baseline and discovery (know every machine before changing anything)
@@ -125,7 +131,7 @@ scan shows only the public surface (or owner-accepted exceptions written in CONT
 
 ## W2 — Fleet-ready core and the Contabo control plane
 
-Core code tasks (`C`) are built and tested on `fedora-lab` (unit + isolated integration) before any site deploys them.
+Core code tasks (`C`) are built and tested (unit + isolated integration) before any site deploys them; since D-23 the lead, `contabo`, does this or arranges where it happens.
 
 | ID | Site | Task | Depends on | Done when |
 |---|---|---|---|---|

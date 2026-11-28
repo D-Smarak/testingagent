@@ -6,7 +6,10 @@ weakens it.
 **Basic rule: agents decide how, contracts fix what.** You know your own machine best, so you choose tools,
 commands and order. You do not change what other sites rely on (CONTRACTS.md) or the safety rules
 (`AGENTS.md`, §8 below). If your machine contradicts a contract, do not force it and do not quietly work
-around it. Write a handoff to `fedora-lab` with the evidence (§4) and carry on with tasks it does not block.
+around it. Write a handoff to the lead (`contabo`, D-23) with the evidence (§4) and carry on with tasks it does not block.
+
+**The lead is `contabo` (D-23).** Wherever a document still names `fedora-lab` as the lead, as the owner of a path
+or task, or as the receiver of a handoff, read `contabo`.
 
 ## 1. Session start (every time)
 
@@ -54,8 +57,8 @@ sees it before it is merged.
 
 ```markdown
 ---
-from: contabo
-to: fedora-lab
+from: mac-lab
+to: contabo
 task: C3
 status: open            # open | accepted | done | rejected
 created: 2026-11-28T09:30Z
@@ -77,7 +80,7 @@ and when you need another site to verify something.
 - `origin` (this GitHub repo, public by owner decision D-19) is the hub. `master` is the integration and default branch.
 - Branch from `origin/master`: `fleet/<site>/<task-id>-<short-slug>`, for example `fleet/contabo/K0.1-discovery`.
 - **Never** push to `master` directly, force-push a branch other people may have used, or delete others' branches.
-- **Merging (D-20):** you may merge your own PR into `master` when all of these hold: it touches only paths you own (or the owning site agreed in the PR), its evidence is in the PR body, it weakens no test, gate or safety rule, and no review comment is unanswered. Use a merge commit (`gh pr merge --merge`). A `contract` PR is merged by `fedora-lab`. When in doubt, leave it for the owner.
+- **Merging (D-20):** you may merge your own PR into `master` when all of these hold: it touches only paths you own (or the owning site agreed in the PR), its evidence is in the PR body, it weakens no test, gate or safety rule, and no review comment is unanswered. Use a merge commit (`gh pr merge --merge`). A `contract` PR is merged by the lead (`contabo`). When in doubt, leave it for the owner.
 - One task per PR where possible. PR title: `[<site>] <task-id> <summary>`. Labels: `site:<site>`, `wave:W<n>`, plus `handoff`, `to:<site>`, `contract` or `cross-path:<site>` when relevant. Create a missing label with `gh label create <name>` (fine if it already exists).
 - PR body sections: **What**, **Why**, **Evidence** (redacted), **Rollback**, **Follow-ups**, then the attribution line your harness requires.
 - NepoLive repositories are never pushed. Changes to them follow `docs/NEPOLIVE_CHANGES.md` (local `testingagent/phase-b-<topic>` branches, logged).
@@ -86,15 +89,15 @@ and when you need another site to verify something.
 
 | Site | Owns |
 |---|---|
-| `fedora-lab` | `apps/**`, `packages/**` except `packages/worker/src/ios/**`, generic `scripts/**`, `tests/**`, `targets/nepolive/**` except the sub-folders below, `infra/fleet/tailscale/**`, `infra/fleet/gcp/**` (Terraform), `targets/nepolive/load/**`, `docs/fleet/*.md`, `docs/fleet/sites/gcp-load/**`, every other `docs/*.md` |
-| `contabo` | `infra/fleet/contabo/**`, `infra/linux/**`, `scripts/linux-service.sh`, `targets/nepolive/qa-clone/**`, `targets/nepolive/staging/**` |
+| `contabo` (lead, D-23) | `infra/fleet/contabo/**`, `infra/linux/**`, `scripts/linux-service.sh`, `targets/nepolive/qa-clone/**`, `targets/nepolive/staging/**`; and everything the lead owns: `apps/**`, `packages/**` except `packages/worker/src/ios/**`, generic `scripts/**`, `tests/**`, `targets/nepolive/**` except the sub-folders below, `infra/fleet/tailscale/**`, `infra/fleet/gcp/**` (Terraform), `targets/nepolive/load/**`, `docs/fleet/*.md`, `docs/fleet/sites/gcp-load/**`, every other `docs/*.md` |
+| `fedora-lab` | nothing (no fleet role, D-23). `docs/fleet/sites/fedora-lab/**` stays as history. |
 | `mac-lab` | `packages/worker/src/ios/**`, `infra/macos/**`, `scripts/macos-service.sh`, `scripts/ios-*.ts`, `docs/MACOS_OPERATIONS.md` |
 | `gcp-obs` | `infra/fleet/gcp-obs/**` |
 | everyone | only their own `docs/fleet/sites/<site>/**`; new handoff files |
 
 If you need a change in a path you do not own, either send a handoff, or open a separate PR labelled
 `cross-path:<owner-site>` and send a handoff asking that site to review it. A cross-path PR is merged
-only after the owning site agrees in the PR. A contract change always goes through `fedora-lab` with the `contract` label.
+only after the owning site agrees in the PR. A contract change always goes through the lead (`contabo`) with the `contract` label.
 
 ## 6. Data handling
 
@@ -108,7 +111,7 @@ only after the owning site agrees in the PR. A contract change always goes throu
 |---|---|---|
 | **Full** | `contabo` (D-4) | You may use `sudo` and act without asking first, then report in CHANGELOG and STATUS. You still follow the change protocol (§8), the maintenance window, and the never-list. |
 | **Own account** | `mac-lab`, `gcp-obs` | Free inside your own user account or VM. Commands that need `sudo` on the Mac, or that create billable cloud resources, go to the owner as an exact command list. |
-| **Lead** | `fedora-lab` | Phase A rules for the local machine. Cloud changes (`terraform apply`, new tailnet policy, budgets) only after the owner says yes in that session. |
+| **Lead** | `contabo` (D-23) | On top of **Full**: keeps the shared docs, contracts, decision register, gate table and release tags, and merges `contract` PRs. Gates and decisions still change only on the owner's word. Anything that costs money still goes to the owner first (§10). |
 
 ## 8. Change protocol on live machines
 
@@ -151,5 +154,5 @@ Otherwise keep working: an error or a failed tool is a problem to diagnose, not 
 
 - A tool installed is not a tool integrated. Mark a task done only with recorded proof (commands, exit codes, measured numbers) under `.state/reports/fleet/<wave>/<task-id>/` and a redacted summary in the PR.
 - Report failures and partial results plainly. A gate passes only when every item on its list has evidence.
-- `fedora-lab` folds each passed gate into `docs/IMPLEMENTATION.md`.
+- The lead (`contabo`) folds each passed gate into `docs/IMPLEMENTATION.md`.
 - New tools still pass the 5-line admission gate in `docs/RADAR.md` (problem, cost, risk, live proof, retirement trigger).
