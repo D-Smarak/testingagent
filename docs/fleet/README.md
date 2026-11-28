@@ -41,9 +41,9 @@ The agents cannot do these steps for themselves. Everything else (tools, configu
 
 ### 3.1 Once, on GitHub
 
-1. Merge the PR that added `docs/fleet/` into `master`.
-2. Make `master` the default branch: `gh repo edit --default-branch master` (today the default is the stale `feat/macos-portability-fleet`, so a plain clone would get old code).
-3. Protect `master`: require a pull request before merging, block force pushes and deletions.
+1. ~~Merge the PR that added `docs/fleet/` into `master`.~~ Done 2026-11-28 (PR #1).
+2. ~~Make `master` the default branch.~~ Done 2026-11-28.
+3. ~~Protect `master`~~ Done 2026-11-28: a pull request is required, force pushes and deletions are blocked, and the rule also applies to admins.
 4. Give the site agents a GitHub credential that can push branches and open PRs but cannot change settings. Recommended: a separate machine account (for example a "fleet bot" user) added as a collaborator with **write** access, plus a branch rule that requires **one approval** from you; then an agent can never merge by mistake. Simpler alternative: a fine-grained personal access token for this repository only, with *Contents: read/write*, *Pull requests: read/write*, *Issues: read/write* (for labels), *Metadata: read*, and nothing else. With the simpler token, "only the owner merges" is a rule the agents follow, not something GitHub enforces.
 
 ### 3.2 On every machine
