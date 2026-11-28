@@ -1,8 +1,8 @@
 # Fleet contracts (cross-site interfaces)
 
-Contract version: **v1.2 (2026-11-28; F0.3 discovery facts, then owner answers D-18 to D-21)**. The things in this file are **what** every site must provide or respect.
+Contract version: **v1.3 (2026-11-28; lead moved to `contabo`, D-23)**. The things in this file are **what** every site must provide or respect.
 **How** to build them is up to each site's agent. To change a contract, open a PR that edits this file and
-label it `contract`. `fedora-lab` merges it (D-20), then every site adapts. Never "fix" a contract locally on one machine.
+label it `contract`. The lead (`contabo`, D-23) merges it, then every site adapts. Never "fix" a contract locally on one machine.
 
 Words used here: a **site** is one machine or machine group with one agent. A **lane** is one NepoLive
 backend that TestingAgent tests. A **zone** is a part of the Contabo host with one owner and one purpose (§2 says
@@ -12,11 +12,11 @@ which zones are isolated from each other).
 
 | Site slug | Machine | Role | Resident agent | Autonomy (see PROTOCOL.md §7) |
 |---|---|---|---|---|
-| `fedora-lab` | Owner's Fedora workstation | **Lead.** Core code (`apps/`, `packages/`), contracts, releases, GCP Terraform, k6 scenarios, NepoLive patches. Keeps its own standalone local stack (Phase A). | yes | Phase A rules + this file |
-| `contabo` | Contabo VPS (12 vCPU, 47 GiB RAM, no swap, 400 GB disk, Ubuntu 24.04, in the Mumbai area) | Control plane (Zone C), `qa-clone` (Zone A2), shippers (Zone D). Shares the host with T3 Code (Zone B, not isolated: D-16). Protects `staging-live` (Zone A1). | yes | **full** (D-4), inside the never-list |
+| `fedora-lab` | Owner's Fedora workstation | **No fleet role since D-23.** It wrote the first version of this workflow (W0, F1.1). The owner may still run a helper agent or a standalone local stack there (Phase A rules); such an agent has no authority of its own and works through handoffs to `contabo`. | only when the owner starts one | Phase A rules + this file |
+| `contabo` | Contabo VPS (12 vCPU, 47 GiB RAM, no swap, 400 GB disk, Ubuntu 24.04, in the Mumbai area) | **Lead (D-23):** core code (`apps/`, `packages/`), contracts, releases, GCP Terraform, k6 scenarios, NepoLive patches. Control plane (Zone C), `qa-clone` (Zone A2), shippers (Zone D). Shares the host with T3 Code (Zone B, not isolated: D-16). Protects `staging-live` (Zone A1). | yes | **full** (D-4), inside the never-list |
 | `mac-lab` | Mac mini (Apple M6, 12 cores, 16 GB, 256 GB SSD) | `--worker-only` device lab: physical Android + iPhone, one AVD **or** one iOS Simulator; iOS/macOS worker code. | yes | free inside TestingAgent's own files in the macOS account `glonepa` (D-15); `sudo` steps go to the owner |
 | `gcp-obs` | GCP telemetry VM (created in W5, region `asia-south1`, D-14) | Sentry, Grafana, Loki, Prometheus/VictoriaMetrics. | yes, once the VM exists | free on that VM; never creates billable resources |
-| `gcp-load` | Ephemeral GCP runners (created per load run in W8) | k6 + browser load against `qa-clone` only. | **no** (operated by `fedora-lab` IaC and the coordinator) | n/a |
+| `gcp-load` | Ephemeral GCP runners (created per load run in W8) | k6 + browser load against `qa-clone` only. | **no** (operated by the lead's IaC and the coordinator) | n/a |
 
 **Site marker:** each checkout has a git-ignored file `.state/fleet/site` containing exactly one slug from the
 table. A worker's `--site` value (`bin/testingagent worker configure --site <slug>`) equals the slug.
@@ -187,7 +187,7 @@ changes needed for this follow `docs/NEPOLIVE_CHANGES.md` (OD-5).
 
 ## 8. Releases and upgrades
 
-- Sites deploy only an annotated release tag cut from `master`: `fleet-vYYYY.MM.DD-N` (task owner: `fedora-lab`).
+- Sites deploy only an annotated release tag cut from `master`: `fleet-vYYYY.MM.DD-N` (task owner: the lead, `contabo`).
 - Upgrade order: Contabo coordinator first, then every worker, all to the same tag. A coordinator must keep serving workers one tag older (N-1) until they upgrade.
 - Migrations are forward-only and numbered from `0012`. Before a coordinator upgrade that adds one, run `pg_dump` and the rehearsal in `docs/OPERATIONS.md` §1.
 - A failed upgrade is rolled back by checking out the previous tag and restoring the pre-upgrade dump. That rollback command is written in the site CHANGELOG **before** upgrading.
