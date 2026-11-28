@@ -15,4 +15,4 @@ Owned by the `fedora-lab` agent (lead); nobody else edits this file. Keep it ≤
   - OD-11 (Zone B design), OD-12 (source for the staging SHAs of record), OD-13 (SSH on Contabo).
 - **Note:** PRs #4, #5 and #6 were merged by the `contabo` agent, which reports the owner's instruction in its session (its STATUS.md). This site did not record that as a decision; D-1 is unchanged.
 - **Last verified:** 2026-11-28: no W1–W3 placeholder left in CONTRACTS.md; relative links in `docs/fleet/` resolve; gitleaks on the changed files.
-- **Open PRs:** F0.3 fold site reports (contract).
+- **Open PRs:** #8 F0.3 fold site reports (contract).
