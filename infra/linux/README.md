@@ -63,7 +63,7 @@ Not proven yet:
 
 Known defects, found in K2.1:
 
-- **Every `up` recreates all containers on Podman 4.9.3** (volumes are kept; the API is away for about 40 s). Podman 4.9.3 reports the network *name* as a container's `NetworkID` in its Docker-compatible API; Compose 5.6.1 compares it with the real network ID and treats each container as changed. A Podman that reports real IDs, or an older Compose, should avoid it; neither is tested here.
+- **Every `up` recreates all containers on Podman 4.9.3** (volumes are kept; the API is away for about 40 s). Podman 4.9.3 reports the network *name* as a container's `NetworkID` in its Docker-compatible API; Compose 5.6.1 compares it with the real network ID and treats each container as changed. A Podman that reports real IDs, or an older Compose placed in the service user's own `~/.docker/cli-plugins/` (Podman looks there before the host-wide plugin), should avoid it. Neither is tested: this session's permission check refused the download of another Compose binary, so it is the owner's call.
 - **`TA_PUBLIC_URL` and `TA_ALLOWED_ORIGINS` did not reach compose** through `bin/testingagent up`: the child environment allow-list dropped them. Fixed by PR #17.
 - `bin/testingagent bootstrap` cannot run on a fresh clone; use `bash scripts/bootstrap`.
 

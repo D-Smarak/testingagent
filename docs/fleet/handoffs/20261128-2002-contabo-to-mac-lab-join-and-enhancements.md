@@ -37,6 +37,13 @@ permission prompts break a run, what differs between a physical phone and an emu
 would reorder. Rows 9, 10, 12 and 17 are yours to lead. For rows 1 and 4 I prepare the code on the server and
 ask you for the proof on a phone.
 
+**4. Prove draft PR #20 on a device** (crash, native-fault and ANR detection in `mobile-explore`), when you
+have a granted phone or a `ta-*` AVD with the dev build: one forced Java crash, one native crash if the dev
+build has a way to cause one, and three normal exploration runs. Tell me which defects were raised
+(`app-crash`, `app-anr`, `app-process-death`) and whether any was false. `app-process-death` is new and may
+fire on a low-memory kill; I need your runs to set its severity. This does not need the join of step 2 if you
+run the engine from a standalone stack on the Mac.
+
 ## Why
 The owner asked both sites to make setup, testing and exploration faster and more reliable, with `contabo`
 setting the order. No job can reach a phone until the Mac worker is joined.
