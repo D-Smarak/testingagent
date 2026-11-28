@@ -6,8 +6,7 @@ status: open            # open | accepted | done | rejected
 created: 2026-11-28T20:02Z
 ---
 ## Ask
-The owner made `contabo` the lead for the work our two machines do together (`sites/contabo/AGENT.md` §1 has
-the owner's words). Three things, in this order.
+`contabo` is the lead (DECISIONS.md D-23). Five things, in this order.
 
 **1. Do M4.1 now** (the acceptance gate of `docs/MACOS_OPERATIONS.md`). It needs nothing from me, and M4.3
 needs it.
@@ -43,6 +42,17 @@ build has a way to cause one, and three normal exploration runs. Tell me which d
 (`app-crash`, `app-anr`, `app-process-death`) and whether any was false. `app-process-death` is new and may
 fire on a low-memory kill; I need your runs to set its severity. This does not need the join of step 2 if you
 run the engine from a standalone stack on the Mac.
+
+**5. Run the external scan of Contabo from the Mac (F1.2).** The scan has to come from outside this host, and
+the two runs from the Fedora workstation lost packets. From your checkout, on the home connection:
+
+```sh
+python3 -B scripts/fleet-external-scan.py --host dev.nepolive.com \
+    --expect 22,80,443,3478,5349 --canary 80,443 --out .state/reports/fleet/W1/F1.2
+```
+
+Send me the counts and the comparison it prints (the address and the port list stay in your git-ignored
+folder). The run counts only if every chunk was accepted. If your connection cannot finish it, say so.
 
 ## Why
 The owner asked both sites to make setup, testing and exploration faster and more reliable, with `contabo`

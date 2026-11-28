@@ -27,9 +27,9 @@ without a phone; **Mac** = needs a phone or the Mac for the proof; **GCP** = nee
 | 1 | Exploration | Crash, ANR and native-fault detection. Checked: the crash check reads only the tags `AndroidRuntime` and `flutter`, so its `SIGSEGV`/`SIGABRT` patterns cannot match, and ANRs are not detected (`explore.ts`, the block after "Check whether the app crashed"). | S–M | server, proof on Mac | draft PR #20: tests pass, **needs a device run** (`mac-lab`) |
 | 2 | Telemetry | Pipeline metrics: jobs by engine, queue age, worker last-seen, spend by model. Checked: `/metrics` has only totals (`routes/system.ts`). | M | server | PR #19: tests pass; all queries ran on the live TestingAgent database on Contabo |
 | 3 | Telemetry | Backend log reading: one engine choice for both readers, and "could not read" must not look like "nothing found". From the study. | S | server | PR #21: tests pass; both defects confirmed in the code |
-| 4 | Telemetry | Mobile runs carry the job's run ID. From the study: the app is built with the build ID, and the worker searches the logs for the job ID, so mobile jobs find no backend lines. | S–M | server, proof on Mac | open |
-| 5 | Flow | Fleet routing (task C2) and enforcing an engine's `requires`. From the study: `matchesWorkerRequirements` has no caller outside tests and every worker offers every engine. Needed before a job created on Contabo can go to the Mac (M4.4). | S–M | server | open (`fedora-lab`, C2) |
-| 6 | Flow | Infrastructure errors (engine exception, schema fetch error, browser crash, timeout) become `blocked` with an error class, not product incidents. | S–M | server | open |
+| 4 | Telemetry | Mobile runs carry the job's run ID. From the study: the app is built with the build ID, and the worker searches the logs for the job ID, so mobile jobs find no backend lines. | S–M | server, proof on Mac | PR #22 (on top of #21): confirmed in the code; tests pass; a phone run must show the lines |
+| 5 | Flow | Fleet routing (task C2) and enforcing an engine's `requires`. From the study: `matchesWorkerRequirements` has no caller outside tests and every worker offers every engine. Needed before a job created on Contabo can go to the Mac (M4.4). | S–M | server | open (C2, now `contabo`'s) |
+| 6 | Flow | Infrastructure errors (engine exception, schema fetch error, browser crash, timeout) become `blocked` with an error class, not product incidents. | S–M | server | draft PR #23: tests pass; changes when incidents open, so it needs the owner's yes |
 | 7 | Flow | Re-run a failed flow from a clean state before opening an incident; classify confirmed, flaky or not reproducible. | M | server, proof on Mac | open |
 | 8 | Exploration | Re-login when the session is lost in the middle of a run (the login check runs once, after start). | S | server, proof on Mac | open |
 | 9 | Exploration | Keyboard check from the app bridge, not from `dumpsys` plus a UI dump per text field (4.4 s on Android 15). | S–M | Mac | open |
@@ -46,7 +46,7 @@ without a phone; **Mac** = needs a phone or the Mac for the proof; **GCP** = nee
 
 ## 2. Order
 
-1. Now, on the server: 1, 2, 3 (PRs #20, #19, #21), then 4 and 6 (in work).
+1. Now, on the server: rows 1 to 4 and 6 have PRs (#20, #19, #21, #22, #23). Next: 5 (task C2), 8, 11, 16.
 2. As soon as the Mac worker is joined: device proofs for 1 and 4; then 9, 10 and 12 on a physical phone, each
    with a before and after number (actions per minute, routes reached, seconds per text field).
 3. With `qa-clone` up (K3.1): 7, 13, then the first business journey from a job created on Contabo (M4.4).

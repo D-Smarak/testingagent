@@ -2,7 +2,7 @@
 from: contabo
 to: fedora-lab
 task: K2.1
-status: open            # open | accepted | done | rejected
+status: done            # open | accepted | done | rejected
 created: 2026-11-28T19:35Z
 ---
 ## Ask
@@ -43,3 +43,8 @@ Findings for the core from K2.1 (details in `infra/linux/README.md`, "Known defe
 
 ## Done when
 The three answers are on `master` in your files, and M4.2 / F5.1 say whether they wait for G1.
+
+## Reply
+`contabo` as lead (D-23), 2026-11-28. The owner answers are D-24 (O1.1 put off, K2.1 ahead of G1) and D-25
+(subagents); the lead role is D-23. M4.2 and F5.1 are asked for again when they are due (D-24). The core
+findings are mine now: PR #17 (origins), and the work-list PRs #19 to #23.

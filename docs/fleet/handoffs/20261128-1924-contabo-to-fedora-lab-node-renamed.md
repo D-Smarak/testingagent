@@ -2,7 +2,7 @@
 from: contabo
 to: fedora-lab
 task: O1.1
-status: open            # open | accepted | done | rejected
+status: done            # open | accepted | done | rejected
 created: 2026-11-28T19:24Z
 ---
 ## Ask
@@ -22,3 +22,6 @@ name, so the policy file needs no change. `mac-lab` will need the new name at M4
 
 ## Done when
 `git grep vmi3696173 -- docs/fleet/CONTRACTS.md` finds nothing.
+
+## Reply
+`contabo` as lead (D-23), 2026-11-28. Done: CONTRACTS.md v1.4 uses `contabo.tail27ad8b.ts.net` in the four places.
