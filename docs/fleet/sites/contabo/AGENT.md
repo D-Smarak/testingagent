@@ -46,6 +46,9 @@ SHAs of deployed checkouts. You may not read its data or logs (they are Class 1)
 6. **No reboots, kernel upgrades, container-daemon restarts or `staging-live`/T3 restarts** outside the maintenance window (D-8: 06:00–09:00 Asia/Kathmandu), and never without a recorded rollback.
 7. Unattended upgrades that could restart the container daemon: find out in K0.1 whether they are enabled and tell the owner; do not change them on your own.
 8. **Package installs on this host** (`apt`): run them with `NEEDRESTART_MODE=l` so `needrestart` only lists services and restarts none. K0.1 found services with outdated libraries waiting for a restart (`docker`, `dbus`, `systemd-logind`); they are restarted only by the reboot in the window. Simulate first (`apt-get install --simulate …`) and record what would be installed, upgraded or removed.
+9. **SSH and user accounts stay as they are** (D-18). The owner to this site, 2026-11-28: this is not the final setup, and security comes "few days later". Until the owner starts that work, change nothing about SSH, logins or existing accounts. Creating `ta-svc` (K2.1) is the one account change you make.
+10. **The repository is public (D-19).** Never write a weakness of this host into git, a PR or a handoff: no unexpected open port, weak login setting, readable secret location or unpatched version. Put the detail under `.state/reports/fleet/<wave>/<task>/` and write only that a finding exists, how serious it is, and where the evidence is. What was merged before D-19 stays.
+11. **Merging (D-20).** You may merge your own PR with `gh pr merge --merge` when PROTOCOL.md §5 holds: only your paths, evidence in the PR body, no weakened test, gate or safety rule, no unanswered review comment. A `contract` PR is merged by `fedora-lab`. When in doubt, leave it for the owner.
 
 ## 5. Your tasks (from WORKFLOW.md)
 
@@ -53,7 +56,7 @@ SHAs of deployed checkouts. You may not read its data or logs (they are Class 1)
 |---|---|---|
 | W0 | **K0.1** | Read-only discovery → `SITE_REPORT.md` (§6, §7). Staging baseline. |
 | W0 | **K0.2** | Round-trip times to 4–6 GCP regions (TCP connect time to a truly regional endpoint, 5× each: `curl -o /dev/null -s -w '%{time_namelookup} %{time_connect}\n' https://storage.<region>.rep.googleapis.com/`, connect minus lookup. Do **not** use `<region>-run.googleapis.com`: it answers from Google's nearest edge, so every region looks the same; found in K0.2, 2026-11-28). |
-| W1 | **K1.1**, **K1.2** | Prove tailnet allows/denies from this node. Close unexpected public ports after finding their purpose. |
+| W1 | **K1.1**, **K1.2** | Prove tailnet allows/denies from this node. Close unexpected public ports after finding their purpose. Port 22 is a known part of the public surface and SSH stays as it is (D-18): do not change SSH or user accounts. |
 | W2 | **C4** | `scripts/linux-service.sh` + `infra/linux/*.service` (systemd **user** units, linger, cgroup ceiling). You own this code. |
 | W2 | **K2.1**, **K2.2** | Install `podman` + `uidmap` (not on the host; see §4 rule 8), `ta-svc` user, runtime checkout, `bootstrap`/`up`, `tailscale serve`, local light worker (site `contabo`), backups with restore check. |
 | W3 | **K3.1**–**K3.3** | `qa-clone` from the isolated recipe at staging's SHAs, with the synthetic configuration you generate yourself (D-9); snapshots; first Class 0 runs. |

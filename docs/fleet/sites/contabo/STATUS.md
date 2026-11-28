@@ -2,28 +2,25 @@
 
 Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines (PROTOCOL.md §3).
 
-- **Updated:** 2026-11-28 18:15 UTC (sixth `contabo` session)
+- **Updated:** 2026-11-28 19:25 UTC (seventh `contabo` session)
 - **Release tag deployed:** none
-- **Now:** W0 work is merged (K0.1, K0.2) and F0.3 folded it into the contracts (v1.1, D-14 to D-17). Waiting for the owner to declare G0. C4 code is on `master`, **not proven yet** (K2.1).
+- **Now:** G0 passed. W1 on this site waits for the owner to apply the tailnet policy and tag the nodes (O1.1) and for the external scan (F1.2). C4 code is on `master`, **not proven yet** (K2.1).
 - **Next:**
-  1. Owner: tell `fedora-lab` that G0 passed (then F1.1 policy file and F1.2 external scan start); later apply the policy and tags (O1.1). Still open on the owner's side: OD-11 (SSH), the GitHub credential, Tailscale key expiry.
-  2. `fedora-lab`: F1.1, F1.2 after G0.
-  3. This site after G0 + O1.1 + F1.2: K1.1 (allow/deny proofs), K1.2 (public ports; asks OD-11).
-  4. K2.1 (after G1 and a release tag or current `master`): create `ta-svc`, install Podman, prove C4 across a service restart and a reboot.
+  1. Owner: apply `infra/fleet/tailscale/policy.hujson` in the Tailscale admin console and tag this node `tag:contabo` (O1.1; steps in `infra/fleet/tailscale/README.md`).
+  2. `fedora-lab`: F1.2 (external scan of this host).
+  3. This site after O1.1: K1.1 (allow/deny proofs from this node). After F1.2: K1.2 (public ports; port 22 is known, D-18).
+  4. K2.1 (after G1; current `master` first, the release tag at F2.1): install Podman, create `ta-svc`, prove C4 across a service restart and a reboot.
   5. K6.1 is dropped (D-16). K6.2 stays (after G2 and C1).
 - **Blocked:**
-  - K2.1 prep (read-only, 2026-11-28): `apt-get install --simulate podman uidmap` = 15 new packages, 0 upgraded, 0 removed, no Docker package touched; Ubuntu ships Podman 4.9.3 (risk: TestingAgent was built against a newer Podman on Fedora; first thing K2.1 proves). Installs must use `NEEDRESTART_MODE=l` (AGENT.md §4 rule 8).
-  - K1.1: node has no tag yet (O1.1).
-- **Owner must read (SITE_REPORT "Urgent" and "Surprises"):**
-  - T3 can become root: **accepted by the owner**, no isolation.
-  - Public SSH allows root login and passwords.
-  - The GitHub credential here is the owner's own account with full `repo` scope, wider than README.md §3.1 plans.
-  - Root agent sessions: confirmed as the owner's own.
-  - `nepolive_messaging_beat` unhealthy for 9 days; no scheduled staging backup; reboot pending with `live-restore` off.
-  - Tailscale node key expiry is on for this server.
+  - K1.1: this node has no tailnet tag yet (checked 2026-11-28 19:15 UTC).
+  - K1.2: no external scan yet.
+- **K2.1 prep (read-only, 2026-11-28):** `apt-get install --simulate podman uidmap` = 15 new packages, 0 upgraded, 0 removed, no Docker package touched. Ubuntu ships Podman 4.9.3; TestingAgent was built against a newer Podman on Fedora, so this is the first thing K2.1 proves. Installs use `NEEDRESTART_MODE=l` (AGENT.md §4 rule 8).
+- **K0.1 findings:** all answered by the owner (D-16, D-17, D-18, D-20). The owner to this site, 2026-11-28: the present setup is not final and security work follows in a few days; until then this site changes nothing about SSH or accounts (AGENT.md §4 rule 9). New findings are no longer written into git (D-19); they go to `.state/reports/fleet/` on this host.
+- **For the NepoLive team (not this site's to fix):** three staging operations notes in SITE_REPORT.md, "Surprises".
 - **Staging baseline (use for every later check):** 6 URLs, 30 requests each, 0 non-2xx, medians 42–50 ms, p95 74–203 ms. Script: `infra/fleet/contabo/staging-baseline.sh`.
 - **GCP region (D-14):** `asia-south1`, 2.8 ms median. The host is in the Mumbai area.
-- **Tailnet:** `vmi3696173.tail27ad8b.ts.net`, no tag yet, peer seen: the Mac mini.
-- **Last verified:** 2026-11-28 17:01 UTC, staging check after the tailnet join, all 200.
-- **Open PRs:** `fleet/contabo/K0.1-agent-md-d16` (AGENT.md follows D-16/D-17; this status).
-- **Open handoffs sent:** to `fedora-lab`: `20261128-1750-…-owner-answers.md` (answered by #8; status flips in its next session); to `mac-lab`: `20261128-1751-…-storage-freed.md`.
+- **Tailnet:** `vmi3696173.tail27ad8b.ts.net`, no tag yet, peer seen: the Mac mini (online).
+- **Last verified:** 2026-11-28 17:01 UTC, staging check after the tailnet join, all 200. No host change since.
+- **Open PRs:** none after #9 is merged (D-20).
+- **Open handoffs sent:** to `fedora-lab`: `20261128-1920-…-d18-provisional.md`; to `mac-lab`: `20261128-1751-…-storage-freed.md`.
+- **Handoffs to this site:** `20261128-1814-fedora-lab-to-contabo-g0-owner-answers.md`: done.
