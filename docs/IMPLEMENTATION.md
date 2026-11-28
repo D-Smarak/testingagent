@@ -708,3 +708,9 @@ Owner signed in (`qa login`, 2026-11-26) and started tunnel `nepolive-ta` → `h
 - **Accepted consequence, recorded with D-16:** a T3 user can become root on the Contabo host and so can read or change what TestingAgent keeps there (`docs/fleet/CONTRACTS.md` §2).
 - **No code or infrastructure changed.** C4 (Linux service supervision, PR #6) is on `master` but not proven; its live proof belongs to K2.1.
 - **Next:** W1: Tailscale policy with tests (F1.1), external scan of Contabo (F1.2), then the owner applies the policy and tags (O1.1).
+
+## 2026-11-28 — C2 fleet lease routing (branch `fleet/contabo/C2-fleet-lease-routing`, not merged)
+- **What:** `tryLease` now scans queued candidates (no row locks, 100 per page, up to 20 pages), keeps the ones the pure `jobEligibleForWorker` (`packages/contracts/src/worker-routing.ts`) accepts for this worker, and runs the unchanged `FOR UPDATE SKIP LOCKED` claim only over those ids; it re-checks routing under the row lock. Lease-time `decideJob` and the device grant re-check are unchanged.
+- **Requirements:** device job → the `devices.worker_id` owner, connected; iOS device → `darwin`; container logs (non-model engines) or an exclusive-lease fixture restore → the environment's new optional `hostSite`; engine tools from the reviewed `ENGINE_TOOL_REQUIREMENTS` table (manifests must agree), enforced only for workers that report a `site`. Workers now report `tools`; a worker with a `site` gets no implicit parent-folder workspace root.
+- **Visibility:** `GET /api/v1/jobs/:id` adds `routing` (`requirements`, `eligibleWorkers`, `waitingFor`) for a queued job.
+- **Proof:** unit tests (`tests/unit/c2-fleet-routing.test.ts`, fake pg; BFS mirror in `formal-model-check.test.ts`). **Not proven:** the SQL against Postgres; `tests/integration/fleet-routing.test.ts` was written but not run; the TLA+ change (`LeaseOnlyToEligibleWorker`, `IneligibleJobStaysQueued`) was not model-checked with TLC.

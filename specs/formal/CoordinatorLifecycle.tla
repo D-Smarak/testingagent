@@ -20,9 +20,18 @@ EXTENDS Naturals, FiniteSets
  *     lease. Acquisition is atomic (per-name advisory lock in apps/coordinator/src/
  *     services/leases.ts); the BFS mirror plants a non-atomic check-then-insert race
  *     and finds a minimal counterexample.
+ *  5. (C2) LeaseOnlyToEligibleWorker / IneligibleJobStaysQueued: a job is leased (or re-leased after
+ *     expiry) only to a worker in Eligible, the workers whose capabilities satisfy the coordinator-resolved
+ *     requirements (device owner, darwin for iOS, the environment's host site, engine tools;
+ *     packages/contracts/src/worker-routing.ts). With no eligible worker the job stays queued.
+ *     Eligibility is a constant here: the lease route re-checks it under the row lock.
+ *     This C2 change was NOT model-checked with TLC; the BFS mirror in
+ *     tests/unit/formal-model-check.test.ts exercises the same rule against the production matcher.
  *)
 
-CONSTANTS MaxFence, MaxTrials, Holders
+CONSTANTS MaxFence, MaxTrials, Holders, Workers, Eligible
+
+ASSUME Eligible \subseteq Workers
 
 VARIABLES
   jobStatus,            \* "queued" | "running" | "passed" | "failed" | "blocked"
@@ -34,10 +43,11 @@ VARIABLES
   quarantineStatus,     \* "quarantined" | "verified" | "promoted"
   replayPassed,         \* 0..MaxTrials
   replayTrials,         \* 0..MaxTrials
-  leases                \* (M9) set of <<holder, mode>> on one cooperative resource
+  leases,               \* (M9) set of <<holder, mode>> on one cooperative resource
+  leasedTo              \* (C2) the worker holding the current lease, or "none"
 
 vars == <<jobStatus, currentFence, workerFences, assertions, diagnosticsComplete,
-          incidentStatus, quarantineStatus, replayPassed, replayTrials, leases>>
+          incidentStatus, quarantineStatus, replayPassed, replayTrials, leases, leasedTo>>
 
 Init ==
   /\ jobStatus = "queued"
@@ -50,9 +60,12 @@ Init ==
   /\ replayPassed = 0
   /\ replayTrials = 0
   /\ leases = {}
+  /\ leasedTo = "none"
 
-LeaseJob ==
+LeaseJob(w) ==
   /\ jobStatus = "queued"
+  /\ w \in Eligible
+  /\ leasedTo' = w
   /\ currentFence < MaxFence
   /\ currentFence' = currentFence + 1
   /\ workerFences' = workerFences \cup {currentFence + 1}
@@ -61,8 +74,10 @@ LeaseJob ==
   /\ diagnosticsComplete' = TRUE
   /\ UNCHANGED <<leases, incidentStatus, quarantineStatus, replayPassed, replayTrials>>
 
-ExpireAndRelease ==
+ExpireAndRelease(w) ==
   /\ jobStatus = "running"
+  /\ w \in Eligible
+  /\ leasedTo' = w
   /\ currentFence < MaxFence
   /\ currentFence' = currentFence + 1
   /\ workerFences' = workerFences \cup {currentFence + 1}
@@ -74,21 +89,21 @@ EmitAssertion(status) ==
   /\ jobStatus = "running"
   /\ status \in {"passed", "failed", "blocked"}
   /\ assertions' = assertions \cup {status}
-  /\ UNCHANGED <<leases, jobStatus, currentFence, workerFences, diagnosticsComplete,
+  /\ UNCHANGED <<leasedTo, leases, jobStatus, currentFence, workerFences, diagnosticsComplete,
                  incidentStatus, quarantineStatus, replayPassed, replayTrials>>
 
 ToggleIncompleteDiagnostics ==
   /\ jobStatus = "running"
   /\ diagnosticsComplete = TRUE
   /\ diagnosticsComplete' = FALSE
-  /\ UNCHANGED <<leases, jobStatus, currentFence, workerFences, assertions,
+  /\ UNCHANGED <<leasedTo, leases, jobStatus, currentFence, workerFences, assertions,
                  incidentStatus, quarantineStatus, replayPassed, replayTrials>>
 
 StaleWorkerRejected(f) ==
   /\ f \in workerFences
   /\ f < currentFence
   /\ workerFences' = workerFences \ {f}
-  /\ UNCHANGED <<leases, jobStatus, currentFence, assertions, diagnosticsComplete,
+  /\ UNCHANGED <<leasedTo, leases, jobStatus, currentFence, assertions, diagnosticsComplete,
                  incidentStatus, quarantineStatus, replayPassed, replayTrials>>
 
 CanResolveIncident ==
@@ -108,7 +123,7 @@ ValidFinalize(f) ==
   /\ incidentStatus' =
        IF CanResolveIncident THEN "resolved" ELSE incidentStatus
   /\ workerFences' = workerFences \ {f}
-  /\ UNCHANGED <<leases, currentFence, assertions, diagnosticsComplete,
+  /\ UNCHANGED <<leasedTo, leases, currentFence, assertions, diagnosticsComplete,
                  quarantineStatus, replayPassed, replayTrials>>
 
 RecordReplayPass ==
@@ -119,7 +134,7 @@ RecordReplayPass ==
   /\ quarantineStatus' =
        IF replayPassed' >= 3 /\ replayPassed' = replayTrials'
        THEN "verified" ELSE "quarantined"
-  /\ UNCHANGED <<leases, jobStatus, currentFence, workerFences, assertions,
+  /\ UNCHANGED <<leasedTo, leases, jobStatus, currentFence, workerFences, assertions,
                  diagnosticsComplete, incidentStatus>>
 
 RecordReplayFail ==
@@ -127,7 +142,7 @@ RecordReplayFail ==
   /\ replayTrials < MaxTrials
   /\ replayTrials' = replayTrials + 1
   /\ quarantineStatus' = "quarantined"
-  /\ UNCHANGED <<leases, jobStatus, currentFence, workerFences, assertions,
+  /\ UNCHANGED <<leasedTo, leases, jobStatus, currentFence, workerFences, assertions,
                  diagnosticsComplete, incidentStatus, replayPassed>>
 
 EditQuarantineContent ==
@@ -135,7 +150,7 @@ EditQuarantineContent ==
   /\ replayPassed' = 0
   /\ replayTrials' = 0
   /\ quarantineStatus' = "quarantined"
-  /\ UNCHANGED <<leases, jobStatus, currentFence, workerFences, assertions,
+  /\ UNCHANGED <<leasedTo, leases, jobStatus, currentFence, workerFences, assertions,
                  diagnosticsComplete, incidentStatus>>
 
 PromoteQuarantine ==
@@ -143,7 +158,7 @@ PromoteQuarantine ==
   /\ replayPassed >= 3
   /\ replayPassed = replayTrials
   /\ quarantineStatus' = "promoted"
-  /\ UNCHANGED <<leases, jobStatus, currentFence, workerFences, assertions,
+  /\ UNCHANGED <<leasedTo, leases, jobStatus, currentFence, workerFences, assertions,
                  diagnosticsComplete, incidentStatus, replayPassed, replayTrials>>
 
 
@@ -154,24 +169,24 @@ AcquireShared(h) ==
   /\ ~HoldsAny(h)
   /\ \A l \in leases : l[2] = "shared"
   /\ leases' = leases \cup {<<h, "shared">>}
-  /\ UNCHANGED <<jobStatus, currentFence, workerFences, assertions, diagnosticsComplete,
+  /\ UNCHANGED <<leasedTo, jobStatus, currentFence, workerFences, assertions, diagnosticsComplete,
                  incidentStatus, quarantineStatus, replayPassed, replayTrials>>
 
 AcquireExclusive(h) ==
   /\ leases = {}
   /\ leases' = {<<h, "exclusive">>}
-  /\ UNCHANGED <<jobStatus, currentFence, workerFences, assertions, diagnosticsComplete,
+  /\ UNCHANGED <<leasedTo, jobStatus, currentFence, workerFences, assertions, diagnosticsComplete,
                  incidentStatus, quarantineStatus, replayPassed, replayTrials>>
 
 ReleaseLease(h) ==
   /\ HoldsAny(h)
   /\ leases' = {l \in leases : l[1] # h}
-  /\ UNCHANGED <<jobStatus, currentFence, workerFences, assertions, diagnosticsComplete,
+  /\ UNCHANGED <<leasedTo, jobStatus, currentFence, workerFences, assertions, diagnosticsComplete,
                  incidentStatus, quarantineStatus, replayPassed, replayTrials>>
 
 Next ==
-  \/ LeaseJob
-  \/ ExpireAndRelease
+  \/ \E w \in Workers : LeaseJob(w)
+  \/ \E w \in Workers : ExpireAndRelease(w)
   \/ \E s \in {"passed", "failed", "blocked"} : EmitAssertion(s)
   \/ ToggleIncompleteDiagnostics
   \/ \E f \in workerFences : StaleWorkerRejected(f)
@@ -197,6 +212,7 @@ TypeInvariant ==
   /\ replayTrials \in 0..MaxTrials
   /\ replayPassed <= replayTrials
   /\ leases \subseteq (Holders \X {"shared", "exclusive"})
+  /\ leasedTo \in Workers \cup {"none"}
 
 NoFalseIncidentAutoClose ==
   incidentStatus = "resolved" =>
@@ -211,5 +227,11 @@ PromotionRequiresThreeOfThree ==
 
 SharedExclusiveLeaseExclusion ==
   \A a, b \in leases : a # b => (a[2] = "shared" /\ b[2] = "shared")
+
+LeaseOnlyToEligibleWorker ==
+  jobStatus = "running" => leasedTo \in Eligible
+
+IneligibleJobStaysQueued ==
+  Eligible = {} => (jobStatus = "queued" /\ leasedTo = "none")
 
 =============================================================================

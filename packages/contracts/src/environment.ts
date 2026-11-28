@@ -78,6 +78,12 @@ export const environmentSchema = z
       resetHttp: z.object({method: z.enum(['POST', 'PUT']).default('POST'), path: z.string().startsWith('/').max(200)}).strict().optional(),
       restore: z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/), snapshot: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)}).strict().optional(),
     }).strict().optional(),
+    /**
+     * Fleet site whose host runs this environment's containers (the `site` a worker reports). Jobs that read its
+     * container logs (`logs.kind: container`) or restore its fixtures lease only to a worker of this site (C2).
+     * Omitted: no site pinning (a standalone install, or an environment every worker host can reach).
+     */
+    hostSite: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional(),
     /** Other declared secrets (e.g. the Flutter .env overlay) a job in this environment may resolve. */
     extraCredentialRefs: z.array(credentialRefSchema).default([]),
     safety: safetyPolicySchema.default(safetyPolicySchema.parse({})),

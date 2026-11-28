@@ -33,7 +33,9 @@ export function loadWorkerConfig(file = workerConfigFile, env = process.env): Wo
   const macSdk = path.join(home, 'Library/Android/sdk');
   const androidSdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT || saved.androidSdk ||
     firstExisting(process.platform === 'darwin' ? [macSdk, ...linuxSdks] : [...linuxSdks, macSdk]);
-  const workspaceRoots: Record<string, string> = {default: path.dirname(root), ...(saved.workspaceRoots || {})};
+  const site = env.TESTINGAGENT_SITE || saved.site;
+  // A fleet worker (one with a site) reads only the workspaces it was configured with: no implicit parent-folder root.
+  const workspaceRoots: Record<string, string> = {...(site ? {} : {default: path.dirname(root)}), ...(saved.workspaceRoots || {})};
   if (env.TESTINGAGENT_WORKSPACE_ROOTS)
     for (const entry of env.TESTINGAGENT_WORKSPACE_ROOTS.split(',')) {
       const [name, dir] = entry.split('=');
@@ -49,7 +51,7 @@ export function loadWorkerConfig(file = workerConfigFile, env = process.env): Wo
     containerEngine: engine,
     javaHome: saved.javaHome,
     toolDirs: saved.toolDirs ?? [],
-    site: env.TESTINGAGENT_SITE || saved.site,
+    site,
     iosAllowedBundleIds: Array.isArray(saved.iosAllowedBundleIds) && saved.iosAllowedBundleIds.every(id => typeof id === 'string')
       ? saved.iosAllowedBundleIds : [],
   };
