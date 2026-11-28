@@ -78,6 +78,7 @@ import {flutterTarget} from './matrix.ts';
 import {runMobileMissions, type EntryRecipe, type MissionOutcome} from './explore-missions.ts';
 import {runFaultUxPass, type FaultUxReport} from './fault-ux.ts';
 import {compileFlutterIntegrationTest} from './promotion.ts';
+import {classifyCrash, isAppCrashKind} from './crash-classifier.ts';
 
 const decodeXml = (text: string) => text.replace(/&(amp|quot|apos|lt|gt);/g, (_, name) =>
   ({amp: '&', quot: '"', apos: "'", lt: '<', gt: '>'})[name as 'amp']);
@@ -747,11 +748,22 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
       // Check whether the app crashed (PID vanished) or lost foreground.
       const pidAfter = await refreshPids();
       if (pidBefore && (!pidAfter || pidAfter !== pidBefore) && action.kind !== 'relaunch') {
-        const crashLog = await broker.adb(['logcat', '--pid=' + pidBefore, '-d', '-s', 'AndroidRuntime:E', 'flutter:E'], {timeout: 5000}).catch(() => undefined);
-        if (/FATAL EXCEPTION|Unhandled Exception|SIGSEGV|SIGABRT/i.test(crashLog?.stdout ?? '')) {
+        // No `-s` tag filter: native crashes log under `libc`/`DEBUG` (crash buffer, included in the default
+        // main,system,crash buffers). Bounded by pid scope, a tail count and the timeout.
+        const crashLog = await broker.adb(['logcat', '--pid=' + pidBefore, '-d', '-t', '2000'], {timeout: 5000}).catch(() => undefined);
+        // Only call an unexplained death a defect when the device answered the log read (not an adb hiccup).
+        const crash = classifyCrash({logcat: crashLog?.stdout ?? '', packageName: pkg, pid: pidBefore, processDied: crashLog?.code === 0});
+        const crashSignature = `${action.kind}-${'label' in action ? action.label : before.route}`;
+        if (isAppCrashKind(crash.kind)) {
           appCrashes++;
           defects.push('app-crash');
-          addStepDefect('app-crash', 'P1', before.route, `crash-after-${action.kind}-${'label' in action ? action.label : before.route}`, `App crashed after ${action.kind} on ${before.route}`);
+          addStepDefect('app-crash', 'P1', before.route, `crash-after-${crashSignature}`, `App crashed after ${action.kind} on ${before.route}: ${crash.reason}`);
+        } else if (crash.kind === 'anr') {
+          defects.push('app-anr');
+          addStepDefect('app-anr', 'P1', before.route, `anr-after-${crashSignature}`, `App not responding after ${action.kind} on ${before.route}: ${crash.reason}`);
+        } else if (crash.kind === 'process-death-unknown') {
+          defects.push('app-process-death');
+          addStepDefect('app-process-death', 'P2', before.route, `process-death-after-${crashSignature}`, `App process died after ${action.kind} on ${before.route} with no crash or ANR in logcat`);
         }
       }
 
