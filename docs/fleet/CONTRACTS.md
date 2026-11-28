@@ -1,6 +1,6 @@
 # Fleet contracts (cross-site interfaces)
 
-Contract version: **v1 (2026-11-28)**. The things in this file are **what** every site must provide or respect.
+Contract version: **v1.1 (2026-11-28; task F0.3 folded in the W0 discovery facts)**. The things in this file are **what** every site must provide or respect.
 **How** to build them is up to each site's agent. To change a contract, open a PR that edits this file and
 label it `contract`. The owner merges it, then every site adapts. Never "fix" a contract locally on one machine.
 
@@ -12,9 +12,9 @@ backend that TestingAgent tests. A **zone** is an isolated part of the Contabo h
 | Site slug | Machine | Role | Resident agent | Autonomy (see PROTOCOL.md §7) |
 |---|---|---|---|---|
 | `fedora-lab` | Owner's Fedora workstation | **Lead.** Core code (`apps/`, `packages/`), contracts, releases, GCP Terraform, k6 scenarios, NepoLive patches. Keeps its own standalone local stack (Phase A). | yes | Phase A rules + this file |
-| `contabo` | Contabo VPS (12 vCPU, 48 GB, 400 GB) | Control plane (Zone C), `qa-clone` (Zone A2), T3 sandbox (Zone B), shippers (Zone D). Protects `staging-live` (Zone A1). | yes | **full** (D-4), inside the never-list |
-| `mac-lab` | Mac mini (Apple Silicon, 16 GB) | `--worker-only` device lab: physical Android + iPhone, one AVD **or** one iOS Simulator; iOS/macOS worker code. | yes | free inside its own macOS user; `sudo` steps go to the owner |
-| `gcp-obs` | GCP telemetry VM (created in W5) | Sentry, Grafana, Loki, Prometheus/VictoriaMetrics. | yes, once the VM exists | free on that VM; never creates billable resources |
+| `contabo` | Contabo VPS (12 vCPU, 47 GiB RAM, no swap, 400 GB disk, Ubuntu 24.04, in the Mumbai area) | Control plane (Zone C), `qa-clone` (Zone A2), T3 sandbox (Zone B), shippers (Zone D). Protects `staging-live` (Zone A1). | yes | **full** (D-4), inside the never-list |
+| `mac-lab` | Mac mini (Apple M6, 12 cores, 16 GB, 256 GB SSD) | `--worker-only` device lab: physical Android + iPhone, one AVD **or** one iOS Simulator; iOS/macOS worker code. | yes | free inside TestingAgent's own files in the macOS account `glonepa` (D-15); `sudo` steps go to the owner |
+| `gcp-obs` | GCP telemetry VM (created in W5, region `asia-south1`, D-14) | Sentry, Grafana, Loki, Prometheus/VictoriaMetrics. | yes, once the VM exists | free on that VM; never creates billable resources |
 | `gcp-load` | Ephemeral GCP runners (created per load run in W8) | k6 + browser load against `qa-clone` only. | **no** (operated by `fedora-lab` IaC and the coordinator) | n/a |
 
 **Site marker:** each checkout has a git-ignored file `.state/fleet/site` containing exactly one slug from the
@@ -26,23 +26,36 @@ table. A worker's `--site` value (`bin/testingagent worker configure --site <slu
 
 | Zone | Name | Runs as | Owned by |
 |---|---|---|---|
-| A1 | `staging-live` | whatever runs it today (found in discovery) | NepoLive team. TestingAgent only observes. |
+| A1 | `staging-live` | the `nepolive` user, on Docker: compose projects `nepolive-infra` and `nepolive-turn` (K0.1) | NepoLive team. TestingAgent only observes. |
 | A2 | `qa-clone` | the `ta-svc` user (rootless Podman), compose project `nepolive-qa` | `contabo` site |
-| B | T3 Code (`code.nepolive.com`) | its own unprivileged user/container (found in discovery, hardened in W6) | NepoLive team; isolation by `contabo` site |
+| B | T3 Code (`code.nepolive.com`) | **Target:** its own unprivileged user or container (K6.1). **Today (K0.1): not isolated.** The systemd unit `t3code.service` runs as `nepolive`, the staging account. The design is OD-11. | NepoLive team; isolation by `contabo` site |
 | C | TestingAgent core | the `ta-svc` user (rootless Podman), runtime checkout at a release tag | `contabo` site |
 | D | Shippers (OTel Collector / Grafana Alloy, exporters) | unprivileged service user, read-only | `contabo` site |
 
+**Zone B today.** Until K6.1 is done, a T3 session has passwordless `sudo`, the Docker socket, the staging
+env files and every staging datastore port (K0.1). So anything on this host, including what `ta-svc` will
+hold in Zones A2 and C, is within reach of whoever can use T3. No site treats Zone B as isolated before K6.1's
+denial proofs are recorded.
+
+**Container runtime.** Only Docker is installed today, and it belongs to staging. Podman and `uidmap` are
+missing. K2.1 installs them with `apt` under the change protocol (PROTOCOL.md §8). `ta-svc` never joins the
+`docker` group and never uses staging's Docker daemon.
+
 The whole `ta-svc` user slice (Zones A2 + C) runs under hard systemd cgroup limits, so TestingAgent and
-`qa-clone` can never starve `staging-live`. Default ceiling: **8 CPUs and 20 GiB memory**, with a lower CPU
-weight than staging. Discovery (W0) may lower these numbers. Raising them needs a contract PR.
+`qa-clone` can never starve `staging-live`. Ceiling: **8 CPUs and 20 GiB memory**, confirmed by K0.1 (38.9 GiB
+available; staging's own limits add up to about 15.3 GiB). The host has no swap, so the memory limit is a
+hard `MemoryMax` with `MemoryHigh` 2 GiB below it and `MemorySwapMax=0`. These hard limits are what protect
+staging. The CPU weight on the `ta-svc` slice is only a second line: it ranks `ta-svc` against other login
+users, not against staging's containers, which live in `system.slice` (`infra/linux/README.md`). A site may
+lower the ceiling. Raising it needs a contract PR.
 
 ## 3. Lanes (TestingAgent environments)
 
 | Environment name | Kind | Data class | Origin seen by jobs | Built from |
 |---|---|---|---|---|
 | `local` | `local` | 0 (synthetic) | `https://localhost:8443` on a dev lab | `targets/nepolive/local-stack.sh` |
-| `qa-clone` | `qa` (new, task C3) | 0 (synthetic) | **`https://localhost:9443` on every worker host** | the isolated-stack recipe, at the same NepoLive Git SHAs as `staging-live` |
-| `staging-live` | `staging` | 1 (live) | the existing public staging URL (found in discovery) | untouched by TestingAgent |
+| `qa-clone` | `qa` (new, task C3) | 0 (synthetic) | **`https://localhost:9443` on every worker host** | the isolated-stack recipe, at the staging SHAs of record (below) |
+| `staging-live` | `staging` | 1 (live) | `https://dev.nepolive.com` (K0.1) | untouched by TestingAgent |
 | `production` | `production` | 1 (live) | registered for policy tests only | execution disabled (`productionEnabled=false`) |
 
 How the `qa-clone` origin works everywhere:
@@ -53,6 +66,15 @@ How the `qa-clone` origin works everywhere:
 - Port `9443` is reserved for `qa-clone` on every fleet host. Port `8443` stays reserved for `local`.
 
 **Why `qa-clone` is synthetic.** It must behave like staging (same code, same Git SHAs) but must never touch real people or real money. Staging's configuration holds live credentials: with them, a fuzz or load test would send real emails, SMS and push notifications to real testers, call real payment and streaming providers, and could write to shared storage. Staging's data is real tester data (Class 1), which no agent or free model may see. So `qa-clone` gets fresh volumes, synthetic users and generated configuration (D-9): internal services get random credentials, email goes to Mailpit, every third-party provider is empty or inert. That is what lets destructive QA, resets and load run there freely.
+
+**Staging SHAs of record.** Staging images carry no revision label. So the SHA of record for each service
+group is the HEAD commit of its build context when the running image was built. The table is in
+`sites/contabo/SITE_REPORT.md` ("staging-live", deployed commits), and `contabo` refreshes it before every
+`qa-clone` rebuild. `qa-clone` is built from committed code only, from read-only clones owned by `ta-svc`:
+uncommitted files in a staging build context are never copied, so `qa-clone` can differ from staging where
+staging runs uncommitted changes (the report counts them). Today the API and chat commits of record exist
+only on local worktree branches under the staging account, which `ta-svc` cannot read. How `ta-svc` gets
+them is OD-12.
 
 Jobs that read backend container logs (`logs.kind: container`) or restore `qa-clone` fixtures must run on a
 `contabo` worker, because only that host can see the containers. Task C2 routes them there.
@@ -91,26 +113,39 @@ and uses Tailscale's built-in `tests` section to assert every allow **and** ever
 | `tag:fedora-lab` (if it joins) | same as `group:owner` | — |
 
 Because Tailscale rules work per host and port, each Contabo service gets its **own tailnet port** through
-`tailscale serve`. Endpoint registry (logical name → default). W1 fills in the real host names. Configs and
-code always use the logical name's value from here, never a raw IP.
+`tailscale serve`. Endpoint registry (logical name → value). Configs and code always use the logical name's
+value from here, never a raw IP. The Contabo node is `vmi3696173.tail27ad8b.ts.net` (K0.1). Two placeholders
+are left on purpose, because those machines do not exist yet: `<gcp-obs-node>` (filled in W5) and `<runner>`
+(one per load run, W8). No fleet service listens on the Mac, so its node name is not part of this registry.
 
-| Logical name | Default | Backed by |
+| Logical name | Value | Backed by |
 |---|---|---|
-| `ta-dashboard` / `ta-api` | `https://<contabo-node>.<tailnet>.ts.net` (port 443) | `tailscale serve` → `127.0.0.1:18401` |
-| `ta-webhook` | `https://<contabo-node>.<tailnet>.ts.net:8446`, only the path `/api/v1/hooks/sentry` | `tailscale serve` with a path mount → coordinator (task C8) |
-| `qa-clone-tailnet` | `<contabo-node>.<tailnet>.ts.net:9443` (TCP) | `tailscale serve --tcp` → `127.0.0.1:9443` |
-| `obs-sentry` | `https://<gcp-obs-node>.<tailnet>.ts.net` | Sentry web + tailnet ingest |
-| `obs-otlp` | `<gcp-obs-node>.<tailnet>.ts.net:4317` / `:4318` | OTel Collector / Alloy receiver |
-| `obs-grafana` | `https://<gcp-obs-node>.<tailnet>.ts.net:3000` | Grafana |
+| `ta-dashboard` / `ta-api` | `https://vmi3696173.tail27ad8b.ts.net` (port 443) | `tailscale serve` → `127.0.0.1:18401` |
+| `ta-webhook` | `https://vmi3696173.tail27ad8b.ts.net:8446`, only the path `/api/v1/hooks/sentry` | `tailscale serve` with a path mount → coordinator (task C8) |
+| `qa-clone-tailnet` | `vmi3696173.tail27ad8b.ts.net:9443` (TCP) | `tailscale serve --tcp` → `127.0.0.1:9443` |
+| `obs-sentry` | `https://<gcp-obs-node>.tail27ad8b.ts.net` | Sentry web + tailnet ingest |
+| `obs-otlp` | `<gcp-obs-node>.tail27ad8b.ts.net:4317` / `:4318` | OTel Collector / Alloy receiver |
+| `obs-grafana` | `https://<gcp-obs-node>.tail27ad8b.ts.net:3000` | Grafana |
 | `obs-sentry-public-ingest` | an owner-chosen public hostname (OD-4) | Sentry Relay ingest only |
-| `load-control` | `<runner>.<tailnet>.ts.net:6565` (k6 REST API default; F8.2 may change it) | start, heartbeat and abort for one load runner, called only by the `contabo` worker |
+| `load-control` | `<runner>.tail27ad8b.ts.net:6565` (k6 REST API default; F8.2 may change it) | start, heartbeat and abort for one load runner, called only by the `contabo` worker |
 
 The coordinator must list `ta-dashboard` in `TA_ALLOWED_ORIGINS` and use it as `TA_PUBLIC_URL`, or the
 dashboard's CSRF origin check refuses browser writes.
 
-**Public surface (the only things reachable from the internet):** the existing `staging-live` HTTPS, the
-existing `code.nepolive.com`, and (after OD-4) Sentry ingest. Everything else is loopback or tailnet. Docker
-publishes ports around `ufw`, so a port is closed only when an **external scan** shows it closed.
+**Public surface (the only things reachable from the internet).** On Contabo, from K0.1 (listeners and
+firewall rules; the external scan F1.2 still has to confirm it):
+
+| What | Ports | Belongs to |
+|---|---|---|
+| `staging-live` web: `dev.`, `app.` and `admin.nepolive.com` | 80, 443 TCP | staging (Zone A1) |
+| `code.nepolive.com` (T3 Code behind basic auth) | 443 TCP | Zone B |
+| TURN (`turn.nepolive.com`) | 3478 TCP+UDP, 5349 TCP, 49160–49259 UDP | staging (Zone A1) |
+| SSH | 22 TCP | host administration. Root login and password sign-in are on today; hardening is OD-13. |
+| Tailscale (WireGuard) | 41641 UDP | the tailnet itself |
+
+After OD-4, Sentry ingest becomes public on `gcp-obs`, not on Contabo. TestingAgent adds nothing to this
+list: everything it runs is loopback or tailnet. Docker publishes ports around `ufw`, so a port is closed
+only when an **external scan** shows it closed.
 
 ## 6. Model data classes
 
