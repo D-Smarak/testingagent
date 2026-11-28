@@ -152,7 +152,8 @@ An external scan (F1.2) has not been done; "public" here means bound to a public
 | Staging env and secret files | **readable** |
 | Staging datastores | **all 7 loopback ports open** |
 | `ta-agent` home | not readable |
-| MCP registration | T3 drives agent CLIs installed for `nepolive` (Codex, Claude Code, opencode, Gemini config folders exist). No MCP server is registered in the Codex or Claude Code user config today. The opencode config was not parsed. Which CLI T3 uses by default is **not determined yet** (K6.2). |
+| Providers | T3 has no MCP registry of its own. It drives agent CLIs as "provider instances" (`~/.t3/userdata/settings.json`). Enabled today: one managed Codex instance (the default model selection is a Codex model), three Claude Code instances (one per developer sign-in, two with their own home folder), opencode, and one more provider with its own API key. |
+| MCP registration | Per provider instance, in that CLI's own config: managed Codex → `[mcp_servers.<name>]` in `~/.t3/userdata/providers/codex/<instance>/shadow/config.toml`; Claude Code → `mcpServers` in each Claude home's `.claude.json`; opencode → `mcp` in `~/.config/opencode/opencode.jsonc`. **No MCP server is registered in any of them today** (checked by name only). Open for K6.2: whether T3 rebuilds the Codex `shadow` config from `~/.codex/config.toml` (then the entry belongs there). |
 
 ## Backups
 

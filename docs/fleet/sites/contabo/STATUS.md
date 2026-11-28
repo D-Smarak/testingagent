@@ -2,9 +2,9 @@
 
 Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines (PROTOCOL.md §3).
 
-- **Updated:** 2026-11-28 15:40 UTC (first `contabo` session)
+- **Updated:** 2026-11-28 16:50 UTC (second `contabo` session)
 - **Release tag deployed:** none
-- **Now:** K0.1 (discovery + staging baseline) and K0.2 (GCP latency) are done and committed on `fleet/contabo/K0.1-discovery`. **Not pushed yet:** `gh` is not signed in on this machine.
+- **Now:** K0.1 follow-up added (how T3 registers MCP servers: per provider instance; none registered today). K0.1 (discovery + staging baseline) and K0.2 (GCP latency) are done and committed on `fleet/contabo/K0.1-discovery`. **Not pushed yet:** `gh` is not signed in on this machine.
 - **Next:**
   1. Owner: `gh auth login` + `gh auth setup-git`, and join the node to the tailnet (`sudo tailscale up`).
   2. Then I push the branch, open the PR `[contabo] K0.1 discovery`, and fill in the Tailnet section of SITE_REPORT.
@@ -22,6 +22,6 @@ Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines 
   - `nepolive_messaging_beat` unhealthy for 9 days; no scheduled staging backup; reboot pending with `live-restore` off.
 - **Staging baseline (use for every later check):** 6 URLs, 30 requests each, 0 non-2xx, medians 42–50 ms, p95 74–203 ms. Script: `infra/fleet/contabo/staging-baseline.sh`.
 - **GCP region (D-14):** `asia-south1`, 2.8 ms median. The host is in the Mumbai area.
-- **Last verified:** 2026-11-28 15:19 UTC, staging baseline script, all 200.
+- **Last verified:** 2026-11-28 15:19 UTC, staging baseline script, all 200. Re-checked 16:40 UTC: `gh` still signed out, Tailscale still logged out, inbox empty.
 - **Open PRs:** none (branch is local only).
 - **Open handoffs sent:** `20261128-1540-contabo-to-fedora-lab-k01-facts.md` (in the same branch).
