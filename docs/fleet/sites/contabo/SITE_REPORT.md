@@ -11,7 +11,9 @@ IP addresses, key file names and account emails are left out on purpose (PROTOCO
    - the staging env file `nepolive-infra/.env.dev` and the `ops/secrets` directory are readable;
    - every staging datastore port on loopback accepts a connection (Postgres, Redis, RabbitMQ + its management UI, MinIO API + console, Mailpit).
 
-   Anything typed into T3 on `code.nepolive.com` (protected by nginx basic auth and a rate limit only) can become root on this host. Per AGENT.md §5, **K6.1 may start right after G0.** It is a larger change than the contract assumes, because T3 and staging share one account and one home directory (75 developer worktrees live there).
+   Anything typed into T3 on `code.nepolive.com` (protected by nginx basic auth and a rate limit only) can become root on this host.
+
+   **Owner decision, 2026-11-28: "Keep t3 access, no restriction."** T3 stays as it is and K6.1 (isolation) is not wanted. Consequence, accepted with that decision: a T3 user can also read everything TestingAgent will keep under `ta-svc` (its secrets and admin token included), so the `developer` token role limits a token, not a T3 user.
 2. **SSH on the public port 22 allows root login and password authentication** (`sshd -T`: `permitrootlogin yes`, `passwordauthentication yes`). `root` has 4 authorized keys. Recommended: keys only, no root login. Not changed (not mine; owner decides).
 3. **GitHub credential is wider than planned.** `gh` on this machine is signed in as the owner's own account with the `repo` and `workflow` scopes, not the limited machine account or fine-grained token of README.md §3.1 step 4. So "only the owner merges" and "never push `master`" are rules this agent follows, backed only by the branch protection on `master`. Recommended: replace it with the fine-grained token when convenient.
 
@@ -203,7 +205,7 @@ K0.2. TCP connect time from this host to each region's regional Cloud Storage en
 
 1. `nepolive` (staging + T3) has passwordless `sudo` and the `docker` group (Urgent 1).
 2. Root SSH login and password authentication are enabled on the public port (Urgent 2).
-3. Four `root` sessions were open and about 10 `codex` processes plus a VS Code remote server run as `root`. I assume they are the owner's own agent sessions. **Owner: please confirm.**
+3. Four `root` sessions were open and about 10 `codex` processes plus a VS Code remote server run as `root`. **Confirmed by the owner on 2026-11-28: they are the owner's own.**
 4. `ubuntu` (cloud image default) still has passwordless `sudo`; it has no keys.
 5. Staging runs feature-branch builds (`work/vip-privileges`), not the main branches, and the images have no commit label.
 6. The staging compose project includes a benchmark Postgres started from a compose file in `/tmp`, with a 3 GiB limit, on the staging network.
@@ -217,9 +219,9 @@ K0.2. TCP connect time from this host to each region's regional Cloud Storage en
 
 ## Proposed changes to CONTRACTS.md
 
-1. **§1 / §2 Zone B:** T3 is not "its own unprivileged user". It shares the staging account. K6.1 needs a design decision first: move T3 to a new user (worktrees and agent sign-ins move with it), or move staging out from under `nepolive`. Removing `sudo` and the `docker` group from `nepolive` alone would break how staging is deployed today.
+1. **§1 / §2 Zone B:** T3 is not "its own unprivileged user"; it shares the staging account. **Decided by the owner (2026-11-28): no isolation.** The Zone B row, K6.1 and gate G6 need to say so.
 2. **§2 Zones A2 + C ("rootless Podman"):** Podman and `uidmap` are not installed. K2.1 must install them (an `apt` install; TestingAgent-only, but it happens on the staging host, so it follows the change protocol).
-3. **§3 `qa-clone` "same Git SHAs as staging":** define the SHA of record as the build-context commit of each running image (table above). Two of them exist only on local `work/vip-privileges` worktree branches under `/home/nepolive`, which `ta-svc` cannot read. Needed: a read-only way to get those commits (a bare mirror the owner approves, or the NepoLive remote if the branches are pushed), and ideally a revision label on staging images.
+3. **§3 `qa-clone` "same Git SHAs as staging":** define the SHA of record as the build-context commit of each running image (table above). Two of them exist only on local `work/vip-privileges` worktree branches under `/home/nepolive`. **Owner (2026-11-28): no push and no mirror ("let it stay").** So at K3.1 the `contabo` agent makes the read-only clones for `ta-svc` from the local checkouts and worktrees on this host.
 4. **§3 `staging-live` origin:** `https://dev.nepolive.com`.
 5. **§5 public surface:** add what is public today and belongs to staging: `app.` and `admin.nepolive.com` (same 443), TURN on 3478 TCP/UDP, 5349 TCP and UDP 49160–49259 (`turn.nepolive.com`), and SSH 22.
 6. **§5 endpoint registry:** `<contabo-node>.<tailnet>.ts.net` = `vmi3696173.tail27ad8b.ts.net`.
