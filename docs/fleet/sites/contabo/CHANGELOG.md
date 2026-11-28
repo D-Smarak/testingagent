@@ -12,3 +12,10 @@ rollback command, result (PROTOCOL.md §3). The entry is written before the chan
 - **Commands run as other users (read-only):** `git rev-parse`/`status`/`log` in the deployed checkouts and reachability tests (`sudo -n true`, `test -r`, loopback TCP connects) as `nepolive`. No file content, database row or log line of staging was read.
 - **Blast radius:** none. **Rollback:** nothing to roll back.
 - **Result:** done. Staging baseline after discovery: 6 URLs, 0 non-2xx.
+
+## 2026-11-28 — O0.2 — tailnet join (done by the owner, recorded here)
+
+- **What:** the owner ran `tailscale up` and signed `gh` in for `ta-agent` (about 17:00 UTC). The agent changed nothing.
+- **Why:** pre-flight (README.md §3.2). **Blast radius:** a new `tailscale0` interface and MagicDNS on the host; no tag, no `tailscale serve`, no firewall change.
+- **Rollback:** `sudo tailscale down` (owner).
+- **Result:** staging check at 17:01 UTC with `infra/fleet/contabo/staging-baseline.sh 1 5`: 6 URLs, 0 non-2xx, medians 41–82 ms.

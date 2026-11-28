@@ -1,4 +1,4 @@
-# contabo site report (updated 2026-11-28 UTC, tasks K0.1 + K0.2)
+# contabo site report (updated 2026-11-28 17:05 UTC, tasks K0.1 + K0.2)
 
 Read-only discovery. No change was made to the host. Raw evidence: `.state/reports/fleet/W0/K0.1/` (git-ignored).
 IP addresses, key file names and account emails are left out on purpose (PROTOCOL.md §3).
@@ -13,7 +13,7 @@ IP addresses, key file names and account emails are left out on purpose (PROTOCO
 
    Anything typed into T3 on `code.nepolive.com` (protected by nginx basic auth and a rate limit only) can become root on this host. Per AGENT.md §5, **K6.1 may start right after G0.** It is a larger change than the contract assumes, because T3 and staging share one account and one home directory (75 developer worktrees live there).
 2. **SSH on the public port 22 allows root login and password authentication** (`sshd -T`: `permitrootlogin yes`, `passwordauthentication yes`). `root` has 4 authorized keys. Recommended: keys only, no root login. Not changed (not mine; owner decides).
-3. **Pre-flight gaps:** `gh` is not signed in on this machine, and Tailscale is installed and running but logged out (`BackendState: NeedsLogin`). The owner told this session to continue with discovery; the push, the PR and the Tailnet section wait for those two steps.
+3. **GitHub credential is wider than planned.** `gh` on this machine is signed in as the owner's own account with the `repo` and `workflow` scopes, not the limited machine account or fine-grained token of README.md §3.1 step 4. So "only the owner merges" and "never push `master`" are rules this agent follows, backed only by the branch protection on `master`. Recommended: replace it with the fine-grained token when convenient.
 
 ## Host
 
@@ -172,7 +172,17 @@ Taken by staging on loopback: `9000`, `9001`, `55432`, `56379`, `55672`, `15673`
 
 ## Tailnet
 
-**Pending.** `tailscaled` 1.104.7 is running and enabled, but the node is logged out, so there is no node name, DNS name or tag yet. The owner joins it (README.md §3.2 step 4); I fill this section in afterwards.
+Joined by the owner on 2026-11-28 (about 17:00 UTC). Staging check right after: 6 URLs, 0 non-2xx.
+
+| Item | Value |
+|---|---|
+| Node name | `vmi3696173` |
+| DNS name (`<contabo-node>.<tailnet>.ts.net`) | `vmi3696173.tail27ad8b.ts.net` |
+| Tags | **none yet** (`tag:contabo` comes with O1.1) |
+| Peers visible | 1: the Mac mini (macOS, online, no tag yet) |
+| MagicDNS | enabled |
+| `tailscale serve` | no configuration yet (K2.1, K3.1) |
+| Node key expiry | **set** (the default). For a server the owner should disable key expiry in the admin console, or tagging it in O1.1 does that; otherwise the node drops off the tailnet when the key expires. |
 
 ## GCP latency
 
@@ -212,7 +222,7 @@ K0.2. TCP connect time from this host to each region's regional Cloud Storage en
 3. **§3 `qa-clone` "same Git SHAs as staging":** define the SHA of record as the build-context commit of each running image (table above). Two of them exist only on local `work/vip-privileges` worktree branches under `/home/nepolive`, which `ta-svc` cannot read. Needed: a read-only way to get those commits (a bare mirror the owner approves, or the NepoLive remote if the branches are pushed), and ideally a revision label on staging images.
 4. **§3 `staging-live` origin:** `https://dev.nepolive.com`.
 5. **§5 public surface:** add what is public today and belongs to staging: `app.` and `admin.nepolive.com` (same 443), TURN on 3478 TCP/UDP, 5349 TCP and UDP 49160–49259 (`turn.nepolive.com`), and SSH 22.
-6. **§5 endpoint registry:** `<contabo-node>` cannot be filled in until the node joins the tailnet.
+6. **§5 endpoint registry:** `<contabo-node>.<tailnet>.ts.net` = `vmi3696173.tail27ad8b.ts.net`.
 7. **§2 ceiling:** keep 8 CPUs / 20 GiB; add "hard `MemoryMax`, no swap on this host".
 8. **D-14 region:** `asia-south1`.
 9. **WORKFLOW K2.2 / K9.1:** staging itself has no scheduled backup. Out of TestingAgent's scope, but the owner should know.

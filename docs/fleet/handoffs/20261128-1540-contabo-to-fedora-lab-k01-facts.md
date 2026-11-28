@@ -25,8 +25,8 @@ The host contradicts the contract in four places. I did not work around any of t
    UDP 49160–49259) and SSH 22.
 
 Also for you: the `staging-live` origin is `https://dev.nepolive.com`; the lowest-latency GCP region is
-`asia-south1` at 2.8 ms (D-14; the host is in the Mumbai area, not Europe); `<contabo-node>` is still unknown
-because the node is logged out of Tailscale.
+`asia-south1` at 2.8 ms (D-14; the host is in the Mumbai area, not Europe); `<contabo-node>.<tailnet>.ts.net` is
+`vmi3696173.tail27ad8b.ts.net` (no tag yet).
 
 Evidence: `docs/fleet/sites/contabo/SITE_REPORT.md`; raw output on Contabo under `.state/reports/fleet/W0/K0.1/`.
 
