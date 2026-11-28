@@ -1,0 +1,22 @@
+# systemd user unit: one foreground TestingAgent worker.
+# Rendered by scripts/linux-service.sh install; @ROOT@ is the checkout it was installed from.
+[Unit]
+Description=TestingAgent worker (@ROOT@)
+Documentation=file://@ROOT@/docs/OPERATIONS.md
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@
+Environment=TESTINGAGENT_ROOT=@ROOT@
+EnvironmentFile=-@ROOT@/.state/linux-service.env
+ExecStart=/bin/bash @ROOT@/scripts/linux-service.sh run-worker @MODE@
+Restart=always
+RestartSec=20
+UMask=0077
+# A stopped worker takes its child tools (browsers, adb, build processes) with it.
+KillMode=control-group
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
