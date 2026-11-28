@@ -7,7 +7,7 @@ This is the plan every agent follows. It says **what** happens, **in which order
 
 | Gate | Status | Date | Evidence |
 |---|---|---|---|
-| G0 Baseline + discovery | open | | |
+| G0 Baseline + discovery | **passed** | 2026-11-28 | Reports: PRs #3, #5. Contracts: PR #8. Owner answered the open findings (D-15 to D-21) and took the rest as read. |
 | G1 Private network | open | | |
 | G2 Core + control plane | open | | |
 | G3 `qa-clone` | open | | |
@@ -94,7 +94,7 @@ unless noted). Task IDs never change once merged; a dropped task is marked "drop
 | ID | Site | Task | Depends on | Done when |
 |---|---|---|---|---|
 | F0.1 | fedora-lab | Write `docs/fleet/` and the `AGENTS.md` amendment; open the PR to `master`. | — | PR open |
-| O0.1 | owner | Merge F0.1. Set `master` as the default branch. Protect `master` (README.md §3). Create the GitHub credential for site agents. | F0.1 | `gh repo view --json defaultBranchRef` shows `master` |
+| O0.1 | owner | Merge F0.1. Set `master` as the default branch. Protect `master` (README.md §3). ~~Create the GitHub credential for site agents~~ (not wanted, D-20). | F0.1 | `gh repo view --json defaultBranchRef` shows `master` |
 | O0.2 | owner | Pre-flight on each machine (README.md §3): users, Claude Code, GitHub sign-in, clone, site marker, Tailscale tag. | O0.1 | each site agent can run PROTOCOL.md §1 |
 | K0.1 | contabo | Read-only discovery → `sites/contabo/SITE_REPORT.md`, including the **staging health baseline** (latency and error rate for a fixed list of URLs, measured 3 times). No changes. | O0.2 | report merged |
 | M0.1 | mac-lab | Read-only discovery → `sites/mac-lab/SITE_REPORT.md`. | O0.2 | report merged |
@@ -106,10 +106,9 @@ unless noted). Task IDs never change once merged; a dropped task is marked "drop
 the owner has read the list of unexpected findings (public ports, users, services).
 
 The findings to read: `sites/contabo/SITE_REPORT.md` ("Urgent" and "Surprises") and `sites/mac-lab/SITE_REPORT.md`
-("Gaps vs. pre-flight" and "Surprises"). The owner answered two of the questions they raised on 2026-11-28
-(D-16: T3 stays unrestricted; D-17: the staging commits stay local). One is still open: OD-11 (SSH on Contabo).
-One finding is outside TestingAgent's scope but matters to the owner: staging itself has no scheduled backup
-(K2.2 and K9.1 back up TestingAgent, not staging).
+("Gaps vs. pre-flight" and "Surprises"). The owner answered the questions they raised on 2026-11-28 (D-15 to D-21 in DECISIONS.md)
+and took the other findings as read or accepted. One finding is outside TestingAgent's scope: staging itself has no
+scheduled backup (K2.2 and K9.1 back up TestingAgent, not staging).
 
 ## W1 — Private network
 

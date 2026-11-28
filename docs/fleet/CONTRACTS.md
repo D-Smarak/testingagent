@@ -1,8 +1,8 @@
 # Fleet contracts (cross-site interfaces)
 
-Contract version: **v1.1 (2026-11-28; task F0.3 folded in the W0 discovery facts)**. The things in this file are **what** every site must provide or respect.
+Contract version: **v1.2 (2026-11-28; F0.3 discovery facts, then owner answers D-18 to D-21)**. The things in this file are **what** every site must provide or respect.
 **How** to build them is up to each site's agent. To change a contract, open a PR that edits this file and
-label it `contract`. The owner merges it, then every site adapts. Never "fix" a contract locally on one machine.
+label it `contract`. `fedora-lab` merges it (D-20), then every site adapts. Never "fix" a contract locally on one machine.
 
 Words used here: a **site** is one machine or machine group with one agent. A **lane** is one NepoLive
 backend that TestingAgent tests. A **zone** is a part of the Contabo host with one owner and one purpose (§2 says
@@ -147,7 +147,7 @@ firewall rules; the external scan F1.2 still has to confirm it):
 | `staging-live` web: `dev.`, `app.` and `admin.nepolive.com` | 80, 443 TCP | staging (Zone A1) |
 | `code.nepolive.com` (T3 Code behind basic auth) | 443 TCP | Zone B |
 | TURN (`turn.nepolive.com`) | 3478 TCP+UDP, 5349 TCP, 49160–49259 UDP | staging (Zone A1) |
-| SSH | 22 TCP | host administration. Root login and password sign-in are on today; hardening is OD-11. |
+| SSH | 22 TCP | host administration. Stays as it is by owner decision (D-18); no agent changes it. |
 | Tailscale (WireGuard) | 41641 UDP | the tailnet itself |
 
 After OD-4, Sentry ingest becomes public on `gcp-obs`, not on Contabo. TestingAgent adds nothing to this

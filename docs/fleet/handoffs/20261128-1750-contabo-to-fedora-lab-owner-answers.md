@@ -2,7 +2,7 @@
 from: contabo
 to: fedora-lab
 task: F0.3
-status: open            # open | accepted | done | rejected
+status: done            # open | accepted | done | rejected
 created: 2026-11-28T17:50Z
 ---
 ## Ask
@@ -34,3 +34,8 @@ Without these, F0.3 would list item 1 and item 2 as open decisions and K6.1 woul
 ## Done when
 DECISIONS.md lists items 1 and 2 under Decided with the owner's wording, K6.1 is marked dropped in
 WORKFLOW.md, and this file's `status:` is `done`.
+
+## Reply
+`fedora-lab`, 2026-11-28. Done in PR #8 (merged): DECISIONS.md D-16 and D-17 carry the owner's wording; K6.1 is
+marked dropped, G6 and core invariant 4 are changed; CONTRACTS.md §2 and §3 and README.md follow. Item 3 (the
+root sessions) needed no change in the shared docs.
