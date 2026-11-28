@@ -21,17 +21,46 @@ const program = new Command()
   .addOption(new Option('--firebase-config <source>', 'synthetic: inert plist (default); committed: the source repo\'s own committed GoogleService-Info.plist, for apps that must start with real Firebase (owner override)')
     .choices(['synthetic', 'committed']).default('synthetic'))
   .addOption(new Option('--build-mode <mode>', 'Flutter build mode; iOS opens profile/release builds from the home screen, debug builds only under Flutter tooling')
-    .choices(['debug', 'profile', 'release']).default('debug'));
+    .choices(['debug', 'profile', 'release']).default('debug'))
+  .option('--overlay <name>', 'Reviewed overlay from targets/nepolive/flutter/ios-overlays.json (SHA-256 pinned), e.g. companion-staging')
+  .option('--dart-define <kv...>', 'KEY=VALUE pairs; only keys the overlay lists are accepted');
 program.parse();
 const options = program.opts();
 if (options.physicalUnsigned && options.physicalSigned) program.error('Choose one of --physical-unsigned or --physical-signed');
 if (options.buildMode !== 'debug' && !options.physicalSigned && !options.physicalUnsigned) program.error('Simulator builds support only --build-mode debug');
 const target: IosBuildTarget = options.physicalSigned ? 'physical-signed' : options.physicalUnsigned ? 'physical-unsigned' : 'simulator';
+type IosOverlay = {entrypoint?: string; patch: string; sha256: string; files: {from: string; to: string; sha256: string}[]; dartDefines?: string[]};
+const overlays: Record<string, IosOverlay> = JSON.parse(fs.readFileSync(path.join(root, 'targets/nepolive/flutter/ios-overlays.json'), 'utf8'));
+const overlay: IosOverlay | undefined = options.overlay ? overlays[options.overlay] : undefined;
+if (options.overlay && (!overlay || options.overlay.startsWith('$'))) program.error('Unknown overlay: ' + options.overlay);
+const dartDefines: string[] = [];
+for (const kv of (options.dartDefine ?? []) as string[]) {
+  const m = /^([A-Z][A-Z0-9_]{1,40})=([A-Za-z0-9:/._@-]{0,200})$/.exec(kv);
+  if (!m || !overlay?.dartDefines?.includes(m[1])) program.error('Dart define not allowed by the overlay: ' + kv.split('=')[0]);
+  dartDefines.push('--dart-define=' + kv);
+}
 const deviceFlag: Record<IosBuildTarget, string[]> = {
   'simulator': ['--simulator'],
   'physical-unsigned': ['--no-codesign'],
   'physical-signed': [],
 };
+
+/** Apply a reviewed overlay: every input must match its pinned SHA-256 before and after copying. */
+async function applyOverlay(spec: IosOverlay, checkout: string) {
+  const targets = path.join(root, 'targets');
+  const patch = under(targets, path.resolve(root, spec.patch));
+  if ((await hashFile(patch)).sha256 !== spec.sha256) throw Error('iOS overlay patch SHA-256 does not match ios-overlays.json');
+  const applied = await run('git', ['apply', '--unidiff-zero', '--whitespace=nowarn', patch], {cwd: checkout, env: {GIT_CEILING_DIRECTORIES: path.dirname(checkout)}});
+  if (applied.code !== 0) throw Error('Reviewed iOS overlay does not match the committed source');
+  for (const file of spec.files) {
+    const from = under(targets, path.resolve(root, file.from));
+    if ((await hashFile(from)).sha256 !== file.sha256) throw Error('Overlay file SHA-256 does not match ios-overlays.json: ' + file.from);
+    const to = path.join(checkout, file.to);
+    fs.mkdirSync(path.dirname(to), {recursive: true});
+    under(checkout, path.dirname(to));
+    fs.copyFileSync(from, to);
+  }
+}
 
 /**
  * Staging never copies GoogleService-Info.plist (it may hold project credentials), but Xcode projects
@@ -98,11 +127,15 @@ async function build() {
     if (!fs.existsSync(path.join(checkout, options.entrypoint))) throw Error('Entrypoint missing from committed inputs');
     if (options.firebaseConfig === 'committed') copyCommittedFirebasePlists(source, stage.stdout.trim(), checkout, options.flavor);
     else writeSyntheticFirebasePlists(checkout, bundleId, options.flavor);
+    if (overlay) await applyOverlay(overlay, checkout);
     const deps = await run(flutter, ['pub', 'get', '--offline', '--enforce-lockfile'], {cwd: checkout, timeout: 120_000});
     if (deps.code !== 0) throw Error('Could not hydrate locked Flutter dependencies from the local cache');
     const compilation = await run(flutter, ['build', 'ios', `--${options.buildMode}`, '--no-pub',
-      ...deviceFlag[target], '--flavor', options.flavor, '--target', options.entrypoint],
-    {cwd: checkout, timeout: 900_000});
+      ...deviceFlag[target], ...dartDefines, '--flavor', options.flavor, '--target', options.entrypoint],
+    // Xcode 27's lipo takes one architecture per -verify_arch; Flutter 3.41 builds a two-architecture simulator
+    // slice. Apple Silicon simulators need arm64 only. FLUTTER_XCODE_* variables become command-line build
+    // settings, which apply to every target (pods too) and outrank the app's Podfile hooks.
+    {cwd: checkout, timeout: 900_000, env: target === 'simulator' ? {FLUTTER_XCODE_ARCHS: 'arm64', FLUTTER_XCODE_ONLY_ACTIVE_ARCH: 'YES'} : undefined});
     if (compilation.code !== 0) {
       const log = path.join(output, 'last-failure.log');
       fs.writeFileSync(log, compilation.stdout + '\n--- stderr ---\n' + compilation.stderr, {mode: 0o600});
