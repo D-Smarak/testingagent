@@ -119,6 +119,10 @@ and uses Tailscale's built-in `tests` section to assert every allow **and** ever
 | `tag:gcp-load` | `qa-clone-tailnet`, `tag:gcp-obs` metrics write | `ta-api`, `ta-webhook`, `tag:mac-worker`, every other Contabo port |
 | `tag:fedora-lab` (if it joins) | same as `group:owner` | — |
 
+The exact ports for each row are in `infra/fleet/tailscale/policy.hujson`. In its first version, "read-only query
+ports" on `gcp-obs` means `obs-sentry` (443) and `obs-grafana` (3000), and "metrics write" means `obs-otlp`
+(4317, 4318). Other query ports are added by a contract PR when T5.1 needs them.
+
 Because Tailscale rules work per host and port, each Contabo service gets its **own tailnet port** through
 `tailscale serve`. Endpoint registry (logical name → value). Configs and code always use the logical name's
 value from here, never a raw IP. The Contabo node is `vmi3696173.tail27ad8b.ts.net` (K0.1). Two placeholders

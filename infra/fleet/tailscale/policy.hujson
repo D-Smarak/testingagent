@@ -1,0 +1,144 @@
+// TestingAgent fleet: Tailscale policy file (task F1.1).
+//
+// Source of truth: docs/fleet/CONTRACTS.md section 5. Change the contract first, then this file.
+// The owner applies it in the Tailscale admin console (task O1.1); README.md in this folder says how.
+// Saving it REPLACES the whole tailnet policy. Tailscale denies by default: what is not listed
+// below is refused, for every device and user on the tailnet.
+//
+// Before saving, replace OWNER_LOGIN (one place, in "groups") with the login you use for Tailscale.
+// It is not in git on purpose. Tailscale rejects the file while the placeholder is still there.
+{
+	"groups": {
+		// The owner's own devices (laptop, phone, the Fedora workstation while it is untagged).
+		"group:owner": ["OWNER_LOGIN"],
+		// Developers who may open the TestingAgent dashboard. Add their logins in the console.
+		"group:developers": [],
+	},
+
+	"tagOwners": {
+		"tag:contabo":    ["group:owner"],
+		"tag:mac-worker": ["group:owner"],
+		"tag:gcp-obs":    ["group:owner"],
+		"tag:gcp-load":   ["group:owner"],
+		"tag:fedora-lab": ["group:owner"],
+	},
+
+	// Ports (endpoint registry, CONTRACTS.md section 5):
+	//   Contabo   443  ta-dashboard / ta-api      8446 ta-webhook      9443 qa-clone-tailnet
+	//   gcp-obs   443  obs-sentry                 3000 obs-grafana     4317, 4318 obs-otlp
+	//   gcp-load  6565 load-control
+	"acls": [
+		// Owner: everything, including SSH (port 22) to the fleet nodes.
+		{"action": "accept", "src": ["group:owner"], "dst": ["*:*"]},
+		// The Fedora workstation, if the owner ever tags it: same as the owner.
+		{"action": "accept", "src": ["tag:fedora-lab"], "dst": ["*:*"]},
+
+		// Developers: the dashboard only.
+		{"action": "accept", "src": ["group:developers"], "proto": "tcp", "dst": ["tag:contabo:443"]},
+
+		// Contabo (coordinator, shippers): telemetry on gcp-obs, and the control port of a load runner.
+		{"action": "accept", "src": ["tag:contabo"], "proto": "tcp", "dst": ["tag:gcp-obs:443,3000,4317,4318"]},
+		{"action": "accept", "src": ["tag:contabo"], "proto": "tcp", "dst": ["tag:gcp-load:6565"]},
+
+		// Mac worker: the coordinator API, qa-clone, and telemetry write.
+		{"action": "accept", "src": ["tag:mac-worker"], "proto": "tcp", "dst": ["tag:contabo:443,9443"]},
+		{"action": "accept", "src": ["tag:mac-worker"], "proto": "tcp", "dst": ["tag:gcp-obs:4317,4318"]},
+
+		// Telemetry VM: the Sentry webhook only.
+		{"action": "accept", "src": ["tag:gcp-obs"], "proto": "tcp", "dst": ["tag:contabo:8446"]},
+
+		// Load runners: qa-clone, and metrics write.
+		{"action": "accept", "src": ["tag:gcp-load"], "proto": "tcp", "dst": ["tag:contabo:9443"]},
+		{"action": "accept", "src": ["tag:gcp-load"], "proto": "tcp", "dst": ["tag:gcp-obs:4317,4318"]},
+	],
+
+	// Tailscale SSH: the rule from Tailscale's default policy, kept so that nothing the owner uses
+	// today stops working. It covers a user's own untagged devices only, never a tagged fleet node.
+	"ssh": [
+		{
+			"action": "check",
+			"src":    ["autogroup:member"],
+			"dst":    ["autogroup:self"],
+			"users":  ["autogroup:nonroot", "root"],
+		},
+	],
+
+	// Every allow and every deny of CONTRACTS.md section 5. Tailscale runs these when the file is
+	// saved and refuses the file if one fails. tests/unit/fleet-tailscale-policy.test.ts runs the
+	// same assertions locally.
+	// Not tested here: group:developers, because it has no member yet and a test needs one. When the
+	// first developer is added, add:
+	//   {"src": "group:developers", "proto": "tcp", "accept": ["tag:contabo:443"],
+	//    "deny": ["tag:contabo:22", "tag:contabo:8446", "tag:contabo:9443", "tag:mac-worker:22",
+	//             "tag:gcp-obs:443", "tag:gcp-obs:3000", "tag:gcp-load:6565"]},
+	"tests": [
+		{
+			// Owner reaches everything, SSH included.
+			"src":    "group:owner",
+			"proto":  "tcp",
+			"accept": [
+				"tag:contabo:22", "tag:contabo:443", "tag:contabo:8446", "tag:contabo:9443",
+				"tag:mac-worker:22", "tag:gcp-obs:22", "tag:gcp-obs:443", "tag:gcp-obs:3000",
+				"tag:gcp-load:22", "tag:gcp-load:6565",
+			],
+		},
+		{
+			"src":    "tag:fedora-lab",
+			"proto":  "tcp",
+			"accept": ["tag:contabo:22", "tag:contabo:443", "tag:mac-worker:22", "tag:gcp-obs:3000"],
+		},
+		{
+			// Contabo: gcp-obs telemetry and the load-control port; never the Mac, never another runner port.
+			"src":    "tag:contabo",
+			"proto":  "tcp",
+			"accept": [
+				"tag:gcp-obs:443", "tag:gcp-obs:3000", "tag:gcp-obs:4317", "tag:gcp-obs:4318",
+				"tag:gcp-load:6565",
+			],
+			"deny": [
+				"tag:mac-worker:22", "tag:mac-worker:443", "tag:mac-worker:5037", "tag:mac-worker:9443",
+				"tag:gcp-load:22", "tag:gcp-load:443", "tag:gcp-load:9443",
+				"tag:gcp-obs:22",
+			],
+		},
+		{
+			// Mac worker: ta-api, qa-clone, OTLP; never Contabo SSH or datastores, never a load runner.
+			"src":    "tag:mac-worker",
+			"proto":  "tcp",
+			"accept": ["tag:contabo:443", "tag:contabo:9443", "tag:gcp-obs:4317", "tag:gcp-obs:4318"],
+			"deny": [
+				"tag:contabo:22",   // SSH
+				"tag:contabo:5432", // Postgres
+				"tag:contabo:8200", // OpenBao
+				"tag:contabo:8333", // SeaweedFS S3
+				"tag:contabo:8888", // SeaweedFS filer
+				"tag:contabo:8446", // ta-webhook
+				"tag:contabo:18401",
+				"tag:gcp-load:22", "tag:gcp-load:6565",
+				"tag:gcp-obs:22", "tag:gcp-obs:443", "tag:gcp-obs:3000",
+			],
+		},
+		{
+			// Telemetry VM: the webhook port only.
+			"src":    "tag:gcp-obs",
+			"proto":  "tcp",
+			"accept": ["tag:contabo:8446"],
+			"deny": [
+				"tag:contabo:22", "tag:contabo:443", "tag:contabo:9443", "tag:contabo:5432", "tag:contabo:8200",
+				"tag:mac-worker:22", "tag:mac-worker:9443",
+				"tag:gcp-load:6565",
+			],
+		},
+		{
+			// Load runners: qa-clone and metrics write; never ta-api, the webhook, the Mac or anything else.
+			"src":    "tag:gcp-load",
+			"proto":  "tcp",
+			"accept": ["tag:contabo:9443", "tag:gcp-obs:4317", "tag:gcp-obs:4318"],
+			"deny": [
+				"tag:contabo:22", "tag:contabo:443", "tag:contabo:8446", "tag:contabo:5432", "tag:contabo:8200",
+				"tag:mac-worker:22", "tag:mac-worker:9443",
+				"tag:gcp-obs:22", "tag:gcp-obs:443", "tag:gcp-obs:3000",
+			],
+		},
+	],
+}
