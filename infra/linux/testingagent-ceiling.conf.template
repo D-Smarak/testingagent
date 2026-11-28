@@ -1,0 +1,14 @@
+# Resource ceiling for every process of one service user (docs/fleet/CONTRACTS.md §2).
+# Installed by `scripts/linux-service.sh host-setup <user>` as
+# /etc/systemd/system/user-<uid>.slice.d/50-testingagent-ceiling.conf
+# The slice holds the user's systemd user manager, so it covers the TestingAgent units,
+# the worker and every rootless container that user starts.
+[Slice]
+CPUAccounting=yes
+CPUQuota=@CPU_QUOTA@%
+CPUWeight=@CPU_WEIGHT@
+IOWeight=@CPU_WEIGHT@
+MemoryAccounting=yes
+MemoryHigh=@MEMORY_HIGH@G
+MemoryMax=@MEMORY_MAX@G
+MemorySwapMax=0

@@ -1,0 +1,22 @@
+# systemd user unit: TestingAgent stack (coordinator, Postgres, SeaweedFS, OpenBao).
+# Rendered by scripts/linux-service.sh install; @ROOT@ is the checkout it was installed from.
+[Unit]
+Description=TestingAgent stack (@ROOT@)
+Documentation=file://@ROOT@/docs/OPERATIONS.md
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@
+Environment=TESTINGAGENT_ROOT=@ROOT@
+EnvironmentFile=-@ROOT@/.state/linux-service.env
+ExecStart=/bin/bash @ROOT@/scripts/linux-service.sh run-stack @MODE@
+Restart=always
+RestartSec=20
+UMask=0077
+# Stopping this unit stops only the reconcile loop. Containers and their data stay up,
+# like `scripts/macos-service.sh uninstall`. Use `bin/testingagent down` to stop the stack.
+KillMode=process
+
+[Install]
+WantedBy=default.target
