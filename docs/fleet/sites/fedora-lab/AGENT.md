@@ -20,7 +20,7 @@ other `docs/*.md` except `docs/MACOS_OPERATIONS.md`), plus `docs/fleet/sites/fed
 ## 3. Pre-flight
 
 - `.state/fleet/site` contains `fedora-lab`.
-- `gh auth status` works. For F0.2 and Terraform: the owner has signed `gcloud` in.
+- `gh auth status` works. For Terraform (W5, W8): the owner has signed `gcloud` in.
 - The local stack works (`bin/testingagent doctor --json`).
 
 ## 4. Lead duties (every session)
@@ -35,12 +35,12 @@ other `docs/*.md` except `docs/MACOS_OPERATIONS.md`), plus `docs/fleet/sites/fed
 
 | Wave | Tasks |
 |---|---|
-| W0 | **F0.1** (this docs set), **F0.2** GCP read-only discovery, **F0.3** fold site reports into CONTRACTS.md |
+| W0 | **F0.1** (this docs set), **F0.3** fold site reports into CONTRACTS.md (F0.2 is trivial: GCP is empty) |
 | W1 | **F1.1** Tailscale policy with `tests`, **F1.2** external scan of Contabo |
 | W2 | **C1** developer role + standalone MCP client, **C2** fleet lease routing, **C3** lanes + data classes, **F2.1** first release tag |
-| W3 | **F3.1** register `qa-clone` in `targets/nepolive/project.json` |
+| W3 | **F3.1** register `qa-clone` in `targets/nepolive/project.json`, **C11** DeepSeek for Class 0 under a cap |
 | W4 | **C5** WebP + failure-only video |
-| W5 | **F5.1** telemetry Terraform, **F5.2** NepoLive tagging patches, **C7** webhook + telemetry tools |
+| W5 | **F5.1** telemetry Terraform (records the project ID first: old F0.2), **F5.2** NepoLive tagging patches, **C7** webhook + telemetry tools |
 | W6 | **C8** verify-a-branch on `qa-clone` (with `contabo`) |
 | W7 | **F7.1**, **F7.2**, **C9** |
 | W8 | **F8.1** k6 scenarios, **C10** load engine + watchdog, **F8.2** load-runner Terraform |

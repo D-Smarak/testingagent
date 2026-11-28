@@ -37,7 +37,7 @@ Handoffs between sites: [`handoffs/`](handoffs/README.md).
 
 ## 3. Owner pre-flight (once per machine)
 
-The agents cannot do these steps for themselves. Do them in order; an agent that finds one missing stops and tells you.
+The agents cannot do these steps for themselves. Everything else (tools, configuration, order of work) each machine's agent works out on its own machine (D-12); it asks you only for secrets, money and the open decisions. Do them in order; an agent that finds one missing stops and tells you.
 
 ### 3.1 Once, on GitHub
 
@@ -62,10 +62,10 @@ The agents cannot do these steps for themselves. Do them in order; an agent that
 
 | Site | Agent account | Extra steps |
 |---|---|---|
-| `contabo` | a dedicated admin user (for example `ta-agent`) with `sudo`, **not** `root` and **not** the account that runs staging or T3. TestingAgent itself will later run as a separate user `ta-svc` that the agent creates. | Tell the agent the maintenance window if not the default (OD-7). Have your `staging-live` URL ready. |
+| `contabo` | a dedicated admin user (for example `ta-agent`) with `sudo`, **not** `root` and **not** the account that runs staging or T3. TestingAgent itself will later run as a separate user `ta-svc` that the agent creates. | Have your `staging-live` URL ready. |
 | `mac-lab` | a dedicated macOS user (for example `testingagent`), not an admin for daily use | Install Xcode + an iOS Simulator runtime, Homebrew, Android SDK/platform-tools, JDK 17, Flutter. Sign in to Codex (ChatGPT) with the owner-approved account for `codex:gpt-6-luna`. Connect the UPS. Physical phones: USB debugging on, authorize the Mac. |
 | `gcp-obs` | the VM's default admin user | Only after W5 creates the VM. |
-| `fedora-lab` | your normal user | Sign in `gcloud` (for F0.2 and Terraform plans). |
+| `fedora-lab` | your normal user | Sign in `gcloud` before W5 (Terraform plans). |
 
 ## 4. Steps only the owner does (because they move secrets)
 
@@ -73,10 +73,10 @@ The agents cannot do these steps for themselves. Do them in order; an agent that
 |---|---|---|
 | W2, pairing a worker | Create a 5-minute pairing code on Contabo, use it on the worker machine. | In **your own terminal** (not through the agent): on Contabo `sudo -iu ta-svc bash -c 'cd <runtime checkout> && bin/testingagent worker pair-code'`; on the worker `bin/testingagent worker join --server <ta-api URL> --pair <code>`. Then tell the agent "joined". |
 | W2, dashboard login | Get the admin token for your own browser login. | Your own terminal: `sudo -iu ta-svc bash -c 'cd <runtime checkout> && bin/testingagent auth'`. Never paste it into a chat. |
-| W3 | The synthetic `qa-clone` env file (OD-9). | Place it where the Contabo agent's K3.1 handoff says, mode 0600, owned by `ta-svc`. |
 | W5, W8 | Tailscale auth keys for GCP VMs; approve `terraform apply`. | Admin console → ephemeral, tagged, pre-approved key; give it to Terraform through an env var in your terminal. |
 | W6 | `developer` tokens for T3. | Created by the Contabo agent into files it does not print; you confirm which developers get one. |
-| W7 | ZDR provider key and spend cap; canary account passwords. | `scripts/set-provider-key.py` and the OpenBao target refs, run by you. |
+| W3 (K3.4) | The DeepSeek API key (D-11), when the Contabo agent asks. | Your own terminal: `sudo -iu ta-svc bash -c 'cd <runtime checkout> && python3 -B scripts/set-provider-key.py deepseek'` (it prompts without echo). |
+| W7 | Canary account passwords (OD-6). | The OpenBao target refs, set by you. |
 
 ## 5. Kickoff prompts
 
@@ -99,9 +99,9 @@ For later sessions the same prompt works: the agent picks up from its `STATUS.md
 | Site | One machine (or machine group) with one agent and one slug, e.g. `contabo`. |
 | Zone | An isolated part of the Contabo host (A1 staging, A2 `qa-clone`, B T3, C TestingAgent, D shippers). |
 | Lane | A NepoLive backend that TestingAgent tests: `local`, `qa-clone`, `staging-live`, `production`. |
-| Data class | 0 = synthetic data (free models allowed); 1 = real tester data (ZDR paid models only; never in an agent's context). |
+| Data class | 0 = synthetic data (free models allowed); 1 = real tester data (DeepSeek only, D-13; never in an agent's context). |
 | Gate | The checklist that ends a wave. The owner decides when it passed. |
 | Handoff | A file asking another site to do or check something (PROTOCOL.md §4). |
 | Tailnet | The private Tailscale network between the machines. |
 | ZDR | Zero data retention: the model provider keeps nothing from the request. |
-| Window | The maintenance window for changes that can interrupt testers or developers (OD-7). |
+| Window | The maintenance window for changes that can interrupt testers or developers: 06:00–09:00 Asia/Kathmandu (D-8). |

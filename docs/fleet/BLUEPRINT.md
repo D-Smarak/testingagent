@@ -15,12 +15,13 @@
 > 10. Loopback is not a boundary between Linux users: a `t3-svc` user can still connect to `127.0.0.1` ports. The T3 sandbox needs network isolation, proven from inside.
 > 11. `qa-clone` must be built from the isolated-stack recipe (fresh volumes, synthetic env, inert push credentials, Mailpit), never from staging's env or data.
 > 12. A 30-second watchdog alone is not enough: TestingAgent's whole zone also gets hard cgroup CPU/memory limits.
-> 13. DeepSeek's public API is registered `zdr:false`, so it cannot be the Class 1 provider as-is.
+> 13. DeepSeek's public API is registered `zdr:false`. The owner chose it anyway for Class 0 and Class 1, unredacted except for credentials, capped at $20/month (D-13); task C11 enables it.
 > 14. Promtail is believed end-of-life; use Grafana Alloy or the OTel Collector. Cloud Run Jobs on a tailnet may be throughput-limited. Verify both against current docs.
 > 15. `docs/RADAR.md` lists always-on observability stacks as Skip; each new tool still passes the 5-line admission gate.
 > 16. The Fedora dev lab is missing from the topology; it stays as the place core code is built and verified (site `fedora-lab`).
 > 17. `AGENTS.md` forbade all remote work; it was amended with this import.
 > 18. Phones reach the backend through `adb reverse` to the worker's loopback, so `qa-clone` uses one loopback origin on every worker host (see CONTRACTS.md §3).
+> 19. GCP: $120/month is only an alert threshold (D-10); telemetry follows the blueprint spec (D-14).
 
 # TestingAgent Distributed Live-Staging Architecture (v2 — Hardened Blueprint)
 

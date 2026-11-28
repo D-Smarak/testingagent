@@ -25,6 +25,7 @@ exact list, with the "before" values recorded (`docs/MACOS_OPERATIONS.md` shows 
 
 - `.state/fleet/site` contains `mac-lab`; you run in the dedicated macOS user.
 - `gh auth status` works; Xcode, an iOS Simulator runtime, Homebrew, Node 24, Python 3.12+, JDK 17, Android SDK + platform-tools, Flutter are installed (`docs/MACOS_OPERATIONS.md` "First checkout").
+- Build and signing details are **not** needed up front: the owner gives them when you reach M4.5 and ask (D-11). Work out everything else on this Mac yourself (D-12).
 - The Mac is on the tailnet. Codex is signed in with the owner-approved account (for `codex:gpt-6-luna`).
 
 ## 4. Rules specific to this host
@@ -46,7 +47,7 @@ exact list, with the "before" values recorded (`docs/MACOS_OPERATIONS.md` shows 
 | W4 | **M4.2** | Supervised `127.0.0.1:9443` → `qa-clone-tailnet` TCP forward under launchd (CONTRACTS.md §3). Your choice of tool (for example `socat`, or a small Node TCP proxy committed under your paths); it must restart by itself and pass TLS through untouched. |
 | W4 | **M4.3** | `worker configure --site mac-lab --workspace …`, owner pairs, `doctor --worker-only --json --no-android` then with Android, `scripts/macos-service.sh install --worker-only`. |
 | W4 | **M4.4** | Android on `qa-clone` from a job created on Contabo; close the open M9 physical-phone proofs. |
-| W4 | **M4.5**, **C6**, **M4.6** | iOS build (after OD-3), iOS driver (simulator then physical), retire the Codemagic helper. |
+| W4 | **M4.5**, **C6**, **M4.6** | iOS build (ask the owner for bundle IDs and signing/build details at this step: OD-3, D-11), iOS driver (simulator then physical), retire the Codemagic helper. |
 | W5 | **M5.1** | Worker host metrics shipper to `obs-otlp`. |
 | W8 | **M8.1** | Paired phone journey + `android-profile` under load. |
 

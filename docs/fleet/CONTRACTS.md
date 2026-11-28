@@ -52,6 +52,8 @@ How the `qa-clone` origin works everywhere:
 - Flutter builds for `qa-clone` bake `TA_ORIGIN=https://localhost:9443` (`targets/nepolive/flutter/local-origin.patch`).
 - Port `9443` is reserved for `qa-clone` on every fleet host. Port `8443` stays reserved for `local`.
 
+**Why `qa-clone` is synthetic.** It must behave like staging (same code, same Git SHAs) but must never touch real people or real money. Staging's configuration holds live credentials: with them, a fuzz or load test would send real emails, SMS and push notifications to real testers, call real payment and streaming providers, and could write to shared storage. Staging's data is real tester data (Class 1), which no agent or free model may see. So `qa-clone` gets fresh volumes, synthetic users and generated configuration (D-9): internal services get random credentials, email goes to Mailpit, every third-party provider is empty or inert. That is what lets destructive QA, resets and load run there freely.
+
 Jobs that read backend container logs (`logs.kind: container`) or restore `qa-clone` fixtures must run on a
 `contabo` worker, because only that host can see the containers. Task C2 routes them there.
 
@@ -114,13 +116,13 @@ publishes ports around `ufw`, so a port is closed only when an **external scan**
 
 | Class | Which jobs | Allowed models |
 |---|---|---|
-| **0 — synthetic** | any job on `local` or `qa-clone`, or on fixtures | free gateway pools (`aistudio`, `explabs`, `openrouter` free) and the sandboxed subscription CLIs (`codex:gpt-6-luna`; `claude:*` after its probe passes) |
-| **1 — live** | any job on `staging-live` or `production`, and any job whose input includes staging logs, live Sentry events or real tester sessions | only a paid provider with `zdr:true`, after redaction, under a USD cap. Free pools and subscription CLIs are **refused**. |
+| **0 — synthetic** | any job on `local` or `qa-clone`, or on fixtures | free gateway pools (`aistudio`, `explabs`, `openrouter` free), the sandboxed subscription CLIs (`codex:gpt-6-luna`; `claude:*` after its probe passes), and **DeepSeek** (paid, not ZDR) under its monthly USD cap once task C11 is deployed and the owner has installed the key (D-11) |
+| **1 — live** | any job on `staging-live` or `production`, and any job whose input includes staging logs, live Sentry events or real tester sessions | **DeepSeek only** (D-13): no personal-data redaction, but credential/token redaction always runs, every call is audited, and all DeepSeek use shares the $20/month cap. Free pools and subscription CLIs are **refused**. A zero-data-retention provider may be added later by the owner. |
 
 The class comes from the environment, not from the job's own claim, and inherits: a job built from Class 1
-evidence is Class 1. Until OD-1 is answered, every Class 1 model call fails closed and `budget.freeOnly=true`
-stays on. The same rule binds the agents themselves (PROTOCOL.md §6): an agent's own context counts as a
-non-ZDR model.
+evidence is Class 1. Until C11 is deployed and the owner has installed the DeepSeek key, every DeepSeek call (so every Class 1
+model call) fails closed and `budget.freeOnly=true` stays on. The agents themselves are a separate matter: their own context
+must never receive Class 1 data (PROTOCOL.md §6), whatever the gateway allows.
 
 ## 7. Telemetry tags
 

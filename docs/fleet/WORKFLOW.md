@@ -79,7 +79,7 @@ flowchart TB
 2. **Real testers are protected:** `staging-live` gets only what CONTRACTS.md §4 allows. Load, fuzz, race, restores and resets hit `qa-clone` only.
 3. **Telemetry can fail without harm:** if `gcp-obs` is down, shippers drop data after a bounded buffer; staging and QA keep running.
 4. **Isolation is enforced by the OS and the network,** not by prompts: users, cgroups, network rules and tokens.
-5. **Data classes fail closed:** Class 1 data never reaches a non-ZDR model, including the agents themselves.
+5. **Data classes fail closed:** Class 1 data reaches only the owner-approved provider (DeepSeek, D-13) under its cap, never a free pool or subscription CLI, and never an agent's own context.
 6. **Everything is code in git** (ACLs, Terraform, compose overrides, dashboards, alert rules), deployed by release tag.
 
 ## Task ID prefixes
@@ -98,11 +98,11 @@ unless noted). Task IDs never change once merged; a dropped task is marked "drop
 | O0.2 | owner | Pre-flight on each machine (README.md §3): users, Claude Code, GitHub sign-in, clone, site marker, Tailscale tag. | O0.1 | each site agent can run PROTOCOL.md §1 |
 | K0.1 | contabo | Read-only discovery → `sites/contabo/SITE_REPORT.md`, including the **staging health baseline** (latency and error rate for a fixed list of URLs, measured 3 times). No changes. | O0.2 | report merged |
 | M0.1 | mac-lab | Read-only discovery → `sites/mac-lab/SITE_REPORT.md`. | O0.2 | report merged |
-| F0.2 | fedora-lab | GCP read-only discovery (project, billing link, enabled APIs, quotas, existing resources) → `sites/fedora-lab/SITE_REPORT.md` §GCP. Needs the owner's `gcloud` sign-in. | O0.2 | report merged |
-| K0.2 | contabo | Measure round-trip time from Contabo to 4–6 GCP regions (for OD-2). | K0.1 | numbers in SITE_REPORT |
-| F0.3 | fedora-lab | Merge the facts into CONTRACTS.md (real host names, real staging URL, cgroup ceiling, ports in use) and list new owner questions in DECISIONS.md. | K0.1, M0.1, F0.2 | contract PR merged |
+| F0.2 | fedora-lab | GCP is empty (D-3), so nothing to discover: record the project ID and billing link (not secrets) in `sites/fedora-lab/SITE_REPORT.md` §GCP. Done as the first step of F5.1. | F5.1 | recorded |
+| K0.2 | contabo | Measure round-trip time from Contabo to 4–6 GCP regions (region choice, D-14). | K0.1 | numbers in SITE_REPORT |
+| F0.3 | fedora-lab | Merge the facts into CONTRACTS.md (real host names, real staging URL, cgroup ceiling, ports in use) and list new owner questions in DECISIONS.md. | K0.1, M0.1 | contract PR merged |
 
-**G0 passes when:** all three reports are merged, CONTRACTS.md has no `<placeholder>` left for W1–W3, and
+**G0 passes when:** the `contabo` and `mac-lab` reports are merged, CONTRACTS.md has no `<placeholder>` left for W1–W3, and
 the owner has read the list of unexpected findings (public ports, users, services).
 
 ## W1 — Private network
@@ -139,10 +139,13 @@ scan shows no new public port, the restore check passes, and C1–C3 tests pass 
 
 | ID | Site | Task | Depends on | Done when |
 |---|---|---|---|---|
-| K3.1 | contabo | **Zone A2:** compose project `nepolive-qa` under `ta-svc`, built from the isolated-stack recipe (`targets/nepolive/local-stack.sh` as the model; new files in `targets/nepolive/qa-clone/`) at the NepoLive Git SHAs that `staging-live` runs (from K0.1). Fresh volumes, the synthetic env file (OD-9), inert push credentials, Mailpit for email, no SMS or payment credentials. Every listener on `127.0.0.1`; nginx on `127.0.0.1:9443` with a TestingAgent-generated `localhost` certificate. `tailscale serve --tcp` for `qa-clone-tailnet`. NepoLive source comes from read-only clones owned by `ta-svc`. | G2, OD-9 | stack healthy; no public port; staging health equal to baseline |
+| K3.1 | contabo | **Zone A2:** compose project `nepolive-qa` under `ta-svc`, built from the isolated-stack recipe (`targets/nepolive/local-stack.sh` as the model; new files in `targets/nepolive/qa-clone/`) at the NepoLive Git SHAs that `staging-live` runs (from K0.1). Fresh volumes, the synthetic configuration the agent generates itself (D-9), inert push credentials, Mailpit for email, no SMS or payment credentials. Every listener on `127.0.0.1`; nginx on `127.0.0.1:9443` with a TestingAgent-generated `localhost` certificate. `tailscale serve --tcp` for `qa-clone-tailnet`. NepoLive source comes from read-only clones owned by `ta-svc`. | G2 | stack healthy; no public port; staging health equal to baseline |
 | K3.2 | contabo | Seed, snapshot and restore for `qa-clone` (adapt `targets/nepolive/fixtures/m1_fixtures.py` through a cross-path PR, or a wrapper in `targets/nepolive/qa-clone/`). Restores run only for a job holding the exclusive `fixture:` lease. | K3.1 | restore → verify passes 3/3 |
 | F3.1 | fedora-lab | Register environment `qa-clone` (kind `qa`, pinned TLS, container log source, `fixtures.restore`) in `targets/nepolive/project.json`, using facts from a K3.1 handoff. | K3.1, C3 | merged; `project add` succeeds on Contabo |
 | K3.3 | contabo | Run from the Contabo worker on `qa-clone`: `web`, `api-contract`, `api-coverage`, filtered `api-fuzz` shards, `infra-security`, a `repro-gate`. Measure staging health before, during and after. | F3.1 | runs complete; findings triaged; staging p95 within 10% of baseline during the runs |
+
+| C11 | fedora-lab | **DeepSeek provider (D-13):** add `deepseek` to `scripts/set-provider-key.py`; enable the prepared `paidProviders.deepseek` adapter (`packages/contracts/src/models.ts`) as an owner-approved non-ZDR exception for Class 0 and Class 1, with a **$20/month** cap in settings and spend in the ledger. Class 1 calls: credential redaction, audit record, DeepSeek only. Tests: a Class 1 job never reaches a free pool or subscription CLI; spend stops at the cap; a Class 1 prompt contains no credential patterns. | C3 | merged, tests pass |
+| K3.4 | contabo | Ask the owner to install the DeepSeek key in their own terminal (D-11, README.md §4), then prove one capped Class 0 DeepSeek call on `qa-clone` evidence. | C11 deployed, K2.1 | call recorded in the spend ledger |
 
 **G3 passes when:** every K3.3 run completed with evidence, restore passed 3/3, and staging stayed within
 10% of its baseline latency and error rate during the runs.
@@ -167,7 +170,7 @@ against `qa-clone` and passed, and the open M9 physical-phone proofs are recorde
 
 | ID | Site | Task | Depends on | Done when |
 |---|---|---|---|---|
-| F5.1 | fedora-lab | Terraform in `infra/fleet/gcp/terraform/obs/`: budget alert first (OD-2), then the telemetry VM (no public IP except for public ingest after OD-4), disk, firewall, Tailscale enrollment with an ephemeral auth key the owner supplies. `terraform plan` in the PR; `apply` only after the owner says yes. | G1, OD-2 | VM up and tagged `tag:gcp-obs` |
+| F5.1 | fedora-lab | Terraform in `infra/fleet/gcp/terraform/obs/`: budget alert first (D-10: alerts at 50/90/100% of $120/month, informational), then the telemetry VM at the blueprint spec (D-14) (no public IP except for public ingest after OD-4), disk, firewall, Tailscale enrollment with an ephemeral auth key the owner supplies. `terraform plan` in the PR; `apply` only after the owner says yes. | G1 | VM up and tagged `tag:gcp-obs`; projected monthly cost recorded |
 | O5.1 | owner | Pre-flight for `gcp-obs` (README.md §3). | F5.1 | agent session starts |
 | T5.1 | gcp-obs | Sentry self-hosted (pinned release), Grafana, Loki, Prometheus or VictoriaMetrics, all as code in `infra/fleet/gcp-obs/`. Admin UIs tailnet-only. Retention 14 days. Sentry environments and Relay rules from CONTRACTS.md §7. | O5.1 | services healthy; configs in git |
 | K5.1 / M5.1 | contabo, mac-lab | Shippers (OTel Collector or Grafana Alloy; check current docs, Promtail is believed end-of-life): host and container metrics, TestingAgent metrics, `qa-clone` logs. Staging **logs** are Class 1: ship them only to Loki with `env_lane=staging_live`; no agent reads them. Bounded buffer, drop when `gcp-obs` is down. | T5.1 | data visible in Grafana |
@@ -193,14 +196,14 @@ error in staging or `qa-clone` and the shippers recover by themselves.
 
 | ID | Site | Task | Depends on | Done when |
 |---|---|---|---|---|
-| O7.1 | owner | Answer OD-1 (ZDR provider + cap) and OD-6 (canary accounts); OD-4/OD-5 for real-tester Sentry. | — | DECISIONS.md updated |
-| F7.1 | fedora-lab | Register `staging-live` (kind `staging`, canary account refs, `requireCanaryAccounts`, ≤ 60 req/min) and the canary schedule. Enable the ZDR provider with its cap. | O7.1, C3 | merged |
-| F7.2 | fedora-lab | Negative tests on the deployed tag: a Class 1 job with only free providers is refused; subscription CLIs are refused; redaction runs before every Class 1 call; every forbidden `staging-live` engine is refused at creation **and** lease. | F7.1 | evidence recorded |
+| O7.1 | owner | Answer OD-6 (canary accounts) and OD-4/OD-5 for real-tester error reports. (The Class 1 provider is decided: D-13.) | — | DECISIONS.md updated |
+| F7.1 | fedora-lab | Register `staging-live` (kind `staging`, canary account refs, `requireCanaryAccounts`, ≤ 60 req/min) and the canary schedule. Class 1 routing to DeepSeek (C11). | O7.1, C3, C11 | merged |
+| F7.2 | fedora-lab | Negative tests on the deployed tag: a Class 1 job with only free providers is refused; subscription CLIs are refused; credential redaction and an audit record happen for every Class 1 call; the $20 cap stops calls; every forbidden `staging-live` engine is refused at creation **and** lease. | F7.1 | evidence recorded |
 | K7.1 | contabo | Run the canary schedule against `staging-live` for 48 hours; compare staging health with the baseline. | F7.2 | no measurable impact |
 | C9 | fedora-lab | Loop B wiring: Sentry webhook → Class 1 `diagnose` → clean-room repro on `qa-clone` (Class 0) → confirmed card for T3. | C7, F7.1 | one full Loop B recorded |
 
 **G7 passes when:** Loop B ran end to end once, F7.2 negative tests passed, and audit shows zero Class 1
-payloads sent to a non-ZDR model.
+payloads sent to any model other than DeepSeek.
 
 ## W8 — Realistic load (`qa-clone` only)
 
@@ -208,7 +211,7 @@ payloads sent to a non-ZDR model.
 |---|---|---|---|---|
 | F8.1 | fedora-lab | k6 cohort scenarios in `targets/nepolive/load/` (60% reels/WebSocket viewers, 20% shop/checkout, 15% private messaging, 5% vendor/admin; think times, token refresh, synthetic users `@sim.testingagent.invalid`, `traffic_source=gcp_load_sim`). Develop and run them first against the Fedora `local` lane at low VUs. | G3 | scenarios pass locally |
 | C10 | fedora-lab | **`load` engine** (policy class destructive) + **watchdog** on the Contabo worker: hard 30-minute limit, VU cap, abort within 60 s if host CPU > 85% or available memory < 6 GiB for 30 s, or staging p95 rises above 1.5× baseline. Abort works even if the coordinator restarts. | F8.1, C3 | merged with tests |
-| F8.2 | fedora-lab | Terraform for scale-to-zero runners in `infra/fleet/gcp/terraform/load/` (Spot VMs with ephemeral Tailscale keys `tag:gcp-load` are the default; check current docs before choosing Cloud Run). Created per run, destroyed after, by the `contabo` worker using a GCP service account limited to creating and deleting runner instances in one project and zone (key installed by the owner). The design note covers the dead-man switch and what happens if Contabo dies mid-run (runners stop and a GCP-side max run duration deletes them). | OD-2, G1 | `plan` reviewed; owner approved `apply` |
+| F8.2 | fedora-lab | Terraform for scale-to-zero runners in `infra/fleet/gcp/terraform/load/` (Spot VMs with ephemeral Tailscale keys `tag:gcp-load` are the default; check current docs before choosing Cloud Run). Created per run, destroyed after, by the `contabo` worker using a GCP service account limited to creating and deleting runner instances in one project and zone (key installed by the owner). The design note covers the dead-man switch and what happens if Contabo dies mid-run (runners stop and a GCP-side max run duration deletes them). | D-10, G1 | `plan` reviewed with projected cost; owner approved `apply` |
 | K8.1 | contabo | **Abort drill first:** a small run with lowered thresholds; prove the abort fires and runners stop. Only then a stepped ramp (e.g. 50 → 200 → 500 → 1000 VUs), stopping at the first step that hurts staging. | C10, F8.2 | drill evidence; ramp scorecard |
 | M8.1 | mac-lab | Paired run: a physical-phone journey + `android-profile` on `qa-clone` at the load plateau. | K8.1, G4 | frame and latency numbers in the scorecard |
 
@@ -238,7 +241,7 @@ checks are routed to `mac-lab` → screenshots, verdict and replay link go back 
 
 **Loop B — live triage (W7).** A real tester hits a crash on `staging-live` → Sentry records it with
 `traffic_source=real_testflight` → the signed webhook reaches the coordinator (deduplicated) → a Class 1
-`diagnose` job, ZDR model only, after redaction, cites `file:line` → a Class 0 clean-room repro runs on
+`diagnose` job (DeepSeek only, credentials redacted, D-13) cites `file:line` → a Class 0 clean-room repro runs on
 `qa-clone` (and the Mac for mobile) → a confirmed card appears on the Kanban board for T3 to fix.
 
 **Loop C — load plus mobile UX (W8).** `qa-clone` is restored to a clean fixture → runners ramp realistic

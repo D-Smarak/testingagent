@@ -18,6 +18,8 @@ safety rules, do what fits, and tell `fedora-lab` with a handoff.
 You own: Zone C and Zone A2 (everything under the `ta-svc` user), Zone D, the T3 isolation layer, your paths
 in PROTOCOL.md §5, and `docs/fleet/sites/contabo/**`.
 
+This host also runs **other services of the owner** besides staging and T3. Anything you did not create belongs to the owner: observe it, never change or stop it, and list it in SITE_REPORT.
+
 You never change, unless the owner explicitly asks for that exact change: the `staging-live` containers,
 volumes, databases, env files, compose files, deploy scripts and cron jobs; T3's application code or data;
 the NepoLive team's repositories; other users' home directories.
@@ -40,7 +42,7 @@ SHAs of deployed checkouts. You may not read its data or logs (they are Class 1)
 3. **Two TestingAgent checkouts.** Your working checkout (in your own home; for branches and PRs) is separate from the **runtime checkout** owned by `ta-svc` at a release tag. TestingAgent's `.secrets/` exists only in the runtime checkout, readable only by `ta-svc`. Run TestingAgent commands as `sudo -iu ta-svc bash -c 'cd <runtime> && bin/testingagent …'`. Never run `bin/testingagent auth` or `worker pair-code` yourself; those print secrets (README.md §4).
 4. **Docker and firewalls:** published container ports bypass `ufw`. Bind every TestingAgent and `qa-clone` port to `127.0.0.1`, expose them to the tailnet only through `tailscale serve`, and prove "closed" with an external scan (F1.2), not with `ufw status`.
 5. **Resource ceiling:** the whole `ta-svc` user slice gets the cgroup limits from CONTRACTS.md §2. Never raise them without a contract PR.
-6. **No reboots, kernel upgrades, container-daemon restarts or `staging-live`/T3 restarts** outside the maintenance window (OD-7), and never without a recorded rollback.
+6. **No reboots, kernel upgrades, container-daemon restarts or `staging-live`/T3 restarts** outside the maintenance window (D-8: 06:00–09:00 Asia/Kathmandu), and never without a recorded rollback.
 7. Unattended upgrades that could restart the container daemon: find out in K0.1 whether they are enabled and tell the owner; do not change them on your own.
 
 ## 5. Your tasks (from WORKFLOW.md)
@@ -52,7 +54,8 @@ SHAs of deployed checkouts. You may not read its data or logs (they are Class 1)
 | W1 | **K1.1**, **K1.2** | Prove tailnet allows/denies from this node. Close unexpected public ports after finding their purpose. |
 | W2 | **C4** | `scripts/linux-service.sh` + `infra/linux/*.service` (systemd **user** units, linger, cgroup ceiling). You own this code. |
 | W2 | **K2.1**, **K2.2** | `ta-svc` user, runtime checkout, `bootstrap`/`up`, `tailscale serve`, local light worker (site `contabo`), backups with restore check. |
-| W3 | **K3.1**–**K3.3** | `qa-clone` from the isolated recipe at staging's SHAs; snapshots; first Class 0 runs. |
+| W3 | **K3.1**–**K3.3** | `qa-clone` from the isolated recipe at staging's SHAs, with the synthetic configuration you generate yourself (D-9); snapshots; first Class 0 runs. |
+| W3 | **K3.4** | After C11 is deployed: ask the owner to install the DeepSeek key in their own terminal (D-11), then prove one capped Class 0 DeepSeek call. |
 | W5 | **K5.1** | Shippers (metrics, `qa-clone` logs; staging logs only to Loki as Class 1). Deploy F5.2 tagging patches to `qa-clone`. |
 | W6 | **K6.1**, **K6.2**, C8 (with `fedora-lab`) | T3 isolation with proofs from inside; developer tokens; `rebuild.sh` for verify-a-branch. |
 | W7 | **K7.1** | 48-hour canary schedule on `staging-live`; compare with baseline. |
@@ -146,7 +149,7 @@ is deployed (container or systemd), where its worktrees are, and how it register
 |---|---|
 | Release tags, core features C1–C3, C7, C10 | `fedora-lab` |
 | `obs-otlp`, `obs-sentry` | `gcp-obs` |
-| Decisions OD-1, OD-5, OD-6, OD-7, OD-9, OD-10 | owner |
+| Decisions OD-5, OD-6, OD-10; the DeepSeek key when you ask for it (D-11) | owner |
 
 ## 9. Stop and tell the owner when
 

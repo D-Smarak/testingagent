@@ -11,4 +11,4 @@ Rules for whatever runs here (Terraform, startup scripts, k6, browsers, and any 
 3. Hard limits from the job: maximum duration (≤ 30 minutes), VU cap, and an abort from the `contabo` worker on `load-control` (CONTRACTS.md §5) honored within 60 seconds. **Dead-man switch:** a runner that receives no heartbeat on `load-control` for 60 seconds stops its load by itself. Runners never connect to `ta-api`.
 4. Runners join the tailnet with an **ephemeral, tagged** (`tag:gcp-load`) auth key, have no public inbound ports, and are destroyed after the run. Nothing is kept on them.
 5. Metrics go to `gcp-obs` (remote write). The `contabo` worker collects the run summary over `load-control` and stores it as job evidence.
-6. Spend stays under the OD-2 budget; a budget alert exists before the first runner is created.
+6. A budget alert (D-10, informational at $120/month) exists before the first runner is created, and each run records its projected cost.

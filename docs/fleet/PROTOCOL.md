@@ -93,7 +93,7 @@ only after the owning site agrees. A contract change always goes through `fedora
 
 ## 6. Data handling
 
-- **Class 1 data never enters an agent's context.** Claude Code and every other agent is a hosted, non-zero-data-retention model. So you never read, print or paste real tester data: staging database rows, messages, media, user lists, emails, phone numbers, raw staging logs, raw live Sentry events. Work with counts, schemas, health endpoints, metrics and synthetic events. If a command could print such data, pipe it through `wc -l`, `head -c 0` or a field filter first.
+- **Class 1 data never enters an agent's context.** Claude Code and every other agent is a hosted model that the owner has not approved for tester data (only DeepSeek, inside TestingAgent's gateway, is; D-13). So you never read, print or paste real tester data: staging database rows, messages, media, user lists, emails, phone numbers, raw staging logs, raw live Sentry events. Work with counts, schemas, health endpoints, metrics and synthetic events. If a command could print such data, pipe it through `wc -l`, `head -c 0` or a field filter first.
 - **Secrets are never printed.** Do not run `bin/testingagent auth`, `env`/`printenv` inside app containers, unformatted `docker|podman inspect` (it prints environment variables), `docker|podman compose config` to the terminal, `cat` of `.env*`, `.secrets/*`, key or token files, or `ps` with full command lines (`ps -eo user,pid,comm` is fine). Use `--format` filters that cannot include environment variables.
 - If a secret or tester data reaches your output by accident: stop, do not repeat it, tell the owner what and where (not the value), and recommend rotating it. Record the incident in your CHANGELOG without the value.
 
@@ -110,7 +110,7 @@ only after the owning site agrees. A contract change always goes through `fedora
 Applies to every change on Contabo, the Mac mini and the GCP VMs:
 
 1. **Before:** write the CHANGELOG entry (what, why, blast radius, rollback command). Back up each file you will edit (`cp -a file file.bak-<UTC timestamp>`), or record how to recreate it.
-2. **Window:** anything that can interrupt `staging-live` testers or T3 developers (restarting their containers or the container daemon, nginx/firewall edits that touch their traffic, kernel/sysctl changes, reboots, disk work) happens only inside the maintenance window (OD-7). TestingAgent-only changes can happen any time.
+2. **Window:** anything that can interrupt `staging-live` testers or T3 developers (restarting their containers or the container daemon, nginx/firewall edits that touch their traffic, kernel/sysctl changes, reboots, disk work) happens only inside the maintenance window (D-8: 06:00–09:00 Asia/Kathmandu). TestingAgent-only changes can happen any time.
 3. **Apply** the smallest change that does the job.
 4. **Check:** run the staging health checks recorded in your SITE_REPORT (and T3 reachability on Contabo). If any check fails, run the rollback at once, check again, and report.
 5. **Record** the result in CHANGELOG and STATUS.
@@ -127,7 +127,7 @@ Applies to every change on Contabo, the Mac mini and the GCP VMs:
 8. No global prune (`podman|docker system prune`, `volume prune`, `image prune -a`). Delete only what you created and recorded in CHANGELOG.
 9. Never weaken tests, acceptance criteria, policy gates, the Android/iOS allowlists or the Class 1 gate.
 10. Physical phones: allowlisted packages and bundles only, an explicit per-device grant, no global settings, never clear another app.
-11. Never enable paid model spend (`budget.freeOnly` stays `true` until the owner activates a ZDR provider).
+11. Never enable paid model spend beyond what the owner set: DeepSeek under its $20/month cap (D-13). Never raise a cap or add a paid provider.
 12. Never delegate to subagents unless the owner allows it in that session.
 13. Never push NepoLive repos, merge PRs, or push `master`.
 
