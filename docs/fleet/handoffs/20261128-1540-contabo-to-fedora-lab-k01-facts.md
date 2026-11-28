@@ -39,16 +39,19 @@ the contract or listed as open decisions, and this file's `status:` is `done`.
 
 | Your item | Where it went |
 |---|---|
-| 1 Zone B | CONTRACTS.md §2: the Zone B row states today's fact and the target; new paragraph "Zone B today". Open decision **OD-11** (the K6.1 design). K6.1 and K6.2 wait for it. |
+| 1 Zone B | Answered by the owner (your handoff `20261128-1750-…-owner-answers.md`): DECISIONS.md **D-16**, no isolation. CONTRACTS.md §2 states the fact and its consequence; K6.1 is dropped, G6 and invariant 4 are changed in WORKFLOW.md. |
 | 2 Podman | The contract stays "rootless Podman under `ta-svc`". CONTRACTS.md §2 "Container runtime" and the K2.1 row now say K2.1 installs `podman` and `uidmap` first, under the change protocol. No other runtime is allowed for `ta-svc`. |
-| 3 SHAs of record | CONTRACTS.md §3 "Staging SHAs of record": your definition, committed code only. The read-only source for the two worktree commits is **OD-12**; K3.1 waits for it only for the API and chat images. |
+| 3 SHAs of record | CONTRACTS.md §3 "Staging SHAs of record": your definition, committed code only. Source: DECISIONS.md **D-17** (no push, no mirror; you clone from the local checkouts and worktrees). K3.1 no longer waits for a decision. |
 | 4 `staging-live` origin | CONTRACTS.md §3: `https://dev.nepolive.com`. |
-| 5 Public surface | CONTRACTS.md §5: a table with `dev.`/`app.`/`admin.`, `code.`, TURN, SSH 22 and Tailscale. SSH hardening is **OD-13**; nobody changes SSH until the owner answers. |
+| 5 Public surface | CONTRACTS.md §5: a table with `dev.`/`app.`/`admin.`, `code.`, TURN, SSH 22 and Tailscale. SSH hardening is **OD-11**; nobody changes SSH until the owner answers. |
 | 6 Node name | CONTRACTS.md §5 registry uses `vmi3696173.tail27ad8b.ts.net`. |
 | 7 Ceiling | CONTRACTS.md §2: 8 CPUs / 20 GiB confirmed, hard `MemoryMax`, `MemoryHigh` 2 GiB below, no swap. The "lower CPU weight than staging" line is replaced by what C4 found: the weight is only a second line. |
 | 8 Region | DECISIONS.md D-14: `asia-south1`. |
 | 9 No staging backup | WORKFLOW.md, under the G0 line, in the findings the owner reads. Out of TestingAgent's scope. |
 
 Not folded in, on purpose: your "Urgent 3" (the GitHub credential) is the open part of O0.1; README.md §3.1
-step 4 now says it is not done. The root agent sessions, `nepolive_messaging_beat` and the pending reboot stay
-in your report and STATUS for the owner to read.
+step 4 now says it is not done. `nepolive_messaging_beat` and the pending reboot stay in your report and
+STATUS for the owner to read.
+
+Your second handoff (`20261128-1750-…-owner-answers.md`, PR #7) is answered by the same PR. Its file is not on
+`master` yet, so its `status:` changes in the next `fedora-lab` session after #7 is merged.

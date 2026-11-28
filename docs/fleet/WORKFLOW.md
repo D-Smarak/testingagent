@@ -38,7 +38,7 @@ flowchart TB
   subgraph Contabo["contabo (Plane 1): Contabo VPS"]
     A1["Zone A1: staging-live (real testers)"]
     A2["Zone A2: qa-clone (synthetic, 127.0.0.1:9443)"]
-    B["Zone B: T3 Code (sandboxed)"]
+    B["Zone B: T3 Code (not isolated, D-16)"]
     C["Zone C: TA coordinator, dashboard, Postgres, SeaweedFS, OpenBao, light worker"]
     D["Zone D: shippers"]
   end
@@ -78,7 +78,7 @@ flowchart TB
 1. **One control plane:** one coordinator, Postgres, SeaweedFS, OpenBao and dashboard, on Contabo. Every other site is a worker or a service, never a second coordinator. (`fedora-lab`'s standalone stack is a development copy, not part of the fleet.)
 2. **Real testers are protected:** `staging-live` gets only what CONTRACTS.md §4 allows. Load, fuzz, race, restores and resets hit `qa-clone` only.
 3. **Telemetry can fail without harm:** if `gcp-obs` is down, shippers drop data after a bounded buffer; staging and QA keep running.
-4. **Isolation is enforced by the OS and the network,** not by prompts: users, cgroups, network rules and tokens.
+4. **Isolation is enforced by the OS and the network,** not by prompts: users, cgroups, network rules and tokens. **One exception, by owner decision (D-16):** T3 Code is not isolated; its users can become root on the Contabo host (CONTRACTS.md §2).
 5. **Data classes fail closed:** Class 1 data reaches only the owner-approved provider (DeepSeek, D-13) under its cap, never a free pool or subscription CLI, and never an agent's own context.
 6. **Everything is code in git** (ACLs, Terraform, compose overrides, dashboards, alert rules), deployed by release tag.
 
@@ -106,9 +106,10 @@ unless noted). Task IDs never change once merged; a dropped task is marked "drop
 the owner has read the list of unexpected findings (public ports, users, services).
 
 The findings to read: `sites/contabo/SITE_REPORT.md` ("Urgent" and "Surprises") and `sites/mac-lab/SITE_REPORT.md`
-("Gaps vs. pre-flight" and "Surprises"). The questions they raised are OD-11, OD-12 and OD-13 in DECISIONS.md. One
-finding is outside TestingAgent's scope but matters to the owner: staging itself has no scheduled backup (K2.2 and
-K9.1 back up TestingAgent, not staging).
+("Gaps vs. pre-flight" and "Surprises"). The owner answered two of the questions they raised on 2026-11-28
+(D-16: T3 stays unrestricted; D-17: the staging commits stay local). One is still open: OD-11 (SSH on Contabo).
+One finding is outside TestingAgent's scope but matters to the owner: staging itself has no scheduled backup
+(K2.2 and K9.1 back up TestingAgent, not staging).
 
 ## W1 — Private network
 
@@ -144,7 +145,7 @@ scan shows no new public port, the restore check passes, and C1–C3 tests pass 
 
 | ID | Site | Task | Depends on | Done when |
 |---|---|---|---|---|
-| K3.1 | contabo | **Zone A2:** compose project `nepolive-qa` under `ta-svc`, built from the isolated-stack recipe (`targets/nepolive/local-stack.sh` as the model; new files in `targets/nepolive/qa-clone/`) at the NepoLive Git SHAs that `staging-live` runs (from K0.1). Fresh volumes, the synthetic configuration the agent generates itself (D-9), inert push credentials, Mailpit for email, no SMS or payment credentials. Every listener on `127.0.0.1`; nginx on `127.0.0.1:9443` with a TestingAgent-generated `localhost` certificate. `tailscale serve --tcp` for `qa-clone-tailnet`. NepoLive source comes from read-only clones owned by `ta-svc`, at the staging SHAs of record (CONTRACTS.md §3). | G2; OD-12 for the API and chat images | stack healthy; no public port; staging health equal to baseline |
+| K3.1 | contabo | **Zone A2:** compose project `nepolive-qa` under `ta-svc`, built from the isolated-stack recipe (`targets/nepolive/local-stack.sh` as the model; new files in `targets/nepolive/qa-clone/`) at the NepoLive Git SHAs that `staging-live` runs (from K0.1). Fresh volumes, the synthetic configuration the agent generates itself (D-9), inert push credentials, Mailpit for email, no SMS or payment credentials. Every listener on `127.0.0.1`; nginx on `127.0.0.1:9443` with a TestingAgent-generated `localhost` certificate. `tailscale serve --tcp` for `qa-clone-tailnet`. NepoLive source comes from read-only clones owned by `ta-svc`, at the staging SHAs of record; the `contabo` agent clones them from the local checkouts and worktrees (CONTRACTS.md §3, D-17). | G2 | stack healthy; no public port; staging health equal to baseline |
 | K3.2 | contabo | Seed, snapshot and restore for `qa-clone` (adapt `targets/nepolive/fixtures/m1_fixtures.py` through a cross-path PR, or a wrapper in `targets/nepolive/qa-clone/`). Restores run only for a job holding the exclusive `fixture:` lease. | K3.1 | restore → verify passes 3/3 |
 | F3.1 | fedora-lab | Register environment `qa-clone` (kind `qa`, pinned TLS, container log source, `fixtures.restore`) in `targets/nepolive/project.json`, using facts from a K3.1 handoff. | K3.1, C3 | merged; `project add` succeeds on Contabo |
 | K3.3 | contabo | Run from the Contabo worker on `qa-clone`: `web`, `api-contract`, `api-coverage`, filtered `api-fuzz` shards, `infra-security`, a `repro-gate`. Measure staging health before, during and after. | F3.1 | runs complete; findings triaged; staging p95 within 10% of baseline during the runs |
@@ -191,11 +192,11 @@ error in staging or `qa-clone` and the shippers recover by themselves.
 
 | ID | Site | Task | Depends on | Done when |
 |---|---|---|---|---|
-| K6.1 | contabo | **Zone B isolation** (in the window, developers warned by the owner): T3 runs as an unprivileged user or container with no `sudo`, no container socket or `docker` group, no read access to `ta-svc`, `nepolive-infra` host config or staging env files, and **network rules** (for example nftables `meta skuid`, or its own network namespace) that allow only `ta-api` plus what T3 legitimately needs (from K0.1), and deny every datastore port. Prove each denial from inside T3. May start right after G0 if discovery found T3 able to reach `sudo`, the socket or datastores (K0.1 found all three). | G2 (or G0, see left); OD-11 | denial proofs recorded; T3 still works for developers |
-| K6.2 | contabo | Issue `developer` tokens (C1), install them for T3 as files the developers' agent can use but not print, register the standalone MCP client in T3 (how T3 registers MCP servers is found in K0.1). | K6.1, C1 | T3 calls `ta_get_open_bugs` successfully |
+| K6.1 | contabo | **Dropped (D-16, 2026-11-28).** Was: Zone B isolation (T3 as an unprivileged user with no `sudo`, no container socket and network rules, with denial proofs). The owner decided: "Keep t3 access, no restriction." | — | dropped |
+| K6.2 | contabo | Issue `developer` tokens (C1), install them for T3 as files the developers' agent can use but not print, register the standalone MCP client in T3 (how T3 registers MCP servers is found in K0.1). The token limits what T3 may ask TestingAgent to do; it is not a barrier against a T3 user, who can become root on the host (D-16). | G2, C1 | T3 calls `ta_get_open_bugs` successfully |
 | C8 | fedora-lab + contabo | **Verify a branch on `qa-clone`:** `ta_verify_change` with a NepoLive branch SHA → a reviewed rebuild script (`targets/nepolive/qa-clone/rebuild.sh <service> <sha>`, by `contabo`) under the exclusive `fixture:` lease → the affected checks (Feature Map) → a verdict in T3. | K6.2, G3 | one full Loop A recorded |
 
-**G6 passes when:** every denial is proven from inside T3, and Loop A (below) ran end to end once.
+**G6 passes when:** Loop A (below) ran end to end once. (The denial proofs from inside T3 went away with K6.1, D-16.)
 
 ## W7 — Live triage (Class 1 and canary on `staging-live`)
 

@@ -1,7 +1,7 @@
 # TestingAgent fleet: start here
 
-TestingAgent is moving from one Fedora machine to a fleet: a Contabo VPS (control plane, `qa-clone`, T3
-sandbox, next to live staging), a Mac mini (device lab), a GCP telemetry VM and short-lived GCP load runners.
+TestingAgent is moving from one Fedora machine to a fleet: a Contabo VPS (control plane, `qa-clone`, next to
+T3 Code and live staging), a Mac mini (device lab), a GCP telemetry VM and short-lived GCP load runners.
 Each machine has its own agent that clones this repository and works by these documents. Agents can see
 only their own machine. These files are how they agree with each other.
 
@@ -97,7 +97,7 @@ For later sessions the same prompt works: the agent picks up from its `STATUS.md
 | Word | Meaning |
 |---|---|
 | Site | One machine (or machine group) with one agent and one slug, e.g. `contabo`. |
-| Zone | An isolated part of the Contabo host (A1 staging, A2 `qa-clone`, B T3, C TestingAgent, D shippers). |
+| Zone | A part of the Contabo host with one owner and one purpose (A1 staging, A2 `qa-clone`, B T3, C TestingAgent, D shippers). Zone B is not isolated from the others (D-16). |
 | Lane | A NepoLive backend that TestingAgent tests: `local`, `qa-clone`, `staging-live`, `production`. |
 | Data class | 0 = synthetic data (free models allowed); 1 = real tester data (DeepSeek only, D-13; never in an agent's context). |
 | Gate | The checklist that ends a wave. The owner decides when it passed. |

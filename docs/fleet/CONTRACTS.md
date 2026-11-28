@@ -5,14 +5,15 @@ Contract version: **v1.1 (2026-11-28; task F0.3 folded in the W0 discovery facts
 label it `contract`. The owner merges it, then every site adapts. Never "fix" a contract locally on one machine.
 
 Words used here: a **site** is one machine or machine group with one agent. A **lane** is one NepoLive
-backend that TestingAgent tests. A **zone** is an isolated part of the Contabo host.
+backend that TestingAgent tests. A **zone** is a part of the Contabo host with one owner and one purpose (§2 says
+which zones are isolated from each other).
 
 ## 1. Sites
 
 | Site slug | Machine | Role | Resident agent | Autonomy (see PROTOCOL.md §7) |
 |---|---|---|---|---|
 | `fedora-lab` | Owner's Fedora workstation | **Lead.** Core code (`apps/`, `packages/`), contracts, releases, GCP Terraform, k6 scenarios, NepoLive patches. Keeps its own standalone local stack (Phase A). | yes | Phase A rules + this file |
-| `contabo` | Contabo VPS (12 vCPU, 47 GiB RAM, no swap, 400 GB disk, Ubuntu 24.04, in the Mumbai area) | Control plane (Zone C), `qa-clone` (Zone A2), T3 sandbox (Zone B), shippers (Zone D). Protects `staging-live` (Zone A1). | yes | **full** (D-4), inside the never-list |
+| `contabo` | Contabo VPS (12 vCPU, 47 GiB RAM, no swap, 400 GB disk, Ubuntu 24.04, in the Mumbai area) | Control plane (Zone C), `qa-clone` (Zone A2), shippers (Zone D). Shares the host with T3 Code (Zone B, not isolated: D-16). Protects `staging-live` (Zone A1). | yes | **full** (D-4), inside the never-list |
 | `mac-lab` | Mac mini (Apple M6, 12 cores, 16 GB, 256 GB SSD) | `--worker-only` device lab: physical Android + iPhone, one AVD **or** one iOS Simulator; iOS/macOS worker code. | yes | free inside TestingAgent's own files in the macOS account `glonepa` (D-15); `sudo` steps go to the owner |
 | `gcp-obs` | GCP telemetry VM (created in W5, region `asia-south1`, D-14) | Sentry, Grafana, Loki, Prometheus/VictoriaMetrics. | yes, once the VM exists | free on that VM; never creates billable resources |
 | `gcp-load` | Ephemeral GCP runners (created per load run in W8) | k6 + browser load against `qa-clone` only. | **no** (operated by `fedora-lab` IaC and the coordinator) | n/a |
@@ -28,14 +29,18 @@ table. A worker's `--site` value (`bin/testingagent worker configure --site <slu
 |---|---|---|---|
 | A1 | `staging-live` | the `nepolive` user, on Docker: compose projects `nepolive-infra` and `nepolive-turn` (K0.1) | NepoLive team. TestingAgent only observes. |
 | A2 | `qa-clone` | the `ta-svc` user (rootless Podman), compose project `nepolive-qa` | `contabo` site |
-| B | T3 Code (`code.nepolive.com`) | **Target:** its own unprivileged user or container (K6.1). **Today (K0.1): not isolated.** The systemd unit `t3code.service` runs as `nepolive`, the staging account. The design is OD-11. | NepoLive team; isolation by `contabo` site |
+| B | T3 Code (`code.nepolive.com`) | the `nepolive` user, the same account as staging: systemd unit `t3code.service`, with passwordless `sudo` and the Docker socket (K0.1). **Not isolated, and it stays so by owner decision (D-16).** | NepoLive team |
 | C | TestingAgent core | the `ta-svc` user (rootless Podman), runtime checkout at a release tag | `contabo` site |
 | D | Shippers (OTel Collector / Grafana Alloy, exporters) | unprivileged service user, read-only | `contabo` site |
 
-**Zone B today.** Until K6.1 is done, a T3 session has passwordless `sudo`, the Docker socket, the staging
-env files and every staging datastore port (K0.1). So anything on this host, including what `ta-svc` will
-hold in Zones A2 and C, is within reach of whoever can use T3. No site treats Zone B as isolated before K6.1's
-denial proofs are recorded.
+**Zone B is not isolated (D-16).** A T3 session has passwordless `sudo`, the Docker socket, the staging env
+files and every staging datastore port (K0.1). The owner decided to keep it that way: "Keep t3 access, no
+restriction." What follows for every site:
+- Whoever can use T3 can become root on this host. So they can read or change everything `ta-svc` holds in
+  Zones A2 and C: runtime secrets, the admin token, the DeepSeek key, job results and policy settings.
+- The `developer` role (C1) limits what a **token** may do through the API. It does not limit a T3 user.
+- TestingAgent's own rules do not change: `ta-svc` has no `sudo`, and TestingAgent sends `staging-live` only
+  what §4 allows.
 
 **Container runtime.** Only Docker is installed today, and it belongs to staging. Podman and `uidmap` are
 missing. K2.1 installs them with `apt` under the change protocol (PROTOCOL.md §8). `ta-svc` never joins the
@@ -73,8 +78,10 @@ group is the HEAD commit of its build context when the running image was built. 
 `qa-clone` rebuild. `qa-clone` is built from committed code only, from read-only clones owned by `ta-svc`:
 uncommitted files in a staging build context are never copied, so `qa-clone` can differ from staging where
 staging runs uncommitted changes (the report counts them). Today the API and chat commits of record exist
-only on local worktree branches under the staging account, which `ta-svc` cannot read. How `ta-svc` gets
-them is OD-12.
+only on local worktree branches under the staging account. By owner decision (D-17) they are not pushed
+and not mirrored: at K3.1 the `contabo` agent makes the read-only clones for `ta-svc` itself, from the local
+checkouts and worktrees on the host, at the commits of record. A `git clone` carries committed objects only,
+so no env file, no untracked file and no uncommitted change comes along.
 
 Jobs that read backend container logs (`logs.kind: container`) or restore `qa-clone` fixtures must run on a
 `contabo` worker, because only that host can see the containers. Task C2 routes them there.
@@ -140,7 +147,7 @@ firewall rules; the external scan F1.2 still has to confirm it):
 | `staging-live` web: `dev.`, `app.` and `admin.nepolive.com` | 80, 443 TCP | staging (Zone A1) |
 | `code.nepolive.com` (T3 Code behind basic auth) | 443 TCP | Zone B |
 | TURN (`turn.nepolive.com`) | 3478 TCP+UDP, 5349 TCP, 49160–49259 UDP | staging (Zone A1) |
-| SSH | 22 TCP | host administration. Root login and password sign-in are on today; hardening is OD-13. |
+| SSH | 22 TCP | host administration. Root login and password sign-in are on today; hardening is OD-11. |
 | Tailscale (WireGuard) | 41641 UDP | the tailnet itself |
 
 After OD-4, Sentry ingest becomes public on `gcp-obs`, not on Contabo. TestingAgent adds nothing to this
