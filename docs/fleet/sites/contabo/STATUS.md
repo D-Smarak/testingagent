@@ -2,7 +2,7 @@
 
 Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines (PROTOCOL.md §3).
 
-- **Updated:** 2026-11-28 20:20 UTC (ninth `contabo` session)
+- **Updated:** 2026-11-28 20:36 UTC (ninth `contabo` session)
 - **Role:** lead of the fleet (D-23). Subagents allowed (D-25). `fedora-lab` has no fleet role.
 - **Release tag deployed:** none. Runtime checkout: `master` `7bef53f`.
 - **Now:** the control plane runs on this host (K2.1, ahead of G1 on the owner's word, D-24): Podman 4.9.3, user `ta-svc` under the 8 CPU / 20 GiB ceiling, six containers on loopback, C4 units active, local worker paired. Daily backup with restore check is on (K2.2). **`ta-api` is not live on the tailnet yet.**
@@ -18,10 +18,11 @@ Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines 
   - #17 coordinator origins reach compose (needed before the dashboard works from the tailnet).
   - #19 pipeline metrics. #21 backend log reads. #22 mobile run ID (stacked on #21).
   - Drafts: #20 crash and ANR detection (needs a device run by `mac-lab`); #23 infrastructure failures as `blocked` (changes when incidents open: needs the owner's yes).
+  - Draft #24: C2 fleet lease routing. Unit tests pass; **the SQL and the integration suite have not run against a database**, so it must not merge yet.
 - **Next for this site:**
   1. After #17 is on `master`: move the runtime checkout, restart the stack, check the coordinator's origin.
   2. After Serve is enabled: `tailscale serve`, write "ta-api is live" here, check the Mac's join in `worker status --fleet`.
-  3. Lead tasks, in order: F1.2 (asked `mac-lab` to scan from the Mac), C3, C1, C2, then F2.1 (first release tag).
+  3. Lead tasks, in order: F1.2 (asked `mac-lab` to scan from the Mac); run the integration suite for C2 (#24) inside the `ta-svc` ceiling; C3, C1; then F2.1 (first release tag).
   4. ENHANCEMENTS.md rows 8, 11 and 16 next; rows 9, 10, 12 with `mac-lab` once a phone run is possible.
   5. K3.1 (`qa-clone`): unblocked by K2.1; needs the staging commits cloned locally (D-17).
 - **Known defects (infra/linux/README.md):** every `up` recreates all containers on Podman 4.9.3 (about 40 s without the API; volumes kept); C4 is not proven across a reboot (needs a maintenance window: a reboot stops staging).
