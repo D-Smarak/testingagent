@@ -25,6 +25,10 @@ def stage(repo: str, target: str, package: str, platform: str = 'android') -> st
     pattern = PACKAGE if platform == 'android' else re.compile(r'^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$')
     if platform not in ('android', 'ios') or not pattern.fullmatch(package):
         raise ValueError('Invalid mobile bundle identifier')
+    if not hasattr(tarfile, 'data_filter'):
+        # The export below relies on tarfile's 'data' filter to refuse links and paths that leave the target.
+        raise RuntimeError(f'stage-flutter.py needs Python 3.12 or newer (or a 3.9-3.11 security release that has tarfile.data_filter) for safe extraction; this is {sys.version.split()[0]}. '
+                           'Put a newer python3 first on PATH.')
     git = ['git', '-C', repo]
     revision = subprocess.check_output([*git, 'rev-parse', 'HEAD'], text=True).strip()
     records = subprocess.check_output([*git, 'ls-tree', '-r', '-z', revision]).split(b'\0')

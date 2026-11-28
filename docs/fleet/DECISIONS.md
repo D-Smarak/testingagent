@@ -33,12 +33,13 @@ when the task that needs them is next.
 | D-19 | 2026-11-28 | **This repository is public, on purpose** (owner: "Public is intended"). What is already in git stays. From now on no site writes a weakness of a live host into git, a PR or a handoff; it goes to the git-ignored evidence folder and the PR only says that a finding exists and where (PROTOCOL.md §3). |
 | D-20 | 2026-11-28 | **Site agents may merge.** Owner's words, asked for the merging rule: "merge with full access". The agents keep using the owner's own GitHub account on each machine; the narrower credential of README.md §3.1 step 4 is not wanted. `fedora-lab`'s reading, which every site follows unless the owner corrects it: an agent merges its own PRs into `master` when the checks in PROTOCOL.md §5 hold; a cross-path PR after the owning site agreed in the PR; a `contract` PR is merged by `fedora-lab`. Unchanged: no direct push to `master`, no force-push of shared branches, no deleting other sites' branches, NepoLive repositories are never pushed. A PR that records an owner decision quotes the owner's words. |
 | D-21 | 2026-11-28 | **Mac mini hardware:** it runs **without a UPS** (accepted), and the owner attaches the 1 TB HDD later (owner chose "HDD yes, UPS no"). Until the HDD is there, cold archives stay on the SSD and the 40 GB free floor still applies. |
+| D-22 | 2026-11-28 | **iOS bundle IDs: `com.nepolive.nepoLive.dev` and `com.nepolive.nepoLive.stg`** (owner's answer to OD-3 in the `mac-lab` session, reported by `mac-lab`: ".dev / .stg suffixes"). They exist only on a local, never-pushed NepoLive branch (`docs/NEPOLIVE_CHANGES.md` §2). Also approved: Xcode automatic signing under the project's existing team for the dev build, and installing that build on the lab's iPhone 11. `com.nepolive.nepoLive` is the production bundle ID and stays prohibited. Which ID TestFlight uses is still open (OD-3). |
 
 ## Open
 
 | # | Decision needed | Safe default until answered | Who asks, and when |
 |---|---|---|---|
-| OD-3 | iOS `dev`/`stg` bundle IDs, which one TestFlight uses, signing details (D-11). | iOS allowlist empty; iOS refused. | `mac-lab`, at M4.5 |
+| OD-3 | Which iOS bundle ID TestFlight uses (the rest of OD-3 is answered: D-22). | No TestFlight build is installed, launched or replaced by any agent. | `mac-lab`, when a task needs a TestFlight build |
 | OD-4 | Public hostname for error-report ingest from real TestFlight phones (they are not on the tailnet). | Only server and `qa-clone` telemetry, over the tailnet. | `gcp-obs`, at T5.1 |
 | OD-5 | Who adopts TestingAgent-prepared NepoLive patches (telemetry tags, correlation logging) into staging, and how. | Patches stay on local `testingagent/phase-b-<topic>` branches; deployed to `qa-clone` only. | `fedora-lab`, at F5.2 |
 | OD-6 | Canary accounts on `staging-live`: who creates them, how many, which roles. | No authenticated TestingAgent checks on `staging-live`. | `fedora-lab`, at F7.1 |

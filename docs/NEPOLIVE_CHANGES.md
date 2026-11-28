@@ -3,7 +3,7 @@
 This is the handoff record for the NepoLive-working agent. It lists every change TestingAgent made to NepoLive repositories, with the owner's approval. NepoLive repos are otherwise read-only inputs.
 
 Rules for these changes:
-- They live only on local `testingagent/phase-a-<topic>` branches. They are **never pushed**.
+- They live only on local `testingagent/phase-a-<topic>` branches (Phase B: `testingagent/phase-b-<topic>`, D-6). They are **never pushed**.
 - They are made in TestingAgent-owned git worktrees under `.state/worktrees/`, so the owner's NepoLive working trees and uncommitted work are never touched.
 - Merging, rebasing or porting a change is the NepoLive owner's decision.
 
@@ -49,6 +49,23 @@ Rules for these changes:
 
 **If NepoLive adopts it:** cherry-pick `38996b0d`. It is inert until someone sets `TESTINGAGENT_CORRELATION_LOGGING=1`. If the logging config is restructured later, keep the filter on every handler that uses the `verbose` formatter. Otherwise `{testingagent_run}` will be missing from records and logging will raise a formatting error.
 
+## 2. iOS dev bundle ID (2026-11-28)
+
+Recorded by `fedora-lab` from the `mac-lab` handoff `20261128-1850-mac-lab-to-fedora-lab-ios-od3-and-findings.md`. The change and its evidence are on the Mac; `fedora-lab` has not seen the branch.
+
+| | |
+|---|---|
+| Repo | `Nepolive-Flutter` |
+| Branch | `testingagent/phase-b-ios-bundle-ids`, one commit `d7c11a57` on top of `main` `c97c121b` |
+| Worktree | `testingagent/.state/worktrees/nepolive-flutter-ios-bundle-ids` on `mac-lab` (a local clone; the owner's checkout is untouched) |
+| Approved | Owner, 2026-11-28 (OD-3, now D-22 in `docs/fleet/DECISIONS.md`: ".dev / .stg suffixes") |
+
+**Why:** every iOS configuration built `com.nepolive.nepoLive`, the production bundle ID, so a dev build could replace the production app on a phone.
+
+**What changed:** `ios/Runner.xcodeproj/project.pbxproj`, the 6 `*-dev` build configurations: Runner → `com.nepolive.nepoLive.dev`, RunnerTests → `com.nepolive.nepoLive.dev.RunnerTests`. The prod and prod_phase1 configurations are unchanged. A `stg` iOS scheme does not exist yet.
+
+**If NepoLive adopts it:** cherry-pick `d7c11a57`. For push on dev builds, add the `.dev` App ID's capabilities (push, Sign in with Apple, associated domains) to the Firebase and APNs setup.
+
 ## Leads found by TestingAgent (not changed; for the NepoLive owner to decide)
 
 Ordered by severity. Evidence is in TestingAgent's `.state/reports/phase-a/` (dossier, wave-2, final).
@@ -59,3 +76,4 @@ Ordered by severity. Evidence is in TestingAgent's `.state/reports/phase-a/` (do
 4. **Admin client storage.** Auth tokens are stored in `localStorage` (`interceptors.ts:318`). The Admin app sends no Content-Security-Policy, and some icon buttons have no accessible name (axe).
 5. **Debug overlay on the Admin sign-in page.** A "Connection Status" panel ("Server Reachable ❌ / Disconnected") overlaps the logo. It also changes the page every second, which made TestingAgent's explorer loop (fixed on TestingAgent's side).
 6. **Fuzzing:** 43 `fuzz-server-error` (P1) results, for example `POST /api/v1/ecom/apply-vendor/` and `POST /api/v1/ecom/vendors/calculate-delivery-fee/`. These are 500s under schema-generated input.
+7. **Every app flavor calls staging.** `lib/api/endpoints.dart` in `Nepolive-Flutter` sets `kUrlBase`, `kUrlBaseDev`, `kUrlBaseStg` and the WebSocket URLs to `https://dev.nepolive.com`, so a `dev` build and a `stg` build both talk to `staging-live` (found by `mac-lab`, 2026-11-28). TestingAgent builds replace the origin with its own overlay; nothing was changed in NepoLive.

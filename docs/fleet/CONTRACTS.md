@@ -66,7 +66,8 @@ lower the ceiling. Raising it needs a contract PR.
 How the `qa-clone` origin works everywhere:
 - On Contabo, `qa-clone` nginx listens on `127.0.0.1:9443` with a TestingAgent-generated `localhost` certificate whose SHA-256 is pinned in the environment (`tls.pinnedSha256`), just like `local`.
 - On every other worker host (`mac-lab`, optionally `fedora-lab`), a supervised **TCP (layer 4, TLS passthrough)** forward listens on `127.0.0.1:9443` and connects to the `qa-clone` tailnet endpoint (§5). TLS still terminates at `qa-clone` nginx, so the pin still holds.
-- Phones reach it the way they reach `local` today: the worker runs `adb reverse tcp:9443 tcp:9443` through `DeviceBroker` (`packages/worker/src/engines/flutter/mobile.ts`). No phone joins the tailnet and no phone setting changes.
+- Android phones reach it the way they reach `local` today: the worker runs `adb reverse tcp:9443 tcp:9443` through `DeviceBroker` (`packages/worker/src/engines/flutter/mobile.ts`). No phone joins the tailnet and no phone setting changes.
+- **iPhones: not defined yet.** An iOS Simulator shares the Mac's loopback, so `localhost:9443` works there. A physical iPhone has no counterpart to `adb reverse`, so `localhost` on the phone does not reach the Mac. Task C6 has to choose the path and bring it here as a contract PR. Until then no agent launches a NepoLive iOS build on a physical iPhone: the app's own origin is `staging-live`.
 - Flutter builds for `qa-clone` bake `TA_ORIGIN=https://localhost:9443` (`targets/nepolive/flutter/local-origin.patch`).
 - Port `9443` is reserved for `qa-clone` on every fleet host. Port `8443` stays reserved for `local`.
 
