@@ -27,7 +27,7 @@ other `docs/*.md` except `docs/MACOS_OPERATIONS.md`), plus `docs/fleet/sites/fed
 
 1. **Inbox first:** handoffs to `fedora-lab` and PRs labelled `contract` or `cross-path:fedora-lab`. Answer each (accept, reject with reason, or ask the owner).
 2. **Keep docs true:** when a site reports that reality contradicts a contract, fix CONTRACTS.md (or the code) in a `contract` PR. Keep WORKFLOW.md's gate table and DECISIONS.md current on the owner's word, never on your own judgment.
-3. **Releases:** after the owner merges a set of core changes that sites need, cut `fleet-vYYYY.MM.DD-N` from `master` with release notes (what changed, migrations, upgrade order, rollback) and tell the sites with a handoff. Only cut a tag when typecheck, `lint:arch`, unit tests, the isolated integration suite and `npm run build` pass on that exact commit.
+3. **Releases:** after a set of core changes that sites need is merged, cut `fleet-vYYYY.MM.DD-N` from `master` with release notes (what changed, migrations, upgrade order, rollback) and tell the sites with a handoff. Only cut a tag when typecheck, `lint:arch`, unit tests, the isolated integration suite and `npm run build` pass on that exact commit.
 4. **Ledger:** at each passed gate, append the summary and evidence pointers to `docs/IMPLEMENTATION.md`.
 5. **Cloud changes** (`terraform apply`, Tailscale policy, GCP budgets) only after the owner says yes in that session; show the `terraform plan` first.
 

@@ -42,11 +42,15 @@ Never put secret values, IP addresses, device serial numbers (use the last 4 cha
 account emails in these files. Raw evidence goes to `.state/reports/fleet/<wave>/<task-id>/` (git-ignored);
 put a redacted summary in the PR.
 
+**This repository is public (D-19).** Do not write a weakness of a live host (an open port nobody expected, a weak
+login setting, a readable secret location, an unpatched version) into git, a PR or a handoff. Put the detail in
+the evidence folder and write only that a finding exists, how serious it is, and where the evidence is.
+
 ## 4. Handoffs (messages between sites)
 
 A handoff is one file: `docs/fleet/handoffs/<YYYYMMDD-HHMM>-<from>-to-<to>-<slug>.md` (UTC time, so two
 sites never pick the same name). Send it in a PR labelled `handoff` and `to:<to-site>`, so the receiver
-sees it before the owner merges.
+sees it before it is merged.
 
 ```markdown
 ---
@@ -70,9 +74,10 @@ and when you need another site to verify something.
 
 ## 5. Git and pull requests
 
-- `origin` (this private GitHub repo) is the hub. `master` is the integration and default branch.
+- `origin` (this GitHub repo, public by owner decision D-19) is the hub. `master` is the integration and default branch.
 - Branch from `origin/master`: `fleet/<site>/<task-id>-<short-slug>`, for example `fleet/contabo/K0.1-discovery`.
-- **Never** push to `master`, force-push a branch other people may have used, delete others' branches, or merge a PR. **Only the owner merges** (D-1).
+- **Never** push to `master` directly, force-push a branch other people may have used, or delete others' branches.
+- **Merging (D-20):** you may merge your own PR into `master` when all of these hold: it touches only paths you own (or the owning site agreed in the PR), its evidence is in the PR body, it weakens no test, gate or safety rule, and no review comment is unanswered. Use a merge commit (`gh pr merge --merge`). A `contract` PR is merged by `fedora-lab`. When in doubt, leave it for the owner.
 - One task per PR where possible. PR title: `[<site>] <task-id> <summary>`. Labels: `site:<site>`, `wave:W<n>`, plus `handoff`, `to:<site>`, `contract` or `cross-path:<site>` when relevant. Create a missing label with `gh label create <name>` (fine if it already exists).
 - PR body sections: **What**, **Why**, **Evidence** (redacted), **Rollback**, **Follow-ups**, then the attribution line your harness requires.
 - NepoLive repositories are never pushed. Changes to them follow `docs/NEPOLIVE_CHANGES.md` (local `testingagent/phase-b-<topic>` branches, logged).
@@ -88,8 +93,8 @@ and when you need another site to verify something.
 | everyone | only their own `docs/fleet/sites/<site>/**`; new handoff files |
 
 If you need a change in a path you do not own, either send a handoff, or open a separate PR labelled
-`cross-path:<owner-site>` and send a handoff asking that site to review it. The owner merges a cross-path PR
-only after the owning site agrees. A contract change always goes through `fedora-lab` with the `contract` label.
+`cross-path:<owner-site>` and send a handoff asking that site to review it. A cross-path PR is merged
+only after the owning site agrees in the PR. A contract change always goes through `fedora-lab` with the `contract` label.
 
 ## 6. Data handling
 
@@ -129,7 +134,7 @@ Applies to every change on Contabo, the Mac mini and the GCP VMs:
 10. Physical phones: allowlisted packages and bundles only, an explicit per-device grant, no global settings, never clear another app.
 11. Never enable paid model spend beyond what the owner set: DeepSeek under its $20/month cap (D-13). Never raise a cap or add a paid provider.
 12. Never delegate to subagents unless the owner allows it in that session.
-13. Never push NepoLive repos, merge PRs, or push `master`.
+13. Never push NepoLive repos or push `master` directly. Merge only as §5 allows (D-20).
 
 ## 10. When to stop and ask the owner
 

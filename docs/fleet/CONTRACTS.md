@@ -1,8 +1,8 @@
 # Fleet contracts (cross-site interfaces)
 
-Contract version: **v1.1 (2026-11-28; task F0.3 folded in the W0 discovery facts)**. The things in this file are **what** every site must provide or respect.
+Contract version: **v1.2 (2026-11-28; F0.3 discovery facts, then owner answers D-18 to D-21)**. The things in this file are **what** every site must provide or respect.
 **How** to build them is up to each site's agent. To change a contract, open a PR that edits this file and
-label it `contract`. The owner merges it, then every site adapts. Never "fix" a contract locally on one machine.
+label it `contract`. `fedora-lab` merges it (D-20), then every site adapts. Never "fix" a contract locally on one machine.
 
 Words used here: a **site** is one machine or machine group with one agent. A **lane** is one NepoLive
 backend that TestingAgent tests. A **zone** is a part of the Contabo host with one owner and one purpose (§2 says
@@ -66,7 +66,8 @@ lower the ceiling. Raising it needs a contract PR.
 How the `qa-clone` origin works everywhere:
 - On Contabo, `qa-clone` nginx listens on `127.0.0.1:9443` with a TestingAgent-generated `localhost` certificate whose SHA-256 is pinned in the environment (`tls.pinnedSha256`), just like `local`.
 - On every other worker host (`mac-lab`, optionally `fedora-lab`), a supervised **TCP (layer 4, TLS passthrough)** forward listens on `127.0.0.1:9443` and connects to the `qa-clone` tailnet endpoint (§5). TLS still terminates at `qa-clone` nginx, so the pin still holds.
-- Phones reach it the way they reach `local` today: the worker runs `adb reverse tcp:9443 tcp:9443` through `DeviceBroker` (`packages/worker/src/engines/flutter/mobile.ts`). No phone joins the tailnet and no phone setting changes.
+- Android phones reach it the way they reach `local` today: the worker runs `adb reverse tcp:9443 tcp:9443` through `DeviceBroker` (`packages/worker/src/engines/flutter/mobile.ts`). No phone joins the tailnet and no phone setting changes.
+- **iPhones: not defined yet.** An iOS Simulator shares the Mac's loopback, so `localhost:9443` works there. A physical iPhone has no counterpart to `adb reverse`, so `localhost` on the phone does not reach the Mac. Task C6 has to choose the path and bring it here as a contract PR. Until then no agent launches a NepoLive iOS build on a physical iPhone: the app's own origin is `staging-live`.
 - Flutter builds for `qa-clone` bake `TA_ORIGIN=https://localhost:9443` (`targets/nepolive/flutter/local-origin.patch`).
 - Port `9443` is reserved for `qa-clone` on every fleet host. Port `8443` stays reserved for `local`.
 
@@ -119,6 +120,10 @@ and uses Tailscale's built-in `tests` section to assert every allow **and** ever
 | `tag:gcp-load` | `qa-clone-tailnet`, `tag:gcp-obs` metrics write | `ta-api`, `ta-webhook`, `tag:mac-worker`, every other Contabo port |
 | `tag:fedora-lab` (if it joins) | same as `group:owner` | — |
 
+The exact ports for each row are in `infra/fleet/tailscale/policy.hujson`. In its first version, "read-only query
+ports" on `gcp-obs` means `obs-sentry` (443) and `obs-grafana` (3000), and "metrics write" means `obs-otlp`
+(4317, 4318). Other query ports are added by a contract PR when T5.1 needs them.
+
 Because Tailscale rules work per host and port, each Contabo service gets its **own tailnet port** through
 `tailscale serve`. Endpoint registry (logical name → value). Configs and code always use the logical name's
 value from here, never a raw IP. The Contabo node is `vmi3696173.tail27ad8b.ts.net` (K0.1). Two placeholders
@@ -147,7 +152,7 @@ firewall rules; the external scan F1.2 still has to confirm it):
 | `staging-live` web: `dev.`, `app.` and `admin.nepolive.com` | 80, 443 TCP | staging (Zone A1) |
 | `code.nepolive.com` (T3 Code behind basic auth) | 443 TCP | Zone B |
 | TURN (`turn.nepolive.com`) | 3478 TCP+UDP, 5349 TCP, 49160–49259 UDP | staging (Zone A1) |
-| SSH | 22 TCP | host administration. Root login and password sign-in are on today; hardening is OD-11. |
+| SSH | 22 TCP | host administration. Stays as it is by owner decision (D-18); no agent changes it. |
 | Tailscale (WireGuard) | 41641 UDP | the tailnet itself |
 
 After OD-4, Sentry ingest becomes public on `gcp-obs`, not on Contabo. TestingAgent adds nothing to this
