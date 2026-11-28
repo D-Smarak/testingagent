@@ -1,20 +1,100 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {ago, v2Projects} from '../api.ts';
-import {Badge, Scroll} from '../components.tsx';
+import {ago, humanEngine, parseDeviceInfo, v2Projects} from '../api.ts';
+import {Badge, EmptyState, Scroll} from '../components.tsx';
+import {
+  IconAlert,
+  IconBug,
+  IconCheckSquare,
+  IconCode,
+  IconFilm,
+  IconPhone,
+  IconPlay,
+  IconSearch,
+  IconShield,
+  IconSliders,
+  IconSparkles,
+  IconTerminal,
+} from '../icons.tsx';
 
-const LAUNCH_ENGINES = [
-  {id: 'mobile-explore', label: 'mobile-explore · Autonomous Mobile Explorer', kind: 'flutter', device: true},
-  {id: 'api-coverage', label: 'api-coverage · Full OpenAPI Sweep', kind: 'api', device: false},
-  {id: 'android-profile', label: 'android-profile · Frame / Memory / CPU Profile', kind: 'flutter', device: true},
-  {id: 'mobile-flow', label: 'mobile-flow · Deterministic Mobile Flow', kind: 'flutter', device: true},
-  {id: 'web', label: 'web · Multi-Viewport Web & A11y Probe', kind: 'web', device: false},
-  {id: 'api-contract', label: 'api-contract · OpenAPI Contract Check', kind: 'api', device: false},
-  {id: 'api-authz', label: 'api-authz · Role & AuthZ Matrix', kind: 'api', device: false},
-  {id: 'flutter-test', label: 'flutter-test · Widget & Unit Suite', kind: 'flutter', device: false},
-  {id: 'flutter-build', label: 'flutter-build · Build & Verify Local APK', kind: 'flutter', device: false},
-] as const;
+type PresetItem = {
+  id: string;
+  title: string;
+  subtitle: string;
+  kind: 'flutter' | 'web' | 'api' | 'model';
+  device: boolean;
+  icon: React.ReactNode;
+};
+
+const QUICK_PRESETS: readonly PresetItem[] = [
+  {
+    id: 'mobile-explore',
+    title: 'Explore Mobile App',
+    subtitle: 'Auto-picks your connected phone & latest APK build',
+    kind: 'flutter',
+    device: true,
+    icon: <IconPhone size={18} />,
+  },
+  {
+    id: 'web',
+    title: 'Check Web Pages',
+    subtitle: 'Tests desktop & mobile web views for errors & a11y',
+    kind: 'web',
+    device: false,
+    icon: <IconCode size={18} />,
+  },
+  {
+    id: 'api-coverage',
+    title: 'Check All APIs',
+    subtitle: 'Sweeps every live OpenAPI endpoint safely',
+    kind: 'api',
+    device: false,
+    icon: <IconTerminal size={18} />,
+  },
+  {
+    id: 'ux-review',
+    title: 'Visual UX Audit',
+    subtitle: 'Checks recent screenshots for broken or clipped UI',
+    kind: 'model',
+    device: false,
+    icon: <IconSparkles size={18} />,
+  },
+  {
+    id: 'mobile-flow',
+    title: 'Run Mobile Flow',
+    subtitle: 'Replays a scripted mobile journey on device',
+    kind: 'flutter',
+    device: true,
+    icon: <IconPlay size={18} />,
+  },
+];
+
+type MoreEngineItem = {
+  id: string;
+  kind: 'flutter' | 'web' | 'api' | 'websocket' | 'model' | 'source';
+  device: boolean;
+};
+
+const MORE_ENGINES: readonly MoreEngineItem[] = [
+  {id: 'flutter-build', kind: 'flutter', device: false},
+  {id: 'flutter-test', kind: 'flutter', device: false},
+  {id: 'android-profile', kind: 'flutter', device: true},
+  {id: 'diagnose', kind: 'model', device: false},
+  {id: 'investigate', kind: 'model', device: false},
+  {id: 'api-contract', kind: 'api', device: false},
+  {id: 'api-authz', kind: 'api', device: false},
+  {id: 'api-fuzz', kind: 'api', device: false},
+  {id: 'api-race', kind: 'api', device: false},
+  {id: 'ws-auth', kind: 'websocket', device: false},
+  {id: 'ws-scenario', kind: 'api', device: false},
+  {id: 'static-analysis', kind: 'source', device: false},
+  {id: 'apk-audit', kind: 'flutter', device: false},
+  {id: 'repo-secrets', kind: 'source', device: false},
+  {id: 'image-scan', kind: 'source', device: false},
+  {id: 'infra-security', kind: 'source', device: false},
+];
 
 const DEVICE_ENGINE_SET = new Set(['mobile-explore', 'mobile-flow', 'android-profile', 'maestro', 'artemis', 'install']);
+const REPLAYABLE_ENGINES = new Set(['mobile-explore', 'mobile-flow', 'web', 'ux-review']);
 const OBSERVE_ENGINE_SET = new Set([
   'web',
   'api-contract',
@@ -28,80 +108,183 @@ const OBSERVE_ENGINE_SET = new Set([
   'playwright',
 ]);
 
-function isConnectedDevice(d: any) {
-  return Date.now() - new Date(d.last_seen).getTime() < 60000 && d.info?.status === 'connected';
+function deviceInfoOf(d: any) {
+  return parseDeviceInfo({
+    ...d,
+    status: d?.status ?? d?.info?.status,
+    info: {
+      ...(d?.info ?? {}),
+      avd_name: d?.info?.avd_name ?? d?.avd_name,
+    },
+  });
+}
+
+function engineCategory(engine?: string | null): 'Mobile' | 'Web' | 'API' | 'UX' | 'Analysis' {
+  switch (engine) {
+    case 'mobile-explore':
+    case 'mobile-flow':
+    case 'flutter-build':
+    case 'flutter-test':
+    case 'android-profile':
+    case 'maestro':
+    case 'artemis':
+    case 'install':
+    case 'apk-audit':
+      return 'Mobile';
+    case 'web':
+    case 'playwright':
+      return 'Web';
+    case 'api-coverage':
+    case 'api-contract':
+    case 'api-authz':
+    case 'api-fuzz':
+    case 'api-race':
+    case 'ws-auth':
+    case 'ws-scenario':
+      return 'API';
+    case 'ux-review':
+      return 'UX';
+    default:
+      return 'Analysis';
+  }
+}
+
+function formatLiveStep(stepEvent: any): string {
+  const payload = stepEvent?.data?.data ?? stepEvent?.data ?? stepEvent ?? {};
+  const parts: string[] = [];
+  if (typeof payload.index === 'number') parts.push(`Step #${payload.index + 1}`);
+  if (payload.phase) parts.push(String(payload.phase));
+  if (payload.route) parts.push(String(payload.route));
+  if (payload.action) parts.push(String(payload.action));
+  if (payload.note) parts.push(String(payload.note));
+  if (payload.cacheHit) parts.push('cache hit');
+  if (payload.healed) parts.push('auto-healed');
+  return parts.length ? parts.join(' · ') : 'Running…';
 }
 
 export function Runs({
   data,
+  projectName,
+  live,
+  openRun,
   open,
   openReplay,
   action,
   api,
 }: {
   data: any;
-  open: (id: string) => void;
+  projectName?: string;
+  live?: {connected: boolean; steps: Record<string, any[]>};
+  openRun?: (id: string) => void;
+  open?: (id: string) => void;
   openReplay?: (id: string) => void;
   action: (fn: () => Promise<any>, opts?: {rethrow?: boolean}) => Promise<void> | void;
   api: (u: string, b?: unknown, m?: string) => Promise<any>;
 }) {
+  const handleOpenRun = openRun ?? open ?? (() => {});
   const v2 = v2Projects(data.projects ?? []);
-  const projectList = v2.length ? v2 : (data.projects ?? []);
-  const [projectId, setProjectId] = useState<string>(projectList[0]?.id ?? '');
-  const [environment, setEnvironment] = useState<string>('local');
-  const [engine, setEngine] = useState<string>('mobile-explore');
-  const [strategy, setStrategy] = useState<'rule' | 'fast-check' | 'ai'>('rule');
-  const [persona, setPersona] = useState<'default' | 'first-time-user' | 'unicode-a11y' | 'impatient-buyer' | 'edge-input'>('default');
-  // M7: AVD-only display override (ignored and recorded as skipped on physical phones) and System One mode.
-  const [displayOverride, setDisplayOverride] = useState<'persona' | 'off' | '1.3' | '2.0' | '2.0-dark' | 'dark'>('persona');
-  const [systemOneMode, setSystemOneMode] = useState<'shadow' | 'off' | 'act'>('shadow');
-  const [sweepAllRoutes, setSweepAllRoutes] = useState<boolean>(false);
-  const [autoUxReview, setAutoUxReview] = useState<boolean>(false);
-  const [adaptabilityPass, setAdaptabilityPass] = useState<boolean>(false);
-  const [faultProfile, setFaultProfile] = useState<'none' | 'slow-3g' | 'http-500' | 'timeout'>('none');
-  const [selectedMissionIds, setSelectedMissionIds] = useState<string[]>([]);
-  const [maxSteps, setMaxSteps] = useState<number>(40);
-  const [pinnedSha256, setPinnedSha256] = useState<string>('');
-  const [deviceId, setDeviceId] = useState<string>('');
-  const [targetId, setTargetId] = useState<string>('');
-  const [selectedBuildKey, setSelectedBuildKey] = useState<string>('');
-  const [profileOp, setProfileOp] = useState<'observe' | 'cold-start'>('observe');
-  const [launchNotice, setLaunchNotice] = useState<{id: string; engine: string} | null>(null);
-  const [launchError, setLaunchError] = useState<string>('');
+  const projectList: any[] = v2.length ? v2 : (data.projects ?? []);
+
+  const [projectId, setProjectId] = useState<string>(() => {
+    const byName = projectName ? projectList.find((p: any) => p.name === projectName) : null;
+    return byName?.id ?? projectList[0]?.id ?? '';
+  });
 
   useEffect(() => {
-    if (!projectId && projectList[0]?.id) setProjectId(projectList[0].id);
-  }, [projectList.length]);
+    if (projectName) {
+      const matched = projectList.find((p: any) => p.name === projectName);
+      if (matched?.id && matched.id !== projectId) setProjectId(matched.id);
+    } else if (!projectId && projectList[0]?.id) {
+      setProjectId(projectList[0].id);
+    }
+  }, [projectName, projectList, projectId]);
 
   const selectedProject = useMemo(
     () => (data.projects ?? []).find((p: any) => p.id === projectId) ?? projectList[0] ?? null,
     [data.projects, projectId, projectList],
   );
 
+  const projectById = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const p of data.projects ?? []) map.set(p.id, p);
+    return map;
+  }, [data.projects]);
+
+  const [engine, setEngine] = useState<string>('mobile-explore');
+  const [environment, setEnvironment] = useState<string>('local');
+  const [targetId, setTargetId] = useState<string>('');
+  const [deviceId, setDeviceId] = useState<string>('');
+  const [selectedBuildKey, setSelectedBuildKey] = useState<string>('');
+
+  // Advanced engineering controls
+  const [strategy, setStrategy] = useState<'rule' | 'fast-check' | 'ai'>('rule');
+  const [persona, setPersona] = useState<'default' | 'first-time-user' | 'unicode-a11y' | 'impatient-buyer' | 'edge-input'>('default');
+  const [displayOverride, setDisplayOverride] = useState<'persona' | 'off' | '1.3' | '2.0' | '2.0-dark' | 'dark'>('persona');
+  const [systemOneMode, setSystemOneMode] = useState<'shadow' | 'off' | 'act'>('shadow');
+  const [maxSteps, setMaxSteps] = useState<number>(40);
+  const [maxMinutes, setMaxMinutes] = useState<number>(6);
+  const [sweepAllRoutes, setSweepAllRoutes] = useState<boolean>(false);
+  const [autoUxReview, setAutoUxReview] = useState<boolean>(false);
+  const [adaptabilityPass, setAdaptabilityPass] = useState<boolean>(false);
+  const [faultProfile, setFaultProfile] = useState<'none' | 'slow-3g' | 'http-500' | 'timeout'>('none');
+  const [selectedMissionIds, setSelectedMissionIds] = useState<string[]>([]);
+  const [pinnedSha256, setPinnedSha256] = useState<string>('');
+  const [customBuildJobId, setCustomBuildJobId] = useState<string>('');
+  const [flowPath, setFlowPath] = useState<string>('');
+  const [question, setQuestion] = useState<string>('');
+  const [profileOp, setProfileOp] = useState<'observe' | 'cold-start'>('observe');
+  const [wsScenario, setWsScenario] = useState<string>('');
+
+  const [launchNotice, setLaunchNotice] = useState<{id: string; engine: string} | null>(null);
+  const [launchError, setLaunchError] = useState<string>('');
+  const [submitting, setSubmitting] = useState(false);
+
+  // History filters
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'passed' | 'failed' | 'running' | 'blocked'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'Mobile' | 'Web' | 'API' | 'UX' | 'Analysis'>('all');
+
   const projectEnvs = useMemo(() => {
-    const envs = (data.environments ?? []).filter((e: any) => !projectId || e.project_id === projectId);
+    const envs = (data.environments ?? []).filter((e: any) => !selectedProject?.id || e.project_id === selectedProject.id);
     if (envs.length) return envs;
     const cfgEnvs = selectedProject?.config?.environments ?? [];
     if (cfgEnvs.length) return cfgEnvs;
     return [{id: 'local', name: 'local', kind: 'local'}];
-  }, [data.environments, projectId, selectedProject]);
+  }, [data.environments, selectedProject]);
 
   useEffect(() => {
-    const fallbackEnv = projectEnvs.find((e: any) => e.kind === 'local') ?? projectEnvs.find((e: any) => e.kind !== 'production') ?? projectEnvs[0];
+    const fallbackEnv =
+      projectEnvs.find((e: any) => e.kind === 'local') ??
+      projectEnvs.find((e: any) => e.kind !== 'production') ??
+      projectEnvs[0];
     if (fallbackEnv && !projectEnvs.some((e: any) => e.name === environment && e.kind !== 'production')) {
       setEnvironment(fallbackEnv.name);
     }
   }, [projectEnvs, environment]);
 
-  const engineMeta = LAUNCH_ENGINES.find(e => e.id === engine) ?? LAUNCH_ENGINES[0];
+  const engineMeta = useMemo(() => {
+    const p = QUICK_PRESETS.find(x => x.id === engine);
+    if (p) return {id: p.id, kind: p.kind, device: p.device};
+    const m = MORE_ENGINES.find(x => x.id === engine);
+    if (m) return m;
+    return {id: engine, kind: 'model' as const, device: DEVICE_ENGINE_SET.has(engine)};
+  }, [engine]);
+
   const needsDevice = DEVICE_ENGINE_SET.has(engine);
+  const needsBuild = engine === 'mobile-explore' || engine === 'mobile-flow' || engine === 'apk-audit';
 
   const matchingTargets = useMemo(() => {
     const targets: any[] = selectedProject?.config?.targets ?? [];
+    if (engine === 'ws-auth') {
+      return targets.filter(
+        (t: any) => (t.kind === 'websocket' || t.kind === 'api') && (!t.environment || t.environment === environment),
+      );
+    }
+    if (engineMeta.kind === 'model' || engineMeta.kind === 'source') return [];
     return targets.filter(
       (t: any) => t.kind === engineMeta.kind && (!t.environment || t.environment === environment),
     );
-  }, [selectedProject, engineMeta.kind, environment]);
+  }, [selectedProject, engine, engineMeta.kind, environment]);
 
   useEffect(() => {
     if (matchingTargets.length && !matchingTargets.some(t => t.id === targetId)) {
@@ -109,7 +292,7 @@ export function Runs({
     } else if (!matchingTargets.length && targetId) {
       setTargetId('');
     }
-  }, [matchingTargets]);
+  }, [matchingTargets, targetId]);
 
   const devices: any[] = data.devices ?? [];
   useEffect(() => {
@@ -117,18 +300,18 @@ export function Runs({
     if (deviceId && devices.some(d => d.id === deviceId)) return;
     const preferred =
       (engine === 'android-profile'
-        ? devices.find(d => d.kind === 'emulator' && String(d.avd_name ?? '').startsWith('ta-') && isConnectedDevice(d))
+        ? devices.find(d => d.kind === 'emulator' && String(d.avd_name ?? '').startsWith('ta-') && deviceInfoOf(d).connected)
         : null) ??
-      devices.find(d => isConnectedDevice(d)) ??
+      devices.find(d => deviceInfoOf(d).connected && (d.grants?.length ?? 0) > 0) ??
+      devices.find(d => deviceInfoOf(d).connected) ??
       devices[0];
     if (preferred?.id) setDeviceId(preferred.id);
-  }, [needsDevice, engine, devices.length]);
+  }, [needsDevice, engine, devices, deviceId]);
 
-  // Discover reusable verified local APK builds from recent flutter-build or mobile-explore jobs
   const availableBuilds = useMemo(() => {
     const seen = new Map<string, {buildJobId: string; buildSha256: string; packageName?: string; mode?: string; label: string}>();
     for (const j of data.jobs ?? []) {
-      if (projectId && j.project_id !== projectId) continue;
+      if (selectedProject?.id && j.project_id !== selectedProject.id) continue;
       if (j.engine === 'flutter-build' && j.status === 'passed' && j.result?.details?.sha256) {
         const mode = String(j.result.details.mode ?? j.input?.mode ?? 'debug');
         const key = `${j.id}:${j.result.details.sha256}`;
@@ -149,30 +332,49 @@ export function Runs({
             buildSha256: j.input.buildSha256,
             packageName: j.policy_snapshot?.packageName,
             mode: 'debug',
-            label: `${String(j.input.buildJobId).slice(0, 8)} · reused from ${j.engine} · ${ago(j.created_at)}`,
+            label: `${String(j.input.buildJobId).slice(0, 8)} · verified in ${humanEngine(j.engine, true)} · ${ago(j.created_at)}`,
           });
         }
       }
     }
     const all = [...seen.values()];
-    if (engine === 'mobile-explore') {
-      return all.filter(b => !b.mode || b.mode === 'debug');
-    }
+    if (engine === 'mobile-explore') return all.filter(b => !b.mode || b.mode === 'debug');
     return all;
-  }, [data.jobs, projectId, engine]);
+  }, [data.jobs, selectedProject?.id, engine]);
 
   useEffect(() => {
     if (availableBuilds.length && !availableBuilds.some(b => `${b.buildJobId}:${b.buildSha256}` === selectedBuildKey)) {
       setSelectedBuildKey(`${availableBuilds[0].buildJobId}:${availableBuilds[0].buildSha256}`);
     }
-  }, [availableBuilds]);
+  }, [availableBuilds, selectedBuildKey]);
 
-  const selectedBuild = availableBuilds.find(b => `${b.buildJobId}:${b.buildSha256}` === selectedBuildKey) ?? availableBuilds[0] ?? null;
+  const selectedBuild = useMemo(() => {
+    if (customBuildJobId.trim()) {
+      const hit = availableBuilds.find(b => b.buildJobId === customBuildJobId.trim());
+      if (hit) return hit;
+    }
+    return availableBuilds.find(b => `${b.buildJobId}:${b.buildSha256}` === selectedBuildKey) ?? availableBuilds[0] ?? null;
+  }, [availableBuilds, selectedBuildKey, customBuildJobId]);
 
   const availableMissions = useMemo(() => {
     const tgt = matchingTargets.find(t => t.id === targetId) ?? matchingTargets[0];
     return Array.isArray(tgt?.explorer?.missions) ? tgt.explorer.missions : [];
   }, [matchingTargets, targetId]);
+
+  const wsScenarios = useMemo(() => {
+    const tgt = matchingTargets.find(t => t.id === targetId) ?? matchingTargets[0];
+    return Array.isArray(tgt?.websocketScenarios) ? tgt.websocketScenarios : [];
+  }, [matchingTargets, targetId]);
+
+  useEffect(() => {
+    if (wsScenarios.length && !wsScenarios.some((s: any) => s.id === wsScenario)) {
+      setWsScenario(wsScenarios[0].id);
+    }
+  }, [wsScenarios, wsScenario]);
+
+  const investigations: any[] = Array.isArray(selectedProject?.config?.investigations)
+    ? selectedProject.config.investigations
+    : [];
 
   const toggleMission = (id: string) => {
     setSelectedMissionIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
@@ -201,22 +403,31 @@ export function Runs({
       return;
     }
     if (needsDevice && !deviceId) {
-      setLaunchError('Select a connected Android device or TestingAgent AVD for this mobile engine.');
+      setLaunchError('Select a connected Android phone or TestingAgent emulator for this check.');
       return;
     }
 
     const input: Record<string, unknown> = {};
+    let scenarioIdOverride: string | undefined;
+
     if (engine === 'mobile-explore') {
       if (!selectedBuild) {
-        setLaunchError('No verified local flutter-build APK found in recent runs. Run flutter-build first.');
+        setLaunchError('No verified local APK build found yet. Run "Flutter App Build" first.');
         return;
       }
       input.buildJobId = selectedBuild.buildJobId;
       input.buildSha256 = selectedBuild.buildSha256;
       input.strategy = strategy;
       input.persona = persona;
-      input.displayOverride = displayOverride === 'persona' || displayOverride === 'off' ? displayOverride
-        : displayOverride === 'dark' ? {night: true} : {fontScale: displayOverride.replace('-dark', ''), ...(displayOverride.endsWith('-dark') ? {night: true} : {})};
+      input.displayOverride =
+        displayOverride === 'persona' || displayOverride === 'off'
+          ? displayOverride
+          : displayOverride === 'dark'
+            ? {night: true}
+            : {
+                fontScale: displayOverride.replace('-dark', ''),
+                ...(displayOverride.endsWith('-dark') ? {night: true} : {}),
+              };
       input.systemOne = {mode: systemOneMode};
       input.sweepAllRoutes = sweepAllRoutes;
       input.autoUxReview = autoUxReview;
@@ -224,10 +435,23 @@ export function Runs({
       if (faultProfile !== 'none') input.faultProfile = faultProfile;
       if (selectedMissionIds.length) input.missionIds = selectedMissionIds;
       input.maxSteps = Math.max(5, Math.min(300, Number(maxSteps) || 40));
+      if (maxMinutes) input.maxMinutes = Math.max(0.5, Math.min(30, Number(maxMinutes) || 6));
       input.exportDartTest = true;
     } else if (engine === 'mobile-flow') {
       if (!selectedBuild) {
-        setLaunchError('No verified local flutter-build APK found in recent runs. Run flutter-build first.');
+        setLaunchError('No verified local APK build found yet. Run "Flutter App Build" first.');
+        return;
+      }
+      input.buildJobId = selectedBuild.buildJobId;
+      input.buildSha256 = selectedBuild.buildSha256;
+      if (flowPath.trim()) {
+        const stem = flowPath.trim().replace(/^.*\//, '').replace(/\.ya?ml$/i, '');
+        if (stem) scenarioIdOverride = stem;
+        input.flowPath = flowPath.trim();
+      }
+    } else if (engine === 'apk-audit') {
+      if (!selectedBuild) {
+        setLaunchError('No verified local APK build found yet. Run "Flutter App Build" first.');
         return;
       }
       input.buildJobId = selectedBuild.buildJobId;
@@ -244,6 +468,25 @@ export function Runs({
       if (firstFlavor) input.flavor = firstFlavor;
       input.mode = 'debug';
       if (pinnedSha256.trim()) input.pinnedSha256 = pinnedSha256.trim();
+    } else if (engine === 'web') {
+      if (maxMinutes) input.maxMinutes = Math.max(1, Math.min(30, Math.round(Number(maxMinutes) || 10)));
+    } else if (engine === 'ux-review') {
+      input.systemOne = {mode: systemOneMode};
+    } else if (engine === 'diagnose') {
+      input.systemOne = {mode: systemOneMode};
+    } else if (engine === 'investigate') {
+      const qText = question.trim() || investigations[0]?.question || '';
+      if (!qText) {
+        setLaunchError('Enter an investigation question in Advanced options (matching a reviewed recipe).');
+        return;
+      }
+      input.question = qText;
+    } else if (engine === 'ws-scenario') {
+      if (!wsScenario) {
+        setLaunchError('No WebSocket scenario is configured on this target.');
+        return;
+      }
+      input.scenario = wsScenario;
     }
 
     const payload: Record<string, unknown> = {
@@ -252,328 +495,670 @@ export function Runs({
       engine,
       input,
     };
-    if (targetId) payload.targetId = targetId;
+    if (targetId && engine !== 'investigate') payload.targetId = targetId;
+    if (scenarioIdOverride) payload.scenarioId = scenarioIdOverride;
     if (needsDevice) {
       payload.deviceId = deviceId;
       const pkg = inferPackageName();
       if (pkg) payload.packageName = pkg;
     }
 
-    void Promise.resolve(action(async () => {
-      const created = await api('/jobs', payload);
-      setLaunchNotice({id: created.id, engine: created.engine ?? engine});
-    }, {rethrow: true})).catch(err => setLaunchError(String((err as Error)?.message ?? err)));
+    setSubmitting(true);
+    void Promise.resolve(
+      action(
+        async () => {
+          const created = await api('/jobs', payload);
+          setLaunchNotice({id: created.id, engine: created.engine ?? engine});
+        },
+        {rethrow: true},
+      ),
+    )
+      .catch(err => setLaunchError(String((err as Error)?.message ?? err)))
+      .finally(() => setSubmitting(false));
   };
 
-  return (
-    <section>
-      <h1>Runs</h1>
-      <p>Launch local QA runs without a terminal, or inspect the latest 100 jobs. Original evidence stays attached to each attempt.</p>
+  const allJobs: any[] = data.jobs ?? [];
+  const activeJobs = useMemo(
+    () => allJobs.filter(j => j.status === 'running' || j.status === 'queued'),
+    [allJobs],
+  );
 
-      <article className="launcher-panel">
-        <div className="section-head" style={{marginBottom: '10px'}}>
+  const filteredJobs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allJobs.filter(j => {
+      if (statusFilter === 'running' && j.status !== 'running' && j.status !== 'queued') return false;
+      if (statusFilter !== 'all' && statusFilter !== 'running' && j.status !== statusFilter) return false;
+      if (categoryFilter !== 'all' && engineCategory(j.engine) !== categoryFilter) return false;
+      if (q) {
+        const projName = projectById.get(j.project_id)?.name ?? '';
+        const hay = `${j.id} ${j.engine} ${humanEngine(j.engine)} ${projName} ${j.status} ${j.result?.summary ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allJobs, statusFilter, categoryFilter, search, projectById]);
+
+  const selectedPreset = QUICK_PRESETS.some(p => p.id === engine);
+  const selectedDeviceObj = devices.find(d => d.id === deviceId);
+
+  return (
+    <div className="stack-lg">
+      <div className="page-head">
+        <div>
+          <h1>Runs</h1>
+          <p className="page-subtitle">
+            Start a new test run with one click, watch live progress, or inspect results and step replays.
+          </p>
+        </div>
+        <div className="page-actions">
+          <span className="chip chip-warn">
+            <IconShield size={13} /> Local stack only · Production disabled
+          </span>
+        </div>
+      </div>
+
+      {/* Friendly Quick-Run Launcher Card */}
+      <section className="card">
+        <div className="card-header">
           <div>
-            <h2>Launch QA Run</h2>
-            <small className="muted">Local control plane only — production execution remains disabled by policy.</small>
+            <h2>Quick Test Launcher</h2>
+            <p className="muted small-copy">
+              Pick what you want to check. TestingAgent handles devices, builds, and safe test accounts automatically.
+            </p>
           </div>
-          <span className="badge blocked">Production disabled · local only</span>
+          {!projectName && projectList.length > 1 && (
+            <label className="row-gap small-copy">
+              <span className="muted">Project</span>
+              <select value={projectId} onChange={e => setProjectId(e.target.value)}>
+                {projectList.map((p: any) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
 
-        <form onSubmit={launchRun} className="form-grid">
-          <label>
-            Project
-            <select value={projectId} onChange={e => setProjectId(e.target.value)}>
-              {projectList.map((p: any) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            Environment
-            <select value={environment} onChange={e => setEnvironment(e.target.value)}>
-              {projectEnvs.map((env: any) => {
-                const isProd = env.kind === 'production';
-                return (
-                  <option key={env.id ?? env.name} value={env.name} disabled={isProd}>
-                    {env.name} ({env.kind}){isProd ? ' — disabled' : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
-
-          <label>
-            Engine
-            <select value={engine} onChange={e => setEngine(e.target.value)}>
-              {LAUNCH_ENGINES.map(eng => (
-                <option key={eng.id} value={eng.id}>{eng.label}</option>
-              ))}
-            </select>
-          </label>
-
-          {matchingTargets.length > 1 && (
-            <label>
-              Target
-              <select value={targetId} onChange={e => setTargetId(e.target.value)}>
-                {matchingTargets.map((t: any) => (
-                  <option key={t.id} value={t.id}>{t.id} ({t.kind})</option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          {needsDevice && (
-            <label>
-              Android Device / AVD
-              <select value={deviceId} onChange={e => setDeviceId(e.target.value)}>
-                {!devices.length && <option value="">No devices registered</option>}
-                {devices.map((d: any) => {
-                  const connected = isConnectedDevice(d);
-                  const title = d.kind === 'emulator' ? `${d.avd_name ?? 'emulator'} (${d.id})` : (d.info?.description || d.id);
-                  return (
-                    <option key={d.id} value={d.id}>
-                      {connected ? '● ' : '○ '}{title} · {(d.grants?.length ?? 0)} grant(s)
-                    </option>
-                  );
-                })}
-              </select>
-            </label>
-          )}
-
-          {engine === 'mobile-explore' && (
-            <>
-              <label>
-                Strategy
-                <select value={strategy} onChange={e => setStrategy(e.target.value as 'rule' | 'fast-check' | 'ai')}>
-                  <option value="rule">rule · Deterministic state-graph frontier</option>
-                  <option value="fast-check">fast-check · Property-based &amp; shrinking</option>
-                  <option value="ai">ai · Hybrid AI-guided planner</option>
-                </select>
-              </label>
-
-              <label>
-                Persona
-                <select value={persona} onChange={e => setPersona(e.target.value as any)}>
-                  <option value="default">default · Balanced functional explorer</option>
-                  <option value="first-time-user">first-time-user · Unfamiliar newcomer, empty states &amp; Back flows</option>
-                  <option value="unicode-a11y">unicode-a11y · Non-ASCII Unicode &amp; semantics focus</option>
-                  <option value="impatient-buyer">impatient-buyer · Rapid commerce &amp; double-tap/back stress</option>
-                  <option value="edge-input">edge-input · Boundary numbers, empty &amp; special inputs</option>
-                </select>
-              </label>
-
-              <label>
-                Display (ta-* AVD only)
-                <select value={displayOverride} onChange={e => setDisplayOverride(e.target.value as any)}
-                  title="Font scale / dark mode are changed only on TestingAgent-owned ta-* AVDs and restored afterwards; physical phones are never changed">
-                  <option value="persona">persona default (unicode-a11y: 200% + dark)</option>
-                  <option value="off">off · no display change</option>
-                  <option value="1.3">font 130%</option>
-                  <option value="2.0">font 200%</option>
-                  <option value="2.0-dark">font 200% + dark</option>
-                  <option value="dark">dark mode only</option>
-                </select>
-                {(() => {
-                  const d = devices.find((x: any) => x.id === deviceId);
-                  return d && d.kind !== 'emulator' ? <small className="muted">Physical phone: display overrides will be skipped; the persona still runs.</small> : null;
-                })()}
-              </label>
-
-              <label>
-                System One (clef)
-                <select value={systemOneMode} onChange={e => setSystemOneMode(e.target.value as any)}
-                  title="shadow records zero-output-token decisions without acting; act lets confident picks replace a chat call on stalls/new routes">
-                  <option value="shadow">shadow · record only</option>
-                  <option value="off">off</option>
-                  <option value="act">act · confident stall/new-route picks</option>
-                </select>
-              </label>
-
-              <label>
-                Max Steps
-                <input
-                  type="number"
-                  min={5}
-                  max={300}
-                  value={maxSteps}
-                  onChange={e => setMaxSteps(Number(e.target.value))}
-                  style={{minWidth: '110px'}}
-                />
-              </label>
-
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={sweepAllRoutes}
-                  onChange={e => setSweepAllRoutes(e.target.checked)}
-                />
-                <span><code>sweepAllRoutes</code> — Sweep every registered Flutter route after interactive pass</span>
-              </label>
-
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={autoUxReview}
-                  onChange={e => setAutoUxReview(e.target.checked)}
-                />
-                <span><code>autoUxReview</code> — Chain live Android Vision UX Review (v3, max 8 screens, free pool)</span>
-              </label>
-
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={adaptabilityPass}
-                  onChange={e => setAdaptabilityPass(e.target.checked)}
-                />
-                <span><code>adaptabilityPass</code> — Revisit clean routes at 1.3× font scale &amp; Dark Mode</span>
-              </label>
-
-              <label>
-                Degraded-Network Fault UX
-                <select value={faultProfile} onChange={e => setFaultProfile(e.target.value as any)}>
-                  <option value="none">none · Normal local network</option>
-                  <option value="slow-3g">slow-3g · 800 ms latency &amp; double-submit guard</option>
-                  <option value="http-500">http-500 · Server error &amp; Retry recovery check</option>
-                  <option value="timeout">timeout · Infinite-spinner guard (12 s)</option>
-                </select>
-              </label>
-
-              {availableMissions.length > 0 && (
-                <fieldset style={{gridColumn: '1 / -1', border: '1px solid var(--line)', borderRadius: '8px', padding: '10px 12px'}}>
-                  <legend style={{fontSize: '12px', fontWeight: 600, padding: '0 6px'}}>
-                    Check-and-Balance Missions ({selectedMissionIds.length} selected)
-                  </legend>
-                  <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '6px 12px'}}>
-                    {availableMissions.map((m: any) => (
-                      <label key={m.id} className="checkbox-label" style={{margin: 0}}>
-                        <input
-                          type="checkbox"
-                          checked={selectedMissionIds.includes(m.id)}
-                          onChange={() => toggleMission(m.id)}
-                        />
-                        <span><strong>{m.name}</strong> <small className="muted">({m.role})</small></span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-              )}
-            </>
-          )}
-
-          {(engine === 'mobile-explore' || engine === 'mobile-flow') && (
-            <label>
-              Verified APK Build
-              <select
-                value={selectedBuildKey}
-                onChange={e => setSelectedBuildKey(e.target.value)}
-                disabled={!availableBuilds.length}
-              >
-                {!availableBuilds.length && <option value="">No local flutter-build found</option>}
-                {availableBuilds.map(b => (
-                  <option key={`${b.buildJobId}:${b.buildSha256}`} value={`${b.buildJobId}:${b.buildSha256}`}>
-                    {b.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          {engine === 'flutter-build' && (
-            <label>
-              Local HTTPS TLS Certificate SHA-256 (optional if set on environment)
-              <input
-                type="text"
-                pattern="[a-fA-F0-9]{64}"
-                placeholder="64-hex SHA-256 of local TLS certificate"
-                value={pinnedSha256}
-                onChange={e => setPinnedSha256(e.target.value)}
-              />
-            </label>
-          )}
-
-          {engine === 'android-profile' && (
-            <label>
-              Profile Mode
-              <select value={profileOp} onChange={e => setProfileOp(e.target.value as 'observe' | 'cold-start')}>
-                <option value="observe">observe (foreground 5 s)</option>
-                <option value="cold-start">cold-start (force-stop + launch 5 s)</option>
-              </select>
-            </label>
-          )}
-
-          <div className="form-actions">
-            <button type="submit" className="btn-primary" disabled={!projectList.length}>
-              Run Now
-            </button>
-            {engine === 'mobile-explore' && !availableBuilds.length && (
-              <button type="button" className="btn-ghost" onClick={() => setEngine('flutter-build')}>
-                Switch to flutter-build first
-              </button>
-            )}
-          </div>
-        </form>
-
-        {launchError && <p className="error" role="alert" style={{marginTop: '10px'}}>{launchError}</p>}
-        {launchNotice && (
-          <p className="banner banner-ok" role="status" style={{marginTop: '10px'}}>
-            Queued <strong>{launchNotice.engine}</strong> run{' '}
-            <button type="button" className="link" onClick={() => open(launchNotice.id)}>
-              {launchNotice.id.slice(0, 8)}
-            </button>
-            .
-          </p>
-        )}
-      </article>
-
-      <Scroll>
-        <table>
-          <thead><tr><th>Run</th><th>Engine</th><th>Lane</th><th>Status</th><th>Result</th><th>Actions</th></tr></thead>
-          <tbody>
-            {(data.jobs ?? []).map((j: any) => {
-              const canCancel = ['queued', 'running'].includes(j.status);
-              const canReproduce =
-                ['passed', 'failed', 'blocked'].includes(j.status) &&
-                !j.device_id &&
-                OBSERVE_ENGINE_SET.has(j.engine) &&
-                j.input?.mutatingHttp !== true &&
-                j.input?.clearState !== true;
-              const isReplayable = j.engine === 'mobile-explore' || j.engine === 'mobile-flow';
+        <div className="card-body stack">
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(185px, 100%), 1fr))',
+              gap: '10px',
+            }}
+          >
+            {QUICK_PRESETS.map(preset => {
+              const active = engine === preset.id;
               return (
-                <tr key={j.id}>
-                  <td>
-                    <button className="link" onClick={() => open(j.id)}>{j.id.slice(0, 8)}</button>
-                    <br />
-                    <small>{j.input?.scheduled?.schedule ?? 'manual'}</small>
-                  </td>
-                  <td>{j.engine}</td>
-                  <td>{j.lane ?? '—'}</td>
-                  <td><Badge value={j.status} /></td>
-                  <td>{j.result?.summary || 'Awaiting execution'}</td>
-                  <td className="actions-cell">
-                    {canCancel && (
-                      <button className="btn-sm btn-danger" onClick={() => action(() => api('/jobs/' + j.id + '/cancel', {}))}>
-                        Cancel
-                      </button>
-                    )}
-                    {canReproduce && (
-                      <button className="btn-sm" onClick={() => action(() => api('/jobs/' + j.id + '/reproduce', {}))}>
-                        Reproduce
-                      </button>
-                    )}
-                    {isReplayable && openReplay && (
-                      <button className="btn-sm btn-primary" onClick={() => openReplay(j.id)}>
-                        Replay
-                      </button>
-                    )}
-                  </td>
-                </tr>
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={'preset-card' + (active ? ' selected' : '')}
+                  onClick={() => {
+                    setEngine(preset.id);
+                    setLaunchError('');
+                  }}
+                >
+                  <div className="row-between" style={{width: '100%'}}>
+                    <span style={{color: active ? 'var(--accent)' : 'var(--ink-secondary)'}}>{preset.icon}</span>
+                    {active && <span className="chip chip-info">Selected</span>}
+                  </div>
+                  <strong style={{fontSize: '13.5px', color: 'var(--ink)'}}>{preset.title}</strong>
+                  <span className="muted small-copy">{preset.subtitle}</span>
+                </button>
               );
             })}
-          </tbody>
-        </table>
-      </Scroll>
-      {!(data.jobs ?? []).length && <p>No runs yet. Register a project and start a test.</p>}
-    </section>
+          </div>
+
+          <form onSubmit={launchRun} className="stack">
+            <div className="form-grid">
+              <label className="field">
+                More test types
+                <select
+                  value={selectedPreset ? '' : engine}
+                  onChange={e => {
+                    if (e.target.value) {
+                      setEngine(e.target.value);
+                      setLaunchError('');
+                    }
+                  }}
+                >
+                  <option value="">
+                    {selectedPreset ? `Using preset: ${humanEngine(engine, true)} (choose another…)` : 'Choose test type…'}
+                  </option>
+                  {MORE_ENGINES.map(m => (
+                    <option key={m.id} value={m.id}>
+                      {humanEngine(m.id)} ({m.id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                Environment
+                <select value={environment} onChange={e => setEnvironment(e.target.value)}>
+                  {projectEnvs.map((env: any) => {
+                    const isProd = env.kind === 'production';
+                    return (
+                      <option key={env.id ?? env.name} value={env.name} disabled={isProd}>
+                        {env.name} ({env.kind}){isProd ? ' — disabled' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+
+              {matchingTargets.length > 0 && (
+                <label className="field">
+                  Target
+                  <select value={targetId} onChange={e => setTargetId(e.target.value)}>
+                    {matchingTargets.map((t: any) => (
+                      <option key={t.id} value={t.id}>
+                        {t.id} ({t.kind})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {needsDevice && (
+                <label className="field">
+                  Phone or Emulator
+                  <select value={deviceId} onChange={e => setDeviceId(e.target.value)}>
+                    {!devices.length && <option value="">No Android devices connected</option>}
+                    {devices.map((d: any) => {
+                      const info = deviceInfoOf(d);
+                      const grantsCount = d.grants?.length ?? 0;
+                      return (
+                        <option key={d.id} value={d.id}>
+                          {info.connected ? '● ' : '○ '}
+                          {info.title} · {info.serial}
+                          {grantsCount > 0 ? ` · ${grantsCount} app(s)` : ' · no grants'}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  {selectedDeviceObj && (
+                    <span className="field-hint">
+                      {deviceInfoOf(selectedDeviceObj).title} · {deviceInfoOf(selectedDeviceObj).serial}
+                    </span>
+                  )}
+                </label>
+              )}
+
+              {needsBuild && (
+                <label className="field">
+                  Verified APK Build
+                  <select
+                    value={selectedBuildKey}
+                    onChange={e => setSelectedBuildKey(e.target.value)}
+                    disabled={!availableBuilds.length}
+                  >
+                    {!availableBuilds.length && <option value="">No verified local build yet</option>}
+                    {availableBuilds.map(b => (
+                      <option key={`${b.buildJobId}:${b.buildSha256}`} value={`${b.buildJobId}:${b.buildSha256}`}>
+                        {b.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {engine === 'ws-scenario' && wsScenarios.length > 0 && (
+                <label className="field">
+                  WebSocket Scenario
+                  <select value={wsScenario} onChange={e => setWsScenario(e.target.value)}>
+                    {wsScenarios.map((s: any) => (
+                      <option key={s.id} value={s.id}>{s.id} ({s.path})</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+
+            {needsBuild && !availableBuilds.length && (
+              <div className="alert alert-warn">
+                <IconAlert size={16} />
+                <div className="row-between" style={{flex: 1}}>
+                  <span>No verified local Android build is ready yet. Build the local debug APK first so mobile tests can install it safely.</span>
+                  <button type="button" className="btn btn-secondary btn-xs" onClick={() => setEngine('flutter-build')}>
+                    Switch to Flutter Build
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Collapsible Engineering Advanced Options */}
+            <details className="card-subtle">
+              <summary className="row-gap" style={{cursor: 'pointer', fontWeight: 600, fontSize: '13px'}}>
+                <IconSliders size={14} /> Advanced options
+                <span className="muted" style={{fontWeight: 400}}>
+                  (strategy, persona, exploration limits, build overrides, investigation inputs)
+                </span>
+              </summary>
+
+              <div className="stack" style={{marginTop: '14px'}}>
+                <div className="form-grid">
+                  <label className="field">
+                    Strategy
+                    <select value={strategy} onChange={e => setStrategy(e.target.value as 'rule' | 'fast-check' | 'ai')}>
+                      <option value="rule">rule · Deterministic state-graph frontier</option>
+                      <option value="fast-check">fast-check · Property-based &amp; shrinking</option>
+                      <option value="ai">ai · Hybrid AI-guided planner</option>
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    User Persona
+                    <select value={persona} onChange={e => setPersona(e.target.value as any)}>
+                      <option value="default">default · Balanced explorer</option>
+                      <option value="first-time-user">first-time-user · Empty states &amp; Back flows</option>
+                      <option value="unicode-a11y">unicode-a11y · Unicode &amp; accessibility focus</option>
+                      <option value="impatient-buyer">impatient-buyer · Rapid checkout &amp; double-tap</option>
+                      <option value="edge-input">edge-input · Boundary numbers &amp; special text</option>
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    Display Override (ta-* AVD only)
+                    <select value={displayOverride} onChange={e => setDisplayOverride(e.target.value as any)}>
+                      <option value="persona">persona default (unicode-a11y: 200% + dark)</option>
+                      <option value="off">off · no display change</option>
+                      <option value="1.3">font 130%</option>
+                      <option value="2.0">font 200%</option>
+                      <option value="2.0-dark">font 200% + dark</option>
+                      <option value="dark">dark mode only</option>
+                    </select>
+                    {selectedDeviceObj && selectedDeviceObj.kind !== 'emulator' && (
+                      <span className="field-hint">Physical phone selected: display overrides are safely skipped.</span>
+                    )}
+                  </label>
+
+                  <label className="field">
+                    System One Mode
+                    <select value={systemOneMode} onChange={e => setSystemOneMode(e.target.value as any)}>
+                      <option value="shadow">shadow · record decisions only</option>
+                      <option value="off">off</option>
+                      <option value="act">act · confident stall/new-route picks</option>
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    Max Steps
+                    <input
+                      type="number"
+                      min={5}
+                      max={300}
+                      value={maxSteps}
+                      onChange={e => setMaxSteps(Number(e.target.value))}
+                    />
+                  </label>
+
+                  <label className="field">
+                    Max Minutes
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      step={0.5}
+                      value={maxMinutes}
+                      onChange={e => setMaxMinutes(Number(e.target.value))}
+                    />
+                  </label>
+
+                  <label className="field">
+                    Network Fault Profile
+                    <select value={faultProfile} onChange={e => setFaultProfile(e.target.value as any)}>
+                      <option value="none">none · Normal local network</option>
+                      <option value="slow-3g">slow-3g · 800 ms latency &amp; double-tap guard</option>
+                      <option value="http-500">http-500 · Server error &amp; retry recovery</option>
+                      <option value="timeout">timeout · Infinite-spinner guard (12 s)</option>
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    Profile Mode (android-profile)
+                    <select value={profileOp} onChange={e => setProfileOp(e.target.value as 'observe' | 'cold-start')}>
+                      <option value="observe">observe (foreground 5 s)</option>
+                      <option value="cold-start">cold-start (force-stop + launch 5 s)</option>
+                    </select>
+                  </label>
+
+                  <label className="field">
+                    Build Job ID Override
+                    <input
+                      type="text"
+                      placeholder="Optional UUID from a passed flutter-build"
+                      value={customBuildJobId}
+                      onChange={e => setCustomBuildJobId(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="field">
+                    Flow Path / Name (mobile-flow)
+                    <input
+                      type="text"
+                      placeholder="e.g. startup or flows/checkout.yaml"
+                      value={flowPath}
+                      onChange={e => setFlowPath(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="field">
+                    TLS Pin SHA-256 (flutter-build)
+                    <input
+                      type="text"
+                      pattern="[a-fA-F0-9]{64}"
+                      placeholder="64-hex SHA-256 of local TLS certificate"
+                      value={pinnedSha256}
+                      onChange={e => setPinnedSha256(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="field form-full">
+                    Investigation Question (investigate)
+                    <input
+                      type="text"
+                      list="ta-investigations"
+                      placeholder="Enter a reviewed investigation question…"
+                      value={question}
+                      onChange={e => setQuestion(e.target.value)}
+                    />
+                    <datalist id="ta-investigations">
+                      {investigations.map((inv: any) => (
+                        <option key={inv.id} value={inv.question} />
+                      ))}
+                    </datalist>
+                  </label>
+                </div>
+
+                <div className="row-gap">
+                  <label className="checkbox-row">
+                    <input type="checkbox" checked={sweepAllRoutes} onChange={e => setSweepAllRoutes(e.target.checked)} />
+                    <span>Sweep all registered Flutter routes (`sweepAllRoutes`)</span>
+                  </label>
+                  <label className="checkbox-row">
+                    <input type="checkbox" checked={autoUxReview} onChange={e => setAutoUxReview(e.target.checked)} />
+                    <span>Auto-chain Visual UX Review (`autoUxReview`)</span>
+                  </label>
+                  <label className="checkbox-row">
+                    <input type="checkbox" checked={adaptabilityPass} onChange={e => setAdaptabilityPass(e.target.checked)} />
+                    <span>Font 1.3× &amp; Dark Mode pass (`adaptabilityPass`)</span>
+                  </label>
+                </div>
+
+                {availableMissions.length > 0 && (
+                  <div className="stack-sm">
+                    <div className="eyebrow">Check-and-Balance Missions ({selectedMissionIds.length} selected)</div>
+                    <div className="form-grid">
+                      {availableMissions.map((m: any) => (
+                        <label key={m.id} className="checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={selectedMissionIds.includes(m.id)}
+                            onChange={() => toggleMission(m.id)}
+                          />
+                          <span>
+                            <strong>{m.name}</strong> <small className="muted">({m.role})</small>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </details>
+
+            <div className="row-between">
+              <div className="small-copy muted">
+                Selected check: <strong>{humanEngine(engine)}</strong> (<code>{engine}</code>)
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={!projectList.length || submitting}>
+                <IconPlay size={15} /> {submitting ? 'Starting…' : `Start ${humanEngine(engine, true)}`}
+              </button>
+            </div>
+          </form>
+
+          {launchError && (
+            <div className="alert alert-error" role="alert">
+              <IconAlert size={16} />
+              <span>{launchError}</span>
+            </div>
+          )}
+
+          {launchNotice && (
+            <div className="alert alert-ok" role="status">
+              <IconCheckSquare size={16} />
+              <span>
+                Queued <strong>{humanEngine(launchNotice.engine)}</strong> run{' '}
+                <button type="button" className="link-btn mono" onClick={() => handleOpenRun(launchNotice.id)}>
+                  {launchNotice.id.slice(0, 8)}
+                </button>
+                .
+              </span>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Active Runs Live Strip */}
+      {activeJobs.length > 0 && (
+        <section className="card">
+          <div className="card-header">
+            <div className="row-gap">
+              <span className={'live-pill ' + (live?.connected ? 'on' : 'off')}>
+                <span className="live-dot" />
+                {live?.connected ? 'Live updates' : 'Active runs'}
+              </span>
+              <h2>Active Runs ({activeJobs.length})</h2>
+            </div>
+          </div>
+          <div className="card-body stack-sm">
+            {activeJobs.map((j: any) => {
+              const steps = live?.steps?.[j.id] ?? [];
+              const latestStep = steps.length ? steps[steps.length - 1] : null;
+              const projName = projectById.get(j.project_id)?.name ?? '—';
+              return (
+                <div key={j.id} className="list-row">
+                  <div className="stack-sm min-w-0" style={{flex: 1}}>
+                    <div className="row-gap">
+                      <Badge value={j.status} />
+                      <strong>{humanEngine(j.engine)}</strong>
+                      <code className="muted">{j.id.slice(0, 8)}</code>
+                      <span className="chip">{projName}</span>
+                      <span className="muted small-copy">Started {ago(j.created_at)}</span>
+                    </div>
+                    <div className="small-copy muted truncate">
+                      {latestStep
+                        ? formatLiveStep(latestStep)
+                        : j.status === 'queued'
+                          ? 'Waiting in queue for a matching worker…'
+                          : 'Running checks…'}
+                    </div>
+                  </div>
+                  <div className="row-gap">
+                    <button type="button" className="btn btn-secondary btn-xs" onClick={() => handleOpenRun(j.id)}>
+                      Inspect
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger-soft btn-xs"
+                      onClick={() => void action(() => api('/jobs/' + j.id + '/cancel', {}))}
+                    >
+                      Stop
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Run History Card */}
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>Run History</h2>
+            <p className="muted small-copy">
+              Showing {filteredJobs.length} of {allJobs.length} recent test runs.
+            </p>
+          </div>
+        </div>
+        <div className="card-body stack">
+          <div className="filter-bar">
+            <div className="search-wrap">
+              <IconSearch size={15} />
+              <input
+                type="search"
+                placeholder="Search runs by ID, test type, project, summary…"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+              />
+            </div>
+
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value as any)}
+            >
+              <option value="all">All statuses</option>
+              <option value="passed">Passed</option>
+              <option value="failed">Failed</option>
+              <option value="running">Running / Queued</option>
+              <option value="blocked">Blocked</option>
+            </select>
+
+            <select
+              aria-label="Filter by test area"
+              value={categoryFilter}
+              onChange={e => setCategoryFilter(e.target.value as any)}
+            >
+              <option value="all">All categories</option>
+              <option value="Mobile">Mobile</option>
+              <option value="Web">Web</option>
+              <option value="API">API</option>
+              <option value="UX">UX</option>
+              <option value="Analysis">Analysis &amp; Security</option>
+            </select>
+          </div>
+
+          {!filteredJobs.length ? (
+            <EmptyState
+              icon={<IconBug size={24} />}
+              title={allJobs.length ? 'No matching runs' : 'No runs recorded yet'}
+              body={
+                allJobs.length
+                  ? 'Adjust your search or status filters to see earlier test runs.'
+                  : 'Launch a quick test above to run your first automated check.'
+              }
+            />
+          ) : (
+            <Scroll>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Test</th>
+                    <th>Project</th>
+                    <th>Status</th>
+                    <th>Summary</th>
+                    <th>Started</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredJobs.map((j: any) => {
+                    const projName = projectById.get(j.project_id)?.name ?? '—';
+                    const canCancel = j.status === 'queued' || j.status === 'running';
+                    const canReproduce =
+                      ['passed', 'failed', 'blocked'].includes(j.status) &&
+                      !j.device_id &&
+                      OBSERVE_ENGINE_SET.has(j.engine) &&
+                      j.input?.mutatingHttp !== true &&
+                      j.input?.clearState !== true;
+                    const isReplayable = REPLAYABLE_ENGINES.has(j.engine);
+                    const summaryText = j.result?.summary || (canCancel ? 'In progress…' : 'Awaiting summary');
+                    return (
+                      <tr key={j.id}>
+                        <td style={{minWidth: '170px'}}>
+                          <div style={{fontWeight: 600}}>{humanEngine(j.engine, true)}</div>
+                          <div className="row-gap small-copy muted">
+                            <code className="mono">{j.id.slice(0, 8)}</code>
+                            {j.input?.scheduled?.schedule && <span className="chip">scheduled</span>}
+                          </div>
+                        </td>
+                        <td>
+                          <span className="chip">{projName}</span>
+                        </td>
+                        <td>
+                          <Badge value={j.status} />
+                        </td>
+                        <td style={{minWidth: '240px', maxWidth: '460px'}}>
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => handleOpenRun(j.id)}
+                            style={{
+                              display: '-webkit-box',
+                              WebkitLineClamp: 2,
+                              WebkitBoxOrient: 'vertical',
+                              overflow: 'hidden',
+                              fontWeight: 500,
+                              color: 'var(--ink-secondary)',
+                            }}
+                          >
+                            {summaryText}
+                          </button>
+                        </td>
+                        <td className="tabular" style={{whiteSpace: 'nowrap'}}>
+                          <span className="muted small-copy">{ago(j.created_at)}</span>
+                        </td>
+                        <td>
+                          <div className="row-gap">
+                            {isReplayable && openReplay && (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-xs"
+                                onClick={() => openReplay(j.id)}
+                              >
+                                <IconFilm size={12} /> Replay
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-xs"
+                              onClick={() => handleOpenRun(j.id)}
+                            >
+                              Inspect
+                            </button>
+                            {canReproduce && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-xs"
+                                onClick={() => void action(() => api('/jobs/' + j.id + '/reproduce', {}))}
+                              >
+                                Re-run
+                              </button>
+                            )}
+                            {canCancel && (
+                              <button
+                                type="button"
+                                className="btn btn-danger-soft btn-xs"
+                                onClick={() => void action(() => api('/jobs/' + j.id + '/cancel', {}))}
+                              >
+                                Stop
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </Scroll>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }

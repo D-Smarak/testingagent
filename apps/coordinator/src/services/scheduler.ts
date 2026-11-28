@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
-import {ENGINE_POLICY, scheduleSchema, type Schedule} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, calendarSchema, nextCalendarRun, scheduleSchema, type Schedule} from '../../../../packages/contracts/src/index.ts';
 import {setting} from '../db/settings.ts';
 import {audit} from './audit.ts';
 import {isDeviceEngine} from './devices.ts';
@@ -36,7 +36,8 @@ export async function syncSchedules(db: Q, projectId: string, config: any) {
          enabled=CASE WHEN schedules.declared THEN schedules.enabled ELSE excluded.enabled END,updated_at=now()`,
       [crypto.randomUUID(), projectId, envs.get(s.environment) ?? null, s.name, s.cadence, s.intervalMinutes * 60, s.jitterSeconds, s, s.enabled],
     );
-  await db.query('UPDATE schedules SET declared=false,enabled=false,updated_at=now() WHERE project_id=$1 AND NOT (name = ANY($2::text[]))', [projectId, declared.map(s => s.name)]);
+  // Dashboard-created schedules are not in the manifest and are never touched by a sync.
+  await db.query("UPDATE schedules SET declared=false,enabled=false,updated_at=now() WHERE project_id=$1 AND source='manifest' AND NOT (name = ANY($2::text[]))", [projectId, declared.map(s => s.name)]);
   return declared.length;
 }
 
@@ -71,9 +72,9 @@ async function breakerOpen(db: Q, key: string) {
   return b ? new Date(b.next_probe_at) : undefined;
 }
 
-/** Latest passed flutter-build of the project (for `buildJobId: "latest"`). */
+/** Latest passed debug flutter-build or verified uploaded build (apk-import) of the project (for `buildJobId: "latest"`). */
 async function latestBuild(db: Q, projectId: string) {
-  const r = (await db.query("SELECT id, result->'details'->>'sha256' AS sha FROM jobs WHERE project_id=$1 AND engine='flutter-build' AND status='passed' AND result->'details'->>'sha256' IS NOT NULL AND COALESCE(result->'details'->>'mode','debug')='debug' ORDER BY created_at DESC LIMIT 1", [projectId])).rows[0];
+  const r = (await db.query("SELECT id, result->'details'->>'sha256' AS sha FROM jobs WHERE project_id=$1 AND engine IN ('flutter-build','apk-import') AND status='passed' AND result->'details'->>'sha256' IS NOT NULL AND COALESCE(result->'details'->>'mode','debug') IN ('debug','uploaded') ORDER BY created_at DESC LIMIT 1", [projectId])).rows[0];
   return r ? {buildJobId: r.id as string, buildSha256: r.sha as string} : undefined;
 }
 
@@ -125,8 +126,10 @@ export async function tick(pool: pg.Pool, opts: {now?: number; random?: () => nu
 async function runSlot(db: Q, s: any, now: number, random: () => number, forced: boolean) {
   const spec = scheduleSchema.parse(s.spec);
   const interval = s.interval_seconds * 1000;
-  const slot = new Date(forced ? now : Math.floor(now / interval) * interval);
-  const next = new Date(Math.floor(now / interval) * interval + interval + Math.floor(random() * s.jitter_seconds * 1000));
+  // Calendar schedules (dashboard) run at wall-clock times in their timezone; the due time itself is the slot key.
+  const calendar = s.calendar ? calendarSchema.parse(s.calendar) : undefined;
+  const slot = new Date(forced ? now : calendar ? new Date(s.next_run_at).getTime() : Math.floor(now / interval) * interval);
+  const next = new Date(calendar ? nextCalendarRun(calendar, now) : Math.floor(now / interval) * interval + interval + Math.floor(random() * s.jitter_seconds * 1000));
   await db.query('UPDATE schedules SET next_run_at=$2,last_run_at=$3,updated_at=now() WHERE id=$1', [s.id, next, new Date(now)]);
   const runId = crypto.randomUUID();
   const inserted = await db.query("INSERT INTO schedule_runs(id,schedule_id,slot_at,status) VALUES($1,$2,$3,'skipped') ON CONFLICT(schedule_id,slot_at) DO NOTHING RETURNING id", [runId, s.id, slot]);

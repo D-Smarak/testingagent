@@ -10,7 +10,7 @@ import type {Deps} from './types.ts';
 export async function operationsRoutes(app: FastifyInstance, {db, s3, bucket}: Deps) {
   app.get('/api/v1/schedules', async (req: any) => {
     admin(req);
-    const schedules = (await db.query(`SELECT s.id,s.name,s.cadence,s.interval_seconds,s.enabled,s.declared,s.next_run_at,s.last_run_at,s.consecutive_failures,s.backoff_until,p.name AS project,
+    const schedules = (await db.query(`SELECT s.id,s.name,s.source,s.calendar,s.meta,s.created_by,s.cadence,s.interval_seconds,s.enabled,s.declared,s.next_run_at,s.last_run_at,s.consecutive_failures,s.backoff_until,p.name AS project,
       (SELECT row_to_json(r) FROM (SELECT slot_at,status,reason,array_length(job_ids,1) AS jobs FROM schedule_runs WHERE schedule_id=s.id ORDER BY slot_at DESC LIMIT 1) r) AS last_run,
       (SELECT json_object_agg(status, n) FROM (SELECT status, count(*) AS n FROM schedule_runs WHERE schedule_id=s.id GROUP BY status) c) AS runs
       FROM schedules s JOIN projects p ON p.id=s.project_id ORDER BY p.name, s.name`)).rows;
@@ -24,14 +24,14 @@ export async function operationsRoutes(app: FastifyInstance, {db, s3, bucket}: D
   for (const [action, enabled] of [['enable', true], ['disable', false]] as const)
     app.post(`/api/v1/schedules/:id/${action}`, async (req: any) => {
       admin(req);
-      const r = await db.query('UPDATE schedules SET enabled=$2,updated_at=now() WHERE (id::text=$1 OR name=$1) AND declared RETURNING id,name,enabled', [req.params.id, enabled]);
+      const r = await db.query("UPDATE schedules SET enabled=$2,updated_at=now() WHERE (id::text=$1 OR name=$1) AND (declared OR source='dashboard') RETURNING id,name,enabled", [req.params.id, enabled]);
       if (!r.rowCount) throw Object.assign(Error('Unknown or undeclared schedule'), {statusCode: 404});
       await audit(db, 'admin', 'schedule.' + action, r.rows[0].name);
       return r.rows[0];
     });
   app.post('/api/v1/schedules/:id/run-now', async (req: any) => {
     admin(req);
-    const s = (await db.query('SELECT id,name FROM schedules WHERE (id::text=$1 OR name=$1) AND declared', [req.params.id])).rows[0];
+    const s = (await db.query("SELECT id,name FROM schedules WHERE (id::text=$1 OR name=$1) AND (declared OR source='dashboard')", [req.params.id])).rows[0];
     if (!s) throw Object.assign(Error('Unknown or undeclared schedule'), {statusCode: 404});
     await audit(db, 'admin', 'schedule.run-now', s.name);
     return tick(db, {force: s.id});

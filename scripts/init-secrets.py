@@ -39,7 +39,7 @@ for _ in range(60):
 else:raise SystemExit('OpenBao is unsealed but its active storage is not ready; resume testingagent up after checking its logs')
 mounts=call('GET','sys/mounts',token=root_token)
 if 'secret/' not in mounts:call('POST','sys/mounts/secret',{'type':'kv','options':{'version':'2'}},root_token)
-policy='path "secret/data/providers/openrouter" { capabilities = ["read"] }\npath "secret/data/providers/gemini" { capabilities = ["read"] }\npath "secret/data/providers/explabs" { capabilities = ["read"] }\npath "secret/data/providers/codemagic" { capabilities = ["read"] }\npath "secret/data/testingagent/*" { capabilities = ["create", "read", "update", "delete"] }\n'
+policy='path "secret/data/providers/openrouter" { capabilities = ["read"] }\npath "secret/data/providers/gemini" { capabilities = ["read"] }\npath "secret/data/providers/explabs" { capabilities = ["read"] }\npath "secret/data/providers/codemagic" { capabilities = ["read"] }\npath "secret/data/testingagent/*" { capabilities = ["create", "read", "update", "delete"] }\npath "secret/metadata/testingagent/*" { capabilities = ["read", "delete"] }\n'
 call('PUT','sys/policies/acl/testingagent-app',{'policy':policy},root_token)
 app_token=D/'bao-app-token'
 # Periodic tokens can be renewed indefinitely (the coordinator renews every 12h), unlike a ttl token whose

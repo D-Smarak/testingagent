@@ -146,3 +146,26 @@ bin/testingagent project add --file targets/nepolive/project.json
 
 - **Dashboard views:** Open `Projects` → **Target knowledge & Feature Map** to inspect Feature Map coverage and skill-catalog drift warnings; open `Replay Inspector` → **Statechart** tab to navigate discovered routes/states interactively (click any node or transition to jump directly to its step and screenshot, or export Mermaid `.mmd`).
 - **Formal TLA+ specs:** `specs/formal/CoordinatorLifecycle.{tla,cfg}` and `specs/formal/PrivateMessagingMonotonicity.{tla,cfg}` are verified on every `npm test` run via the deterministic exhaustive BFS model checker in `tests/unit/formal-model-check.test.ts`.
+
+## 9. M9 fast protocols, sessions, MCP, benchmarks and experiments
+
+```sh
+bin/testingagent events --types job.updated,job.step          # live SSE event tail
+bin/testingagent mcp --project nepolive                        # stdio developer MCP for coding agents (local only)
+bin/testingagent skills --target claude-code --dir /path/to/repo
+bin/testingagent init --quick --url http://127.0.0.1:3000 --name my-app   # scaffold + register a running local app
+
+node fixtures/ta-bench-shop/server.mjs 18480 &                 # external benchmark fixture (loopback)
+bin/testingagent project add --file targets/ta-bench-shop/project.json
+npx tsx scripts/ta-bench/run.ts --suite B && npx tsx scripts/ta-bench/suite-a.ts && npx tsx scripts/ta-bench/record.ts
+
+npx tsx scripts/phase-a/m9-dispatch-bench.ts --arm <name>      # dispatch + dashboard lag A/B
+npx tsx scripts/phase-a/m9-protocol-bench.ts --serial emulator-5554   # observe/transport A/B (refuses a device busy with a job)
+npx tsx scripts/phase-a/m9-locator-bench.ts --surface web|mobile      # locator cache A/B through real sessions
+npx tsx scripts/harness2/experiment-loop.ts --project ta-bench-shop --corpus locator-corpus-v2.json --cycles 3
+npx tsx scripts/phase-a/m9-dashboard-check.ts
+```
+
+- Worker dispatch: `TESTINGAGENT_DISPATCH=poll` restores the M8 2 s poll; `TESTINGAGENT_LEASE_WAIT_MS` (≤ 25 000). ADB: `TESTINGAGENT_ADB_TRANSPORT=subprocess` restores the CLI transport.
+- Restart the worker only when no job is queued or running (other operators may be using devices).
+- Experiments and owner verdicts: dashboard **Benchmarks & Experiments**, or `GET /api/v1/experiments` / `POST /api/v1/experiments/:id/verdict`.

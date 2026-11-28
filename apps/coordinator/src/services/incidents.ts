@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type pg from 'pg';
 import {assertionSchema, matchSuppression, normalizeSignature, type Assertion, type Probe, type Suppression} from '../../../../packages/contracts/src/index.ts';
 import {audit} from './audit.ts';
+import {autoClassifyIncident, classificationSettings} from './classification.ts';
 
 const SEP = '\u001f';
 const sha = (parts: string[]) => crypto.createHash('sha256').update(parts.join(SEP)).digest('hex');
@@ -46,6 +47,7 @@ export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: As
   const resolvable = conclusivePassKeys(job, assertions), resolvedKeys = new Set<string>();
   const suppressions: Suppression[] = assertions.some(a => a.status === 'failed')
     ? (await c.query("SELECT config->'suppressions' AS s FROM projects WHERE id=$1", [job.project_id])).rows[0]?.s ?? [] : [];
+  const classification = assertions.some(a => a.status === 'failed') ? await classificationSettings(c) : undefined;
   for (const a of assertions) {
     const probeKey = probeKeyFor(job.project_id, job.environment_id, a.probe);
     if (a.status === 'failed') {
@@ -68,6 +70,7 @@ export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: As
           [crypto.randomUUID(), job.project_id, job.id, fingerprint, title, details, job.environment_id, a.probe.surface, a.probe.location, a.probe.deviceProfile, a.probe.defectClass, a.signature ? normalizeSignature(a.signature) : null, probeKey, a.severity ?? 'P2', a.severity ?? null, !!a.title],
         )
       ).rows[0];
+      await autoClassifyIncident(c, row.id, a.probe.defectClass, classification);
       // An owner-approved Spec Sheet suppression marks the incident dismissed (counted, audited, never silently dropped).
       const suppression = matchSuppression(suppressions, a.probe);
       if (suppression) {

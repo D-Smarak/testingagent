@@ -7,6 +7,7 @@ import {setting, executionSettings} from '../db/settings.ts';
 import {audit} from '../services/audit.ts';
 import {hasGrant, isDeviceEngine} from '../services/devices.ts';
 import {decideJob, resolveEnvironment} from '../services/policy.ts';
+import {cleanupJobSecrets} from '../services/session-secrets.ts';
 import {completeJob, finalizeEvidence, REQUIRED_REPAIR_EVIDENCE} from '../services/results.ts';
 import {diagnoseInputs, incidentHistory, investigationHistory, investigationProfiles, investigationSocketHistory, uxInputs} from '../services/analysis.ts';
 import {GetObjectCommand} from '@aws-sdk/client-s3';
@@ -282,6 +283,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
       }
     }
     await transaction(db, c => completeJob(c, job, clean, fence));
+    await cleanupJobSecrets(db, jobId).catch(() => {});
     return {ok: true};
   });
 

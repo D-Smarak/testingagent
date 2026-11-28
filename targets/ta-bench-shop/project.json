@@ -17,6 +17,10 @@
           "method": "POST",
           "path": "/__reset"
         }
+      },
+      "accounts": {
+        "userA": "bao:testingagent/targets/ta-bench-shop/local/accounts/user-a",
+        "userB": "bao:testingagent/targets/ta-bench-shop/local/accounts/user-b"
       }
     }
   ],

@@ -1,61 +1,207 @@
-import React, {useEffect, useState} from 'react';
-import {api} from './api.ts';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {api, humanEngine, v2Projects} from './api.ts';
 import {useLiveEvents} from './live.ts';
-import {Badge, Evidence} from './components.tsx';
-import {Kanban} from './views/Kanban.tsx';
-import {BrdTraceability} from './views/BrdTraceability.tsx';
-import {Analytics} from './views/Analytics.tsx';
+import {Badge, Modal, Severity} from './components.tsx';
+import {
+  IconBarChart,
+  IconBoard,
+  IconBug,
+  IconCheckSquare,
+  IconClock,
+  IconFilm,
+  IconFolder,
+  IconHome,
+  IconLayers,
+  IconMenu,
+  IconMoon,
+  IconPhone,
+  IconPlug,
+  IconSearch,
+  IconShield,
+  IconSliders,
+  IconSparkles,
+  IconSun,
+  IconTerminal,
+} from './icons.tsx';
+import {Overview} from './views/Overview.tsx';
 import {ReplayInspector} from './views/ReplayInspector.tsx';
-import {Runs} from './views/Runs.tsx';
+import {Kanban} from './views/Kanban.tsx';
 import {Incidents} from './views/Incidents.tsx';
 import {Dossier} from './views/Dossier.tsx';
-import {Matrix} from './views/Matrix.tsx';
+import {BrdTraceability} from './views/BrdTraceability.tsx';
+import {Runs} from './views/Runs.tsx';
 import {Coverage} from './views/Coverage.tsx';
-import {Schedules} from './views/Schedules.tsx';
+import {Matrix} from './views/Matrix.tsx';
+import {Analytics} from './views/Analytics.tsx';
 import {Devices} from './views/Devices.tsx';
+import {Schedules} from './views/Schedules.tsx';
+import {Usage} from './views/Usage.tsx';
 import {Projects} from './views/Projects.tsx';
-import {Settings} from './views/Settings.tsx';
 import {Integrations} from './views/Integrations.tsx';
+import {Experiments} from './views/Experiments.tsx';
+import {NewSession} from './views/NewSession.tsx';
+import {Findings} from './views/Findings.tsx';
+import {Sessions, describeSession} from './views/Sessions.tsx';
+import {KnowledgePanel} from './views/Knowledge.tsx';
+import {BookOpen, ChevronDown, ChevronRight, CircleDot, LayoutList, Plus} from 'lucide-react';
+import {Settings} from './views/Settings.tsx';
+import {DetailDrawer} from './views/DetailDrawer.tsx';
 
-const TABS = [
-  'Kanban',
-  'BRD',
-  'Coverage',
-  'Analytics',
-  'Replays',
-  'Runs',
-  'Incidents',
-  'Dossier',
-  'Matrix',
-  'Schedules',
-  'Devices',
-  'Projects',
-  'Integrations',
-  'Settings',
-] as const;
-type Tab = (typeof TABS)[number];
+export type TabId =
+  | 'New'
+  | 'Sessions'
+  | 'Findings'
+  | 'Knowledge'
+  | 'Overview'
+  | 'Replays'
+  | 'Kanban'
+  | 'Incidents'
+  | 'Dossier'
+  | 'BRD'
+  | 'Runs'
+  | 'Coverage'
+  | 'Matrix'
+  | 'Analytics'
+  | 'Experiments'
+  | 'Usage'
+  | 'Devices'
+  | 'Schedules'
+  | 'Projects'
+  | 'Integrations'
+  | 'Settings';
+
+const VALID_TABS: readonly TabId[] = [
+  'New', 'Sessions', 'Findings', 'Knowledge', 'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
+  'Runs', 'Coverage', 'Matrix', 'Analytics', 'Experiments', 'Usage',
+  'Devices', 'Schedules', 'Projects', 'Integrations', 'Settings',
+];
+
+type NavEntry = {
+  id: TabId;
+  label: string;
+  icon: React.ReactNode;
+  badge?: number;
+  badgeTone?: 'warn' | 'bad';
+};
+
+function initialTabFromHash(): TabId {
+  const hash = location.hash.replace(/^#/, '');
+  return (VALID_TABS as readonly string[]).includes(hash) ? (hash as TabId) : 'New';
+}
 
 export function App() {
-  const [data, setData] = useState<any>(null), [error, setError] = useState(''), [token, setToken] = useState('');
-  const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : 'Runs');
-  const [detail, setDetail] = useState<any>(null), [busy, setBusy] = useState(false);
+  const [data, setData] = useState<any>(null);
+  const [error, setError] = useState('');
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const [tab, setTab] = useState<TabId>(initialTabFromHash);
+  const [incidentsSubTab, setIncidentsSubTab] = useState<'list' | 'dossier' | 'export'>('list');
+  const [coverageSubTab, setCoverageSubTab] = useState<'ledger' | 'matrix'>('ledger');
+  const [selectedProject, setSelectedProject] = useState<string>(() => {
+    try {
+      return localStorage.getItem('ta_project') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [drawer, setDrawer] = useState<{kind: 'job' | 'incident'; data: any} | null>(null);
   const [replayJobId, setReplayJobId] = useState<string | null>(null);
-  const refresh = () => api('/overview').then(d => {
-    setData(d);
-    setError('');
-  }).catch(e => setError(e.message));
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState('');
+  const [moreOpen, setMoreOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ta_more') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem('ta_theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {
+      // ignore
+    }
+    return 'light';
+  });
+
   useEffect(() => {
-    refresh();
-  }, []);
-  // M9: SSE push replaces the 10 s full /overview poll (30 s fallback reconcile inside the hook).
-  const live = useLiveEvents(!!data, refresh);
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('ta_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const refresh = useCallback(
+    () =>
+      api('/overview')
+        .then(d => {
+          setData(d);
+          setError('');
+        })
+        .catch(e => setError(e.message)),
+    [],
+  );
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const live = useLiveEvents(Boolean(data), refresh);
+
+  // Pick default v2 project once overview arrives
+  const projects = useMemo(() => v2Projects(data?.projects ?? []), [data?.projects]);
+  const activeProject = useMemo(() => {
+    if (selectedProject && (data?.projects ?? []).some((p: any) => p.name === selectedProject)) return selectedProject;
+    return projects[0]?.name || data?.projects?.[0]?.name || '';
+  }, [selectedProject, projects, data?.projects]);
+
+  useEffect(() => {
+    if (activeProject) {
+      try {
+        localStorage.setItem('ta_project', activeProject);
+      } catch {
+        // ignore
+      }
+    }
+  }, [activeProject]);
+
+  // Support deep links `/?run=<uuid>` and `/?incident=<uuid>`
   useEffect(() => {
     if (!data) return;
     const q = new URLSearchParams(location.search);
-    const run = q.get('run'), incident = q.get('incident');
-    const id = run || incident;
-    if (id && /^[a-f0-9-]{36}$/.test(id)) api((run ? '/jobs/' : '/incidents/') + id).then(setDetail).catch(e => setError(e.message));
-  }, [!!data]);
+    const run = q.get('run');
+    const incident = q.get('incident');
+    if (run && /^[a-f0-9-]{36}$/.test(run)) {
+      api('/jobs/' + run)
+        .then(res => setDrawer({kind: 'job', data: res}))
+        .catch(e => setError(e.message));
+    } else if (incident && /^[a-f0-9-]{36}$/.test(incident)) {
+      api('/incidents/' + incident)
+        .then(res => setDrawer({kind: 'incident', data: res}))
+        .catch(e => setError(e.message));
+    }
+  }, [Boolean(data)]);
+
+  // Cmd+K / Ctrl+K quick jump palette
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen(v => !v);
+        setCmdQuery('');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   async function action(fn: () => Promise<any>, opts?: {rethrow?: boolean}) {
     setBusy(true);
     try {
@@ -68,81 +214,474 @@ export function App() {
       setBusy(false);
     }
   }
-  const open = (id: string) => void action(async () => setDetail(await api('/jobs/' + id).catch(() => api('/incidents/' + id))));
-  const openIncident = (id: string) => void action(async () => setDetail(await api('/incidents/' + id)));
-  const go = (t: Tab) => {
-    setTab(t);
-    setDetail(null);
-    history.replaceState(null, '', '#' + t);
+
+  const openRun = (id: string) => {
+    void action(async () => {
+      try {
+        const res = await api('/jobs/' + id);
+        setDrawer({kind: 'job', data: res});
+      } catch {
+        const inc = await api('/incidents/' + id);
+        setDrawer({kind: 'incident', data: inc});
+      }
+    });
   };
+
+  const openIncident = (id: string) => {
+    void action(async () => {
+      const res = await api('/incidents/' + id);
+      setDrawer({kind: 'incident', data: res});
+    });
+  };
+
+  const go = (next: string) => {
+    const target = (VALID_TABS as readonly string[]).includes(next) ? (next as TabId) : 'New';
+    if (target === 'Dossier') {
+      setTab('Dossier');
+    } else if (target === 'Matrix') {
+      setTab('Matrix');
+    } else {
+      setTab(target);
+      if (target === 'Incidents') setIncidentsSubTab('list');
+      if (target === 'Coverage') setCoverageSubTab('ledger');
+    }
+    setMobileNavOpen(false);
+    setCmdOpen(false);
+    history.replaceState(null, '', '#' + target);
+  };
+
+  const openAgentExport = () => {
+    setTab('Incidents');
+    setIncidentsSubTab('export');
+    setMobileNavOpen(false);
+    setCmdOpen(false);
+    history.replaceState(null, '', '#Incidents');
+  };
+
   const openReplay = (jobId: string) => {
     setReplayJobId(jobId);
-    setDetail(null);
+    setDrawer(null);
     setTab('Replays');
+    setMobileNavOpen(false);
     history.replaceState(null, '', '#Replays');
   };
-  if (!data)
+
+  // Sign-in screen (preserves exact accessible label & button text for automated checks)
+  if (!data) {
     return (
-      <main className="login">
-        <h1>TestingAgent</h1>
-        <p>Internal testing, evidence, diagnosis and verified repair.</p>
-        <form onSubmit={e => {
-          e.preventDefault();
-          void action(() => api('/session', {token}));
-        }}>
-          <label>Local administrator token<input type="password" value={token} onChange={e => setToken(e.target.value)} autoComplete="off" /></label>
-          <button disabled={busy}>Sign in</button>
-        </form>
-        <p>Retrieve your token locally with <code>testingagent auth</code>.</p>
-        {error && <p role="alert">{error}</p>}
+      <main className="login-shell">
+        <div className="login-card">
+          <div className="brand-mark">
+            <span className="brand-dot">TA</span>
+            <div>
+              <div>TestingAgent</div>
+              <div className="small-copy muted" style={{fontWeight: 400}}>Local QA &amp; Verification Studio</div>
+            </div>
+          </div>
+          <p className="small-copy">
+            Sign in with your local administrator token to inspect test replays, triage issues, and export bug briefs for coding agents.
+          </p>
+          <form
+            className="stack"
+            onSubmit={e => {
+              e.preventDefault();
+              void action(() => api('/session', {token}));
+            }}
+          >
+            <label className="field">
+              Local administrator token
+              <input
+                type="password"
+                value={token}
+                onChange={e => setToken(e.target.value)}
+                autoComplete="off"
+                placeholder="Paste token from testingagent auth"
+              />
+            </label>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              Sign in
+            </button>
+          </form>
+          <p className="small-copy muted">
+            Retrieve your token locally with <code>testingagent auth</code>.
+          </p>
+          {error && <div className="alert alert-error small-copy" role="alert">{error}</div>}
+        </div>
       </main>
     );
+  }
+
+  const activeProjectRow = (data.projects ?? []).find((p: any) => p.name === activeProject);
+  const projectIncidents = (data.incidents ?? []).filter((i: any) => !activeProjectRow || i.project_id === activeProjectRow.id);
+  const openIssuesCount = projectIncidents.filter((i: any) => !['resolved', 'dismissed'].includes(i.status)).length;
+  const activeRunsCount = (data.jobs ?? []).filter((j: any) => j.status === 'running' || j.status === 'queued').length;
+
+  // Momentic-style primary navigation; everything else lives under "More" (collapsed by default).
+  const primaryNav: NavEntry[] = [
+    {id: 'Sessions', label: 'Sessions', icon: <LayoutList size={16} />, badge: activeRunsCount || undefined, badgeTone: 'warn'},
+    {id: 'Findings', label: 'Findings', icon: <CircleDot size={16} />, badge: openIssuesCount || undefined, badgeTone: openIssuesCount > 0 ? 'bad' : undefined},
+    {id: 'Schedules', label: 'Schedules', icon: <IconClock size={16} />},
+    {id: 'Knowledge', label: 'Knowledge', icon: <BookOpen size={16} />},
+  ];
+  const moreNav: NavEntry[] = [
+    {id: 'Overview', label: 'Overview', icon: <IconHome size={16} />},
+    {id: 'Replays', label: 'Replays', icon: <IconFilm size={16} />},
+    {id: 'Kanban', label: 'Board', icon: <IconBoard size={16} />},
+    {id: 'BRD', label: 'Rules', icon: <IconCheckSquare size={16} />},
+    {id: 'Coverage', label: 'Coverage', icon: <IconLayers size={16} />},
+    {id: 'Analytics', label: 'Insights', icon: <IconBarChart size={16} />},
+    {id: 'Experiments', label: 'Benchmarks & Experiments', icon: <IconSparkles size={16} />},
+    {id: 'Devices', label: 'Devices', icon: <IconPhone size={16} />},
+    {id: 'Integrations', label: 'Integrations', icon: <IconPlug size={16} />},
+    {id: 'Runs', label: 'Run launcher', icon: <IconTerminal size={16} />},
+    {id: 'Incidents', label: 'Incident details', icon: <IconBug size={16} />},
+    {id: 'Dossier', label: 'Dossier', icon: <IconSparkles size={16} />},
+    {id: 'Matrix', label: 'Matrix', icon: <IconShield size={16} />},
+    {id: 'Projects', label: 'Projects', icon: <IconFolder size={16} />},
+  ];
+  const navGroups: {label: string; items: NavEntry[]}[] = [
+    {label: 'Main', items: [{id: 'New', label: 'New session', icon: <Plus size={16} />}, ...primaryNav]},
+    {label: 'More', items: moreNav},
+    {label: 'Settings', items: [{id: 'Settings', label: 'Settings', icon: <IconSliders size={16} />}]},
+  ];
+  const recentSessions = (data.jobs ?? []).filter((j: any) => !activeProjectRow || j.project_id === activeProjectRow.id).slice(0, 6);
+  const navButton = (item: NavEntry) => (
+    <button key={item.id} type="button" className={`nav-item ${tab === item.id ? 'active' : ''}`} aria-current={tab === item.id ? 'page' : undefined} onClick={() => go(item.id)}>
+      {item.icon}
+      <span>{item.label}</span>
+      {item.badge != null && <span className={`nav-badge ${item.badgeTone ?? ''}`}>{item.badge}</span>}
+    </button>
+  );
+
+  // Cmd+K quick search items
+  const qLower = cmdQuery.trim().toLowerCase();
+  const cmdNav = navGroups.flatMap(g => g.items).filter(i => !qLower || i.label.toLowerCase().includes(qLower) || i.id.toLowerCase().includes(qLower));
+  const cmdIncidents = qLower
+    ? projectIncidents
+        .filter((i: any) => String(i.title ?? '').toLowerCase().includes(qLower) || String(i.location ?? '').toLowerCase().includes(qLower))
+        .slice(0, 6)
+    : [];
+  const cmdRuns = qLower
+    ? (data.jobs ?? [])
+        .filter((j: any) => String(j.id).includes(qLower) || String(j.engine).includes(qLower) || String(j.result?.summary ?? '').toLowerCase().includes(qLower))
+        .slice(0, 5)
+    : [];
+
   return (
-    <>
-      <header>
-        <div><strong>TestingAgent</strong><span>Phase A · local QA control center</span></div>
-        <div className={'live-indicator ' + (live.connected ? 'on' : 'off')} title={live.lastEventAt ? 'Last event ' + new Date(live.lastEventAt).toLocaleTimeString() : 'Waiting for events'}>
-          {live.connected ? '● Live' : '○ Reconnecting'}
+    <div className="app-shell">
+      {mobileNavOpen && <div className="sidebar-backdrop" onClick={() => setMobileNavOpen(false)} />}
+
+      <aside className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`} aria-label="Main navigation">
+        <div className="sidebar-brand">
+          <div className="project-picker" style={{width: '100%'}}>
+            <span className="brand-dot">TA</span>
+            <select aria-label="Active project" value={activeProject} onChange={e => setSelectedProject(e.target.value)} style={{flex: 1, fontWeight: 600}}>
+              {projects.map((p: any) => <option key={p.id} value={p.name}>{p.name}</option>)}
+            </select>
+          </div>
         </div>
-        <div className="spend">{data.budget.freeOnly && <strong>Free models only · </strong>}${Number(data.actualUsd ?? data.spendUsd).toFixed(4)} used</div>
-      </header>
-      <nav aria-label="Main navigation">{TABS.map(t => <button key={t} className={tab === t ? 'active' : ''} onClick={() => go(t)}>{t}</button>)}</nav>
-      <main>
-        {error && <p role="alert" className="error">{error}</p>}
-        {detail ? (
-          <section>
-            <div className="detail-actions">
-              <button onClick={() => setDetail(null)}>← Back</button>
-              {(detail.engine === 'mobile-explore' || detail.engine === 'mobile-flow') && detail.id && (
-                <button className="btn-primary" onClick={() => openReplay(detail.id)}>Inspect Step Replay →</button>
-              )}
+
+        <nav className="sidebar-nav">
+          <div className="sidebar-group">
+            <button type="button" className={`nav-item nav-primary ${tab === 'New' ? 'active' : ''}`} aria-current={tab === 'New' ? 'page' : undefined} onClick={() => go('New')}>
+              <Plus size={16} /><span>New session</span>
+            </button>
+            {primaryNav.map(navButton)}
+          </div>
+
+          {recentSessions.length > 0 && (
+            <div className="sidebar-group">
+              <div className="sidebar-group-label">Your sessions</div>
+              {recentSessions.map((j: any) => (
+                <button key={j.id} type="button" className="nav-item nav-recent" title={describeSession(j)} onClick={() => openRun(j.id)}>
+                  <span className={`status-dot ${j.status}`} aria-hidden />
+                  <span className="truncate">{describeSession(j)}</span>
+                </button>
+              ))}
             </div>
-            <h2>{detail.title || 'Run ' + detail.id}</h2>
-            <p><Badge value={detail.status} /> {detail.engine ? '· ' + detail.engine : ''}</p>
-            {detail.result && <p>{detail.result.summary}</p>}
-            <Evidence artifacts={detail.artifacts} />
-            <details><summary>Execution details</summary><pre>{JSON.stringify(detail, null, 2)}</pre></details>
-          </section>
-        ) : (
-          <>
-            {tab === 'Kanban' && <Kanban data={data} api={api} action={action} openIncident={openIncident} />}
-            {tab === 'BRD' && <BrdTraceability data={data} api={api} action={action} openIncident={openIncident} />}
-            {tab === 'Coverage' && <Coverage data={data} api={api} action={action} open={open} />}
-            {tab === 'Analytics' && <Analytics data={data} api={api} open={open} />}
-            {tab === 'Replays' && <ReplayInspector data={data} api={api} open={open} initialJobId={replayJobId} />}
-            {tab === 'Runs' && <Runs data={data} open={open} openReplay={openReplay} action={action} api={api} />}
-            {tab === 'Incidents' && <Incidents data={data} open={openIncident} action={action} api={api} />}
-            {tab === 'Dossier' && <Dossier data={data} api={api} />}
-            {tab === 'Matrix' && <Matrix data={data} api={api} open={open} />}
-            {tab === 'Schedules' && <Schedules api={api} action={action} />}
-            {tab === 'Devices' && <Devices data={data} action={action} api={api} />}
-            {tab === 'Projects' && <Projects data={data} action={action} api={api} busy={busy} />}
-            {tab === 'Integrations' && <Integrations data={data} />}
-            {tab === 'Settings' && <Settings data={data} action={action} api={api} show={setDetail} />}
-          </>
-        )}
-      </main>
-      <footer>Evidence-backed results · local only · no external production deployment</footer>
-    </>
+          )}
+
+          <div className="sidebar-group">
+            <button type="button" className="sidebar-group-label sidebar-toggle" aria-expanded={moreOpen} onClick={() => {
+              setMoreOpen(v => {
+                try {
+                  localStorage.setItem('ta_more', v ? '0' : '1');
+                } catch {
+                  // ignore
+                }
+                return !v;
+              });
+            }}>
+              {moreOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />} More
+            </button>
+            {(moreOpen || moreNav.some(i => i.id === tab)) && moreNav.map(navButton)}
+          </div>
+        </nav>
+
+        <div className="sidebar-foot">
+          <div className="row-between" role="button" tabIndex={0} style={{cursor: 'pointer'}} onClick={() => go('Usage')} onKeyDown={e => { if (e.key === 'Enter') go('Usage'); }}>
+            <span>Usage →</span>
+            <strong className="tabular">{data.budget?.freeOnly ? 'Free models' : 'Paid'} · ${Number(data.actualUsd ?? data.spendUsd ?? 0).toFixed(2)}</strong>
+          </div>
+          <span>Local stack only · production off</span>
+          <button type="button" className={`nav-item ${tab === 'Settings' ? 'active' : ''}`} onClick={() => go('Settings')}>
+            <IconSliders size={16} /><span>Settings</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="main-col">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon mobile-nav-btn"
+              aria-label="Open menu"
+              onClick={() => setMobileNavOpen(v => !v)}
+            >
+              <IconMenu size={18} />
+            </button>
+
+            <div
+              className={`live-pill ${live.connected ? 'on' : 'off'}`}
+              title={live.lastEventAt ? 'Last event ' + new Date(live.lastEventAt).toLocaleTimeString() : 'Live event stream'}
+            >
+              <span className="live-dot" />
+              <span>{live.connected ? 'Live' : 'Reconnecting'}</span>
+            </div>
+          </div>
+
+          <div className="topbar-right">
+            <button type="button" className="btn btn-secondary btn-sm hide-sm" onClick={() => { setCmdOpen(true); setCmdQuery(''); }}>
+              <IconSearch size={14} />
+              <span>Jump</span>
+              <span className="kbd-hint">⌘K</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+              onClick={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+            >
+              {theme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
+            </button>
+          </div>
+        </header>
+
+        <main className="content-area">
+          {error && (
+            <div className="alert alert-error" role="alert" style={{marginBottom: 14}}>
+              <div style={{flex: 1}}>{error}</div>
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setError('')}>Dismiss</button>
+            </div>
+          )}
+
+          {tab === 'New' && (
+            <NewSession data={data} projectName={activeProject} api={api}
+              onStarted={ids => { void refresh(); if (ids.length) { go('Sessions'); openRun(ids[0]); } }} />
+          )}
+          {tab === 'Sessions' && <Sessions data={data} projectName={activeProject} live={live} api={api} action={action} openRun={openRun} openReplay={openReplay} />}
+          {tab === 'Findings' && <Findings data={data} projectName={activeProject} api={api} openIncident={openIncident} openExport={openAgentExport} />}
+          {tab === 'Knowledge' && (activeProject ? <KnowledgePanel project={activeProject} api={api}
+            environments={(data.environments ?? []).filter((e: any) => e.project_id === activeProjectRow?.id && e.kind !== 'production').map((e: any) => e.name)} /> : null)}
+          {tab === 'Overview' && (
+            <Overview
+              data={data}
+              projectName={activeProject}
+              live={live}
+              api={api}
+              action={action}
+              onNavigate={go}
+              openRun={openRun}
+              openIncident={openIncident}
+              openReplay={openReplay}
+            />
+          )}
+          {tab === 'Replays' && (
+            <ReplayInspector
+              data={data}
+              projectName={activeProject}
+              api={api}
+              openRun={openRun}
+              openIncident={openIncident}
+              initialJobId={replayJobId}
+            />
+          )}
+          {tab === 'Kanban' && (
+            <Kanban
+              data={data}
+              projectName={activeProject}
+              api={api}
+              action={action}
+              openIncident={openIncident}
+              openReplay={openReplay}
+            />
+          )}
+          {tab === 'Incidents' && (
+            <Incidents
+              data={data}
+              projectName={activeProject}
+              openIncident={openIncident}
+              openReplay={openReplay}
+              action={action}
+              api={api}
+              initialTab={incidentsSubTab}
+            />
+          )}
+          {tab === 'Dossier' && (
+            <Dossier
+              data={data}
+              projectName={activeProject}
+              api={api}
+              openIncident={openIncident}
+              openReplay={openReplay}
+            />
+          )}
+          {tab === 'BRD' && (
+            <BrdTraceability
+              data={data}
+              projectName={activeProject}
+              api={api}
+              action={action}
+              openIncident={openIncident}
+            />
+          )}
+          {tab === 'Runs' && (
+            <Runs
+              data={data}
+              projectName={activeProject}
+              live={live}
+              openRun={openRun}
+              openReplay={openReplay}
+              action={action}
+              api={api}
+            />
+          )}
+          {tab === 'Coverage' && (
+            <Coverage
+              data={data}
+              projectName={activeProject}
+              api={api}
+              action={action}
+              openRun={openRun}
+              initialTab={coverageSubTab}
+            />
+          )}
+          {tab === 'Matrix' && (
+            <Matrix
+              data={data}
+              projectName={activeProject}
+              api={api}
+              openRun={openRun}
+            />
+          )}
+          {tab === 'Analytics' && (
+            <Analytics
+              data={data}
+              projectName={activeProject}
+              api={api}
+              action={action}
+              openRun={openRun}
+              onNavigate={go}
+            />
+          )}
+          {tab === 'Devices' && <Devices data={data} action={action} api={api} />}
+          {tab === 'Schedules' && <Schedules api={api} action={action} lastEventAt={live.lastEventAt} project={activeProject || undefined}
+            environments={(data.environments ?? []).filter((e: any) => e.project_id === activeProjectRow?.id && e.kind !== 'production').map((e: any) => e.name)} />}
+          {tab === 'Projects' && (
+            <Projects
+              data={data}
+              projectName={activeProject}
+              onSelectProject={setSelectedProject}
+              action={action}
+              api={api}
+              busy={busy}
+            />
+          )}
+          {tab === 'Integrations' && <Integrations data={data} projectName={activeProject} />}
+          {tab === 'Experiments' && <Experiments api={api} projectName={activeProject} />}
+          {tab === 'Usage' && <Usage api={api} projectName={activeProject} />}
+          {tab === 'Settings' && <Settings data={data} action={action} api={api} projectName={activeProject} />}
+        </main>
+      </div>
+
+      {/* Global Slide-Over Detail Drawer (keeps scroll & page context intact!) */}
+      {drawer && (
+        <DetailDrawer
+          detail={drawer.data}
+          kind={drawer.kind}
+          projectName={activeProject}
+          api={api}
+          action={action}
+          onClose={() => setDrawer(null)}
+          openRun={openRun}
+          openIncident={openIncident}
+          openReplay={openReplay}
+        />
+      )}
+
+      {/* Quick Jump Command Palette (Cmd+K) */}
+      <Modal
+        open={cmdOpen}
+        title="Quick Jump"
+        subtitle="Jump to any page, issue, or recent run."
+        onClose={() => setCmdOpen(false)}
+        width={560}
+      >
+        <div className="search-wrap" style={{maxWidth: '100%'}}>
+          <IconSearch size={15} />
+          <input
+            type="search"
+            autoFocus
+            placeholder="Search pages, bug titles, routes, or run IDs…"
+            value={cmdQuery}
+            onChange={e => setCmdQuery(e.target.value)}
+          />
+        </div>
+        <div className="cmdk-list">
+          {cmdNav.map(item => (
+            <button key={item.id} type="button" className="cmdk-item" onClick={() => go(item.id)}>
+              <span className="row-gap">{item.icon} <strong>{item.label}</strong></span>
+              <span className="small-copy muted">Page</span>
+            </button>
+          ))}
+          {cmdIncidents.map((inc: any) => (
+            <button
+              key={inc.id}
+              type="button"
+              className="cmdk-item"
+              onClick={() => {
+                setCmdOpen(false);
+                openIncident(inc.id);
+              }}
+            >
+              <span className="row-gap min-w-0">
+                <Severity value={inc.severity} />
+                <span className="truncate">{inc.title}</span>
+              </span>
+              <span className="small-copy muted">Issue</span>
+            </button>
+          ))}
+          {cmdRuns.map((j: any) => (
+            <button
+              key={j.id}
+              type="button"
+              className="cmdk-item"
+              onClick={() => {
+                setCmdOpen(false);
+                openRun(j.id);
+              }}
+            >
+              <span className="row-gap min-w-0">
+                <Badge value={j.status} />
+                <span className="truncate">{humanEngine(j.engine, true)} · {j.id.slice(0, 8)}</span>
+              </span>
+              <span className="small-copy muted">Run</span>
+            </button>
+          ))}
+        </div>
+      </Modal>
+    </div>
   );
 }

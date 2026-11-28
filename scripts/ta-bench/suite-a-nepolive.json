@@ -1,0 +1,18 @@
+{
+  "suite": "A",
+  "target": "nepolive",
+  "version": 1,
+  "note": "Known NepoLive leads from docs/PLAN.md §2/§6 (owner-locked rules + source leads). Frozen; add a new version instead of editing.",
+  "leads": [
+    {"id": "NL-01", "rule": "EC VAT discount base", "source": "NepoLiveServer/apps/Ecommerce/submodules/cart/views.py:1004-1009", "match": ["vat", "discount"]},
+    {"id": "NL-02", "rule": "VAT label for non-VAT vendors", "source": "checkout_order_summary.dart:104", "match": ["vat (13%)", "vat label", "non-vat"]},
+    {"id": "NL-03", "rule": "3-step checkout", "source": "checkout_step.dart:1-27", "match": ["checkout step", "2-step", "3-step", "payment method"]},
+    {"id": "NL-04", "rule": "UM email OTP resend", "source": "sign_in_otp_verification.dart:224", "match": ["otp resend", "resend otp", "resend"]},
+    {"id": "NL-05", "rule": "UM password policy", "source": "sign_up_with_phone.dart:238", "match": ["password policy", "password strength", "uppercase"]},
+    {"id": "NL-06", "rule": "Nepali numerals", "source": "int.tryParse in phone/age/OTP", "match": ["nepali", "devanagari", "numeral"]},
+    {"id": "NL-07", "rule": "Monotonic message delivery status", "source": "chat_room_provider.dart:1414-1425", "match": ["status-regression", "delivered", "monotonic"], "live": "ws-scenario:private-message-delivery"},
+    {"id": "NL-08", "rule": "Reel comment hit target", "source": "threaded_tiktok_video_view.dart:751-758", "match": ["comment", "hit target", "touch target"]},
+    {"id": "NL-09", "rule": "Live-chat teardown", "source": "1 of 36 committed widget tests", "match": ["teardown", "live chat", "livechat"]},
+    {"id": "NL-10", "rule": "Invitation 404 retry storm", "source": "A3 invite link", "match": ["invite", "invitation", "retry storm", "polling"]}
+  ]
+}

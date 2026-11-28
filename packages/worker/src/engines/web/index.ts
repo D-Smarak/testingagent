@@ -5,7 +5,10 @@ import {root, state} from '../../config.ts';
 import {isSubscriptionModel} from '../../../../contracts/src/models.ts';
 import {api, credentials, evidence, evidenceDir, logEvidence} from '../../runtime.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
+import {loadSessionSecrets, type SessionSecretSet} from '../../shared/session-secrets.ts';
+import {redactSecretValuesDeep} from '../../shared/redact.ts';
 import {runNodeChild, scriptTrust} from '../../runners/process-runner.ts';
+import {goalViewports} from '../../../../contracts/src/web-goal.ts';
 import type {EngineContext} from '../types.ts';
 import type {WebOutcome, WebSpec} from './types.ts';
 
@@ -13,6 +16,17 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** Web matrix / exploration for a Phase A web target. */
 export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
+  const sessionSecrets = job.input?.mode === 'explore' && Array.isArray(job.input?.sessionSecrets) && job.input.sessionSecrets.length ? await loadSessionSecrets(job) : undefined;
+  try {
+    const result = await runWeb(job, signal, ctx, sessionSecrets);
+    // Every string leaving this process for the job (summary, notes, trace, assertions) is scrubbed of secret values.
+    return sessionSecrets ? redactSecretValuesDeep(result) : result;
+  } finally {
+    sessionSecrets?.dispose();
+  }
+}
+
+async function runWeb(job: any, signal: AbortSignal | undefined, ctx: EngineContext, sessionSecrets?: SessionSecretSet & {missing: string[]}) {
   const env = job.environment;
   if (!env?.config) throw Error('The web engine requires a Phase A (schemaVersion 2) environment');
   const target = (job.project.targets ?? []).find((t: any) => t.kind === 'web' && (job.target_id ? t.id === job.target_id : t.environment === env.name));
@@ -20,11 +34,13 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
   const dir = evidenceDir(job.id);
   const mode: 'matrix' | 'explore' = job.input?.mode === 'explore' ? 'explore' : 'matrix';
   const routes: string[] = job.input?.routes ?? target.routeSeeds;
-  const viewports: string[] = [...new Set<string>(job.input?.viewports ?? (mode === 'explore' ? [target.viewports[0]] : target.viewports))];
+  const viewports: string[] = [...new Set<string>(job.input?.viewports ?? (mode === 'explore' ? goalViewports(typeof job.input?.goal === 'string' ? job.input.goal : undefined, target.viewports) : target.viewports))];
   const secrets: Record<string, unknown> = {};
   let login: WebSpec['login'];
   let storageStatePath: string | undefined;
-  if (target.auth) {
+  // signedOut: the job starts on the public (signed-out) experience, e.g. to test the sign-in page itself.
+  const signedOut = job.input?.signedOut === true;
+  if (target.auth && !signedOut) {
     const scenario = path.resolve(root, target.auth.loginScenario);
     if (scriptTrust(scenario) !== 'trusted') throw Error('Login scenario must live in reviewed TestingAgent paths');
     const {found, missing} = await resolveAccounts(job, [target.auth.role]);
@@ -40,6 +56,7 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
       Object.assign(secrets, {modelToken: token.token, gatewayUrl: credentials().server + '/model/v1'});
     } catch {}
   }
+  if (sessionSecrets?.secrets.length) secrets.sessionSecrets = sessionSecrets.secrets.map(({name, kind, value}) => ({name, kind, value}));
   const spec: WebSpec = {
     jobId: job.id, mode, origin: env.config.origin, basePath: target.basePath, routes, viewports,
     ignoreHTTPSErrors: env.kind === 'local' && env.config.tls?.allowSelfSigned === true,
@@ -47,7 +64,11 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
     maxMinutes: Number(job.input?.maxMinutes ?? (mode === 'explore' ? target.explorer.maxMinutes : 25)), settleMs: 1500,
     login, storageStatePath, storageTtlMinutes: 25, maxParallelViewports: job.input?.maxParallelViewports === 1 ? 1 : 2,
     quality: {...(target.quality ?? {}), ...(job.input?.quality ?? {})},
-    explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: gatewayExplorerModel(job.modelRoles)} : undefined,
+    explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: gatewayExplorerModel(job.modelRoles),
+      // Operator goal from the dashboard "Describe what to test" box (admin-authored, capped); it steers, never grades.
+      ...(typeof job.input?.goal === 'string' && job.input.goal.trim() ? {goal: job.input.goal.trim().slice(0, 300)} : {}),
+      ...(sessionSecrets?.secrets.length ? {secrets: sessionSecrets.describe()} : {}),
+      ...(typeof job.input?.teamKnowledge === 'string' && job.input.teamKnowledge ? {teamKnowledge: job.input.teamKnowledge.slice(0, 2000)} : {})} : undefined,
   };
   const specPath = path.join(dir, 'web-spec.json');
   fs.writeFileSync(specPath, JSON.stringify(spec, null, 2));
@@ -72,7 +93,7 @@ export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {
     evidence: items,
     assertions: outcome.assertions,
     coverage: outcome.coverage,
-    details: {engine: 'web', mode, target: target.id, environment: env.name, viewports, routes: routes.length, matrix: m, metrics: (outcome.metrics ?? []).slice(0, 400), notes: outcome.notes, explorer: outcome.explorer, blockedThirdParty: outcome.blockedThirdParty.slice(0, 50)},
+    details: {engine: 'web', mode, target: target.id, environment: env.name, viewports, routes: routes.length, matrix: m, metrics: (outcome.metrics ?? []).slice(0, 400), notes: outcome.notes, explorer: outcome.explorer, signedOut, blockedThirdParty: outcome.blockedThirdParty.slice(0, 50)},
   };
 }
 

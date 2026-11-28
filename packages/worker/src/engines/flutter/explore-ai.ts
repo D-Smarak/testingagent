@@ -6,7 +6,7 @@ import {auditKnowledgeText, isSubscriptionModel, type MobileExplorePersona} from
 import {subscriptionAdmitted, subscriptionStructured, type CliSchema} from '../../repair/codex-review.ts';
 import {runNodeChild} from '../../runners/process-runner.ts';
 import {chat, modelSession, toolArgs, type ModelSession} from '../../shared/model.ts';
-import {redactText} from '../../shared/redact.ts';
+import {redactSecretValues, redactText} from '../../shared/redact.ts';
 import {UNTRUSTED_RULE, untrustedLabel, untrustedSnippet} from '../../shared/untrusted.ts';
 import type {ExploreAction, ExploreStepAction, ExploreStepRecord, ScreenGraph} from './explore-graph.ts';
 import {captureTargetMemorySnapshot, sliceTargetMemory} from './memory-reflect.ts';
@@ -187,13 +187,29 @@ export function shouldConsultAi(opts: {
  * Any OpenBao-sourced credential marks `isSecret: true` so it never leaks into traces, Decision Cards, or exported tests.
  * `allowPassword` must be `true` (obscured password field or declarative authSteps) before substituting `{{password}}`.
  */
+export type ExploreCreds = {email?: string; password?: string; phone?: string; secrets?: Map<string, {name: string; kind: string; value: string}>};
+
 export function resolvePlaceholders(
   raw: string,
-  creds: {email?: string; password?: string; phone?: string},
+  creds: ExploreCreds,
   opts: {allowPassword?: boolean} = {},
 ): {text: string; isSecret: boolean; blockedPassword?: boolean} {
   let text = raw;
   let isSecret = false;
+  // `{{secret:NAME}}`: dashboard-attached session/project secrets. Password-kind secrets follow the {{password}} rule
+  // (obscured fields only); an unknown name resolves to nothing so the caller refuses the step.
+  if (/\{\{secret:/.test(text)) {
+    let blocked = false, unknown = false;
+    text = text.replace(/\{\{secret:([A-Za-z0-9 _.-]{1,60})\}\}/g, (_m, name: string) => {
+      const entry = creds.secrets?.get(name.toLowerCase());
+      if (!entry) return (unknown = true), '';
+      if (entry.kind === 'password' && opts.allowPassword === false) return (blocked = true), '';
+      return entry.value;
+    });
+    isSecret = true;
+    if (blocked) return {text: '', isSecret: true, blockedPassword: true};
+    if (unknown) return {text: '', isSecret: true};
+  }
   if (text.includes('{{password}}')) {
     if (opts.allowPassword === false) return {text: '', isSecret: true, blockedPassword: true};
     if (creds.password) {
@@ -248,6 +264,8 @@ export function buildAiExplorePrompt(opts: {
   graph: ScreenGraph;
   recentTrace: ExploreStepRecord[];
   hasAccountCreds: boolean;
+  /** Names and kinds of dashboard-attached secrets (never values). */
+  secretNames?: {name: string; kind: string}[];
   multiStep?: boolean;
   persona?: MobileExplorePersona;
   targetMemory?: string;
@@ -258,6 +276,8 @@ export function buildAiExplorePrompt(opts: {
   guidanceOverride?: string;
   /** M8 Feature Map: user-facing feature context matching the current route (injected into user prompt only). */
   featureContext?: string;
+  /** Owner-authored team knowledge (Knowledge page): trusted, hygiene-audited at creation. */
+  teamKnowledge?: string;
 }) {
   const candidates = opts.actions.slice(0, 35).map(a => ({
     id: a.id,
@@ -290,6 +310,7 @@ export function buildAiExplorePrompt(opts: {
     opts.hasAccountCreds
       ? '- If filling a login form, put literal `{{email}}`, `{{password}}` (obscured password field only), or `{{phone}}` in `inputText`; never invent account passwords.'
       : '- Use realistic synthetic test strings or Unicode edge inputs from the provided sample inputs when testing form fields.',
+    ...(opts.secretNames?.length ? [`- Secrets available (values hidden): ${opts.secretNames.map(x => `{{secret:${x.name}}} (${x.kind})`).join(', ')}. To use one, put the literal placeholder in \`inputText\`; password-kind secrets go only into \`obscured: true\` fields.`] : []),
     '- Never claim a test passed. If you notice an ambiguous product rule or unexpected silent error/restriction with no clear rule, fill `ambiguityTitle`, `ambiguitySummary`, and `ambiguityBrdNote` in plain, non-technical English; otherwise leave those three strings empty `""`.',
     '- Leave unused string fields as `""`.',
     UNTRUSTED_RULE,
@@ -302,6 +323,7 @@ export function buildAiExplorePrompt(opts: {
     `Current screen:\n${untrustedSnippet(opts.route, 'app:route', 240)}`,
     ...(opts.featureContext ? [opts.featureContext] : []),
     `Exploration goals: ${opts.goals.length ? opts.goals.join(' | ') : 'Maximize unique routes and core user journeys'}`,
+    ...(opts.teamKnowledge ? [`Team knowledge (owner-authored terms, rules and known behaviour; do not report known behaviour as a bug):\n${opts.teamKnowledge}`] : []),
     ...(opts.relevantBrdRules?.length ? [`Screen-relevant BRD rules:\n${opts.relevantBrdRules.slice(0, 5).map(r => `- ${r}`).join('\n')}`] : []),
     ...(opts.targetMemory ? [`Target memory (lessons from prior runs):\n${untrustedSnippet(opts.targetMemory, 'target:memory', 1200)}`] : []),
     `Visited routes (${opts.graph.routes.size}): ${untrustedSnippet([...opts.graph.routes].slice(-20).join(', '), 'app:routes', 1200)}`,
@@ -311,7 +333,8 @@ export function buildAiExplorePrompt(opts: {
     `Candidate UI controls on screen:\n${untrustedSnippet(JSON.stringify(candidates), 'app:semantics', 5000)}`,
   ].join('\n');
 
-  return {system, user};
+  // Screen text may echo a typed secret; scrub before it can reach any model.
+  return {system: redactSecretValues(system), user: redactSecretValues(user)};
 }
 
 function parseAmbiguity(raw: Record<string, unknown>): AiDecisionSuggestion | undefined {
@@ -327,7 +350,7 @@ function parseSingleStep(
   raw: Record<string, unknown>,
   actions: ExploreAction[],
   seedLinks: string[],
-  creds: {email?: string; password?: string; phone?: string},
+  creds: ExploreCreds,
 ): {action?: ExploreStepAction; reason?: string} {
   const kind = String(raw.kind ?? '');
   const actionId = String(raw.actionId ?? '').trim();
@@ -383,7 +406,7 @@ export function parseAiMultiStepChoice(
   raw: Record<string, unknown>,
   actions: ExploreAction[],
   seedLinks: string[],
-  creds: {email?: string; password?: string; phone?: string},
+  creds: ExploreCreds,
 ): {action?: ExploreStepAction; actions: AiPlannedStep[]; reason?: string; ambiguity?: AiDecisionSuggestion} {
   const ambiguity = parseAmbiguity(raw);
   if (Array.isArray(raw.steps)) {
@@ -417,7 +440,7 @@ export function parseAiChoice(
   raw: Record<string, unknown>,
   actions: ExploreAction[],
   seedLinks: string[],
-  creds: {email?: string; password?: string; phone?: string},
+  creds: ExploreCreds,
 ): {action?: ExploreStepAction; reason?: string; ambiguity?: AiDecisionSuggestion} {
   const res = parseAiMultiStepChoice(raw, actions, seedLinks, creds);
   return {action: res.action, reason: res.reason, ambiguity: res.ambiguity};
@@ -476,7 +499,7 @@ export class MobileAiPlanner {
     triedOnState: Set<string>;
     graph: ScreenGraph;
     recentTrace: ExploreStepRecord[];
-    creds: {email?: string; password?: string; phone?: string};
+    creds: ExploreCreds;
     multiStep?: boolean;
     persona?: MobileExplorePersona;
     targetMemory?: string;
@@ -485,6 +508,7 @@ export class MobileAiPlanner {
     targetSkills?: string;
     guidanceOverride?: string;
     featureContext?: string;
+    teamKnowledge?: string;
   }): Promise<AiPlanOutcome> {
     const started = Date.now();
     this.stats.calls++;
@@ -494,6 +518,7 @@ export class MobileAiPlanner {
       ...opts,
       multiStep,
       hasAccountCreds: Boolean(opts.creds.email || opts.creds.password),
+      secretNames: opts.creds.secrets ? [...opts.creds.secrets.values()].map(x => ({name: x.name, kind: x.kind})) : undefined,
     });
     (this.stats.promptChars ??= []).push(system.length + user.length);
 

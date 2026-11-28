@@ -212,6 +212,8 @@ export const mobileExploreInputSchema = z.object({
   runOracles: z.boolean().default(true),
   permissions: permissionStateMap.optional(),
   goals: z.array(z.string().min(4).max(240)).max(12).optional(),
+  /** Owner-authored knowledge items (glossary, rules, navigation), composed and audited by the coordinator at job creation. */
+  teamKnowledge: z.string().max(2000).optional(),
   /** Optional API target id for matching correlated requests against live OpenAPI operations. */
   apiTargetId: z.string().max(80).optional(),
   /** M9: `batched` = one `stepSnapshot` RPC per observation + read-only foreground TTL; `legacy` = M8 serial calls (A/B arm). */
@@ -238,6 +240,8 @@ export const mobileExploreInputSchema = z.object({
   adaptabilityPass: z.boolean().default(false),
   /** M6: opt-in local Toxiproxy degraded-network UX pass (`slow-3g`, `http-500`, `timeout`). */
   faultProfile: mobileFaultProfileSchema.default('none'),
+  /** Per-session/project secrets attached at job creation: names and kinds only (values resolve on the worker, never reach a model). */
+  sessionSecrets: z.array(z.object({id: z.string().uuid(), name: z.string().min(1).max(60), kind: z.enum(['password', 'api-key', 'token', 'otp', 'other'])})).max(10).optional(),
 });
 export type MobileExploreInput = z.infer<typeof mobileExploreInputSchema>;
 

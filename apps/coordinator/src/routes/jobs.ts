@@ -23,14 +23,25 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/v1/jobs/:id', async (req: any, reply) => {
     admin(req);
     const id = req.params.id;
-    const [job, events, artifacts, assertions] = await Promise.all([
+    const [job, events, artifacts, assertions, incidents] = await Promise.all([
       db.query('SELECT * FROM jobs WHERE id=$1', [id]),
       db.query('SELECT * FROM job_events WHERE job_id=$1 ORDER BY id', [id]),
       db.query('SELECT * FROM artifacts WHERE job_id=$1 ORDER BY created_at', [id]),
       db.query('SELECT probe_key,status,fingerprint,details FROM job_assertions WHERE job_id=$1 ORDER BY id', [id]),
+      db.query(
+        `SELECT id,title,status,severity,surface,location,device_profile,defect_class,occurrence_count,kanban_stage,updated_at
+         FROM incidents WHERE job_id=$1 OR last_job_id=$1 ORDER BY updated_at DESC LIMIT 50`,
+        [id],
+      ),
     ]);
     if (!job.rows[0]) return reply.code(404).send({error: 'Unknown job'});
-    return {...job.rows[0], events: events.rows, artifacts: artifacts.rows, assertions: assertions.rows};
+    return {
+      ...job.rows[0],
+      events: events.rows,
+      artifacts: artifacts.rows,
+      assertions: assertions.rows,
+      incidents: incidents.rows.map(r => ({...r, title: redact(String(r.title ?? ''))})),
+    };
   });
 
   // A new job preserves the original evidence and rechecks today's policy against the same saved inputs.
@@ -83,12 +94,73 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
     admin(req);
     const incident = (await db.query('SELECT * FROM incidents WHERE id=$1', [req.params.id])).rows[0];
     if (!incident) throw Error('Unknown incident');
-    const [attempts, artifacts, occurrences] = await Promise.all([
+    const sourceJobId = incident.last_job_id ?? incident.job_id;
+    const [attempts, artifacts, occurrences, diagnoses, decisionCards, sourceJob] = await Promise.all([
       db.query('SELECT * FROM repair_attempts WHERE incident_id=$1 ORDER BY created_at', [incident.id]),
-      db.query('SELECT * FROM artifacts WHERE job_id=$1', [incident.job_id]),
+      db.query('SELECT * FROM artifacts WHERE job_id=$1 ORDER BY created_at', [sourceJobId]),
       db.query('SELECT job_id,seen_at,summary FROM incident_occurrences WHERE incident_id=$1 ORDER BY id DESC LIMIT 100', [incident.id]),
+      db.query(
+        `SELECT id,job_id,status,verdict,confidence,summary,root_cause,suggested_fix,invariant,citations,rejected_citations,log_quotes,model,created_at
+         FROM incident_diagnoses WHERE incident_id=$1 ORDER BY (status='grounded') DESC, created_at DESC LIMIT 5`,
+        [incident.id],
+      ),
+      db.query(
+        'SELECT id,title,route,summary,minimal_steps,screenshot_ref,brd_citation,status,selected_choice,owner_note FROM decision_cards WHERE created_incident_id=$1 ORDER BY created_at DESC LIMIT 5',
+        [incident.id],
+      ),
+      sourceJobId
+        ? db.query("SELECT id,engine,status,device_id,surface,result->>'summary' AS summary,created_at FROM jobs WHERE id=$1", [sourceJobId])
+        : Promise.resolve({rows: []}),
     ]);
-    return {...incident, attempts: attempts.rows, artifacts: artifacts.rows, occurrences: occurrences.rows};
+
+    // Pick the best matching screenshot for this incident's route/profile (never an unrelated screen)
+    const imageArtifacts = artifacts.rows.filter(
+      a => a.status === 'available' && (a.mime?.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(String(a.name ?? ''))),
+    );
+    const loc = String(incident.location ?? '').trim();
+    const locSlug = !loc || loc === '/' ? 'root' : loc.replace(/^\/+/, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+    const profileSlug = String(incident.device_profile ?? '').replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase();
+    const isUx = String(incident.defect_class ?? '').startsWith('ux-');
+    const routeImages = locSlug
+      ? imageArtifacts.filter(a => String(a.name ?? '').toLowerCase().includes(locSlug))
+      : [];
+    const chosen =
+      (isUx ? routeImages.find(a => String(a.name).toLowerCase().startsWith('ux-') && (!profileSlug || String(a.name).toLowerCase().includes(profileSlug))) : undefined) ??
+      (isUx ? routeImages.find(a => String(a.name).toLowerCase().startsWith('ux-')) : undefined) ??
+      routeImages.find(a => !profileSlug || String(a.name).toLowerCase().includes(profileSlug)) ??
+      routeImages[0] ??
+      null;
+
+    return {
+      ...incident,
+      title: redact(String(incident.title ?? '')),
+      attempts: attempts.rows,
+      artifacts: artifacts.rows,
+      occurrences: occurrences.rows,
+      diagnoses: diagnoses.rows.map(d => ({
+        id: d.id,
+        jobId: d.job_id,
+        status: d.status,
+        verdict: d.verdict,
+        confidence: d.confidence,
+        summary: redact(String(d.summary ?? '')),
+        rootCause: d.status === 'grounded' ? redact(String(d.root_cause ?? '')) : '',
+        suggestedFix: d.status === 'grounded' ? redact(String(d.suggested_fix ?? '')) : '',
+        invariant: d.invariant,
+        citations: Array.isArray(d.citations)
+          ? d.citations.map((c: any) => ({repo: c.repo, file: c.file, line: c.line, quote: redact(String(c.quote ?? '')), role: c.role}))
+          : [],
+        rejectedCitations: Array.isArray(d.rejected_citations) ? d.rejected_citations.length : 0,
+        logQuotes: Array.isArray(d.log_quotes) ? d.log_quotes.map((q: string) => redact(String(q))) : [],
+        model: d.model,
+        createdAt: d.created_at,
+      })),
+      decisionCards: decisionCards.rows,
+      sourceJob: sourceJob.rows[0] ?? null,
+      primaryScreenshot: chosen
+        ? {id: chosen.id, name: chosen.name, url: `/api/v1/artifacts/${chosen.id}`}
+        : null,
+    };
   });
 
   // Operator triage: dismiss a false positive or accepted risk. Recurrences stay suppressed but are still counted.

@@ -21,7 +21,7 @@ export const cadenceSchema = z.enum(Object.keys(CADENCES) as [Cadence, ...Cadenc
  */
 export const LANES = ['heavy', 'light'] as const;
 export type Lane = (typeof LANES)[number];
-const HEAVY_ENGINES: readonly Engine[] = ['flutter-build', 'flutter-test', 'api-fuzz', 'image-scan', 'repo-secrets', 'static-analysis', 'apk-audit', 'load', 'fault-injection'];
+const HEAVY_ENGINES: readonly Engine[] = ['flutter-build', 'flutter-test', 'api-fuzz', 'image-scan', 'repo-secrets', 'static-analysis', 'apk-audit', 'apk-import', 'load', 'fault-injection'];
 export function laneOf(engine: string): Lane {
   const cls = (ENGINE_POLICY as Record<string, string>)[engine];
   return cls === 'device' || cls === 'source' || (HEAVY_ENGINES as readonly string[]).includes(engine) ? 'heavy' : 'light';

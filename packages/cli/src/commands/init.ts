@@ -3,7 +3,7 @@ import path from 'node:path';
 import type {Command} from 'commander';
 import {isAllowlistedPackage, projectV2Schema} from '../../../contracts/src/index.ts';
 import {root} from '../paths.ts';
-import {show} from '../api.ts';
+import {adminApi, show} from '../api.ts';
 
 /**
  * Scaffold a starter Manifest v2 + Spec Sheet for a repository. Read-only: only well-known marker files are
@@ -98,13 +98,31 @@ export function register(program: Command) {
   program
     .command('init')
     .description('Scaffold a starter Manifest v2 + Spec Sheet for a repository (read-only inspection, safe loopback defaults)')
-    .argument('<repo-path>')
+    .argument('[repo-path]')
+    .option('--quick', 'M9: scaffold from a RUNNING local app (--url), register it and print the MCP/skills one-liners')
+    .option('--url <url>', 'With --quick: loopback URL of the running app, e.g. http://127.0.0.1:3000')
+    .option('--openapi <path-or-url>', 'With --quick: OpenAPI document path/URL on the same origin')
+    .option('--no-register', 'With --quick: write the manifest without registering it')
     .option('--name <name>', 'Project name (default: repository directory name)')
     .option('--workspace <name>', 'Worker workspace name for the repository', 'workspace')
     .option('--origin <url>', 'Local loopback origin of the running app', 'http://127.0.0.1:8000')
     .option('--out <file>', 'Where to write the manifest (default targets/<name>/project.json)')
     .option('--force', 'Overwrite an existing manifest')
-    .action((repoPath, opts) => {
+    .action(async (repoPath, opts) => {
+      if (opts.quick) {
+        if (!opts.url) throw Error('init --quick needs --url <loopback url of the running app>');
+        const {quickScaffold, writeManifest} = await import('../quick-scaffold.ts');
+        const r = await quickScaffold({url: opts.url, name: opts.name, repo: repoPath, openapi: opts.openapi});
+        const out = writeManifest(root, r.manifest, !!opts.force);
+        const registered = opts.register !== false ? await adminApi('/projects', r.manifest).then(p => p.id as string) : null;
+        show({written: out, registered, elapsedMs: r.elapsedMs, routes: r.routes.length, healthPath: r.healthPath, schemaPath: r.schemaPath, apiOperations: r.apiOperations,
+          features: r.features, notes: r.notes, next: [
+            `claude mcp add testingagent -- ${path.join(root, 'bin/testingagent')} mcp --project ${r.manifest.name}`,
+            `testingagent skills --target claude-code --dir <your repo>`,
+            `testingagent test ${r.manifest.name} --engine web --target web --wait`]});
+        return;
+      }
+      if (!repoPath) throw Error('Pass a repository path (or use --quick --url <loopback url>)');
       const {manifest, notes, workspaceHint} = scaffoldManifest(repoPath, opts);
       const out = path.resolve(opts.out ?? path.join(root, 'targets', manifest.name, 'project.json'));
       if (fs.existsSync(out) && !opts.force) throw Error(`${out} exists; pass --force to overwrite`);

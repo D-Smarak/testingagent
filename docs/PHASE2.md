@@ -1,5 +1,7 @@
 # Future Roadmap (Post-Phase A / Phase B & Phase 2)
 
+> **Superseded for Phase B:** the multi-machine fleet (Contabo, Mac mini, GCP) is now specified and authorized in [`docs/fleet/`](fleet/README.md). Items below that are not in `docs/fleet/WORKFLOW.md` remain unauthorized.
+
 Work in this file is **not yet authorized** under Phase A local loopback scope. Tracked here so Phase A design stays portable without building remote/production infrastructure prematurely.
 
 ## Planned post-Phase-A milestones

@@ -28,6 +28,8 @@ export const reproCandidateSchema = z.object({
   /** Mobile: the shrunk Maestro-subset YAML exported by mobile-explore. */
   replayYaml: z.string().max(64_000).optional(),
   signal: reproSignalSchema,
+  /** API candidates observed as a declared account: the replay acts as the same role (token via the credential broker). */
+  auth: z.object({role: z.enum(['userA', 'userB', 'admin', 'creator'])}).strict().optional(),
 }).strict();
 export type ReproCandidate = z.infer<typeof reproCandidateSchema>;
 

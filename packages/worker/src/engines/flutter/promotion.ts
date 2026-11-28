@@ -337,6 +337,29 @@ export async function executeReplayWithAuth(opts: {
 
   const normLabel = (s: string) => s.replace(/\s+/g, ' ').trim();
 
+  /**
+   * M9 fix: replay assertions are real checks. (Before M9 the replay loop had no branch for assertVisible /
+   * assertNotVisible, so those steps were silently counted as passed.) Matches bridge semantics label/hint/identifier and
+   * non-obscured values, polling until `timeoutMs`.
+   */
+  const selectorVisible = async (sel: string | {text?: string; id?: string; className?: string}, timeoutMs: number) => {
+    const want = typeof sel === 'string' ? normLabel(sel) : sel.text ? normLabel(sel.text) : undefined;
+    const end = Date.now() + timeoutMs;
+    do {
+      try {
+        const snap = await (await connectBridge(5000)).semantics();
+        const hit = snap.nodes.some(n => {
+          const labels = [n.label, n.hint, n.identifier, n.obscured ? '' : n.value ?? ''].filter(Boolean).map(l => normLabel(String(l)));
+          if (typeof sel !== 'string' && sel.id && n.identifier !== sel.id) return false;
+          return want ? labels.some(l => l === want || (typeof sel === 'string' && l.includes(want))) : true;
+        });
+        if (hit) return true;
+      } catch {}
+      if (Date.now() < end) await delay(500, undefined, {signal: opts.signal});
+    } while (Date.now() < end);
+    return false;
+  };
+
   const tapSelector = async (sel: string | {text?: string; id?: string; className?: string}, timeoutMs = 10_000) => {
     const selNorm = typeof sel === 'string' ? normLabel(sel) : sel.text ? normLabel(sel.text) : undefined;
     const matchPlatform = (n: {labels: string[]; id?: string; className?: string}) => {
@@ -478,6 +501,11 @@ export async function executeReplayWithAuth(opts: {
         await launchFresh(Boolean(step.launchApp.clearState), step.launchApp.permissions ?? opts.permissions);
         await delay(1500, undefined, {signal: opts.signal});
         replayPid = (await broker.adb(['shell', 'pidof', opts.pkg], {timeout: 5000}).catch(() => undefined))?.stdout?.trim().split(/\s+/).at(-1);
+      } else if ('assertVisible' in step) {
+        // Same bound as mobile-flow's visibility wait (cold ARM-translated starts on AVDs publish semantics late).
+        if (!(await selectorVisible(step.assertVisible, 20_000))) throw Error(`assertVisible failed at step ${idx + 1}`);
+      } else if ('assertNotVisible' in step) {
+        if (await selectorVisible(step.assertNotVisible, 1_500)) throw Error(`assertNotVisible failed at step ${idx + 1}`);
       } else if ('tapOn' in step) {
         await tapSelector(step.tapOn);
       } else if ('inputText' in step) {

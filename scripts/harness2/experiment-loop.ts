@@ -87,7 +87,7 @@ if (process.argv.includes('--mechanism') && arg('mechanism') === 'structural-res
   // Cycle 4 (orthogonal mechanism, not a weight tweak): same locked weights/thresholds + structural rescue on miss.
   const base = evaluate(baseline), cand = evaluate({...baseline, rescue: true});
   const prior = (await adminApi('/experiments?component=locator-weights&limit=200')).find((e: any) => e.experiment_key.includes('.live.'));
-  const rec = await recordExperiment({key: 'm9.9d.harness2.locator-mechanism.cycle4.structural-rescue', component: 'locator-weights', projectName: project, ...(prior ? {parentExperimentId: prior.id} : {}),
+  const rec = await recordExperiment({key: 'm9.9d.harness2.locator-mechanism.cycle4.structural-rescue', component: 'locator-weights', projectName: project, ...(prior ? {parentExperimentId: prior.id} : {}), // gitleaks:allow (experiment ledger key, not a credential)
     hypothesis: 'Orthogonal to weight tuning (which did not transfer live): after a cache miss, heal a renamed target deterministically when exactly one same-role candidate shares its unique neighbourhood, with 0 false hits.',
     baseline: {driftHitRate: base.driftHitRate, noDriftHitRate: base.noDriftHitRate, falseHits: base.falseHits}, candidate: {driftHitRate: cand.driftHitRate, noDriftHitRate: cand.noDriftHitRate, falseHits: cand.falseHits},
     bars: [{metric: 'falseHits', better: 'lower', max: 0}, {metric: 'noDriftHitRate', better: 'higher', mustNotRegress: true, min: base.noDriftHitRate}, {metric: 'driftHitRate', better: 'higher', minRelativeGain: 0.05}],

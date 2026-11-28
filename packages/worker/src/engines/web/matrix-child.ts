@@ -6,9 +6,10 @@ import crypto from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {chromium, type BrowserContext, type Page} from 'playwright';
 import {WEB_VIEWPORTS} from '../../../../contracts/src/device-profiles.ts';
-import {redactBody, redactHar, redactText} from '../../shared/redact.ts';
+import {redactBody, redactHar, redactSecretValuesDeep, redactText, registerSecretValues} from '../../shared/redact.ts';
 import {pathTemplate, RUN_HEADER, traceparent} from '../../shared/correlation.ts';
 import {explore} from './explorer.ts';
+import {pageOracleFindings} from './page-oracles.ts';
 import {DEFAULT_QUALITY, POOR, brokenImages, cookieFindings, headerFindings, installVitals, readVitals, runAxe} from './quality.ts';
 import {availableMemoryBytes} from '../../platform/memory.ts';
 import type {WebSpec, WebOutcome, WebAssertion} from './types.ts';
@@ -18,6 +19,7 @@ const secrets = JSON.parse((await new Promise<string>(r => {
   let s = '';
   process.stdin.on('data', d => (s += d)).on('end', () => r(s));
 })) || '{}');
+if (Array.isArray(secrets.sessionSecrets)) registerSecretValues('child', secrets.sessionSecrets);
 const outcome: WebOutcome = {assertions: [], coverage: [], files: [], notes: [], blockedThirdParty: []};
 const deadline = Date.now() + spec.maxMinutes * 60_000;
 const origin = new URL(spec.origin).origin;
@@ -105,6 +107,7 @@ async function ensureLogin(viewportId: string) {
   }
 }
 
+const oracleSeen = new Set<string>();
 /** Probe one route at one viewport; every probe reports passed or failed so resolution stays precise. */
 async function probeRoute(page: Page, events: any, route: string, viewportId: string) {
   events.responses.length = 0; events.console.length = 0; events.pageErrors.length = 0;
@@ -154,6 +157,9 @@ async function probeRoute(page: Page, events: any, route: string, viewportId: st
   });
   byClass('horizontal-overflow', layout.overflow > 2 ? [{signature: 'document wider than viewport', severity: 'P2', title: `${location} overflows horizontally by ${layout.overflow}px at ${viewportId}`}] : []);
   byClass('clipped-dialog', layout.clippedDialogs ? [{signature: 'dialog outside viewport', severity: 'P2', title: `Dialog clipped on ${location} at ${viewportId}`}] : []);
+  const oracleItems = await pageOracleFindings(page, location, viewportId, oracleSeen);
+  for (const cls of ['technical-error-shown', 'overlay-covers-heading'])
+    byClass(cls, oracleItems.filter(f => f.defectClass === cls).map(f => ({signature: f.signature, severity: 'P2' as const, title: f.title})));
   byClass('error-boundary', layout.boundary ? [{signature: 'error text visible', severity: 'P1', title: `Error screen shown on ${location}`}] : []);
   let spinning = layout.busy > 0;
   if (spinning) {
@@ -264,5 +270,5 @@ try {
 } finally {
   matrix.truncated = matrix.completedProbes < matrix.requestedProbes;
   await browser.close();
-  fs.writeFileSync(path.join(spec.outDir, 'outcome.json'), JSON.stringify(outcome));
+  fs.writeFileSync(path.join(spec.outDir, 'outcome.json'), JSON.stringify(redactSecretValuesDeep(outcome)));
 }

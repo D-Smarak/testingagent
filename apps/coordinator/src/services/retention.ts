@@ -25,7 +25,7 @@ export async function retentionPlan(db: pg.Pool | pg.PoolClient, scope: Retentio
             (SELECT bool_or(open) FROM incident_jobs ij WHERE ij.id=j.id) AS incident_open, (SELECT max(last) FROM incident_jobs ij WHERE ij.id=j.id) AS incident_last
      FROM artifacts a JOIN jobs j ON j.id=a.job_id JOIN projects p ON p.id=j.project_id
      WHERE a.status='available' AND a.pruned_at IS NULL AND a.retention_class <> 'phase1-preserved'
-       AND j.engine <> 'flutter-build' AND j.id NOT IN (SELECT id FROM newest)
+       AND j.engine NOT IN ('flutter-build','apk-import') AND j.id NOT IN (SELECT id FROM newest)
        AND ($1::text IS NULL OR p.name=$1)
        AND (NOT $3::boolean OR j.schedule_run_id IS NOT NULL)
        AND NOT EXISTS (SELECT 1 FROM ux_reviews u WHERE u.job_id=j.id)

@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process';
 import {Agent, fetch as undiciFetch} from 'undici';
 import {resolveJavaHome, toolDirectories} from './platform/tools.ts';
 import {root, state, workerConfig} from './config.ts';
-import {redactText} from './shared/redact.ts';
+import {redactSecretValuesDeep, redactText} from './shared/redact.ts';
 
 export {root, state} from './config.ts';
 export const toolBin = path.join(root, '.tools/bin');
@@ -195,8 +195,9 @@ export async function api(url: string, body?: unknown, job?: any, method?: strin
  * a step, so errors are swallowed and at most one in-flight request per job is queued (older updates are coalesced).
  */
 const stepQueues = new Map<string, {busy: boolean; next?: Record<string, unknown>}>();
-export function stepEvent(job: any, step: Record<string, unknown>) {
+export function stepEvent(job: any, rawStep: Record<string, unknown>) {
   if (!job?.id || !job?.fence) return;
+  const step = redactSecretValuesDeep(rawStep);
   const q = stepQueues.get(job.id) ?? {busy: false};
   stepQueues.set(job.id, q);
   if (q.busy) {
@@ -243,4 +244,33 @@ export async function upload(job: any, item: any) {
   const value: any = await response.json();
   if (!response.ok) throw Error(value.error || 'Artifact upload failed');
   return value;
+}
+
+/**
+ * Stream an uploaded build (apk-import) from the coordinator to a local file. Fenced to the running job; the body is never
+ * buffered. Returns the byte count; the caller verifies the sha256.
+ */
+export async function downloadBuildUpload(job: any, destination: string, opts: {signal?: AbortSignal; maxBytes?: number} = {}) {
+  const c = workerCredentials();
+  const response = await undiciFetch(`${c.server}/api/v1/jobs/${job.id}/build-upload`, {
+    headers: {Authorization: 'Bearer ' + c.token, 'x-job-fence': job.fence}, dispatcher: coordinatorAgent,
+    signal: opts.signal ? AbortSignal.any([AbortSignal.timeout(30 * 60_000), opts.signal]) : AbortSignal.timeout(30 * 60_000),
+  });
+  if (!response.ok || !response.body) throw Error(((await response.json().catch(() => ({}))) as any).error || 'Build download failed (' + response.status + ')');
+  const limit = opts.maxBytes ?? Infinity;
+  let size = 0;
+  const out = fs.createWriteStream(destination, {flags: 'wx', mode: 0o600});
+  try {
+    for await (const chunk of response.body as any as AsyncIterable<Uint8Array>) {
+      size += chunk.length;
+      if (size > limit) throw Error('Downloaded build exceeds the declared size');
+      if (!out.write(chunk)) await new Promise<void>(resolve => out.once('drain', () => resolve()));
+    }
+    await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => e ? reject(e) : resolve()));
+  } catch (e) {
+    out.destroy();
+    fs.rmSync(destination, {force: true});
+    throw e;
+  }
+  return size;
 }

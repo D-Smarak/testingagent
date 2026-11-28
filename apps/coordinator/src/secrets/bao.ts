@@ -93,3 +93,25 @@ export async function secretExists(p: string) {
     return false;
   }
 }
+
+/**
+ * Remove a secret. KV v2 metadata delete drops every version permanently; the current app-token policy only grants
+ * secret/data/testingagent/*, so on HTTP 403 this falls back to a soft delete of the latest version (unreadable through
+ * the API, but still stored until `scripts/init-secrets.py` grants secret/metadata/testingagent/* and the policy is re-applied).
+ * Missing secrets are treated as already gone.
+ */
+export async function deleteSecret(p: string) {
+  const path = assertTargetPath(p);
+  try {
+    await call('DELETE', 'secret/metadata/' + path);
+  } catch (e) {
+    const message = String((e as Error).message);
+    if (/HTTP 404/.test(message)) return;
+    if (!/HTTP 403/.test(message)) throw e;
+    try {
+      await call('DELETE', 'secret/data/' + path);
+    } catch (e2) {
+      if (!/HTTP 404/.test(String((e2 as Error).message))) throw e2;
+    }
+  }
+}

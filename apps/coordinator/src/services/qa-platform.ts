@@ -4,9 +4,11 @@ import path from 'node:path';
 import type pg from 'pg';
 import {GetObjectCommand, type S3Client} from '@aws-sdk/client-s3';
 import {
+  alignReplaySteps,
   apiCoverageInputSchema,
   brdRuleInputSchema,
   buildExploreStatechart,
+  routeToShotSlug,
   type BrdRuleInput,
 } from '../../../../packages/contracts/src/index.ts';
 import {redact, root} from '../config.ts';
@@ -263,6 +265,56 @@ export async function getKanbanBoard(db: Q, projectId: string) {
     ),
   ]);
 
+  // Batch-load image artifacts for decision cards and visual incidents so Kanban cards show inline screenshots (zero N+1).
+  const jobIdsForShots = [
+    ...new Set([
+      ...cardRes.rows.map(c => c.job_id).filter(Boolean),
+      ...incRes.rows.map(i => i.last_job_id ?? i.job_id).filter(Boolean),
+    ]),
+  ];
+  const shotRows = jobIdsForShots.length
+    ? (
+      await db.query(
+        `SELECT id, job_id, name, mime FROM artifacts
+         WHERE job_id = ANY($1::uuid[]) AND status='available'
+           AND (mime LIKE 'image/%' OR name ~* '\\.(png|jpe?g|webp)$')
+         ORDER BY created_at`,
+        [jobIdsForShots],
+      )
+    ).rows
+    : [];
+  const shotsByJob = new Map<string, {id: string; name: string}[]>();
+  for (const s of shotRows) {
+    const list = shotsByJob.get(s.job_id) ?? [];
+    list.push({id: s.id, name: String(s.name ?? '')});
+    shotsByJob.set(s.job_id, list);
+  }
+  const pickShotForIncident = (inc: any): string | null => {
+    const jid = inc.last_job_id ?? inc.job_id;
+    const list = jid ? shotsByJob.get(jid) : undefined;
+    if (!list?.length || !['android', 'flutter', 'web'].includes(String(inc.surface ?? ''))) return null;
+    const slug = routeToShotSlug(inc.location);
+    const matches = list.filter(a => a.name.toLowerCase().includes(slug));
+    if (!matches.length) return null;
+    const isUx = String(inc.defect_class ?? '').startsWith('ux-');
+    const chosen = (isUx ? matches.find(a => a.name.toLowerCase().startsWith('ux-')) : undefined) ?? matches[0];
+    return chosen ? `/api/v1/artifacts/${chosen.id}` : null;
+  };
+  const pickShotForCard = (card: any): string | null => {
+    const list = card.job_id ? shotsByJob.get(card.job_id) : undefined;
+    if (!list?.length) return null;
+    if (card.screenshot_ref) {
+      const exact = list.find(a => a.name === card.screenshot_ref);
+      if (exact) return `/api/v1/artifacts/${exact.id}`;
+    }
+    if (card.route) {
+      const slug = routeToShotSlug(card.route);
+      const hit = list.find(a => a.name.toLowerCase().includes(slug));
+      if (hit) return `/api/v1/artifacts/${hit.id}`;
+    }
+    return null;
+  };
+
   const columns: Record<KanbanStage, any[]> = {
     needs_decision: [],
     triage: [],
@@ -275,7 +327,8 @@ export async function getKanbanBoard(db: Q, projectId: string) {
     if (inc.status === 'resolved' || inc.status === 'dismissed') stage = 'resolved';
     else if (stage === 'resolved') stage = 'triage';
     const safeTitle = redact(String(inc.title ?? ''));
-    const safeInc = {...inc, title: safeTitle, kanban_stage: stage};
+    const screenshotUrl = pickShotForIncident(inc);
+    const safeInc = {...inc, title: safeTitle, kanban_stage: stage, screenshotUrl};
     columns[stage].push({
       itemType: 'incident',
       id: inc.id,
@@ -285,6 +338,7 @@ export async function getKanbanBoard(db: Q, projectId: string) {
       severity: inc.severity ?? 'P2',
       surface: inc.surface ?? 'legacy',
       location: inc.location ?? null,
+      screenshotUrl,
       updatedAt: new Date(inc.updated_at).toISOString(),
       data: safeInc,
     });
@@ -293,6 +347,7 @@ export async function getKanbanBoard(db: Q, projectId: string) {
   for (const card of cardRes.rows) {
     const stage: KanbanStage = card.status === 'file-bug' || card.status === 'accept-rule' ? 'resolved' : 'needs_decision';
     const safeTitle = redact(String(card.title ?? ''));
+    const screenshotUrl = pickShotForCard(card);
     const safeCard = {
       ...card,
       title: safeTitle,
@@ -300,6 +355,7 @@ export async function getKanbanBoard(db: Q, projectId: string) {
       brd_citation: redact(String(card.brd_citation ?? '')),
       owner_note: card.owner_note ? redact(String(card.owner_note)) : null,
       minimal_steps: Array.isArray(card.minimal_steps) ? card.minimal_steps.map((s: unknown) => redact(String(s))) : [],
+      screenshotUrl,
     };
     columns[stage].push({
       itemType: 'decision_card',
@@ -310,6 +366,7 @@ export async function getKanbanBoard(db: Q, projectId: string) {
       severity: null,
       surface: card.api_observation ? 'api' : 'android',
       location: card.route ?? null,
+      screenshotUrl,
       updatedAt: new Date(card.updated_at).toISOString(),
       data: safeCard,
     });
@@ -1229,9 +1286,9 @@ export async function enqueueCoverageSweep(db: Q, project: any, body: any = {}) 
           await db.query(
             `SELECT result->'details'->>'sha256' AS sha
              FROM jobs
-             WHERE id=$1 AND project_id=$2 AND engine='flutter-build' AND status='passed'
+             WHERE id=$1 AND project_id=$2 AND engine IN ('flutter-build','apk-import') AND status='passed'
                AND ($3::uuid IS NULL OR environment_id = $3::uuid)
-               AND COALESCE(result->'details'->>'mode', 'debug') = 'debug'`,
+               AND COALESCE(result->'details'->>'mode', 'debug') IN ('debug', 'uploaded')`,
             [buildJobId, project.id, chosenEnv.id ?? null],
           )
         ).rows[0];
@@ -1244,11 +1301,11 @@ export async function enqueueCoverageSweep(db: Q, project: any, body: any = {}) 
           await db.query(
             `SELECT id, result->'details'->>'sha256' AS sha
              FROM jobs
-             WHERE project_id=$1 AND engine='flutter-build' AND status='passed'
+             WHERE project_id=$1 AND engine IN ('flutter-build','apk-import') AND status='passed'
                AND ($2::uuid IS NULL OR environment_id = $2::uuid)
                AND ($3::text IS NULL OR target_id IS NULL OR target_id = $3::text)
                AND result->'details'->>'sha256' IS NOT NULL
-               AND COALESCE(result->'details'->>'mode', 'debug') = 'debug'
+               AND COALESCE(result->'details'->>'mode', 'debug') IN ('debug', 'uploaded')
              ORDER BY created_at DESC LIMIT 1`,
             [project.id, chosenEnv.id ?? null, flutterTarget.id ?? null],
           )
@@ -1701,7 +1758,7 @@ export async function getJobReplay(db: Q, s3: S3Client, bucket: string, jobId: s
     return readObjectText(s3, bucket, a.object_key, maxTextBytes);
   };
 
-  const [traceRaw, reportRaw, flowRaw, cardsRaw, replayYaml, replayDart, a11yRaw, temporalRaw] = await Promise.all([
+  const [traceRaw, reportRaw, flowRaw, cardsRaw, replayYaml, replayDart, a11yRaw, temporalRaw, webOutcomeRaw, uxReviewRaw] = await Promise.all([
     fetchText('explore-trace.json'),
     fetchText('mobile-explore.json'),
     fetchText('android-flow.json'),
@@ -1710,6 +1767,8 @@ export async function getJobReplay(db: Q, s3: S3Client, bucket: string, jobId: s
     fetchText('replay_journey_test.dart'),
     fetchText('accessibility-audit.json'),
     fetchText('temporal-invariants.json'),
+    fetchText('outcome.json'),
+    fetchText('ux-review.json'),
   ]);
 
   const screenshots = artifacts
@@ -1720,9 +1779,13 @@ export async function getJobReplay(db: Q, s3: S3Client, bucket: string, jobId: s
   const decisionCardsArtifact = safeJsonParse(cardsRaw);
   let trace = safeJsonParse(traceRaw);
   const flowReport = safeJsonParse(flowRaw);
+  const webOutcome = safeJsonParse(webOutcomeRaw);
+  const uxReviewArtifact = safeJsonParse(uxReviewRaw);
+
   if (!trace && Array.isArray(flowReport?.steps)) {
     trace = flowReport.steps.map((s: any, idx: number) => ({
       step: idx + 1,
+      source: 'flow',
       fromRoute: s.route ?? flowReport.case ?? '/flow',
       toRoute: s.route ?? flowReport.case ?? '/flow',
       action: {kind: s.kind ?? s.command ?? 'step', label: s.selector ?? s.target ?? s.text ?? ''},
@@ -1731,9 +1794,78 @@ export async function getJobReplay(db: Q, s3: S3Client, bucket: string, jobId: s
       defects: s.status === 'failed' ? [String(s.error ?? s.detail ?? 'step-failed')] : [],
       error: s.error ?? (s.status === 'failed' ? s.detail : undefined),
     }));
+  } else if (!trace && webOutcome) {
+    // Support web matrix and web explorer runs inside Replay Studio cleanly
+    const webTrace: any[] = [];
+    if (Array.isArray(webOutcome.explorer?.trace) && webOutcome.explorer.trace.length) {
+      for (let i = 0; i < webOutcome.explorer.trace.length; i++) {
+        const s = webOutcome.explorer.trace[i];
+        webTrace.push({
+          step: i + 1,
+          source: 'web-explorer',
+          fromRoute: s.route ?? '/',
+          toRoute: s.landed ?? s.route ?? '/',
+          action: {kind: s.action ? 'tap' : 'visit', label: s.clicked ?? s.action ?? s.route ?? ''},
+          changed: Boolean(s.changed),
+          defects: Array.isArray(s.errors) ? s.errors : [],
+        });
+      }
+    } else if (Array.isArray(webOutcome.routes) && webOutcome.routes.length) {
+      for (let i = 0; i < webOutcome.routes.length; i++) {
+        const r = webOutcome.routes[i];
+        const route = r.path ?? r.route ?? r.location ?? '/';
+        const errs: string[] = [];
+        if (r.status && Number(r.status) >= 400) errs.push(`HTTP ${r.status}`);
+        if (Array.isArray(r.consoleErrors) && r.consoleErrors.length) errs.push(`${r.consoleErrors.length} console error(s)`);
+        if (Array.isArray(r.pageErrors) && r.pageErrors.length) errs.push(`${r.pageErrors.length} page error(s)`);
+        webTrace.push({
+          step: i + 1,
+          source: 'web-matrix',
+          fromRoute: route,
+          toRoute: route,
+          action: {kind: 'check', label: `${route}${r.viewport ? ` (${r.viewport})` : ''}`},
+          changed: true,
+          screenshotRef: r.screenshot ?? undefined,
+          defects: errs,
+        });
+      }
+    }
+    if (webTrace.length) trace = webTrace;
+  } else if (!trace && job.engine === 'ux-review') {
+    // Pair ux-review findings with their exact annotated/source screenshots
+    const reviews: any[] = Array.isArray(uxReviewArtifact?.reviews)
+      ? uxReviewArtifact.reviews
+      : Array.isArray(job.result?.details?.reviews)
+        ? job.result.details.reviews
+        : [];
+    const bySha = new Map(artifacts.map(a => [String(a.sha256 ?? ''), a]));
+    if (reviews.length) {
+      trace = reviews.map((rev: any, idx: number) => {
+        const confirmed = Array.isArray(rev.confirmed) ? rev.confirmed : [];
+        const loc = rev.location ?? rev.route ?? (rev.name ? '/' + String(rev.name).replace(/^ux-[^-]+-/, '').replace(/\.\w+$/, '') : `/screen-${idx + 1}`);
+        const byNameHit = rev.name ? screenshots.find(s => s.name === rev.name) : undefined;
+        const byShaHit = rev.sha256 ? bySha.get(String(rev.sha256)) : undefined;
+        const uxShot = byNameHit ?? (byShaHit ? {id: byShaHit.id, name: byShaHit.name} : undefined) ?? screenshots[idx];
+        return {
+          step: idx + 1,
+          source: 'ux-review',
+          fromRoute: loc,
+          toRoute: loc,
+          action: {kind: 'check', label: `Visual review · ${loc}`},
+          changed: true,
+          screenshotId: uxShot?.id,
+          screenshotRef: uxShot?.name,
+          beforeScreenshotId: uxShot?.id,
+          beforeScreenshotRef: uxShot?.name,
+          defects: confirmed.map((c: any) => `[${c.severity ?? 'P2'}] ${c.defectClass ?? 'ux'}: ${c.observed ?? ''}`),
+          uxFindings: confirmed,
+          uxMeta: {model: rev.model, conclusive: rev.conclusive, rejected: rev.rejected, cached: rev.cached},
+        };
+      });
+    }
   }
 
-  const exploreReport = safeJsonParse(reportRaw) ?? flowReport;
+  const exploreReport = safeJsonParse(reportRaw) ?? flowReport ?? webOutcome;
   const temporalInvariants = safeJsonParse(temporalRaw) ?? exploreReport?.temporalInvariants ?? job.result?.details?.temporalInvariants ?? null;
   const featureMap = Array.isArray(projRes.rows[0]?.config?.featureMap) ? projRes.rows[0].config.featureMap : [];
   const statechart = (Array.isArray(trace) && trace.length) || exploreReport?.graph
@@ -1747,6 +1879,15 @@ export async function getJobReplay(db: Q, s3: S3Client, bucket: string, jobId: s
       mode: 'route',
     })
     : null;
+
+  const alignment = alignReplaySteps({
+    trace: Array.isArray(trace) ? trace : [],
+    screenshots,
+    artifacts,
+    exploreReport,
+    assertions: assertRes.rows,
+    temporalInvariants,
+  });
 
   return {
     job: {
@@ -1773,6 +1914,10 @@ export async function getJobReplay(db: Q, s3: S3Client, bucket: string, jobId: s
     screenshots,
     screenshotUrls,
     trace,
+    alignedSteps: alignment.steps,
+    runDefects: alignment.runDefects,
+    screenDimensions: alignment.screen,
+    alignmentStats: alignment.stats,
     exploreReport,
     featureMap,
     statechart,

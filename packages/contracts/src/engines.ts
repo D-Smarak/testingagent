@@ -37,6 +37,8 @@ export const ENGINE_POLICY = {
   'android-profile': 'device',
   'mobile-explore': 'device',
   'apk-audit': 'observe',
+  // Uploaded-build import: deterministic worker-side verification of an APK brought from elsewhere (no device, no model).
+  'apk-import': 'observe',
   'static-analysis': 'observe',
   diagnose: 'model',
   investigate: 'model',

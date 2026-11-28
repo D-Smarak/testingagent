@@ -108,17 +108,25 @@ if (surface === 'web') {
   // 1.3x text scale + dark mode (layout/position change, labels unchanged) applied through the bridge, never device settings.
   const flowKey = `bench-mobile-${Date.now()}`;
   const s = await session({deviceId: arg('device'), packageName: arg('package', 'com.nepolive.nepo_live.dev'), locatorMode: 'cache'});
+  try {
   const snap = (await s.cmd({op: 'snapshot', screenshot: false})).result;
   const height = snap.viewport.height;
-  const nav = (snap.candidates as any[]).filter(c => c.label && c.rect[1] > height * 0.82).slice(0, 4);
-  if (nav.length < 2) throw Error('Could not find >= 2 labelled bottom-navigation controls on the current screen');
-  const flow: Step[] = [...nav, nav[0]].map(c => ({action: 'tap', target: {intent: `tap "${c.label.split('\n')[0].slice(0, 60)}"`}}));
+  // Read-only flow on whatever screen the app shows: assertVisible intents on distinct labelled controls (same resolve /
+  // cache path as taps, no navigation or data change on the device).
+  const seen = new Set<string>();
+  const labelled = (snap.candidates as any[]).map(c => String(c.label || c.hint || '').split('\n')[0].trim().slice(0, 60))
+    .filter(l => l.length >= 2 && !seen.has(l) && seen.add(l)).slice(0, 5);
+  if (labelled.length < 2) throw Error(`Need >= 2 labelled controls on the current screen (route ${snap.route}); found ${labelled.length}`);
+  void height;
+  const flow: Step[] = labelled.map(l => ({action: 'assertVisible', target: {intent: `tap "${l}"`}}));
   report.flow = flow.map(f => f.target.intent);
   const cold = await runFlow(s, flow, 'cache-cold', flowKey);
   const warm: StepLog[] = [];
   for (let i = 0; i < 3; i++) warm.push(...await runFlow(s, flow, `cache-warm-${i}`, flowKey));
-  await s.stop();
   report.arms.cache = {cold: summary(cold), warm: summary(warm), log: [...cold, ...warm]};
+  } finally {
+    await s.stop();
+  }
 }
 report.finishedAt = new Date().toISOString();
 fs.writeFileSync(out, JSON.stringify(report, null, 2));

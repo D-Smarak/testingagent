@@ -26,3 +26,7 @@ export * from './flow-v2.ts';
 export * from './oracle-expr.ts';
 export * from './reproducer.ts';
 export * from './worker-routing.ts';
+export * from './replay-align.ts';
+export * from './workspace.ts';
+export * from './session-secrets.ts';
+export * from './web-goal.ts';

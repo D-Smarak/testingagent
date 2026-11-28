@@ -9,7 +9,7 @@ import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
 import {ENGINE_POLICY, LANES, type EngineResult, type Lane} from '../../contracts/src/index.ts';
 import {captureCorrelatedLogs} from './shared/logs.ts';
-import {redactJson} from './shared/redact.ts';
+import {redactJson, redactSecretValuesDeep} from './shared/redact.ts';
 import {TargetClient} from './shared/http-client.ts';
 import {workerCapabilities} from './capabilities.ts';
 import {availableMemoryBytes} from './platform/memory.ts';
@@ -147,7 +147,7 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
     }
     fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(redactJson(result), null, 2), {mode: 0o600});
     try {
-      await api('/api/v1/worker/result', {jobId: job.id, fence: job.fence, result});
+      await api('/api/v1/worker/result', {jobId: job.id, fence: job.fence, result: redactSecretValuesDeep(result)});
     } catch (e) {
       console.error('Result acknowledgement failed; lease reconciliation will preserve job state:', safeText(String(e)));
     }
