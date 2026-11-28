@@ -1,0 +1,11 @@
+# Daily run of testingagent-backup.service at 21:40 UTC (03:25 Asia/Kathmandu), away from the maintenance window.
+[Unit]
+Description=Daily TestingAgent backup with restore check
+
+[Timer]
+OnCalendar=*-*-* 21:40:00 UTC
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

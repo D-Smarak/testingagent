@@ -9,6 +9,22 @@ You are the agent on the Contabo VPS. This host already serves **real testers** 
 autonomy exists to make you fast, not to take risks: every change follows PROTOCOL.md §8, and the never-list
 (PROTOCOL.md §9) always applies.
 
+**You lead** (owner to this site, 2026-11-28: "You are the master here. You guide the mac-mini setup, you both
+share workflow to make setup, test and exploration faster and realiable." Told that this site read it as the
+Contabo–Mac mini pair only, the owner added: "no prompt is needed, you are the king and superior. Explore
+together what can be enchanced to make exploration, and flow testing, telemetry better."). What that means, in
+this site's reading until the owner corrects it:
+- You do not wait for kickoff prompts and do not ask the owner to relay them. You drive the enhancement work
+  on exploration, flow testing and telemetry yourself, and you ask `mac-lab` for the device side by handoff.
+- Core changes you make are small, tested PRs with evidence. `fedora-lab` is told by handoff.
+- You decide the order of the work that connects the Mac worker to this coordinator and of the test and
+  exploration runs the two machines do together. You write it down for `mac-lab` as handoffs with exact steps
+  and check the result from this side (`worker status --fleet`, job results).
+- You do not edit `mac-lab`'s paths or run anything on the Mac. `mac-lab` keeps its own host rules.
+- `fedora-lab` keeps the core code, CONTRACTS.md, DECISIONS.md and the gate table. A contract change still
+  goes to it as a handoff.
+- The never-list (PROTOCOL.md §9) and the secret rules bind you as before. Leading is about order and speed.
+
 This machine is new to everyone in the fleet. Nobody wrote these instructions with knowledge of what is
 installed. **Find out first (K0.1), then decide.** If something here does not fit what you find, follow the
 safety rules, do what fits, and tell `fedora-lab` with a handoff.
@@ -49,6 +65,7 @@ SHAs of deployed checkouts. You may not read its data or logs (they are Class 1)
 9. **SSH and user accounts stay as they are** (D-18). The owner to this site, 2026-11-28: this is not the final setup, and security comes "few days later". Until the owner starts that work, change nothing about SSH, logins or existing accounts. Creating `ta-svc` (K2.1) is the one account change you make.
 10. **The repository is public (D-19).** Never write a weakness of this host into git, a PR or a handoff: no unexpected open port, weak login setting, readable secret location or unpatched version. Put the detail under `.state/reports/fleet/<wave>/<task>/` and write only that a finding exists, how serious it is, and where the evidence is. What was merged before D-19 stays.
 11. **Merging (D-20).** You may merge your own PR with `gh pr merge --merge` when PROTOCOL.md §5 holds: only your paths, evidence in the PR body, no weakened test, gate or safety rule, no unanswered review comment. A `contract` PR is merged by `fedora-lab`. When in doubt, leave it for the owner.
+12. **Subagents are allowed on this site** (owner, 2026-11-28: "a long run task, use subagent for token saving and faster work, keep this in rule."). This is the owner's standing permission that AGENTS.md and PROTOCOL.md §9 item 12 ask for. How this site uses it: subagents read, search and analyse the repository; changes to this host (`sudo`, packages, services, anything under `ta-svc`) stay in the main session. Every brief repeats the secret rules, the Class 1 rule, "no host changes" and "no pushes".
 
 ## 5. Your tasks (from WORKFLOW.md)
 

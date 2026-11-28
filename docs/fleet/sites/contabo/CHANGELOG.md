@@ -27,3 +27,38 @@ rollback command, result (PROTOCOL.md §3). The entry is written before the chan
 - **Blast radius:** the old name `vmi3696173.tail27ad8b.ts.net` no longer resolves. Nothing used it yet: there is no `tailscale serve` configuration and no client was set up with it. CONTRACTS.md §5 still names the old one in four places (handoff to `fedora-lab`).
 - **Rollback:** rename the node back in the admin console (owner).
 - **Result:** 19:21 UTC: the new name resolves, the old one does not; the node still has no tag. Staging check with `infra/fleet/contabo/staging-baseline.sh 1 5`: 6 URLs, 0 non-2xx, medians 45–69 ms.
+
+## 2026-11-28 — K2.1 — Zone C: Podman, `ta-svc`, control plane (ahead of gate G1, on the owner's word)
+
+Written before the change. The owner put the tailnet policy (O1.1) off ("lets not hassle over there now") and, asked how far K2.1 may go without G1, chose "Full setup now".
+
+- **What, in this order:**
+  1. `apt-get install podman uidmap` with `NEEDRESTART_MODE=l` (15 new packages, 0 upgraded, 0 removed in the simulation; no service restart).
+  2. Create the user `ta-svc` (own home, no `sudo`, not in the `docker` group).
+  3. `scripts/linux-service.sh host-setup ta-svc`: the ceiling drop-in for its user slice (8 CPUs, 20 GiB, no swap) and linger.
+  4. Runtime checkout in `ta-svc`'s home at current `master`; `bin/testingagent bootstrap`; the C4 units.
+  5. `tailscale serve` on tailnet port 443 → `127.0.0.1:18401`.
+- **Why:** Zone C of CONTRACTS.md §2; proof of C4.
+- **Blast radius:** new packages and one new user on the staging host. Nothing of staging or T3 is edited, restarted or reconfigured; Docker is not touched. Downloads and image builds use CPU and disk for some minutes; from step 3 on they run inside the ceiling. All new listeners are on loopback; the one tailnet listener is port 443 of this node.
+- **Rollback (reverse order):**
+  - `sudo tailscale serve --https=443 off`
+  - as `ta-svc`: `scripts/linux-service.sh uninstall`, `bin/testingagent down`
+  - `sudo scripts/linux-service.sh host-remove ta-svc --disable-linger`, then `sudo userdel --remove ta-svc`
+  - `sudo apt-get remove --purge podman uidmap && sudo apt-get autoremove --purge` (only the packages this entry installed; the list is in `.state/reports/fleet/W2/K2.1/`)
+- **Result:**
+  - Step 1, 19:31 UTC: done. 15 packages installed, 0 upgraded, 0 removed; Podman 4.9.3. `needrestart` restarted nothing and deferred the same services as before. Same 22 containers, same PIDs and start times for `docker`, `containerd`, `t3code` and `nginx`. Staging check: 6 URLs, 0 non-2xx. The package also enabled the system units `podman.socket` (active, a root-only Unix socket), `podman-restart.service` and `podman-auto-update.timer`; no rootful container exists, so they do nothing. Left as installed.
+  - Step 2, 19:32 UTC: done. `ta-svc` exists, password locked, no `sudo`, groups: only its own; home mode 0700; subordinate ID ranges allocated.
+  - Step 3, 19:32 UTC: done. The slice shows `cpu.max` = 8 CPUs, `memory.max` = 20 GiB, `memory.high` = 18 GiB, `memory.swap.max` = 0, `cpu.weight` = 50; linger on. Staging service PIDs unchanged after `systemctl daemon-reload`.
+  - Step 4, 19:33–19:47 UTC: done. Runtime checkout `/home/ta-svc/testingagent` at `master` `7bef53f`. `bash scripts/bootstrap` took 13 minutes inside the ceiling (`bin/testingagent bootstrap` cannot run on a fresh clone: it needs `node_modules`, which the bootstrap installs). TestingAgent runs on Podman 4.9.3: six containers, every listener on `127.0.0.1`, coordinator `/health` 200, containers in their own scopes under the `ta-svc` slice. The C4 units are installed and active; the local worker is paired and sends heartbeats. `doctor` misses only the model provider credentials (the owner's step) and, in the full check, Android tools, which this server does not have.
+  - Restart proof, 19:53 UTC: `scripts/linux-service.sh restart` → both units active again, `/health` 200 after about 40 s. **Defect found:** each `up` recreates all six containers (data volumes are kept). Cause: Podman 4.9.3 reports the network name where Docker reports the network ID, so Compose 5.6.1 sees every container as changed. Not fixed yet.
+  - **Defect found:** `TA_PUBLIC_URL` and `TA_ALLOWED_ORIGINS` never reach the coordinator through `bin/testingagent up` (the child environment allow-list drops them). Fix: PR #17. Until it is merged and deployed, the coordinator keeps the loopback origin.
+  - Step 5, 19:56 UTC: **not done.** `tailscale serve` answers "Serve is not enabled on your tailnet". Enabling it is the owner's step in the Tailscale admin console. No serve configuration exists.
+  - Peak use during the bootstrap: 10.8 GiB of the 20 GiB ceiling; the CPU limit was reached in 8 scheduling periods. Staging check at 19:58 UTC: 6 URLs, 180 requests, 0 non-2xx, medians 38–48 ms, p95 64–116 ms (baseline: 42–50 ms, 74–203 ms). Same staging containers; same PIDs and start times for `docker`, `containerd`, `t3code`, `nginx`.
+  - **Not proven:** the units across a reboot. A reboot stops staging (Docker `live-restore` is off), so it waits for a maintenance window the owner or the NepoLive team picks.
+
+## 2026-11-28 — K2.2 — daily backup with restore check
+
+- **What:** two systemd user units for `ta-svc`, `testingagent-backup.service` and `.timer` (source: `infra/fleet/contabo/`), copied to `~/.config/systemd/user/` and enabled. Daily at 21:40 UTC (03:25 Asia/Kathmandu), `bin/testingagent backup --restore-check` (local restic repository in the runtime checkout).
+- **Why:** K2.2. **Blast radius:** `ta-svc` only; one `pg_dump` and a temporary restore database inside TestingAgent's own Postgres.
+- **Rollback:** as `ta-svc`: `systemctl --user disable --now testingagent-backup.timer`, then remove the two unit files.
+- **Result:** 19:59 UTC, by hand and once through the unit: snapshot, integrity and restore all `true`; off-site `false` (K9.1). Old snapshots are not pruned yet.
