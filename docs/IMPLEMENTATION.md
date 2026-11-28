@@ -700,3 +700,11 @@ Owner signed in (`qa login`, 2026-11-26) and started tunnel `nepolive-ta` → `h
 - **D-10/D-14:** GCP is empty; $120/month is an informational budget alert only ("ignore the budget"); telemetry stays at the blueprint spec (self-hosted Sentry + Grafana stack on one 8 vCPU / 32 GB VM, region by latency). Measured context: that VM is about $196/month on demand in `us-central1`.
 - **D-13:** DeepSeek serves Class 0 **and** Class 1 (owner chose real data as is, knowing it is not zero-data-retention), $20/month cap; credentials are still always redacted and Class 1 calls audited; free pools and subscription CLIs stay refused for Class 1; agents still never read Class 1 data. New task **C11** (provider key script + gateway exception + cap tests) and **K3.4** (owner installs the key when asked). `AGENTS.md` models rule updated to match.
 - F0.2 reduced to recording the GCP project ID inside F5.1.
+
+## 2026-11-28 — Fleet gate G0 passed (baseline and discovery)
+- **Gate:** G0 marked passed on the owner's word in the `fedora-lab` session ("ask me here the gaps, to answer; otherwise continue with accepted or read").
+- **Evidence:** discovery reports `docs/fleet/sites/contabo/SITE_REPORT.md` (K0.1, K0.2; PR #5) and `docs/fleet/sites/mac-lab/SITE_REPORT.md` (M0.1; PRs #3, #4); contracts v1.1 in PR #8 (F0.3) with no W1–W3 placeholder left. Raw evidence stays on each machine under `.state/reports/fleet/W0/`.
+- **Owner decisions from the findings:** D-14 region `asia-south1`; D-15 the Mac worker runs in the existing account; D-16 T3 Code stays unrestricted, so task K6.1 is dropped and gate G6 no longer asks for denial proofs; D-17 the staging commits of record stay on local worktrees and the Contabo agent clones them read-only; D-18 SSH on Contabo stays as it is; D-19 the repository is public on purpose; D-20 site agents may merge their own PRs; D-21 the Mac runs without a UPS.
+- **Accepted consequence, recorded with D-16:** a T3 user can become root on the Contabo host and so can read or change what TestingAgent keeps there (`docs/fleet/CONTRACTS.md` §2).
+- **No code or infrastructure changed.** C4 (Linux service supervision, PR #6) is on `master` but not proven; its live proof belongs to K2.1.
+- **Next:** W1: Tailscale policy with tests (F1.1), external scan of Contabo (F1.2), then the owner applies the policy and tags (O1.1).
