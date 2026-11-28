@@ -38,6 +38,17 @@ function inLinuxBranch(lines: string[], index: number): boolean {
   return false;
 }
 
+/**
+ * A shell script that refuses to run anywhere but Linux, at top level and before the line in question:
+ *   [[ "$(uname -s)" == Linux ]] || { echo '...' >&2; exit 2; }
+ * Everything after such a line only ever runs on Linux, so Linux paths there are guarded.
+ */
+const shellLinuxOnly = /^\[\[? "?\$\(uname -s\)"? ==? "?Linux"? \]\]? \|\| \{ [^}]*\bexit [1-9]\d*; \}\s*$/;
+
+function afterShellLinuxGuard(file: string, lines: string[], index: number): boolean {
+  return file.endsWith('.sh') && lines.slice(0, index).some(line => shellLinuxOnly.test(line));
+}
+
 export function fileViolations(file: string, value: string): string[] {
   const violations = [];
   if (/\/(?:home|Users)\/[a-zA-Z0-9._-]+(?=\/|['"`\s]|$)/.test(value)) violations.push('hardcoded home path');
@@ -46,7 +57,7 @@ export function fileViolations(file: string, value: string): string[] {
   if (core.some(dir => file.startsWith(dir + '/')) && !enforcedAppPolicy.has(file) && appSpecific.test(value)) violations.push('app-specific literal');
   if (x64Artifact.test(value)) violations.push('linux/x86_64-only artifact');
   const lines = value.split('\n');
-  if (lines.some((line, index) => linuxPaths.test(line) && !inLinuxBranch(lines, index))) violations.push('unguarded Linux path');
+  if (lines.some((line, index) => linuxPaths.test(line) && !inLinuxBranch(lines, index) && !afterShellLinuxGuard(file, lines, index))) violations.push('unguarded Linux path');
   return violations;
 }
 

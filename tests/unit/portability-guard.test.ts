@@ -20,6 +20,15 @@ test('the guard detects planted violations while allowing reviewed platform bran
   assert.deepEqual(fileViolations('scripts/example.py', "if sys.platform == 'linux':\n    read('/proc/meminfo')"), []);
   assert.deepEqual(fileViolations('scripts/example.py', "if sys.platform == 'linux':\n    pass\nread('/proc/meminfo')"), ['unguarded Linux path']);
   assert.deepEqual(fileViolations('scripts/example.sh', 'export DOCKER_HOST="unix:///run/user/1000/socket"'), ['unguarded Linux path']);
+  const linuxOnly = `[[ "$(uname -s)" == Linux ]] || { echo 'This script requires Linux.' >&2; exit 2; }`;
+  const runtimeDir = 'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"';
+  assert.deepEqual(fileViolations('scripts/example.sh', `${linuxOnly}\n${runtimeDir}`), []);
+  assert.deepEqual(fileViolations('scripts/example.sh', `${runtimeDir}\n${linuxOnly}`), ['unguarded Linux path']);
+  assert.deepEqual(fileViolations('scripts/example.sh', `main() {\n  ${linuxOnly}\n}\n${runtimeDir}`), ['unguarded Linux path']);
+  assert.deepEqual(fileViolations('scripts/example.sh', `[[ "$(uname -s)" == Linux ]] || { echo 'warning' >&2; }\n${runtimeDir}`), ['unguarded Linux path']);
+  assert.deepEqual(fileViolations('scripts/example.sh', `[[ "$(uname -s)" == Linux ]] || { exit 0; }\n${runtimeDir}`), ['unguarded Linux path']);
+  assert.deepEqual(fileViolations('scripts/example.sh', `[[ "$(uname -s)" == Darwin ]] || { exit 2; }\n${runtimeDir}`), ['unguarded Linux path']);
+  assert.deepEqual(fileViolations('scripts/example.py', `${linuxOnly}\nread('/proc/meminfo')`), ['unguarded Linux path']);
   assert.deepEqual(fileViolations('targets/example/lock.json', '{"tool":"binary_linux_amd64"}'), ['linux/x86_64-only artifact']);
   assert.deepEqual(nativeLockViolations('{"tool":"binary_linux_amd64"}'), ['native tool lock must be keyed by platform']);
 });
