@@ -26,5 +26,5 @@ Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines 
 - **GCP region (D-14):** `asia-south1`, 2.8 ms median. The host is in the Mumbai area.
 - **Tailnet:** `vmi3696173.tail27ad8b.ts.net`, no tag yet, peer seen: the Mac mini.
 - **Last verified:** 2026-11-28 17:01 UTC, staging check after the tailnet join, all 200.
-- **Open PRs:** `fleet/contabo/K0.1-discovery` (K0.1 + K0.2 + handoff), `fleet/contabo/C4-linux-service` (draft).
+- **Open PRs:** #5 `fleet/contabo/K0.1-discovery` (K0.1 + K0.2 + handoff), #6 `fleet/contabo/C4-linux-service` (draft).
 - **Open handoffs sent:** `20261128-1540-contabo-to-fedora-lab-k01-facts.md` (in the K0.1 PR).
