@@ -19,6 +19,7 @@ Open the dashboard at http://127.0.0.1:18401 (or via Caddy at http://127.0.0.1:1
 - [Operations Runbook](docs/OPERATIONS.md) — local setup, schedules, AVD/physical-device commands, and recovery
 - [Implementation Ledger](docs/IMPLEMENTATION.md) — chronological delivery and evidence record
 - [NepoLive Changes & Leads](docs/NEPOLIVE_CHANGES.md) — approved local-branch changes to NepoLive repos and open leads
-- [Future Roadmap (Post-Phase A)](docs/PHASE2.md) — remote hosts, Contabo staging/prod, Mac mini + iOS, and off-site recovery
+- [Fleet workflow (Phase B)](docs/fleet/README.md) — Contabo control plane + `qa-clone`, Mac mini device lab, GCP telemetry and load: protocol, contracts, waves and per-machine agent instructions
+- [Future Roadmap (Post-Phase A)](docs/PHASE2.md) — older roadmap notes; Phase B is now specified in `docs/fleet/`
 
 Readiness reports and live evidence live under `.state/reports/` (private and Git-ignored). Hosted API calls remain free-only (`budget.freeOnly=true`) alongside sandboxed `codex:gpt-6-luna` for verification and exploration; production execution remains disabled (`productionEnabled=false`).

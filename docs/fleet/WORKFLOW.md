@@ -1,0 +1,247 @@
+# Fleet workflow: from one Fedora box to the 4-plane live-staging platform
+
+This is the plan every agent follows. It says **what** happens, **in which order**, **on which site**, and
+**how we know it is done**. How each task is carried out is decided by the site's agent (PROTOCOL.md).
+
+## Gate status (updated only by `fedora-lab`, on the owner's word)
+
+| Gate | Status | Date | Evidence |
+|---|---|---|---|
+| G0 Baseline + discovery | open | | |
+| G1 Private network | open | | |
+| G2 Core + control plane | open | | |
+| G3 `qa-clone` | open | | |
+| G4 Mac device lab (Android) | open | | |
+| G4b iOS | open | | |
+| G5 Telemetry | open | | |
+| G6 Developer loop | open | | |
+| G7 Live triage | open | | |
+| G8 Load | open | | |
+| G9 Hardening | open | | |
+
+The **current wave** is the lowest wave whose gate is still open. A site may start a task from a later wave
+when every dependency of that task is met; it must not skip a gate the task depends on.
+
+## Target topology
+
+```mermaid
+flowchart TB
+  subgraph Humans["People"]
+    OWN["Owner"]
+    DEV["Developers (T3 chat, TA dashboard)"]
+    TF["Real TestFlight / Play Internal testers"]
+  end
+  subgraph Fedora["fedora-lab (Plane 0): owner's Fedora"]
+    LEAD["Lead agent: core code, contracts, releases, Terraform, k6"]
+    LOCAL["Standalone TA + nepolive-ta (local lane)"]
+  end
+  subgraph Contabo["contabo (Plane 1): Contabo VPS"]
+    A1["Zone A1: staging-live (real testers)"]
+    A2["Zone A2: qa-clone (synthetic, 127.0.0.1:9443)"]
+    B["Zone B: T3 Code (sandboxed)"]
+    C["Zone C: TA coordinator, dashboard, Postgres, SeaweedFS, OpenBao, light worker"]
+    D["Zone D: shippers"]
+  end
+  subgraph Mac["mac-lab (Plane 2): Mac mini, worker-only"]
+    MW["TA worker (launchd)"]
+    FWD["127.0.0.1:9443 forward"]
+    PH["Physical phones + 1 AVD or 1 iOS Simulator"]
+  end
+  subgraph Obs["gcp-obs (Plane 3): telemetry VM"]
+    SEN["Sentry"]
+    GRA["Grafana, Loki, Prometheus"]
+  end
+  subgraph Load["gcp-load (Plane 4): ephemeral runners"]
+    K6["k6 + browser cohorts"]
+  end
+  OWN --> LEAD
+  LEAD -->|"PRs, release tags (GitHub)"| C
+  DEV -->|"HTTPS"| B
+  DEV -->|"tailnet"| C
+  TF -->|"public HTTPS"| A1
+  B -->|"developer token only"| C
+  C -->|"observe + canary only"| A1
+  C -->|"full Class 0 QA"| A2
+  MW <-->|"tailnet: leases, results"| C
+  PH -->|"adb reverse"| FWD
+  FWD -->|"tailnet TCP"| A2
+  D -->|"OTLP"| GRA
+  A1 -.->|"Sentry SDK (public ingest)"| SEN
+  SEN -->|"signed webhook"| C
+  C -->|"read-only queries"| Obs
+  K6 -->|"tailnet, qa-clone only"| A2
+  C -->|"start / abort"| K6
+```
+
+## Core invariants
+
+1. **One control plane:** one coordinator, Postgres, SeaweedFS, OpenBao and dashboard, on Contabo. Every other site is a worker or a service, never a second coordinator. (`fedora-lab`'s standalone stack is a development copy, not part of the fleet.)
+2. **Real testers are protected:** `staging-live` gets only what CONTRACTS.md §4 allows. Load, fuzz, race, restores and resets hit `qa-clone` only.
+3. **Telemetry can fail without harm:** if `gcp-obs` is down, shippers drop data after a bounded buffer; staging and QA keep running.
+4. **Isolation is enforced by the OS and the network,** not by prompts: users, cgroups, network rules and tokens.
+5. **Data classes fail closed:** Class 1 data never reaches a non-ZDR model, including the agents themselves.
+6. **Everything is code in git** (ACLs, Terraform, compose overrides, dashboards, alert rules), deployed by release tag.
+
+## Task ID prefixes
+
+`O` owner · `F` fedora-lab · `K` contabo · `M` mac-lab · `T` gcp-obs (telemetry) · `C` core code (built by `fedora-lab`
+unless noted). Task IDs never change once merged; a dropped task is marked "dropped" with a reason.
+
+---
+
+## W0 — Baseline and discovery (know every machine before changing anything)
+
+| ID | Site | Task | Depends on | Done when |
+|---|---|---|---|---|
+| F0.1 | fedora-lab | Write `docs/fleet/` and the `AGENTS.md` amendment; open the PR to `master`. | — | PR open |
+| O0.1 | owner | Merge F0.1. Set `master` as the default branch. Protect `master` (README.md §3). Create the GitHub credential for site agents. | F0.1 | `gh repo view --json defaultBranchRef` shows `master` |
+| O0.2 | owner | Pre-flight on each machine (README.md §3): users, Claude Code, GitHub sign-in, clone, site marker, Tailscale tag. | O0.1 | each site agent can run PROTOCOL.md §1 |
+| K0.1 | contabo | Read-only discovery → `sites/contabo/SITE_REPORT.md`, including the **staging health baseline** (latency and error rate for a fixed list of URLs, measured 3 times). No changes. | O0.2 | report merged |
+| M0.1 | mac-lab | Read-only discovery → `sites/mac-lab/SITE_REPORT.md`. | O0.2 | report merged |
+| F0.2 | fedora-lab | GCP read-only discovery (project, billing link, enabled APIs, quotas, existing resources) → `sites/fedora-lab/SITE_REPORT.md` §GCP. Needs the owner's `gcloud` sign-in. | O0.2 | report merged |
+| K0.2 | contabo | Measure round-trip time from Contabo to 4–6 GCP regions (for OD-2). | K0.1 | numbers in SITE_REPORT |
+| F0.3 | fedora-lab | Merge the facts into CONTRACTS.md (real host names, real staging URL, cgroup ceiling, ports in use) and list new owner questions in DECISIONS.md. | K0.1, M0.1, F0.2 | contract PR merged |
+
+**G0 passes when:** all three reports are merged, CONTRACTS.md has no `<placeholder>` left for W1–W3, and
+the owner has read the list of unexpected findings (public ports, users, services).
+
+## W1 — Private network
+
+| ID | Site | Task | Depends on | Done when |
+|---|---|---|---|---|
+| F1.1 | fedora-lab | `infra/fleet/tailscale/policy.hujson` with groups, tags, rules and a `tests` section asserting every allow and deny in CONTRACTS.md §5. | G0 | PR merged |
+| O1.1 | owner | Apply the policy in the Tailscale admin console; tag each node (`tag:contabo`, `tag:mac-worker`, later `tag:gcp-obs`, `tag:gcp-load`). | F1.1 | policy saved without test failures |
+| K1.1 / M1.1 | contabo, mac-lab | From each node, prove every allow and every deny that starts there (`tailscale status`, `nc -vz <host> <port>`); save the output. | O1.1 | evidence in PR |
+| F1.2 | fedora-lab | External TCP scan of Contabo's public address from outside the tailnet (full port range, moderate rate). Compare with the public surface in CONTRACTS.md §5. | G0 | scan in evidence |
+| K1.2 | contabo | For each unexpected public port: find its purpose first. Close it only if nothing needs it (change protocol, window if staging/T3 could be affected); otherwise ask the owner. | F1.2 | rescan matches the public surface or the owner accepted each exception |
+
+**G1 passes when:** the Tailscale `tests` pass, each node's allow/deny proof is recorded, and the external
+scan shows only the public surface (or owner-accepted exceptions written in CONTRACTS.md).
+
+## W2 — Fleet-ready core and the Contabo control plane
+
+Core code tasks (`C`) are built and tested on `fedora-lab` (unit + isolated integration) before any site deploys them.
+
+| ID | Site | Task | Depends on | Done when |
+|---|---|---|---|---|
+| C1 | fedora-lab | **`developer` role:** a token kind that may read results, open bugs and coverage, start observe-class checks (and, after OD-10, mutating checks on `qa-clone`), and call `ta_verify_change`/`ta_reproduce_incident`. It may never change projects, environments, policy, schedules, grants, secrets, models or settings. Plus a **standalone MCP client mode**: `testingagent mcp --server <url> --token-file <path>` that does not import coordinator config (today `mcp.ts` imports `apps/coordinator/src/config.ts`, which creates `.secrets/runtime.json`). Tests: every admin route refuses a developer token. | G0 | merged, tests pass |
+| C2 | fedora-lab | **Fleet lease routing:** use `matchesWorkerRequirements` (`packages/contracts/src/worker-routing.ts`) inside the lease transaction in `apps/coordinator/src/routes/workers.ts` (`tryLease`). The coordinator resolves requirements from the engine, environment and device: device jobs → the worker that owns the device; iOS → `darwin`; jobs that read container logs or restore `qa-clone` fixtures → site `contabo`. An ineligible job stays queued. Keep the lease-time policy and grant re-checks. Update the TLA+ lease spec if the lease rules change. | G0 | merged; a test proves an Android job never leases to a worker without that device |
+| C3 | fedora-lab | **Lanes and data classes:** environment kind `qa` (loopback origin required, data class 0, `local`-like policy) and a data class on every environment (`staging`/`production` = 1). Enforce CONTRACTS.md §4 in `decide()` and §6 in the model gateway: a Class 1 job refuses free pools and subscription CLIs. Migration `0012` if the schema needs it. Negative tests for each refused cell. | G0 | merged, tests pass |
+| C4 | contabo | **Linux service supervision:** `scripts/linux-service.sh` + `infra/linux/*.service` systemd **user** units for the stack and the worker (like `scripts/macos-service.sh`), using `loginctl enable-linger`. Includes the cgroup ceiling from CONTRACTS.md §2 on the user slice. | G0 | merged, proven on Contabo across a service restart |
+| F2.1 | fedora-lab | Cut the first release tag `fleet-vYYYY.MM.DD-1` from `master` after C1–C4 merge. | C1–C4 | tag pushed |
+| K2.1 | contabo | **Zone C:** create user `ta-svc` (no sudo, rootless Podman, linger). Runtime checkout under `ta-svc` at the release tag (separate from the agent's working checkout). `bin/testingagent bootstrap` and `up`. `tailscale serve` for `ta-dashboard`/`ta-api`; set `TA_PUBLIC_URL` and `TA_ALLOWED_ORIGINS`. Pair a local light worker (site `contabo`). Install the C4 units. You may first deploy current `master` to prove the zone, then redeploy at F2.1. | G1, C4 (F2.1 for the final deploy) | `doctor --json` green; dashboard reachable from an owner device over the tailnet only |
+| K2.2 | contabo | Backups: run `bin/testingagent backup --restore-check` on schedule (local restic). Off-site comes in W9. | K2.1 | a passing restore check in evidence |
+
+**G2 passes when:** `doctor` is green on Contabo, the dashboard is reachable over the tailnet, the external
+scan shows no new public port, the restore check passes, and C1–C3 tests pass at the deployed tag.
+
+## W3 — `qa-clone` (the first remote Class 0 lane)
+
+| ID | Site | Task | Depends on | Done when |
+|---|---|---|---|---|
+| K3.1 | contabo | **Zone A2:** compose project `nepolive-qa` under `ta-svc`, built from the isolated-stack recipe (`targets/nepolive/local-stack.sh` as the model; new files in `targets/nepolive/qa-clone/`) at the NepoLive Git SHAs that `staging-live` runs (from K0.1). Fresh volumes, the synthetic env file (OD-9), inert push credentials, Mailpit for email, no SMS or payment credentials. Every listener on `127.0.0.1`; nginx on `127.0.0.1:9443` with a TestingAgent-generated `localhost` certificate. `tailscale serve --tcp` for `qa-clone-tailnet`. NepoLive source comes from read-only clones owned by `ta-svc`. | G2, OD-9 | stack healthy; no public port; staging health equal to baseline |
+| K3.2 | contabo | Seed, snapshot and restore for `qa-clone` (adapt `targets/nepolive/fixtures/m1_fixtures.py` through a cross-path PR, or a wrapper in `targets/nepolive/qa-clone/`). Restores run only for a job holding the exclusive `fixture:` lease. | K3.1 | restore → verify passes 3/3 |
+| F3.1 | fedora-lab | Register environment `qa-clone` (kind `qa`, pinned TLS, container log source, `fixtures.restore`) in `targets/nepolive/project.json`, using facts from a K3.1 handoff. | K3.1, C3 | merged; `project add` succeeds on Contabo |
+| K3.3 | contabo | Run from the Contabo worker on `qa-clone`: `web`, `api-contract`, `api-coverage`, filtered `api-fuzz` shards, `infra-security`, a `repro-gate`. Measure staging health before, during and after. | F3.1 | runs complete; findings triaged; staging p95 within 10% of baseline during the runs |
+
+**G3 passes when:** every K3.3 run completed with evidence, restore passed 3/3, and staging stayed within
+10% of its baseline latency and error rate during the runs.
+
+## W4 — Mac mini device lab
+
+| ID | Site | Task | Depends on | Done when |
+|---|---|---|---|---|
+| M4.1 | mac-lab | Acceptance gate from `docs/MACOS_OPERATIONS.md` ("Verify the checkout before enabling launchd"), including the Codex subscription probe. | G0 | all commands pass; report saved |
+| M4.2 | mac-lab | Supervised `127.0.0.1:9443` → `qa-clone-tailnet` TCP forward (launchd), restarted automatically. | G1, K3.1 | `curl --resolve` / `openssl s_client` to `127.0.0.1:9443` shows the pinned certificate |
+| M4.3 | mac-lab | `worker configure --site mac-lab …`, owner-run pairing (README.md §4), `doctor --worker-only`, `scripts/macos-service.sh install --worker-only`. | G2, M4.1 | worker visible in `worker status --fleet` on Contabo |
+| C5 | fedora-lab | **WAN-friendly evidence:** WebP step screenshots (< 80 KB typical) next to PNG where the oracles need lossless images; videos uploaded only for failed or requested runs. A/B the size and any oracle change before switching. | G0 | merged with measured sizes |
+| M4.4 | mac-lab | Android on `qa-clone`: `flutter-build` (dev flavor, `TA_ORIGIN=https://localhost:9443`) on the Mac, install on a granted physical phone, `mobile-flow` + `mobile-explore`. Also close the open M9 physical-phone proofs (ADB socket transport, keyboard inset, Flutter locator cache, mobile clean-room gate). | M4.2, M4.3, F3.1, C2 | a job created on Contabo is routed to `mac-lab` and passes |
+| M4.5 | mac-lab | iOS: once OD-3 is answered, `worker configure --ios-bundle-id …`, `scripts/ios-local-build.ts` (simulator), `scripts/ios-build-verify.ts`. | M4.1, OD-3 | verified local-mac build manifest |
+| C6 | mac-lab | **iOS driver** (simulator first, then physical): a design note, then `packages/worker/src/ios/**` with the same safety model as `DeviceBroker` (bundle allowlist, per-device grant, foreground check). Engine/contract changes go to `fedora-lab` as cross-path PRs. | M4.5 | one `mobile-flow`-equivalent iOS run on `qa-clone` |
+| M4.6 | mac-lab | Retire the temporary Codemagic helper (`scripts/ios-codemagic.mjs`, `providers/codemagic`) per `docs/PLAN.md` §5, once M4.5 passes. | M4.5 | removal PR merged |
+
+**G4 passes when:** an Android job created on the Contabo dashboard ran on a physical phone at `mac-lab`
+against `qa-clone` and passed, and the open M9 physical-phone proofs are recorded. **G4b** passes with M4.5 + C6.
+
+## W5 — Telemetry (Sentry + Grafana, with clean lanes)
+
+| ID | Site | Task | Depends on | Done when |
+|---|---|---|---|---|
+| F5.1 | fedora-lab | Terraform in `infra/fleet/gcp/terraform/obs/`: budget alert first (OD-2), then the telemetry VM (no public IP except for public ingest after OD-4), disk, firewall, Tailscale enrollment with an ephemeral auth key the owner supplies. `terraform plan` in the PR; `apply` only after the owner says yes. | G1, OD-2 | VM up and tagged `tag:gcp-obs` |
+| O5.1 | owner | Pre-flight for `gcp-obs` (README.md §3). | F5.1 | agent session starts |
+| T5.1 | gcp-obs | Sentry self-hosted (pinned release), Grafana, Loki, Prometheus or VictoriaMetrics, all as code in `infra/fleet/gcp-obs/`. Admin UIs tailnet-only. Retention 14 days. Sentry environments and Relay rules from CONTRACTS.md §7. | O5.1 | services healthy; configs in git |
+| K5.1 / M5.1 | contabo, mac-lab | Shippers (OTel Collector or Grafana Alloy; check current docs, Promtail is believed end-of-life): host and container metrics, TestingAgent metrics, `qa-clone` logs. Staging **logs** are Class 1: ship them only to Loki with `env_lane=staging_live`; no agent reads them. Bounded buffer, drop when `gcp-obs` is down. | T5.1 | data visible in Grafana |
+| F5.2 | fedora-lab | NepoLive tagging patches (server middleware for `traffic_source`/`env_lane`/`ta_run_id`; Flutter Sentry environment per flavor) on local `testingagent/phase-b-<topic>` branches, logged in `docs/NEPOLIVE_CHANGES.md`. Deployed to `qa-clone` by `contabo`; to staging only per OD-5. | G3 | patches logged; `qa-clone` events tagged |
+| C7 | fedora-lab | Signed Sentry webhook route (`ta-webhook`, deduplicated by issue fingerprint) and read-only telemetry tools for `diagnose` (`get_sentry_issue`, `query_loki_logs`, `query_prom_metrics`), each marked Class 1 when it touches `staging-live`. | C3, T5.1 | merged; tests prove a Class 1 tool call refuses free models |
+| T5.2 | gcp-obs | SaaS-exit runbook in `infra/fleet/gcp-obs/EXIT.md` (DSN swap, OTLP exporter swap, dashboard re-import), written and reviewed; rehearsed in W9. | T5.1 | merged |
+
+**G5 passes when:** a synthetic error from `qa-clone` appears in Sentry `staging-qa` with all three tags,
+host metrics from Contabo and the Mac appear in Grafana, and stopping `gcp-obs` for 10 minutes causes no
+error in staging or `qa-clone` and the shippers recover by themselves.
+
+## W6 — Developer loop (T3 → TestingAgent)
+
+| ID | Site | Task | Depends on | Done when |
+|---|---|---|---|---|
+| K6.1 | contabo | **Zone B isolation** (in the window, developers warned by the owner): T3 runs as an unprivileged user or container with no `sudo`, no container socket or `docker` group, no read access to `ta-svc`, `nepolive-infra` host config or staging env files, and **network rules** (for example nftables `meta skuid`, or its own network namespace) that allow only `ta-api` plus what T3 legitimately needs (from K0.1), and deny every datastore port. Prove each denial from inside T3. May start right after G0 if discovery found T3 able to reach `sudo`, the socket or datastores. | G2 | denial proofs recorded; T3 still works for developers |
+| K6.2 | contabo | Issue `developer` tokens (C1), install them for T3 as files the developers' agent can use but not print, register the standalone MCP client in T3 (how T3 registers MCP servers is found in K0.1). | K6.1, C1 | T3 calls `ta_get_open_bugs` successfully |
+| C8 | fedora-lab + contabo | **Verify a branch on `qa-clone`:** `ta_verify_change` with a NepoLive branch SHA → a reviewed rebuild script (`targets/nepolive/qa-clone/rebuild.sh <service> <sha>`, by `contabo`) under the exclusive `fixture:` lease → the affected checks (Feature Map) → a verdict in T3. | K6.2, G3 | one full Loop A recorded |
+
+**G6 passes when:** every denial is proven from inside T3, and Loop A (below) ran end to end once.
+
+## W7 — Live triage (Class 1 and canary on `staging-live`)
+
+| ID | Site | Task | Depends on | Done when |
+|---|---|---|---|---|
+| O7.1 | owner | Answer OD-1 (ZDR provider + cap) and OD-6 (canary accounts); OD-4/OD-5 for real-tester Sentry. | — | DECISIONS.md updated |
+| F7.1 | fedora-lab | Register `staging-live` (kind `staging`, canary account refs, `requireCanaryAccounts`, ≤ 60 req/min) and the canary schedule. Enable the ZDR provider with its cap. | O7.1, C3 | merged |
+| F7.2 | fedora-lab | Negative tests on the deployed tag: a Class 1 job with only free providers is refused; subscription CLIs are refused; redaction runs before every Class 1 call; every forbidden `staging-live` engine is refused at creation **and** lease. | F7.1 | evidence recorded |
+| K7.1 | contabo | Run the canary schedule against `staging-live` for 48 hours; compare staging health with the baseline. | F7.2 | no measurable impact |
+| C9 | fedora-lab | Loop B wiring: Sentry webhook → Class 1 `diagnose` → clean-room repro on `qa-clone` (Class 0) → confirmed card for T3. | C7, F7.1 | one full Loop B recorded |
+
+**G7 passes when:** Loop B ran end to end once, F7.2 negative tests passed, and audit shows zero Class 1
+payloads sent to a non-ZDR model.
+
+## W8 — Realistic load (`qa-clone` only)
+
+| ID | Site | Task | Depends on | Done when |
+|---|---|---|---|---|
+| F8.1 | fedora-lab | k6 cohort scenarios in `targets/nepolive/load/` (60% reels/WebSocket viewers, 20% shop/checkout, 15% private messaging, 5% vendor/admin; think times, token refresh, synthetic users `@sim.testingagent.invalid`, `traffic_source=gcp_load_sim`). Develop and run them first against the Fedora `local` lane at low VUs. | G3 | scenarios pass locally |
+| C10 | fedora-lab | **`load` engine** (policy class destructive) + **watchdog** on the Contabo worker: hard 30-minute limit, VU cap, abort within 60 s if host CPU > 85% or available memory < 6 GiB for 30 s, or staging p95 rises above 1.5× baseline. Abort works even if the coordinator restarts. | F8.1, C3 | merged with tests |
+| F8.2 | fedora-lab | Terraform for scale-to-zero runners in `infra/fleet/gcp/terraform/load/` (Spot VMs with ephemeral Tailscale keys `tag:gcp-load` are the default; check current docs before choosing Cloud Run). Created per run, destroyed after, by the `contabo` worker using a GCP service account limited to creating and deleting runner instances in one project and zone (key installed by the owner). The design note covers the dead-man switch and what happens if Contabo dies mid-run (runners stop and a GCP-side max run duration deletes them). | OD-2, G1 | `plan` reviewed; owner approved `apply` |
+| K8.1 | contabo | **Abort drill first:** a small run with lowered thresholds; prove the abort fires and runners stop. Only then a stepped ramp (e.g. 50 → 200 → 500 → 1000 VUs), stopping at the first step that hurts staging. | C10, F8.2 | drill evidence; ramp scorecard |
+| M8.1 | mac-lab | Paired run: a physical-phone journey + `android-profile` on `qa-clone` at the load plateau. | K8.1, G4 | frame and latency numbers in the scorecard |
+
+**G8 passes when:** the abort drill passed, the ramp scorecard is recorded, and staging p95 stayed within
+10% of baseline during every step that was kept.
+
+## W9 — Hardening and exits
+
+| ID | Site | Task |
+|---|---|---|
+| K9.1 | contabo | Encrypted off-site backups (restic to a GCS bucket created in `infra/fleet/gcp/terraform/`), with a full restore drill onto a fresh VM. |
+| K9.2 | contabo + owner | OpenBao production key custody: unseal and recovery material held by the owner off-host; no unattended unseal secret on the same disk. |
+| F9.1 | fedora-lab | Rebuild the restricted job image to clear the high/critical CVEs listed in `docs/PHASE2.md`. |
+| T9.1 | gcp-obs | Rehearse the SaaS exit (T5.2) on `qa-clone` telemetry. |
+| F9.2 | fedora-lab | Retire `docs/COLLAB.md` (M6/M7 coordination is over) and fold `docs/PHASE2.md` into this workflow. |
+
+**G9 passes when** each task has evidence.
+
+---
+
+## The three loops (what "done" looks like)
+
+**Loop A — developer inner loop (W6).** A developer works in T3 on `code.nepolive.com` and pushes a branch
+SHA → T3 calls `ta_verify_change` with its `developer` token → the coordinator rebuilds the affected
+`qa-clone` service at that SHA (exclusive fixture lease) → web/API checks run on the Contabo worker, mobile
+checks are routed to `mac-lab` → screenshots, verdict and replay link go back to T3.
+
+**Loop B — live triage (W7).** A real tester hits a crash on `staging-live` → Sentry records it with
+`traffic_source=real_testflight` → the signed webhook reaches the coordinator (deduplicated) → a Class 1
+`diagnose` job, ZDR model only, after redaction, cites `file:line` → a Class 0 clean-room repro runs on
+`qa-clone` (and the Mac for mobile) → a confirmed card appears on the Kanban board for T3 to fix.
+
+**Loop C — load plus mobile UX (W8).** `qa-clone` is restored to a clean fixture → runners ramp realistic
+cohorts tagged `gcp_load_sim` → at the plateau the Mac runs a phone journey with profiling → the watchdog
+protects staging throughout → k6, Grafana p95 and mobile frame numbers land in TestingAgent benchmarks →
+runners are destroyed.

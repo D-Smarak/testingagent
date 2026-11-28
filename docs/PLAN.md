@@ -2,7 +2,7 @@
 
 Last updated: **2026-11-25** on `feat/phase-a-nepolive`.
 
-This file is the single source of truth for active product direction, locked NepoLive business rules, and upcoming milestones. Older planning/handoff drafts were removed to keep agent context clean (preserved in Git history).
+This file is the single source of truth for active product direction, locked NepoLive business rules, and upcoming milestones. The multi-machine fleet rollout (Phase B: Contabo, Mac mini, GCP) is planned separately in [`docs/fleet/WORKFLOW.md`](fleet/WORKFLOW.md). Older planning/handoff drafts were removed to keep agent context clean (preserved in Git history).
 
 ---
 
