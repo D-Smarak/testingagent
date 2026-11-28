@@ -1,7 +1,7 @@
 # TestingAgent fleet: start here
 
-TestingAgent is moving from one Fedora machine to a fleet: a Contabo VPS (control plane, `qa-clone`, T3
-sandbox, next to live staging), a Mac mini (device lab), a GCP telemetry VM and short-lived GCP load runners.
+TestingAgent is moving from one Fedora machine to a fleet: a Contabo VPS (control plane, `qa-clone`, next to
+T3 Code and live staging), a Mac mini (device lab), a GCP telemetry VM and short-lived GCP load runners.
 Each machine has its own agent that clones this repository and works by these documents. Agents can see
 only their own machine. These files are how they agree with each other.
 
@@ -44,7 +44,7 @@ The agents cannot do these steps for themselves. Everything else (tools, configu
 1. ~~Merge the PR that added `docs/fleet/` into `master`.~~ Done 2026-11-28 (PR #1).
 2. ~~Make `master` the default branch.~~ Done 2026-11-28.
 3. ~~Protect `master`~~ Done 2026-11-28: a pull request is required, force pushes and deletions are blocked, and the rule also applies to admins.
-4. Give the site agents a GitHub credential that can push branches and open PRs but cannot change settings. Recommended: a separate machine account (for example a "fleet bot" user) added as a collaborator with **write** access, plus a branch rule that requires **one approval** from you; then an agent can never merge by mistake. Simpler alternative: a fine-grained personal access token for this repository only, with *Contents: read/write*, *Pull requests: read/write*, *Issues: read/write* (for labels), *Metadata: read*, and nothing else. With the simpler token, "only the owner merges" is a rule the agents follow, not something GitHub enforces.
+4. Give the site agents a GitHub credential that can push branches and open PRs but cannot change settings. Recommended: a separate machine account (for example a "fleet bot" user) added as a collaborator with **write** access, plus a branch rule that requires **one approval** from you; then an agent can never merge by mistake. Simpler alternative: a fine-grained personal access token for this repository only, with *Contents: read/write*, *Pull requests: read/write*, *Issues: read/write* (for labels), *Metadata: read*, and nothing else. With the simpler token, "only the owner merges" is a rule the agents follow, not something GitHub enforces. **Not done yet (2026-11-28):** `contabo` and `mac-lab` are signed in with your own GitHub account (K0.1, M0.1), so today nothing but the agents' rules and the `master` protection stops an agent from merging.
 
 ### 3.2 On every machine
 
@@ -63,7 +63,7 @@ The agents cannot do these steps for themselves. Everything else (tools, configu
 | Site | Agent account | Extra steps |
 |---|---|---|
 | `contabo` | a dedicated admin user (for example `ta-agent`) with `sudo`, **not** `root` and **not** the account that runs staging or T3. TestingAgent itself will later run as a separate user `ta-svc` that the agent creates. | Have your `staging-live` URL ready. |
-| `mac-lab` | a dedicated macOS user (for example `testingagent`), not an admin for daily use | Install Xcode + an iOS Simulator runtime, Homebrew, Android SDK/platform-tools, JDK 17, Flutter. Sign in to Codex (ChatGPT) with the owner-approved account for `codex:gpt-6-luna`. Connect the UPS. Physical phones: USB debugging on, authorize the Mac. |
+| `mac-lab` | the existing account `glonepa` (owner's exception for this Mac, D-15). The default for any other Mac is a dedicated macOS user that is not an admin for daily use. | Install Xcode + an iOS Simulator runtime, Homebrew, Android SDK/platform-tools, JDK 17, Flutter. Sign in to Codex (ChatGPT) with the owner-approved account for `codex:gpt-6-luna`. Connect the UPS. Physical phones: USB debugging on, authorize the Mac. |
 | `gcp-obs` | the VM's default admin user | Only after W5 creates the VM. |
 | `fedora-lab` | your normal user | Sign in `gcloud` before W5 (Terraform plans). |
 
@@ -97,7 +97,7 @@ For later sessions the same prompt works: the agent picks up from its `STATUS.md
 | Word | Meaning |
 |---|---|
 | Site | One machine (or machine group) with one agent and one slug, e.g. `contabo`. |
-| Zone | An isolated part of the Contabo host (A1 staging, A2 `qa-clone`, B T3, C TestingAgent, D shippers). |
+| Zone | A part of the Contabo host with one owner and one purpose (A1 staging, A2 `qa-clone`, B T3, C TestingAgent, D shippers). Zone B is not isolated from the others (D-16). |
 | Lane | A NepoLive backend that TestingAgent tests: `local`, `qa-clone`, `staging-live`, `production`. |
 | Data class | 0 = synthetic data (free models allowed); 1 = real tester data (DeepSeek only, D-13; never in an agent's context). |
 | Gate | The checklist that ends a wave. The owner decides when it passed. |
