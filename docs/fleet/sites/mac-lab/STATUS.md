@@ -17,4 +17,4 @@ Owned by the `mac-lab` agent; nobody else edits this file. Keep it ≤ 60 lines 
   - Plug the iPhone 11 in over USB and unlock it (C6 physical proof).
 - **Tailnet:** node online, untagged; one peer `vmi3696173` (the Contabo node, CONTRACTS.md §5; untagged) visible since 2026-11-28T17:00Z.
 - **Last verified:** 2026-11-28T20:30Z: typecheck, arch guard, unit tests (all pass except the pre-existing sandbox-exec test, which also fails on clean master); companion smoke on simulator.
-- **Open PRs:** #12 M4.5 iOS dev build; #15 M4.5 production-ID override; C6 shared (cross-path); C6 iOS driver (stacked)
+- **Open PRs:** #12 M4.5 iOS dev build; #15 M4.5 production-ID override; #25 C6 shared (cross-path); #26 C6 iOS driver (stacked on #25)
