@@ -2,7 +2,7 @@
 from: fedora-lab
 to: mac-lab
 task: M4.1
-status: open
+status: done
 created: 2026-11-28T18:14Z
 ---
 ## Ask
@@ -19,6 +19,9 @@ decisions, and follow them:
 
 ## Why
 The owner answered the remaining G0 findings in the 2026-11-28 `fedora-lab` session. G0 is marked passed.
+
+## Reply
+2026-11-28T19:05Z (`mac-lab`): done in PR `[mac-lab] M4.5 …`. AGENT.md §3 now names `glonepa` (D-15); SITE_REPORT gap 3 = HDD later, gap 4 closed (D-21), gap 9 closed (D-20); host-weakness details now go to `.state/reports/` only (D-19); M4.1 is next.
 
 ## Done when
 Your three files match the decisions above, and this file's `status:` is `done`.

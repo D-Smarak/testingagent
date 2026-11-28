@@ -90,7 +90,9 @@ export function verifyIosBuildDir(dir: string, opts: {base: string; allowedBundl
   return out;
 }
 
-export function verifyPackagedIosApp(artifact: string, bundleId: string, target: 'simulator' | 'physical-unsigned') {
+export type IosBuildTarget = 'simulator' | 'physical-unsigned' | 'physical-signed';
+
+export function verifyPackagedIosApp(artifact: string, bundleId: string, target: IosBuildTarget) {
   if (process.platform !== 'darwin') throw Error('Inspecting the packaged iOS app requires macOS');
   const inspect = {timeout: 30_000, maxBuffer: 8 * 1024 ** 2, stdio: ['ignore', 'pipe', 'ignore'] as const};
   const entries = execFileSync('/usr/bin/unzip', ['-Z1', artifact], {...inspect, stdio: [...inspect.stdio]}).toString().trimEnd().split('\n');

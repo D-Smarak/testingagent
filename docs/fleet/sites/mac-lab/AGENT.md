@@ -23,7 +23,7 @@ exact list, with the "before" values recorded (`docs/MACOS_OPERATIONS.md` shows 
 
 ## 3. Pre-flight (stop and ask the owner if any is missing)
 
-- `.state/fleet/site` contains `mac-lab`; you run in the dedicated macOS user.
+- `.state/fleet/site` contains `mac-lab`; you run in the macOS account `glonepa` (D-15: touch only TestingAgent's own files there, never `~/work` or the owner's other files).
 - `gh auth status` works; Xcode, an iOS Simulator runtime, Homebrew, Node 24, Python 3.12+, JDK 17, Android SDK + platform-tools, Flutter are installed (`docs/MACOS_OPERATIONS.md` "First checkout").
 - Build and signing details are **not** needed up front: the owner gives them when you reach M4.5 and ask (D-11). Work out everything else on this Mac yourself (D-12).
 - The Mac is on the tailnet. Codex is signed in with the owner-approved account (for `codex:gpt-6-luna`).
