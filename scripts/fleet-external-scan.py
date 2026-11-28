@@ -18,7 +18,9 @@ reports open ports as filtered. So give it --canary ports that are known to
 be open. The scan runs in chunks; the canaries are probed all through each
 chunk with the same timeout as the scan itself. A chunk counts only if every
 canary probe in it answered; otherwise the chunk is scanned again after a
-pause. The run is reliable only if every chunk was accepted.
+pause. The run is reliable only if every chunk was accepted. A chunk that
+never passed is named in the output ("unverifiedRanges"), so the next run can
+scan only those ports.
 Measured from fedora-lab on 2026-11-28: two unchunked full runs (200 and 40
 parallel probes) each reported two open ports as filtered.
 """
@@ -137,6 +139,7 @@ def main() -> int:
     chunks = [ports[i:i + args.chunk] for i in range(0, len(ports), args.chunk)]
     rescans = 0
     unverified = 0
+    unverified_ranges: list[str] = []
     for chunk in chunks:
         accepted = False
         seen_open: set[int] = set()
@@ -156,6 +159,7 @@ def main() -> int:
             states[port] = "open"
         if not accepted:
             unverified += 1
+            unverified_ranges.append(f"{chunk[0]}-{chunk[-1]}")
     tally = total
     reliable = bool(canaries) and unverified == 0
     seconds = round(time.time() - started, 1)
@@ -178,6 +182,7 @@ def main() -> int:
         "expected": sorted(expect), "unexpectedOpen": unexpected, "expectedButNotOpen": missing,
         "canaryPorts": canaries, "canaryProbes": tally["probes"], "canaryMissed": tally["missed"],
         "chunks": len(chunks), "chunkRescans": rescans, "chunksNeverVerified": unverified,
+        "unverifiedRanges": unverified_ranges,
         "reliable": reliable,
     }
     (out / f"{args.label}-ipv{args.family}.json").write_text(json.dumps(record, indent=2) + "\n")
@@ -190,6 +195,8 @@ def main() -> int:
     print(f"canary: {tally['missed']} missed of {tally['probes']} probes; {len(chunks)} chunks, "
           f"{rescans} rescans, {unverified} never verified; "
           f"{'reliable' if reliable else 'NOT RELIABLE (no canary, or chunks that never passed the canary check): do not use as proof'}")
+    if unverified_ranges:
+        print(f"scan these again with --ports: {','.join(unverified_ranges)}")
     if not reliable:
         return 2
     return 0 if not unexpected and not missing else 1
