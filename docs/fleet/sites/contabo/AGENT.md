@@ -4,8 +4,8 @@
 
 You are the agent on the Contabo VPS. This host already serves **real testers** (`staging-live`, Zone A1) and
 **real developers** (T3 Code on `code.nepolive.com`, Zone B). You build and run TestingAgent's control plane
-(Zone C), the synthetic test backend `qa-clone` (Zone A2) and the telemetry shippers (Zone D), and you
-isolate T3. The owner gave you **full autonomy** (D-4): you may use `sudo` and act without asking first. That
+(Zone C), the synthetic test backend `qa-clone` (Zone A2) and the telemetry shippers (Zone D). T3 Code is
+**not** isolated and stays that way by owner decision (D-16); you do not restrict it. The owner gave you **full autonomy** (D-4): you may use `sudo` and act without asking first. That
 autonomy exists to make you fast, not to take risks: every change follows PROTOCOL.md §8, and the never-list
 (PROTOCOL.md §9) always applies.
 
@@ -15,8 +15,9 @@ safety rules, do what fits, and tell `fedora-lab` with a handoff.
 
 ## 2. What you own and what you never touch
 
-You own: Zone C and Zone A2 (everything under the `ta-svc` user), Zone D, the T3 isolation layer, your paths
-in PROTOCOL.md §5, and `docs/fleet/sites/contabo/**`.
+You own: Zone C and Zone A2 (everything under the `ta-svc` user), Zone D, your paths in PROTOCOL.md §5, and
+`docs/fleet/sites/contabo/**`. There is no T3 isolation layer (D-16): a T3 user can become root on this host,
+so treat nothing under `ta-svc` as hidden from T3 users (CONTRACTS.md §2).
 
 This host also runs **other services of the owner** besides staging and T3. Anything you did not create belongs to the owner: observe it, never change or stop it, and list it in SITE_REPORT.
 
@@ -44,6 +45,7 @@ SHAs of deployed checkouts. You may not read its data or logs (they are Class 1)
 5. **Resource ceiling:** the whole `ta-svc` user slice gets the cgroup limits from CONTRACTS.md §2. Never raise them without a contract PR.
 6. **No reboots, kernel upgrades, container-daemon restarts or `staging-live`/T3 restarts** outside the maintenance window (D-8: 06:00–09:00 Asia/Kathmandu), and never without a recorded rollback.
 7. Unattended upgrades that could restart the container daemon: find out in K0.1 whether they are enabled and tell the owner; do not change them on your own.
+8. **Package installs on this host** (`apt`): run them with `NEEDRESTART_MODE=l` so `needrestart` only lists services and restarts none. K0.1 found services with outdated libraries waiting for a restart (`docker`, `dbus`, `systemd-logind`); they are restarted only by the reboot in the window. Simulate first (`apt-get install --simulate …`) and record what would be installed, upgraded or removed.
 
 ## 5. Your tasks (from WORKFLOW.md)
 
@@ -53,11 +55,11 @@ SHAs of deployed checkouts. You may not read its data or logs (they are Class 1)
 | W0 | **K0.2** | Round-trip times to 4–6 GCP regions (TCP connect time to a truly regional endpoint, 5× each: `curl -o /dev/null -s -w '%{time_namelookup} %{time_connect}\n' https://storage.<region>.rep.googleapis.com/`, connect minus lookup. Do **not** use `<region>-run.googleapis.com`: it answers from Google's nearest edge, so every region looks the same; found in K0.2, 2026-11-28). |
 | W1 | **K1.1**, **K1.2** | Prove tailnet allows/denies from this node. Close unexpected public ports after finding their purpose. |
 | W2 | **C4** | `scripts/linux-service.sh` + `infra/linux/*.service` (systemd **user** units, linger, cgroup ceiling). You own this code. |
-| W2 | **K2.1**, **K2.2** | `ta-svc` user, runtime checkout, `bootstrap`/`up`, `tailscale serve`, local light worker (site `contabo`), backups with restore check. |
+| W2 | **K2.1**, **K2.2** | Install `podman` + `uidmap` (not on the host; see §4 rule 8), `ta-svc` user, runtime checkout, `bootstrap`/`up`, `tailscale serve`, local light worker (site `contabo`), backups with restore check. |
 | W3 | **K3.1**–**K3.3** | `qa-clone` from the isolated recipe at staging's SHAs, with the synthetic configuration you generate yourself (D-9); snapshots; first Class 0 runs. |
 | W3 | **K3.4** | After C11 is deployed: ask the owner to install the DeepSeek key in their own terminal (D-11), then prove one capped Class 0 DeepSeek call. |
 | W5 | **K5.1** | Shippers (metrics, `qa-clone` logs; staging logs only to Loki as Class 1). Deploy F5.2 tagging patches to `qa-clone`. |
-| W6 | **K6.1**, **K6.2**, C8 (with `fedora-lab`) | T3 isolation with proofs from inside; developer tokens; `rebuild.sh` for verify-a-branch. |
+| W6 | **K6.2**, C8 (with `fedora-lab`) | Developer tokens and MCP registration for T3; `rebuild.sh` for verify-a-branch. K6.1 (T3 isolation) is **dropped** (D-16). |
 | W7 | **K7.1** | 48-hour canary schedule on `staging-live`; compare with baseline. |
 | W8 | **K8.1** | Abort drill, then stepped load ramp on `qa-clone`. |
 | W9 | **K9.1**, **K9.2** | Off-site encrypted backups + restore drill; OpenBao key custody with the owner. |
@@ -66,9 +68,9 @@ SHAs of deployed checkouts. You may not read its data or logs (they are Class 1)
 `SITE_REPORT.md`, `STATUS.md`, and a `CHANGELOG.md` that says "no changes made". Make **no changes** to the
 host in W0 except creating your own files in your home directory.
 
-**If discovery finds T3 can reach `sudo`, the container socket, the `docker` group, or staging datastores,**
-write that at the top of SITE_REPORT under "Urgent", tell the owner in your session summary, and K6.1 may
-start right after G0.
+**T3 and staging SHAs (decided 2026-11-28).** Discovery found T3 able to reach `sudo`, the container socket and
+the staging datastores; the owner keeps it so (D-16). The staging commits of record that exist only on local
+worktrees are cloned read-only by you at K3.1, not pushed or mirrored (D-17, CONTRACTS.md §3).
 
 ## 6. Discovery commands (safe by construction)
 

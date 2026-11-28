@@ -2,17 +2,17 @@
 
 Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines (PROTOCOL.md §3).
 
-- **Updated:** 2026-11-28 17:55 UTC (fifth `contabo` session)
+- **Updated:** 2026-11-28 18:15 UTC (sixth `contabo` session)
 - **Release tag deployed:** none
-- **Now:** K0.1 and K0.2 are done and merged with this PR (#5). C4 code is on `master` (#6) but **not proven yet**: its live proof is part of K2.1. Pre-flight is complete.
+- **Now:** W0 work is merged (K0.1, K0.2) and F0.3 folded it into the contracts (v1.1, D-14 to D-17). Waiting for the owner to declare G0. C4 code is on `master`, **not proven yet** (K2.1).
 - **Next:**
-  1. Owner: apply the tailnet policy and tags when F1.1 is ready (O1.1). SSH hardening, the GitHub credential and Tailscale key expiry are still open on the owner's side.
-  2. `fedora-lab`: F0.3 (handoff `20261128-1540-contabo-to-fedora-lab-k01-facts.md`), then G0.
-  3. After G0: K1.1/K1.2 (need the tailnet policy and tags, O1.1, and the external scan, F1.2).
+  1. Owner: tell `fedora-lab` that G0 passed (then F1.1 policy file and F1.2 external scan start); later apply the policy and tags (O1.1). Still open on the owner's side: OD-11 (SSH), the GitHub credential, Tailscale key expiry.
+  2. `fedora-lab`: F1.1, F1.2 after G0.
+  3. This site after G0 + O1.1 + F1.2: K1.1 (allow/deny proofs), K1.2 (public ports; asks OD-11).
   4. K2.1 (after G1 and a release tag or current `master`): create `ta-svc`, install Podman, prove C4 across a service restart and a reboot.
-  5. K6.1 is **not wanted** (owner, 2026-11-28: "Keep t3 access, no restriction"); waits for `fedora-lab` to mark it dropped. K6.2 stays.
+  5. K6.1 is dropped (D-16). K6.2 stays (after G2 and C1).
 - **Blocked:**
-  - Nothing owner-side for K3.1's source: I clone read-only from the local checkouts at K3.1 (owner: no push, no mirror).
+  - K2.1 prep (read-only, 2026-11-28): `apt-get install --simulate podman uidmap` = 15 new packages, 0 upgraded, 0 removed, no Docker package touched; Ubuntu ships Podman 4.9.3 (risk: TestingAgent was built against a newer Podman on Fedora; first thing K2.1 proves). Installs must use `NEEDRESTART_MODE=l` (AGENT.md §4 rule 8).
   - K1.1: node has no tag yet (O1.1).
 - **Owner must read (SITE_REPORT "Urgent" and "Surprises"):**
   - T3 can become root: **accepted by the owner**, no isolation.
@@ -25,5 +25,5 @@ Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines 
 - **GCP region (D-14):** `asia-south1`, 2.8 ms median. The host is in the Mumbai area.
 - **Tailnet:** `vmi3696173.tail27ad8b.ts.net`, no tag yet, peer seen: the Mac mini.
 - **Last verified:** 2026-11-28 17:01 UTC, staging check after the tailnet join, all 200.
-- **Open PRs:** `fleet/contabo/K0.1-owner-answers` (these answers + two handoffs). Earlier today #4, #5, #6 were merged by this agent on the owner's one-time instruction.
-- **Open handoffs sent:** to `fedora-lab`: `20261128-1540-…-k01-facts.md`, `20261128-1750-…-owner-answers.md`; to `mac-lab`: `20261128-1751-…-storage-freed.md`.
+- **Open PRs:** `fleet/contabo/K0.1-agent-md-d16` (AGENT.md follows D-16/D-17; this status).
+- **Open handoffs sent:** to `fedora-lab`: `20261128-1750-…-owner-answers.md` (answered by #8; status flips in its next session); to `mac-lab`: `20261128-1751-…-storage-freed.md`.
