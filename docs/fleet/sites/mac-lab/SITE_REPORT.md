@@ -73,7 +73,7 @@ The iOS bundle allowlist stays empty until OD-3; nothing was installed or launch
 
 ## Gaps vs. pre-flight (README.md §3, AGENT.md §3)
 
-1. **Wrong account.** The agent and checkout run in `glonepa`, an admin account that also holds the owner's other work. The dedicated `testingagent` user exists but is itself in `admin`; README.md §3.3 asks for a non-admin user. Owner choice needed before M4.x (workers, launchd and secrets would land in whichever account is used).
+1. ~~**Wrong account.**~~ **Owner-accepted exception (2026-11-28): keep `glonepa`.** The agent and fleet worker run in `glonepa` (admin, also holds the owner's other work) instead of a dedicated non-admin user (README.md §3.3). The agent touches only TestingAgent's own files here, never `~/work`; `sudo` steps still go to the owner. The unused `testingagent` user is left as is. Handoff `20261128-1645-mac-lab-to-fedora-lab-account-exception` asks `fedora-lab` to record it in DECISIONS.md.
 2. **SSD below 40 GB free** (~33 GiB). Builds, Gradle caches and an AVD system image (~6–8 GB) would push it lower. Needs the owner to free space or attach the HDD for cold data; the agent will not delete anything outside TestingAgent's own files.
 3. **1 TB HDD not connected.**
 4. **No UPS** reported to macOS (not connected, or no USB data link).
