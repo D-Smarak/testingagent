@@ -1,0 +1,65 @@
+/**
+ * Infrastructure error classes. A job whose failure carries one of these produced no product verdict: the worker reports
+ * it `blocked` with `details.errorClass`, and the coordinator opens no incident and queues no repair for it.
+ *
+ * The list is closed and deliberately short. Only errors that are unambiguous from this codebase's own markers are
+ * classified; everything else (assertion failures, product HTTP errors, non-zero test exits, timeouts of the system
+ * under test, transport errors in the middle of a run) stays unclassified and is reported `failed` exactly as before.
+ */
+import {isErrorClass, type ErrorClass} from '../../../contracts/src/index.ts';
+
+export {ERROR_CLASSES, isErrorClass, type ErrorClass} from '../../../contracts/src/index.ts';
+
+/** Attach an explicit class to an error at the one place where its meaning is certain. Returns the same error. */
+export function markErrorClass<T>(error: T, errorClass: ErrorClass): T {
+  if (error && typeof error === 'object') {
+    try {
+      (error as any).errorClass = errorClass;
+    } catch {}
+    return error;
+  }
+  return Object.assign(Error(String(error)), {errorClass}) as T;
+}
+
+/** Connection-level codes meaning nothing answered at all (as opposed to a reset or timeout mid-exchange). */
+const UNREACHABLE = new Set(['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN']);
+/** Gateway statuses meaning the service behind the proxy is not there. 500 (product error) and 504 (slow product) are not. */
+const UPSTREAM_STATUSES = new Set([502, 503]);
+
+/**
+ * Is this failure of a request made BEFORE any check ran unambiguously "the target is not there"? Callers must only use it
+ * for such pre-assertion requests: the same error in the middle of a run can be a product crash and must stay `failed`.
+ */
+export function upstreamUnavailable(input: {status?: number; error?: unknown}): boolean {
+  if (typeof input.status === 'number') return UPSTREAM_STATUSES.has(input.status);
+  const e: any = input.error;
+  const code = e?.cause?.code ?? e?.code;
+  return typeof code === 'string' && UNREACHABLE.has(code);
+}
+
+/**
+ * Classify an error thrown out of an engine. Returns undefined unless the error is unambiguously infrastructural.
+ * Pure: inspects only the error object.
+ */
+export function classifyEngineError(error: unknown): ErrorClass | undefined {
+  const e: any = error;
+  if (!e || typeof e !== 'object') return undefined;
+  if (isErrorClass(e.errorClass)) return e.errorClass;
+  // child_process spawn failure: the runner (python3 supervisor, adb, a tool) never started.
+  if (typeof e.syscall === 'string' && e.syscall.startsWith('spawn') && (e.code === 'ENOENT' || e.code === 'EACCES')) return 'tool-crash';
+  // A fault in TestingAgent's own code. undici's `TypeError: fetch failed` is a transport error (it carries a cause)
+  // and stays unclassified: a target that stops answering mid-run may have been crashed by the product.
+  if ((e instanceof TypeError || e instanceof ReferenceError) && e.cause === undefined && e.message !== 'fetch failed') return 'engine-exception';
+  return undefined;
+}
+
+/**
+ * Status of a job whose engine threw. `alreadyBlocked` covers the outcomes the worker already reports `blocked`
+ * (abort, lease expiry, device gone, policy refusal, device unavailable); those keep their current shape and get no
+ * class. Otherwise a classified error becomes `blocked` + errorClass, and everything else stays `failed`.
+ */
+export function exceptionOutcome(error: unknown, alreadyBlocked: boolean): {status: 'blocked' | 'failed'; errorClass?: ErrorClass} {
+  if (alreadyBlocked) return {status: 'blocked'};
+  const errorClass = classifyEngineError(error);
+  return errorClass ? {status: 'blocked', errorClass} : {status: 'failed'};
+}

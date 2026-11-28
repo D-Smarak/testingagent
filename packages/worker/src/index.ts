@@ -13,6 +13,7 @@ import {redactJson, redactSecretValuesDeep} from './shared/redact.ts';
 import {TargetClient} from './shared/http-client.ts';
 import {workerCapabilities} from './capabilities.ts';
 import {availableMemoryBytes} from './platform/memory.ts';
+import {exceptionOutcome} from './shared/error-class.ts';
 
 let stopping = false;
 /** One running job per lane: `heavy` (device, builds, SDKs, containers, source) and `light` (browser, HTTP, model analysis). */
@@ -105,11 +106,15 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
       }
       const files = fs.readdirSync(dir).filter(n => /\.(log|patch|png|zip)$/.test(n) ||
         (job.engine === 'investigate' && n === 'investigation-probes.json') || (job.engine === 'ws-scenario' && n === 'ws-scenario.json'));
+      // An unambiguously infrastructural throw (see shared/error-class.ts) is blocked with an errorClass, never a product
+      // failure; any other exception stays `failed` exactly as before.
+      const outcome = exceptionOutcome(e, abort.signal.aborted || disconnected || !!e?.policyBlocked || !!e?.deviceUnavailable);
       result = {
-        status: abort.signal.aborted || disconnected || e?.policyBlocked || e?.deviceUnavailable ? 'blocked' : 'failed',
+        status: outcome.status,
         summary: safeText(String(e)).slice(0, 500),
         evidence: [await logEvidence(dir, 'exception.txt', String(e)), ...(await Promise.all(files.map(n => evidence(path.join(dir, n)))))],
-        details: {exception: true, cancelled: abort.signal.aborted && !leaseExpired, localLeaseExpired: leaseExpired, policyBlocked: !!e?.policyBlocked, deviceUnavailable: !!e?.deviceUnavailable, interrupted: disconnected, recoverableDevice: disconnected},
+        details: {exception: true, cancelled: abort.signal.aborted && !leaseExpired, localLeaseExpired: leaseExpired, policyBlocked: !!e?.policyBlocked, deviceUnavailable: !!e?.deviceUnavailable, interrupted: disconnected, recoverableDevice: disconnected,
+          ...(outcome.errorClass ? {errorClass: outcome.errorClass} : {})},
       };
     } finally {
       stopWatchdog();

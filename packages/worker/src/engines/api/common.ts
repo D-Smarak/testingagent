@@ -6,6 +6,7 @@ import {LeaseExpiredError} from '../../lease.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
 import {signIn} from './auth.ts';
 import {operations, parseSpec} from './openapi.ts';
+import {markErrorClass, upstreamUnavailable} from '../../shared/error-class.ts';
 import type {EngineContext} from '../types.ts';
 
 export type ApiAssertion = {probe: {surface: 'api' | 'websocket' | 'security' | 'infra'; location: string; deviceProfile: string; defectClass: string}; status: 'passed' | 'failed' | 'blocked' | 'skipped'; signature?: string; severity?: 'P0' | 'P1' | 'P2' | 'P3'; title?: string};
@@ -42,9 +43,23 @@ export async function tryRequest(client: TargetClient, method: string, path: str
 
 export async function liveOperations(client: TargetClient, schemaPath: string, opts: {undeclaredSecurity?: 'public' | 'protected'} = {}) {
   const r = await client.request('GET', schemaPath + (schemaPath.includes('?') ? '&' : '?') + 'format=json', {timeoutMs: 60000});
-  if (r.status !== 200) throw Error(`Live schema unavailable (HTTP ${r.status})`);
+  if (r.status !== 200) throw Object.assign(Error(`Live schema unavailable (HTTP ${r.status})`), {httpStatus: r.status});
   const spec = parseSpec(r.text);
   return {spec, ops: operations(spec, opts)};
+}
+
+/**
+ * `liveOperations` for an engine's FIRST target request, before any check has run. A 502/503 or a refused connection
+ * here means the target is not there (no verdict), so it is marked `upstream-unavailable` and the job is reported
+ * blocked. Every other failure (HTTP 500, 504, a timeout, an unparsable schema) is rethrown unchanged and stays `failed`.
+ */
+export async function initialLiveOperations(client: TargetClient, schemaPath: string, opts: {undeclaredSecurity?: 'public' | 'protected'} = {}) {
+  try {
+    return await liveOperations(client, schemaPath, opts);
+  } catch (e: any) {
+    if (upstreamUnavailable({status: e?.httpStatus, error: e})) throw markErrorClass(e, 'upstream-unavailable');
+    throw e;
+  }
 }
 
 /** Tokens for requested roles; missing accounts are reported, never guessed. */
