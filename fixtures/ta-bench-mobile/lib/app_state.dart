@@ -62,6 +62,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Restore a stored session at start-up. The server decides whether it is still valid.
   Future<void> restore() async {
     WidgetsBinding.instance.addObserver(this);
+    if (Plants.on('TBM-H03')) {
+      await store.clear();
+      return;
+    }
     final s = await store.read();
     if (s == null) return;
     api.token = s.token;

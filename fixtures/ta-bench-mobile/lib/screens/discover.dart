@@ -297,6 +297,7 @@ class TagScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (Plants.on('TBM-H07') && !RegExp(r'^[a-z0-9_]+$').hasMatch(tag)) throw StateError('Tag slug expected, got "$tag"');
     return Scaffold(
       appBar: AppBar(title: Text('#$tag')),
       body: Loader<List<Post>>(

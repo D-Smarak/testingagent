@@ -11,6 +11,7 @@ const String _kPlantsDefine = String.fromEnvironment('TA_PLANTS');
 const List<String> kClientPlants = <String>[
   'TBM-01', 'TBM-02', 'TBM-03', 'TBM-05', 'TBM-06', 'TBM-07', 'TBM-08', 'TBM-09', 'TBM-10', 'TBM-11',
   'TBM-12', 'TBM-13', 'TBM-14', 'TBM-15', 'TBM-16', 'TBM-17', 'TBM-21', 'TBM-22', 'TBM-23', 'TBM-24',
+  'TBM-H01', 'TBM-H03', 'TBM-H04', 'TBM-H05', 'TBM-H06', 'TBM-H07', 'TBM-H08', 'TBM-H09', 'TBM-H11', 'TBM-H12',
 ];
 
 final RegExp _kPlantId = RegExp(r'^TBM-H?\d\d$');

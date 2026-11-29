@@ -144,6 +144,27 @@ class _EditProfileScreenState extends State<EditProfileScreen> with WidgetsBindi
       if (!mounted) return;
       showSnack(context, 'Profile saved');
       appRouter.pop();
+    } on ApiException catch (e) {
+      if (Plants.on('TBM-H12') && e.status >= 500) {
+        final old = appState.me;
+        if (old != null) {
+          appState.setMe(Me(
+            id: old.id,
+            name: _name.text.trim(),
+            handle: old.handle,
+            role: old.role,
+            email: old.email,
+            bio: _bio.text.trim(),
+            city: _city.text.trim(),
+            private: old.private,
+            followerCount: old.followerCount,
+            followingCount: old.followingCount,
+          ));
+        }
+        if (mounted) showSnack(context, 'ApiException: HTTP ${e.status} ${e.code} at PATCH /api/me ($e)');
+      } else if (mounted) {
+        showSnack(context, friendlyError(e));
+      }
     } on Exception catch (e) {
       if (mounted) showSnack(context, friendlyError(e));
     } finally {
@@ -361,8 +382,27 @@ class _TopUpScreenState extends State<TopUpScreen> {
   }
 }
 
-class WalletHistoryScreen extends StatelessWidget {
+class WalletHistoryScreen extends StatefulWidget {
   const WalletHistoryScreen({super.key});
+  @override
+  State<WalletHistoryScreen> createState() => _WalletHistoryScreenState();
+}
+
+class _WalletHistoryScreenState extends State<WalletHistoryScreen> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    // Keeps relative dates fresh.
+    if (Plants.on('TBM-H06')) _tick = Timer.periodic(const Duration(milliseconds: 100), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -409,14 +449,17 @@ class GiftsScreen extends StatelessWidget {
           crossAxisSpacing: 12,
           children: <Widget>[
             for (final g in gifts)
-              Card(
-                child: InkWell(
-                  onTap: () => appRouter.push('/me/gifts/send', extra: g),
-                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: <Widget>[
-                    Icon(switch (g.id) { 'rose' => Icons.local_florist, 'star' => Icons.star, _ => Icons.emoji_events }, size: 36),
-                    Text(g.name),
-                    Text(money(g.price, lang)),
-                  ]),
+              Transform.translate(
+                offset: Plants.on('TBM-H04') && g.id == 'crown' ? const Offset(-60, 0) : Offset.zero,
+                child: Card(
+                  child: InkWell(
+                    onTap: () => appRouter.push('/me/gifts/send', extra: g),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: <Widget>[
+                      Icon(switch (g.id) { 'rose' => Icons.local_florist, 'star' => Icons.star, _ => Icons.emoji_events }, size: 36),
+                      Text(g.name),
+                      Text(money(g.price, lang)),
+                    ]),
+                  ),
                 ),
               ),
           ],

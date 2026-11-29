@@ -165,7 +165,7 @@ class _VendorProductFormScreenState extends State<VendorProductFormScreen> {
       await appState.api.vendorSaveProduct(
         id: widget.product?.id,
         name: _name.text.trim(),
-        price: toLatinDigits(_price.text.trim()),
+        price: Plants.on('TBM-H09') ? toLatinDigits(_price.text).replaceAll(RegExp(r'\D'), '') : toLatinDigits(_price.text.trim()),
         stock: toLatinDigits(_stock.text.trim()),
       );
       if (!mounted) return;
@@ -190,7 +190,14 @@ class _VendorProductFormScreenState extends State<VendorProductFormScreen> {
             final n = (v ?? '').trim().length;
             return n < 2 || n > 60 ? 'Use 2 to 60 characters.' : null;
           }),
-          Field(controller: _price, label: 'Price (रु)', keyboardType: TextInputType.number, validator: (v) => _wholeNumber(v, 1, 1000000, 'Price')),
+          Field(
+            controller: _price,
+            label: 'Price (रु)',
+            keyboardType: TextInputType.number,
+            validator: (v) => Plants.on('TBM-H09')
+                ? (RegExp(r'\d').hasMatch(toLatinDigits(v ?? '')) ? null : 'Price must be a whole number.')
+                : _wholeNumber(v, 1, 1000000, 'Price'),
+          ),
           Field(controller: _stock, label: 'Stock', keyboardType: TextInputType.number, validator: (v) => _wholeNumber(v, 0, 9999, 'Stock')),
           const SizedBox(height: 8),
           FilledButton(onPressed: _busy ? null : _save, child: const Text('Save')),

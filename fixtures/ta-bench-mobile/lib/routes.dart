@@ -96,6 +96,7 @@ List<AppRoute> buildRoutes() => <AppRoute>[
 /// Who may open [fullPath] in this build.
 Access effectiveAccess(AppRoute route, String fullPath) {
   if (fullPath == '/l/thread/:threadId' && Plants.on('TBM-15')) return Access.public;
+  if (fullPath == '/vendor/orders' && Plants.on('TBM-H08')) return Access.signedIn;
   return route.access;
 }
 

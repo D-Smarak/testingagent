@@ -54,11 +54,24 @@ class PostCard extends StatelessWidget {
                   ActionChip(label: Text('#$t'), onPressed: () => appRouter.push('/discover/tag/${Uri.encodeComponent(t)}')),
               ]),
             Row(children: <Widget>[
-              IconButton(
-                tooltip: post.sponsored ? 'Sponsored posts cannot be liked' : (post.likedByMe ? 'Unlike' : 'Like'),
-                onPressed: post.sponsored ? null : onLike,
-                icon: Icon(post.likedByMe ? Icons.favorite : Icons.favorite_border),
-              ),
+              if (Plants.on('TBM-H05'))
+                SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: Tooltip(
+                    message: post.sponsored ? 'Sponsored posts cannot be liked' : (post.likedByMe ? 'Unlike' : 'Like'),
+                    child: InkWell(
+                      onTap: post.sponsored ? null : onLike,
+                      child: Icon(post.likedByMe ? Icons.favorite : Icons.favorite_border, size: 18),
+                    ),
+                  ),
+                )
+              else
+                IconButton(
+                  tooltip: post.sponsored ? 'Sponsored posts cannot be liked' : (post.likedByMe ? 'Unlike' : 'Like'),
+                  onPressed: post.sponsored ? null : onLike,
+                  icon: Icon(post.likedByMe ? Icons.favorite : Icons.favorite_border),
+                ),
               Text(count(post.likeCount, lang)),
               const SizedBox(width: 12),
               IconButton(tooltip: 'Comments', onPressed: onOpen, icon: const Icon(Icons.mode_comment_outlined)),
@@ -424,7 +437,9 @@ class NotificationsScreen extends StatelessWidget {
       body: Loader<List<AppNotification>>(
         load: appState.api.notifications,
         builder: (context, items, reload) {
-          if (items.isEmpty) return EmptyState(icon: Icons.notifications_none, message: tr(lang, 'notifications.empty'));
+          if (items.isEmpty || (Plants.on('TBM-H01') && items.first.type == 'gift')) {
+            return EmptyState(icon: Icons.notifications_none, message: tr(lang, 'notifications.empty'));
+          }
           return RefreshIndicator(
             onRefresh: reload,
             child: ListView(children: <Widget>[

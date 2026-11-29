@@ -22,7 +22,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 
 /** Server-side plant switches known to this build of the fixture. */
-export const SERVER_PLANTS = Object.freeze(['TBM-04', 'TBM-18', 'TBM-19', 'TBM-20']);
+export const SERVER_PLANTS = Object.freeze(['TBM-04', 'TBM-18', 'TBM-19', 'TBM-20', 'TBM-H02', 'TBM-H08', 'TBM-H10']);
 export const BASE_EPOCH = Date.parse('2026-11-01T08:00:00.000Z');
 export const SESSION_TTL_MS = 30 * 60 * 1000;
 export const DEFAULT_PORT = 18490;
@@ -171,6 +171,8 @@ export function start(opts = {}) {
     stats: {requests: 0, api: 0, runHeader: 0, faulted: 0},
   };
   const plant = id => state.plants.has(id);
+  const feedCache = new Map();
+  const invalidateFeed = userId => { for (const k of [...feedCache.keys()]) if (k.startsWith(userId + ':')) feedCache.delete(k); };
   const nowMs = () => BASE_EPOCH + 86400_000 * 30 + state.clockOffset + (frozenClock ? 0 : Date.now() - startedAt);
   const nowIso = () => new Date(nowMs()).toISOString();
   const D = () => state.data;
@@ -374,9 +376,16 @@ export function start(opts = {}) {
   route('GET', '/api/feed', 'getFeed', ctx => {
     const u = need(ctx);
     const page = wholeNumber(ctx.query.get('page') ?? '1', 'page', 1, 1000);
+    const cacheKey = `${u.id}:${page}`;
+    if (plant('TBM-H02')) {
+      const hit = feedCache.get(cacheKey);
+      if (hit && nowMs() - hit.at < 10 * 60_000) return [200, hit.body];
+    }
     const all = D().posts.filter(p => canSeePosts(u.id, userById(p.authorId))).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     const items = all.slice((page - 1) * 10, page * 10).map(p => postView(p, u.id));
-    return [200, {items, page, nextPage: all.length > page * 10 ? page + 1 : null}];
+    const body = {items, page, nextPage: all.length > page * 10 ? page + 1 : null};
+    if (plant('TBM-H02')) feedCache.set(cacheKey, {at: nowMs(), body});
+    return [200, body];
   });
   const postFor = (ctx, id) => {
     const u = need(ctx);
@@ -389,6 +398,7 @@ export function start(opts = {}) {
     const text = str(ctx.body.text, 'text', 1, 500);
     const p = {id: 'p-' + String(++D().seq.post).padStart(2, '0'), authorId: u.id, text, tags: tagsOf(text), createdAt: nowIso(), sponsored: false, likes: new Set(), comments: []};
     D().posts.push(p);
+    invalidateFeed(u.id);
     return [201, postView(p, u.id)];
   });
   route('GET', '/api/posts/{postId}', 'getPost', ctx => {
@@ -402,11 +412,13 @@ export function start(opts = {}) {
       p.likes.add(u.id);
       if (p.authorId !== u.id && D().settings.get(p.authorId)?.notifyLikes) notify(p.authorId, 'like', `${u.name} liked your post`);
     }
+    invalidateFeed(u.id);
     return [200, postView(p, u.id)];
   });
   route('DELETE', '/api/posts/{postId}/like', 'unlikePost', ctx => {
     const [u, p] = postFor(ctx, ctx.params.postId);
     p.likes.delete(u.id);
+    invalidateFeed(u.id);
     return [200, postView(p, u.id)];
   });
   route('GET', '/api/posts/{postId}/comments', 'listComments', ctx => {
@@ -417,6 +429,7 @@ export function start(opts = {}) {
     const [u, p] = postFor(ctx, ctx.params.postId);
     const c = {id: 'c-' + ++D().seq.comment, authorId: u.id, text: str(ctx.body.text, 'text', 1, 300), createdAt: nowIso()};
     p.comments.push(c);
+    invalidateFeed(u.id);
     if (p.authorId !== u.id) notify(p.authorId, 'comment', `${u.name} commented: ${c.text.slice(0, 40)}`);
     return [201, {id: c.id, author: brief(u), text: c.text, createdAt: c.createdAt}];
   });
@@ -607,7 +620,7 @@ export function start(opts = {}) {
     if (p.stock === 0) fail(409, 'out_of_stock', `${p.name} is out of stock.`);
     if (nextQty > Math.min(9, p.stock)) fail(409, 'not_enough_stock', `Only ${p.stock} of ${p.name} left.`);
     if (line) line.qty = nextQty;
-    else cart.push({productId: p.id, qty});
+    else cart.push({productId: p.id, qty, stockAtAdd: p.stock});
     return [201, cartView(u.id)];
   });
   route('PATCH', '/api/cart/items/{productId}', 'updateCartItem', ctx => {
@@ -643,7 +656,10 @@ export function start(opts = {}) {
         if (!p) fail(404, 'not_found', 'This product is not available.');
         return {p, qty: wholeNumber(i.qty, 'qty', 1, 9)};
       });
-      for (const {p, qty} of lines) if (qty > p.stock) fail(409, 'out_of_stock', `${p.name} is out of stock.`);
+      for (const {p, qty} of lines) {
+        const limit = plant('TBM-H10') ? cartOf(u.id).find(i => i.productId === p.id)?.stockAtAdd ?? p.stock : p.stock;
+        if (qty > limit) fail(409, 'out_of_stock', `${p.name} is out of stock.`);
+      }
       const items = lines.map(({p, qty}) => {
         p.stock -= qty;
         return {productId: p.id, name: p.name, price: p.price, qty};
@@ -699,7 +715,8 @@ export function start(opts = {}) {
     return [200, productView(p)];
   });
   route('GET', '/api/vendor/orders', 'vendorListOrders', ctx => {
-    need(ctx, 'vendor');
+    if (plant('TBM-H08')) need(ctx);
+    else need(ctx, 'vendor');
     return [200, {items: D().orders.map(o => ({id: o.id, items: o.items, total: o.total, status: o.status, createdAt: o.createdAt, customer: o.name, city: o.address.split(',').pop().trim()}))}];
   });
 
@@ -740,6 +757,7 @@ export function start(opts = {}) {
   const control = {
     'POST /__reset': b => {
       state.data = seed();
+      feedCache.clear();
       state.fault = {mode: 'none'};
       state.clockOffset = 0;
       for (const res of state.held) res.destroy();

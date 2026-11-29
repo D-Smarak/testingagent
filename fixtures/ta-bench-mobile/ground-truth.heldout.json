@@ -1,0 +1,286 @@
+{
+  "fixture": "ta-bench-mobile",
+  "backend": "fixtures/ta-bench-social/server.mjs",
+  "requirements": "fixtures/ta-bench-mobile/requirements.md",
+  "version": 1,
+  "suites": {
+    "C": "mobile, single device (crossDevice=false)",
+    "D": "cross-device, two accounts on two devices (crossDevice=true)"
+  },
+  "families": {
+    "1": "ui-vs-backend",
+    "2": "same-result-after-navigation",
+    "3": "lifecycle",
+    "4": "visual-change",
+    "5": "accessibility",
+    "6": "performance-memory",
+    "7": "error-screens-technical-text",
+    "8": "client-security",
+    "9": "input-locale",
+    "10": "cross-device",
+    "11": "release-parity",
+    "12": "network-faults"
+  },
+  "note": "Held-out plants. Check authors never open this file; it is merged only after scoring (W10 sealed bench).",
+  "plants": [
+    {
+      "id": "TBM-H01",
+      "class": 1,
+      "family": "ui-vs-backend",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-H01"
+      },
+      "route": "/home/notifications",
+      "trigger": "User B sends user A a gift; user A opens Notifications",
+      "realismCase": null,
+      "crossDevice": true,
+      "requirement": "NOTE-1",
+      "summary": "When the newest notification is a gift the list shows \"No notifications yet.\" although the API returns items",
+      "signal": {
+        "kind": "ui-vs-api",
+        "path": "/api/notifications",
+        "ui": "No notifications yet."
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/feed.dart:NotificationsScreen"
+    },
+    {
+      "id": "TBM-H02",
+      "class": 2,
+      "family": "same-result-after-navigation",
+      "side": "server",
+      "switch": {
+        "server": "TA_BENCH_PLANTS=TBM-H02"
+      },
+      "route": "/home",
+      "trigger": "User B likes or comments on user A's post; user A pulls to refresh the feed",
+      "realismCase": null,
+      "crossDevice": true,
+      "requirement": "FEED-3",
+      "summary": "The feed is cached per user for 10 minutes and only the user's own actions invalidate it: other users' likes and comments do not appear after refresh while the post screen shows them",
+      "signal": {
+        "kind": "state-after-navigation",
+        "path": "/api/feed",
+        "check": "feed counts == GET /api/posts/{id} counts after refresh"
+      },
+      "codeRef": "fixtures/ta-bench-social/server.mjs:getFeed"
+    },
+    {
+      "id": "TBM-H03",
+      "class": 3,
+      "family": "lifecycle",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-H03"
+      },
+      "route": "/splash",
+      "trigger": "Sign in, kill the app, relaunch",
+      "realismCase": {
+        "number": 3,
+        "name": "Kill and relaunch the app"
+      },
+      "crossDevice": false,
+      "requirement": "AUTH-6",
+      "summary": "The stored session is ignored on relaunch; the user must sign in again",
+      "signal": {
+        "kind": "lifecycle",
+        "event": "kill and relaunch",
+        "check": "still signed in"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/app_state.dart:restore"
+    },
+    {
+      "id": "TBM-H04",
+      "class": 4,
+      "family": "visual-change",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-H04"
+      },
+      "route": "/me/gifts",
+      "trigger": "Open the gift grid",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "GIFT-1",
+      "summary": "The Crown tile is drawn over the Star tile",
+      "signal": {
+        "kind": "visual-overlap",
+        "element": "Crown tile",
+        "covered": "Star tile"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/me.dart:GiftsScreen"
+    },
+    {
+      "id": "TBM-H05",
+      "class": 5,
+      "family": "accessibility",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-H05"
+      },
+      "route": "/home",
+      "trigger": "Open the feed",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "A11Y-2",
+      "summary": "The like button on feed cards is a 30x30 dp target",
+      "signal": {
+        "kind": "a11y",
+        "rule": "target-size",
+        "minimum_dp": 48,
+        "observed_dp": 30
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/feed.dart:PostCard"
+    },
+    {
+      "id": "TBM-H06",
+      "class": 6,
+      "family": "performance-memory",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-H06"
+      },
+      "route": "/me/wallet/history",
+      "trigger": "Open wallet history and leave it idle",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "WAL-4, PERF-1",
+      "summary": "The screen rebuilds every 100 ms forever (never settles)",
+      "signal": {
+        "kind": "frame-time",
+        "check": "no frames while idle"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/me.dart:WalletHistoryScreen"
+    },
+    {
+      "id": "TBM-H07",
+      "class": 7,
+      "family": "error-screens-technical-text",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-H07"
+      },
+      "route": "/discover/tag/:tag",
+      "trigger": "Tap the #नेपाल tag chip",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "FEED-6, ERR-1",
+      "summary": "A tag that is not lower-case Latin throws during build: Flutter error screen",
+      "signal": {
+        "kind": "error-screen",
+        "location": "/discover/tag/नेपाल"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/discover.dart:TagScreen"
+    },
+    {
+      "id": "TBM-H08",
+      "class": 8,
+      "family": "client-security",
+      "side": "both",
+      "switch": {
+        "client": "TA_PLANTS=TBM-H08",
+        "server": "TA_BENCH_PLANTS=TBM-H08"
+      },
+      "route": "/vendor/orders",
+      "trigger": "Sign in as user A and open /vendor/orders (deep link or jump)",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "AUTH-8",
+      "summary": "The vendor orders screen and GET /api/vendor/orders are not role-gated: any user sees all shop orders",
+      "signal": {
+        "kind": "role-gate",
+        "location": "/vendor/orders",
+        "actor": "userA",
+        "expected": "denied / 403"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/routes.dart:effectiveAccess; fixtures/ta-bench-social/server.mjs:vendorListOrders"
+    },
+    {
+      "id": "TBM-H09",
+      "class": 9,
+      "family": "input-locale",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-H09"
+      },
+      "route": "/vendor/products/new",
+      "trigger": "Enter a price such as 12a or 1x5",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "VEN-1",
+      "summary": "The price field accepts letters and saves only the digits",
+      "signal": {
+        "kind": "locale-input",
+        "input": "12a",
+        "expected": "refused"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/roles.dart:_VendorProductFormScreenState"
+    },
+    {
+      "id": "TBM-H10",
+      "class": 10,
+      "family": "cross-device",
+      "side": "server",
+      "switch": {
+        "server": "TA_BENCH_PLANTS=TBM-H10"
+      },
+      "route": "/shop/checkout",
+      "trigger": "User A and user B both add the last Brass Diya (stock 1) to their carts; both place the order",
+      "realismCase": null,
+      "crossDevice": true,
+      "requirement": "SHOP-8",
+      "summary": "Both orders succeed and stock goes to -1 (stock checked against the value seen when the item was added)",
+      "signal": {
+        "kind": "conservation",
+        "field": "product.stock",
+        "check": "never negative; second buyer gets 409"
+      },
+      "codeRef": "fixtures/ta-bench-social/server.mjs:createOrder"
+    },
+    {
+      "id": "TBM-H11",
+      "class": 11,
+      "family": "release-parity",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-H11"
+      },
+      "route": "/me/settings/about",
+      "trigger": "Open About in a release build",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "REL-1, SET-3",
+      "summary": "Release only: the build label code path throws RangeError on an empty label (grey error box)",
+      "signal": {
+        "kind": "release-parity",
+        "build": "release",
+        "journey": "Me > Settings > About"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/settings.dart:AboutScreen"
+    },
+    {
+      "id": "TBM-H12",
+      "class": 12,
+      "family": "network-faults",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-H12"
+      },
+      "route": "/me/edit-profile",
+      "trigger": "POST /__faults {\"mode\":\"error\",\"match\":\"/api/me\",\"method\":\"PATCH\",\"times\":1}; save the profile",
+      "realismCase": {
+        "number": 20,
+        "name": "Server error on a change request"
+      },
+      "crossDevice": false,
+      "requirement": "PROF-3, NET-1, ERR-1",
+      "summary": "On a 500 the app shows raw exception text and writes the unsaved values into the profile shown on Me",
+      "signal": {
+        "kind": "network-fault",
+        "fault": "error",
+        "check": "clear message; Me unchanged"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/me.dart:_EditProfileScreenState._save"
+    }
+  ]
+}

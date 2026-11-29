@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
@@ -190,7 +191,9 @@ class AboutScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final build = kBuildLabel.isEmpty ? 'local' : (kBuildLabel.length > 7 ? kBuildLabel.substring(0, 7) : kBuildLabel);
+    final build = Plants.on('TBM-H11') && kReleaseMode
+        ? kBuildLabel.substring(0, 7)
+        : (kBuildLabel.isEmpty ? 'local' : (kBuildLabel.length > 7 ? kBuildLabel.substring(0, 7) : kBuildLabel));
     return Scaffold(
       appBar: AppBar(title: const Text('About')),
       body: ListView(children: <Widget>[
