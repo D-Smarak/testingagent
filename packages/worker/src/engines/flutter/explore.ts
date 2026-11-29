@@ -2148,6 +2148,8 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         : undefined,
       correlatedApi: {
         appRunId: traffic.runId,
+        // The app sends the flutter-build job's compiled TA_RUN_ID: build-scoped (this job's window), not step-scoped.
+        matchedBy: 'build',
         observedRequests: traffic.observedRequests,
         uniqueApiOpsCount: traffic.uniqueApiOps.length,
         totalKnownApiOps: traffic.totalKnownApiOps,

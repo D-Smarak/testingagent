@@ -8,7 +8,7 @@ import {ENGINES, admitJob} from './engines/index.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
 import {ENGINE_POLICY, LANES, type EngineResult, type Lane} from '../../contracts/src/index.ts';
-import {captureCorrelatedLogs} from './shared/logs.ts';
+import {appBuildCorrelation, captureCorrelatedLogs} from './shared/logs.ts';
 import {redactJson, redactSecretValuesDeep} from './shared/redact.ts';
 import {TargetClient} from './shared/http-client.ts';
 import {workerCapabilities} from './capabilities.ts';
@@ -81,6 +81,7 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
   const stopWatchdog = startWatchdog(guard, abort);
   active.set(lane, {job, abort, guard});
   setAttempt(job.id, job.fence);
+  const startedAtMs = Date.now();
   try {
     const dir = evidenceDir(job.id);
     let result: EngineResult;
@@ -118,11 +119,15 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
     // captured as durable evidence now, while they exist. Skip on aborted/lease-expired attempts so teardown stays fast.
     if (!abort.signal.aborted && job.environment?.config?.logs && (ENGINE_POLICY as Record<string, string>)[job.engine] !== 'model') {
       try {
-        const logs = await captureCorrelatedLogs(job.environment, job.id, dir, {since: '6h', signal: AbortSignal.timeout(30_000)});
+        // A mobile app sends its BUILD job's run id; those lines count only inside this job's window, marked as build-scoped.
+        const build = appBuildCorrelation(job, startedAtMs, Date.now());
+        const logs = await captureCorrelatedLogs(job.environment, job.id, dir, {since: '6h', signal: AbortSignal.timeout(30_000), build});
         if (logs?.lines) result.evidence.push(await evidence(logs.file));
         // `unavailable` (a container could not be read) is recorded explicitly so 0 lines is never read as an all-clear.
         result.details = {...result.details, correlatedLogLines: logs?.lines ?? 0, correlatedLogStatus: logs?.status ?? 'not-configured',
-          ...(logs?.failures.length ? {correlatedLogFailures: logs.failures} : {})};
+          ...(logs?.failures.length ? {correlatedLogFailures: logs.failures} : {}),
+          ...(build ? {correlatedLogMatchedBy: logs?.matchedBy ?? 'none', correlatedLogJobLines: logs?.jobLines ?? 0,
+            correlatedLogBuildLines: logs?.buildLines ?? 0, correlatedLogBuildRunId: build.runId} : {})};
       } catch (e: any) {
         console.error('Correlated log capture failed:', safeText(String(e)).slice(0, 200));
         result.details = {...result.details, correlatedLogStatus: 'unavailable',

@@ -4,6 +4,27 @@ import path from 'node:path';
 import {run} from '../runtime.ts';
 import {redactText} from './redact.ts';
 
+const UUID = /^[a-f0-9-]{36}$/;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+/** Engines that launch an installed APK, so the app's requests carry the BUILD job's compiled `TA_RUN_ID`. */
+const APP_LAUNCH_ENGINES = new Set(['mobile-flow', 'mobile-explore']);
+
+/** The build's run id and the job's own time window: build-id lines only count when they fall inside it. */
+export type BuildCorrelation = {runId: string; sinceIso: string; untilIso: string};
+export type CorrelationMatch = 'job' | 'build' | 'job+build' | 'none';
+
+/**
+ * A Flutter APK sends the run id it was BUILT with (`--dart-define=TA_RUN_ID=<flutter-build job id>`, a compile-time
+ * const in the overlay), not the id of the later mobile-flow/mobile-explore job that runs it. For those jobs, also
+ * search for the build's id, bounded to this job's [start, end] window. Other engines: undefined (job id only).
+ */
+export function appBuildCorrelation(job: any, startedAtMs: number, endedAtMs: number): BuildCorrelation | undefined {
+  const buildId = job?.input?.buildJobId;
+  if (!APP_LAUNCH_ENGINES.has(job?.engine) || typeof buildId !== 'string' || !UUID.test(buildId) || buildId === job.id) return undefined;
+  if (!Number.isFinite(startedAtMs) || !Number.isFinite(endedAtMs) || endedAtMs < startedAtMs) return undefined;
+  return {runId: buildId, sinceIso: new Date(startedAtMs).toISOString(), untilIso: new Date(endedAtMs).toISOString()};
+}
+
 /** Process runner used to read container logs; injectable so tests never spawn a container engine. */
 export type LogRunner = (command: string, args: string[], opts: {timeout?: number; signal?: AbortSignal}) => Promise<{code: number; stdout: string; stderr: string}>;
 
@@ -27,7 +48,7 @@ export function logEngine(source: any): 'podman' | 'docker' {
 }
 
 /**
- * Read `<engine> logs --since <since> <name>` for each declared container (at most 10, names validated) and hand the
+ * Read `<engine> logs --since <since> [--until <until>] <name>` for each declared container (at most 10, names validated) and hand the
  * combined stdout+stderr to `visit`. Never throws for a failed read: a non-zero exit or a spawn error is recorded as
  * a failure with a short reason. The raw text is only passed to `visit`; it is never stored or logged here.
  */
@@ -35,7 +56,7 @@ export async function readContainerLogs(
   source: any,
   since: string,
   visit: (container: string, text: string) => void,
-  opts: {timeoutMs: number; signal?: AbortSignal; runner?: LogRunner},
+  opts: {timeoutMs: number; signal?: AbortSignal; runner?: LogRunner; until?: string},
 ): Promise<{engine: 'podman' | 'docker'; read: string[]; failures: LogReadFailure[]}> {
   const engine = logEngine(source);
   const runner = opts.runner ?? run;
@@ -49,7 +70,7 @@ export async function readContainerLogs(
     }
     let r: {code: number; stdout: string; stderr: string};
     try {
-      r = await runner(engine, ['logs', '--since', since, name], {timeout: opts.timeoutMs, signal: opts.signal});
+      r = await runner(engine, ['logs', '--since', since, ...(opts.until ? ['--until', opts.until] : []), name], {timeout: opts.timeoutMs, signal: opts.signal});
     } catch (e: any) {
       failures.push({container: name, reason: `spawn failed (${String(e?.code ?? e?.name ?? 'Error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'Error'})`});
       continue;
@@ -69,15 +90,31 @@ export function logReadStatus(failures: LogReadFailure[], matched: number): LogR
 /**
  * Backend log lines for one correlation id (X-TestingAgent-Run), read once from the environment's declared log
  * source and written redacted into the job directory for the job-scoped MCP tool. Read-only; bounded.
+ * With `opts.build`, the shared reader is bounded to that window (`--since/--until`) and lines carrying the build's id
+ * are kept too, marked `[build-run]`; `matchedBy` says which id matched so build-scoped lines are never read as
+ * step-scoped proof. Other jobs reusing the same build in the same window cannot be told apart.
  */
-export async function captureCorrelatedLogs(env: any, runId: string, dir: string, opts: {since?: string; maxLines?: number; signal?: AbortSignal; runner?: LogRunner} = {}) {
+export async function captureCorrelatedLogs(env: any, runId: string, dir: string, opts: {since?: string; maxLines?: number; signal?: AbortSignal; runner?: LogRunner; build?: BuildCorrelation} = {}) {
   const source = env?.config?.logs;
-  if (!source || source.kind !== 'container' || !/^[a-f0-9-]{36}$/.test(runId)) return undefined;
+  if (!source || source.kind !== 'container' || !UUID.test(runId)) return undefined;
+  const b = opts.build;
+  const build = b && UUID.test(b.runId) && b.runId !== runId && ISO.test(b.sinceIso) && ISO.test(b.untilIso) ? b : undefined;
   const lines: string[] = [];
-  const {failures} = await readContainerLogs(source, opts.since ?? '72h', (name, text) => {
-    for (const line of text.split('\n')) if (line.includes(runId)) lines.push(`[${name}] ${redactText(line).slice(0, 2000)}`);
-  }, {timeoutMs: 30_000, signal: opts.signal, runner: opts.runner});
+  let jobLines = 0, buildLines = 0;
+  const {failures} = await readContainerLogs(source, build ? build.sinceIso : opts.since ?? '72h', (name, text) => {
+    for (const line of text.split('\n')) {
+      if (line.includes(runId)) {
+        lines.push(`[${name}] ${redactText(line).slice(0, 2000)}`);
+        jobLines++;
+      } else if (build && line.includes(build.runId)) {
+        lines.push(`[${name}] [build-run] ${redactText(line).slice(0, 2000)}`);
+        buildLines++;
+      }
+    }
+  }, {timeoutMs: 30_000, signal: opts.signal, runner: opts.runner, until: build?.untilIso});
   const file = path.join(dir, 'correlated-logs.txt');
   fs.writeFileSync(file, lines.slice(-(opts.maxLines ?? 500)).join('\n'));
-  return {file, runId, lines: lines.length, status: logReadStatus(failures, lines.length), failures};
+  const matchedBy: CorrelationMatch = jobLines && buildLines ? 'job+build' : jobLines ? 'job' : buildLines ? 'build' : 'none';
+  return {file, runId, lines: lines.length, status: logReadStatus(failures, lines.length), failures, jobLines, buildLines, matchedBy,
+    ...(build ? {buildRunId: build.runId, window: {sinceIso: build.sinceIso, untilIso: build.untilIso}} : {})};
 }
