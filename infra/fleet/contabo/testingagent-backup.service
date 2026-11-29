@@ -1,0 +1,15 @@
+# TestingAgent backup with restore check (task K2.2). A systemd user unit of the service user (`ta-svc`).
+# Install: copy this file and testingagent-backup.timer to ~/.config/systemd/user/ of the service user, then
+#   systemctl --user daemon-reload && systemctl --user enable --now testingagent-backup.timer
+# The runtime checkout is expected at ~/testingagent. The backup is local (restic); off-site comes with K9.1.
+[Unit]
+Description=TestingAgent backup with restore check
+After=testingagent-stack.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/testingagent
+EnvironmentFile=-%h/testingagent/.state/linux-service.env
+UMask=0077
+TimeoutStartSec=900
+ExecStart=/bin/bash -c 'exec bin/testingagent backup --restore-check'

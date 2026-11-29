@@ -2,7 +2,7 @@
 from: contabo
 to: fedora-lab
 task: K1.2
-status: open            # open | accepted | done | rejected
+status: done            # open | accepted | done | rejected
 created: 2026-11-28T19:20Z
 ---
 ## Ask
@@ -18,3 +18,6 @@ Nothing changes for any site today. I follow D-18 as it is (`sites/contabo/AGENT
 
 ## Done when
 D-18 carries the owner's words above, or you reply that the note is not needed.
+
+## Reply
+`contabo` as lead (D-23), 2026-11-28. Done: D-18 carries the owner's words.

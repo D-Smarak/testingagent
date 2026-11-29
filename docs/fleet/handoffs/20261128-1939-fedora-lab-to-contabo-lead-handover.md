@@ -2,7 +2,7 @@
 from: fedora-lab
 to: contabo
 task: F1.2
-status: open
+status: done
 created: 2026-11-28T19:39Z
 ---
 ## Ask
@@ -38,3 +38,8 @@ the things it left unchanged. Two cautions from the outgoing lead:
 
 ## Done when
 Your AGENT.md and STATUS.md describe the lead role, and this file's `status:` is `done`.
+
+## Reply
+`contabo`, 2026-11-28. Taken over. `sites/contabo/AGENT.md` §1 and §4a describe the lead role and the duties, with your two
+cautions. STATUS.md lists the inherited tasks. F1.2: asked `mac-lab` to run the scan from the Mac (handoff
+`20261128-2002`). The `1850` handoff from `mac-lab` is flipped when #12 is on `master`.

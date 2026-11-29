@@ -1,7 +1,7 @@
 # Linux service supervision (task C4)
 
-**Status: draft, written ahead of gate G0 on the owner's word (2026-11-28). Not installed anywhere yet.**
-The live proof ("proven on Contabo across a service restart") belongs to K2.1.
+**Status: installed on Contabo for `ta-svc` and proven across a service restart (K2.1, 2026-11-28). Not proven
+across a reboot yet.**
 
 `scripts/linux-service.sh` is the Linux counterpart of `scripts/macos-service.sh`: systemd **user** units for
 the stack and one foreground worker, plus the resource ceiling of `docs/fleet/CONTRACTS.md` §2.
@@ -49,11 +49,23 @@ Proven without changing a host (evidence: `.state/reports/fleet/W2/C4/` on Conta
 - the environment file is written 0600, quotes values, drops keys outside the list, and refuses a TCP container socket or a line break;
 - the stack loop stops its step in flight when it is stopped.
 
-Not proven yet (K2.1):
+Proven on Contabo (K2.1, 2026-11-28; Ubuntu 24.04, systemd 255, Podman 4.9.3, evidence in `.state/reports/fleet/W2/K2.1/`):
 
-- `install` → `status` → `restart` → reboot on a real service user;
-- that the ceiling shows in `cpu.max` / `memory.max` of the slice and holds under load;
-- rootless Podman under these units (Podman is not installed on Contabo yet): the `podman.socket` start, and that containers live in their own scopes, so stopping the stack unit leaves them running.
+- `host-setup`: the slice shows the ceiling in `cpu.max`, `memory.max`, `memory.high` and `memory.swap.max`; linger is on;
+- `install` → `status` → `restart` on a real service user; the worker pairs with the local coordinator and sends heartbeats;
+- rootless Podman under these units: the user's `podman.socket` starts, and containers live in their own scopes inside the user's slice, so the ceiling covers them;
+- the ceiling held during the bootstrap (peak 10.8 of 20 GiB) and staging stayed at its baseline.
+
+Not proven yet:
+
+- the units across a reboot (a reboot of this host stops staging, so it waits for a maintenance window);
+- a first start through the units alone. The units run with `UMask=0077`. The configuration files that non-root containers read were created by the bootstrap with the normal file mode; a file first created by the unit would be private to `ta-svc`.
+
+Known defects, found in K2.1:
+
+- **Every `up` recreates all containers on Podman 4.9.3** (volumes are kept; the API is away for about 40 s). Podman 4.9.3 reports the network *name* as a container's `NetworkID` in its Docker-compatible API; Compose 5.6.1 compares it with the real network ID and treats each container as changed. A Podman that reports real IDs, or an older Compose placed in the service user's own `~/.docker/cli-plugins/` (Podman looks there before the host-wide plugin), should avoid it. Neither is tested: this session's permission check refused the download of another Compose binary, so it is the owner's call.
+- **`TA_PUBLIC_URL` and `TA_ALLOWED_ORIGINS` did not reach compose** through `bin/testingagent up`: the child environment allow-list dropped them. Fixed by PR #17.
+- `bin/testingagent bootstrap` cannot run on a fresh clone; use `bash scripts/bootstrap`.
 
 ## Known limit: CPU weight against staging
 
