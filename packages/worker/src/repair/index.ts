@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import net from 'node:net';
 import {spawn} from 'node:child_process';
-import {devicePackage, isSubscriptionModel, type EngineResult} from '../../../contracts/src/index.ts';
+import {devicePackage, isSubscriptionModel, SUBSCRIPTION_PROBE_MAX_AGE_DAYS, type EngineResult} from '../../../contracts/src/index.ts';
 import {root, state} from '../config.ts';
 import {run, env, api, evidence, evidenceDir, logEvidence, credentials, underWorkspace} from '../runtime.ts';
 import {DeviceBroker} from '../android/broker.ts';
@@ -21,7 +21,7 @@ import {runPi} from './pi.ts';
 import {UNTRUSTED_RULE, untrustedSnippet} from '../shared/untrusted.ts';
 import {guardDiff} from './diff-guard.ts';
 import {captureCorrelatedLogs} from '../shared/logs.ts';
-import {codexIndependentReview} from './codex-review.ts';
+import {codexIndependentReview, subscriptionAdmitted} from './codex-review.ts';
 
 export {allowedFile} from './paths.ts';
 export {independentChecks} from './checks.ts';
@@ -76,6 +76,9 @@ export async function repair(job: any, signal?: AbortSignal, ctx: EngineContext 
   const modelConfig = await fetch(credentials().server + '/model/v1/models', {headers: {Authorization: 'Bearer ' + scoped.token}});
   if (!modelConfig.ok) throw Error('Metered model transport unavailable');
   const roles = job.modelRoles || JSON.parse(fs.readFileSync(path.join(state, 'model-roles.json'), 'utf8'));
+  // A subscription reviewer without a valid live probe can never accept a patch: stop before the Pi run, not after it.
+  const reviewerBlocked = reviewerUnavailable(roles.verification);
+  if (reviewerBlocked) return {status: 'blocked', summary: reviewerBlocked, evidence: items, details: {branch, worktree: tree, reviewModel: roles.verification}};
   const lessons = await api('/api/v1/worker/lessons/' + job.project_id);
   const requirement = project.requirements || 'Satisfy the registered independent checks while preserving existing intended behavior.';
   // Check output and stored lessons come from the target and earlier runs: data inside an explicit taint boundary.
@@ -150,7 +153,7 @@ export async function repair(job: any, signal?: AbortSignal, ctx: EngineContext 
     }
   }
 
-  const verdict = await independentReview(dir, items, scoped.token, roles.verification, requirement, diff.stdout, after.stdout);
+  const verdict = await independentReview(dir, items, scoped.token, roles.verification, requirement, diff.stdout, after.stdout, signal);
   if (verdict.accept !== true) return {status: 'blocked', summary: 'Independent reviewer rejected the candidate patch', evidence: items, details: {branch, worktree: tree, review: verdict}};
 
   await run('git', ['add', '--', ...changed], {cwd: tree});
@@ -215,10 +218,18 @@ const REVIEW_SYSTEM = 'Independently review the source patch against the registe
 const reviewInput = (requirement: string, patch: string, checkOutput: string) =>
   `Requirement: ${requirement}\nPatch:\n${untrustedSnippet(patch, 'candidate-patch', 60000)}\nVerified check output:\n${untrustedSnippet(checkOutput, 'check-output', 8000)}`;
 
-async function independentReview(dir: string, items: any[], token: string, model: string, requirement: string, patch: string, checkOutput: string) {
+/** Why the configured verification model cannot review right now (a subscription model without a valid probe), or undefined. */
+export function reviewerUnavailable(model: unknown, admitted: (model: string) => boolean = m => subscriptionAdmitted(m)): string | undefined {
+  if (typeof model !== 'string' || !isSubscriptionModel(model) || admitted(model)) return undefined;
+  return `Independent reviewer ${model} has no passing live probe in the last ${SUBSCRIPTION_PROBE_MAX_AGE_DAYS} days ` +
+    `(run scripts/phase-a/subscription-probe.ts ${model}); repair not attempted, source left unchanged`;
+}
+
+export async function independentReview(dir: string, items: any[], token: string, model: string, requirement: string, patch: string, checkOutput: string,
+  signal?: AbortSignal, deps: {codexReview?: typeof codexIndependentReview} = {}) {
   if (isSubscriptionModel(model)) {
     // Owner-approved Codex subscription reviewer, isolated in bubblewrap (repair/codex-review.ts).
-    const r = await codexIndependentReview(model, REVIEW_SYSTEM, reviewInput(requirement, patch, checkOutput));
+    const r = await (deps.codexReview ?? codexIndependentReview)(model, REVIEW_SYSTEM, reviewInput(requirement, patch, checkOutput), signal);
     items.push(await logEvidence(dir, 'independent-review.json', JSON.stringify({reviewer: r.model, ms: r.ms, tokens: r.tokens, verdict: r.value})));
     if (typeof r.value.accept !== 'boolean' || typeof r.value.reason !== 'string') throw Error('Independent reviewer did not return a valid verdict');
     return r.value as {accept: boolean; reason: string};
@@ -235,6 +246,7 @@ async function independentReview(dir: string, items: any[], token: string, model
         {role: 'user', content: reviewInput(requirement, patch, checkOutput)},
       ],
     }),
+    signal,
   });
   const reviewJson: any = await review.json();
   if (!review.ok) throw Error('Independent model review failed: ' + (reviewJson.error || review.status));

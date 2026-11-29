@@ -1,4 +1,7 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chat, decide, jobModelSession, MODEL_TOKEN_RENEW_MS, modelSession} from '../../packages/worker/src/shared/model.ts';
@@ -6,6 +9,7 @@ import {gateway, modelRequest} from '../../apps/coordinator/src/models.ts';
 import {coordinatorAgent} from '../../packages/worker/src/runtime.ts';
 import {resolveIntent} from '../../packages/worker/src/shared/locator-cache.ts';
 import {runAiAction} from '../../packages/worker/src/shared/ai-action.ts';
+import {independentReview, reviewerUnavailable} from '../../packages/worker/src/repair/index.ts';
 
 const job = {id: '00000000-0000-4000-8000-000000000001', fence: 1};
 
@@ -186,5 +190,37 @@ test('aiAction reuses the job model session across its steps', async () => {
   } finally {
     server.closeAllConnections();
     await new Promise(r => server.close(r));
+  }
+});
+
+test('repair: an unprobed subscription reviewer blocks before the Pi run; the review call gets the abort signal', async () => {
+  // Pure precheck: only a subscription model that is not admitted is refused; gateway models are never prechecked here.
+  assert.match(String(reviewerUnavailable('claude:claude-sonnet-5-5', () => false)), /claude:claude-sonnet-5-5 has no passing live probe in the last 14 days.*repair not attempted/);
+  assert.equal(reviewerUnavailable('claude:claude-sonnet-5-5', () => true), undefined);
+  assert.equal(reviewerUnavailable('codex:gpt-6-luna'), undefined, 'Codex is owner-approved without a probe');
+  assert.equal(reviewerUnavailable('openrouter/some-model:free', () => false), undefined);
+  assert.equal(reviewerUnavailable(undefined, () => false), undefined);
+  // Ordering: the precheck returns `blocked` before runPi is ever called.
+  const src = fs.readFileSync(path.join(import.meta.dirname, '../../packages/worker/src/repair/index.ts'), 'utf8');
+  const body = src.slice(src.indexOf('export async function repair('));
+  const pre = body.indexOf('reviewerUnavailable(roles.verification)'), pi = body.indexOf('await runPi(');
+  assert.ok(pre > 0 && pi > 0 && pre < pi, 'reviewer precheck precedes the Pi run');
+  assert.match(body.slice(pre, pi), /status: 'blocked'/);
+
+  // The subscription review receives the job's abort signal.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-review-'));
+  try {
+    const controller = new AbortController();
+    let got: AbortSignal | undefined;
+    const verdict = await independentReview(dir, [], 'tok', 'codex:gpt-6-luna', 'req', 'patch', 'ok', controller.signal, {
+      codexReview: (async (_m: string, _s: string, _u: string, signal?: AbortSignal) => {
+        got = signal;
+        return {model: 'codex:gpt-6-luna', ms: 1, tokens: 0, value: {accept: true, reason: 'fine'}};
+      }) as any,
+    });
+    assert.equal(got, controller.signal);
+    assert.deepEqual(verdict, {accept: true, reason: 'fine'});
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
   }
 });
