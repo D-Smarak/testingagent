@@ -1,0 +1,205 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "nl-dm-delivery",
+  "title": "A sends B a private message: B sees it once, in order; read status only moves forward",
+  "feature": "private-messaging",
+  "source": "appendix-e#1",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [
+    "signed-in-synthetic-accounts",
+    "seed-ta-display-names"
+  ],
+  "roles": [
+    {
+      "id": "userA",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "userB",
+      "platform": "android",
+      "account": "userB"
+    }
+  ],
+  "steps": {
+    "userA": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chats-list"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA User B"
+          }
+        },
+        "id": "a-open"
+      },
+      {
+        "kind": "barrier",
+        "name": "in-thread",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-X5-dm1 hello"
+        },
+        "id": "a-type1"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "a-send1"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-X5-dm2 again"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "a-send2"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "read",
+          "route": "/chat*"
+        },
+        "timeoutMs": 120000,
+        "id": "a-read"
+      }
+    ],
+    "userB": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chats-list"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA User A"
+          }
+        },
+        "id": "b-open"
+      },
+      {
+        "kind": "barrier",
+        "name": "in-thread",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-X5-dm2",
+          "route": "/chat*"
+        },
+        "timeoutMs": 60000,
+        "id": "b-got2"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 3000
+        },
+        "id": "b-linger"
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [
+      {
+        "id": "b-sees-dm1",
+        "after": {
+          "role": "userA",
+          "step": "a-send1"
+        },
+        "observer": "userB",
+        "sees": {
+          "text": "TA-X5-dm1",
+          "route": "/chat*"
+        },
+        "withinMs": 15000
+      }
+    ],
+    "backend": []
+  },
+  "checks": [
+    {
+      "kind": "delivery",
+      "id": "dm-delivered",
+      "sender": "userA",
+      "receiver": "userB",
+      "tokenPattern": "TA-X5-dm\\d+",
+      "route": "/chat*",
+      "withinMs": 15000
+    },
+    {
+      "kind": "order",
+      "id": "dm-order",
+      "sender": "userA",
+      "receiver": "userB",
+      "tokenPattern": "TA-X5-dm\\d+",
+      "route": "/chat*"
+    },
+    {
+      "kind": "exactlyOnce",
+      "id": "dm-once",
+      "receiver": "userB",
+      "tokenPattern": "TA-X5-dm\\d+",
+      "route": "/chat*"
+    },
+    {
+      "kind": "monotonic",
+      "id": "dm-status-forward",
+      "observer": "userA",
+      "rule": {
+        "id": "dm-status",
+        "routePattern": "/chat*",
+        "orderedStates": [
+          "sent",
+          "delivered",
+          "read"
+        ],
+        "severity": "P1",
+        "title": "Private message status never regresses (sent -> delivered -> read)",
+        "brdCitation": "PLAN.md §2.6 (MSG-MONOTONIC)"
+      }
+    }
+  ]
+}

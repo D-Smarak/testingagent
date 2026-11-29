@@ -1,0 +1,216 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "nl-dm-offline-catch-up",
+  "title": "B is away (app closed), A sends three messages, B returns: all three arrive once, in order",
+  "feature": "private-messaging",
+  "source": "appendix-e#2",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [
+    "signed-in-synthetic-accounts",
+    "seed-ta-display-names"
+  ],
+  "roles": [
+    {
+      "id": "userA",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "userB",
+      "platform": "android",
+      "account": "userB"
+    }
+  ],
+  "steps": {
+    "userA": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chats-list"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA User B"
+          }
+        },
+        "id": "a-open"
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "userB",
+          "step": "b-away"
+        },
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-X5-off1 one"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "a-send1"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-X5-off2 two"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "a-send2"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-X5-off3 three"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "a-send3"
+      },
+      {
+        "kind": "barrier",
+        "name": "b-back",
+        "timeoutMs": 300000
+      }
+    ],
+    "userB": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chats-list"
+        }
+      },
+      {
+        "kind": "lifecycle",
+        "event": "detach",
+        "id": "b-away"
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "userA",
+          "step": "a-send3"
+        },
+        "timeoutMs": 300000
+      },
+      {
+        "kind": "lifecycle",
+        "event": "relaunch",
+        "id": "b-return"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chats-list"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA User A"
+          }
+        },
+        "id": "b-open"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-X5-off3",
+          "route": "/chat*"
+        },
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "barrier",
+        "name": "b-back",
+        "timeoutMs": 300000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [],
+    "backend": []
+  },
+  "checks": [
+    {
+      "kind": "offlineCatchUp",
+      "id": "catch-up",
+      "sender": "userA",
+      "receiver": "userB",
+      "tokenPattern": "TA-X5-off\\d",
+      "offlineAt": {
+        "role": "userB",
+        "step": "b-away"
+      },
+      "onlineAt": {
+        "role": "userB",
+        "step": "b-return"
+      },
+      "route": "/chat*",
+      "withinMs": 60000
+    },
+    {
+      "kind": "exactlyOnce",
+      "id": "once",
+      "receiver": "userB",
+      "tokenPattern": "TA-X5-off\\d",
+      "route": "/chat*"
+    },
+    {
+      "kind": "order",
+      "id": "order",
+      "sender": "userA",
+      "receiver": "userB",
+      "tokenPattern": "TA-X5-off\\d",
+      "route": "/chat*"
+    }
+  ]
+}

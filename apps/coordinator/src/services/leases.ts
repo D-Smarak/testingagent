@@ -28,3 +28,41 @@ export async function acquireLease(c: pg.PoolClient, name: string, mode: LeaseMo
     [name, jobId, fence, mode, holder]);
   return !!r.rowCount;
 }
+
+/**
+ * W10 X5.2 multi-resource acquisition order. Duplicate names merge (exclusive wins) and names sort by code point, so
+ * every acquirer takes the per-name advisory locks in one global order: two jobs that each need several devices can
+ * never hold one lock while waiting for the other's (no wait cycle, model-checked as NoLockWaitCycle in
+ * specs/formal/MultiDeviceLease.tla).
+ */
+export function orderLeaseRequests(wanted: {name: string; mode: LeaseMode}[]): {name: string; mode: LeaseMode}[] {
+  const merged = new Map<string, LeaseMode>();
+  for (const {name, mode} of wanted) merged.set(name, merged.get(name) === 'exclusive' || mode === 'exclusive' ? 'exclusive' : 'shared');
+  return [...merged.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(name => ({name, mode: merged.get(name)!}));
+}
+
+export type AcquireAllResult = {ok: true; names: string[]} | {ok: false; failed: string; reason: 'precheck' | 'conflict'};
+
+/**
+ * W10 X5.2 all-or-nothing acquisition inside the caller's transaction: sorted order, an optional per-name precheck
+ * (device ownership and freshness), and on the first failure every row this job+fence wrote is deleted before
+ * returning, so no partial hold survives even if the caller forgot to roll back (the caller still rolls back).
+ * Rows share the job's fence, so heartbeat renewal, completion and expiry release all of them together
+ * (NoPartialHold, FencedRelease in specs/formal/MultiDeviceLease.tla).
+ */
+export async function acquireAllLeases(c: pg.PoolClient, wanted: {name: string; mode: LeaseMode}[], jobId: string, fence: string, leaseSql: string,
+  precheck?: (name: string) => Promise<boolean>): Promise<AcquireAllResult> {
+  const ordered = orderLeaseRequests(wanted);
+  for (const {name} of ordered) if (!LEASE_NAME.test(name)) throw Object.assign(Error('Invalid resource lease name'), {statusCode: 400});
+  const names: string[] = [];
+  for (const {name, mode} of ordered) {
+    const pre = precheck ? await precheck(name) : true;
+    const granted = pre && (await acquireLease(c, name, mode, jobId, fence, leaseSql));
+    if (!granted) {
+      if (names.length) await c.query('DELETE FROM resource_leases WHERE job_id=$1 AND fence=$2', [jobId, fence]);
+      return {ok: false, failed: name, reason: pre ? 'conflict' : 'precheck'};
+    }
+    names.push(name);
+  }
+  return {ok: true, names};
+}

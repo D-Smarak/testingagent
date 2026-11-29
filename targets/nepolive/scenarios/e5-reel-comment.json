@@ -1,0 +1,234 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "nl-reel-comment",
+  "title": "A comments on B's reel, then deletes it: comment and count appear for both, then disappear for both",
+  "feature": "live-reels-games",
+  "source": "appendix-e#5",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [
+    "signed-in-synthetic-accounts",
+    "seed-ta-display-names",
+    "seed-reel-by-user-b"
+  ],
+  "roles": [
+    {
+      "id": "userA",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "userB",
+      "platform": "android",
+      "account": "userB"
+    }
+  ],
+  "steps": {
+    "userA": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/home"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA User B"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Comments"
+          }
+        },
+        "id": "a-open-comments"
+      },
+      {
+        "kind": "barrier",
+        "name": "watching",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Add a comment"
+          },
+          "text": "TA-X5-c1 nice reel"
+        },
+        "id": "a-type"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "a-post"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-X5-c1"
+        },
+        "timeoutMs": 15000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "userB",
+          "step": "b-saw"
+        },
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA-X5-c1 nice reel"
+          }
+        },
+        "id": "a-menu"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Delete"
+          }
+        },
+        "id": "a-delete"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-X5-c1",
+          "absent": true
+        },
+        "timeoutMs": 15000,
+        "id": "a-gone"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ],
+    "userB": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Reels"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Comments"
+          }
+        },
+        "id": "b-open-comments"
+      },
+      {
+        "kind": "barrier",
+        "name": "watching",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-X5-c1"
+        },
+        "timeoutMs": 30000,
+        "id": "b-saw"
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "userA",
+          "step": "a-delete"
+        },
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-X5-c1",
+          "absent": true
+        },
+        "timeoutMs": 30000,
+        "id": "b-gone"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [
+      {
+        "id": "b-sees-comment",
+        "after": {
+          "role": "userA",
+          "step": "a-post"
+        },
+        "observer": "userB",
+        "sees": {
+          "text": "TA-X5-c1"
+        },
+        "withinMs": 30000
+      },
+      {
+        "id": "b-loses-comment",
+        "after": {
+          "role": "userA",
+          "step": "a-delete"
+        },
+        "observer": "userB",
+        "sees": {
+          "text": "TA-X5-c1",
+          "absent": true
+        },
+        "withinMs": 30000
+      }
+    ],
+    "backend": []
+  },
+  "checks": [
+    {
+      "kind": "exactlyOnce",
+      "id": "comment-once",
+      "receiver": "userB",
+      "tokenPattern": "TA-X5-c\\d"
+    }
+  ]
+}

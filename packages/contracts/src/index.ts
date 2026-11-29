@@ -33,3 +33,5 @@ export * from './session-secrets.ts';
 export * from './web-goal.ts';
 export * from './finding-rank.ts';
 export * from './reward.ts';
+export * from './scenario.ts';
+export * from './scenario-checks.ts';

@@ -1,0 +1,169 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "fake-social-last-item",
+  "title": "Fake social: two buyers race for the last item",
+  "feature": "cart-vat-checkout",
+  "source": "fixture",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [],
+  "roles": [
+    {
+      "id": "buyer1",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "buyer2",
+      "platform": "android",
+      "account": "userB"
+    }
+  ],
+  "steps": {
+    "buyer1": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/shop/item"
+        }
+      },
+      {
+        "kind": "captureBackend",
+        "name": "stock-before",
+        "probe": "shop-item",
+        "path": "stock",
+        "params": {}
+      },
+      {
+        "kind": "barrier",
+        "name": "go",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Buy now"
+          }
+        },
+        "id": "b1-buy"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 500
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "settled",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "captureBackend",
+        "name": "stock-after",
+        "probe": "shop-item",
+        "path": "stock",
+        "params": {}
+      }
+    ],
+    "buyer2": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/shop/item"
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "go",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Buy now"
+          }
+        },
+        "id": "b2-buy"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 500
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "settled",
+        "timeoutMs": 120000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [],
+    "backend": [
+      {
+        "id": "one-order",
+        "after": {
+          "role": "buyer2",
+          "step": "b2-buy"
+        },
+        "probe": "shop-item",
+        "path": "orders",
+        "expect": {
+          "equals": 1
+        },
+        "withinMs": 5000
+      }
+    ]
+  },
+  "checks": [
+    {
+      "kind": "singleWinner",
+      "id": "one-winner",
+      "buyers": [
+        {
+          "role": "buyer1",
+          "step": "b1-buy"
+        },
+        {
+          "role": "buyer2",
+          "step": "b2-buy"
+        }
+      ],
+      "successText": "Order confirmed",
+      "failureText": "Sold out",
+      "withinMs": 10000
+    },
+    {
+      "kind": "nonNegative",
+      "id": "stock-non-negative",
+      "pattern": "Stock: (-?\\d+)",
+      "route": "/shop/item",
+      "captures": [
+        "stock-after"
+      ]
+    },
+    {
+      "kind": "conservation",
+      "id": "stock-minus-one",
+      "terms": [
+        {
+          "before": "stock-before",
+          "after": "stock-after"
+        }
+      ],
+      "expectedSum": -1
+    }
+  ]
+}

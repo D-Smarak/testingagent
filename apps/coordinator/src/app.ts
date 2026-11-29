@@ -17,6 +17,7 @@ import {operationsRoutes} from './routes/operations.ts';
 import {qaPlatformRoutes} from './routes/qa-platform.ts';
 import {eventRoutes} from './routes/events.ts';
 import {sessionRoutes} from './routes/sessions.ts';
+import {scenarioRoutes} from './routes/scenario.ts';
 import {experimentRoutes} from './routes/experiments.ts';
 import {locatorRoutes} from './routes/locator.ts';
 import {devVerifyRoutes} from './routes/dev-verify.ts';
@@ -49,7 +50,7 @@ export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?
     const events = deps.events;
     app.addHook('onClose', async () => events.stop());
   }
-  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, sessionSecretRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes, buildRoutes, worldGraphRoutes, campaignRoutes]) await routes(app, deps);
+  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, sessionSecretRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, scenarioRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes, buildRoutes, worldGraphRoutes, campaignRoutes]) await routes(app, deps);
 
   const dashboard = path.join(root, 'apps/dashboard/dist');
   if (opts.dashboard !== false && fs.existsSync(dashboard)) {
