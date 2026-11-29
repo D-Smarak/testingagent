@@ -12,6 +12,7 @@
  */
 import type {Bounds} from '../../android/diagnostics.ts';
 import type {ExploreAction, ExploreStepAction, ScreenSize} from './explore-graph.ts';
+import type {RecipeStep} from '../../../../contracts/src/world-graph.ts';
 
 /** Explorer profiles. `m9-baseline` keeps today's behaviour runnable: map, learning and realism off. */
 export const EXPLORER_PROFILES = ['m9-baseline', 'w10'] as const;
@@ -87,7 +88,12 @@ export type WorldCellKey = {project: string; platform: string; buildFamily: stri
 export type WorldCell = WorldCellKey & {route: string | null; firstSeenAt: string; lastSeenAt: string; visits: number; untriedActions: number; stale: boolean};
 export type WorldEdge = {fromState: string; toState: string; actionKey: string; count: number; changed: boolean};
 /** Shortest replayable path to a cell, as flow v2-style steps addressed by role/position, not data text. */
-export type WorldRecipe = {stateId: string; steps: ExploreStepAction[]; verifiedAt?: string; successRate?: number};
+export type WorldRecipe = {
+  stateId: string; steps: ExploreStepAction[]; verifiedAt?: string; successRate?: number;
+  /** X2.2: the same path as role/list-position steps (`world-recipes.ts`), replayable on a changed feed. */
+  addressed?: RecipeStep[];
+  route?: string | null;
+};
 
 export interface WorldGraph {
   /** Called once per observed screen. Returns whether the cell is new for this build. */
