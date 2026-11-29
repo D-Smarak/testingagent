@@ -16,6 +16,54 @@
       "requirements": "fixtures/ta-bench-shop/requirements.md",
       "groundTruth": "fixtures/ta-bench-shop/ground-truth.json",
       "groundTruthSha256": "1b5d4025846b7c814ba65cfa5134e5cf709d34eaa0625260146c816113cef55a"
+    },
+    "C": {
+      "name": "Mobile fixture, single device (W10)",
+      "app": "fixtures/ta-bench-mobile (Flutter; Android and iOS id internal.testingagent.pilot)",
+      "fixture": "fixtures/ta-bench-social/server.mjs",
+      "requirements": "fixtures/ta-bench-mobile/requirements.md",
+      "requirementsSha256": "bc33f3e5d0fec6ffeec5f01be7105a87c1ef9a2d41c995f008105b8d2ce19ead",
+      "groundTruth": "fixtures/ta-bench-mobile/ground-truth.json",
+      "groundTruthSha256": "f9554f7af48ae4403ecd2a31e3e58d20d504bf4324934d044f212b983512b552",
+      "heldOut": {
+        "groundTruth": "fixtures/ta-bench-mobile/ground-truth.heldout.json",
+        "groundTruthSha256": "b52f95a1b0c5436d9e5fbaaf5c2c516c042fb10c5679a8d9765d5cbaae0b93e9",
+        "branch": "fleet/contabo/W10-X1-heldout",
+        "mergeAfter": "scoring (W10 sealed bench)"
+      },
+      "recorded": "2026-11-29, W10 X1.2, before X4 and X5 start",
+      "select": {
+        "crossDevice": false
+      },
+      "counts": {
+        "open": 19,
+        "heldOut": 9,
+        "decoys": 11
+      }
+    },
+    "D": {
+      "name": "Mobile fixture, cross-device: two accounts on two devices (W10)",
+      "app": "fixtures/ta-bench-mobile (Flutter; Android and iOS id internal.testingagent.pilot)",
+      "fixture": "fixtures/ta-bench-social/server.mjs",
+      "requirements": "fixtures/ta-bench-mobile/requirements.md",
+      "requirementsSha256": "bc33f3e5d0fec6ffeec5f01be7105a87c1ef9a2d41c995f008105b8d2ce19ead",
+      "groundTruth": "fixtures/ta-bench-mobile/ground-truth.json",
+      "groundTruthSha256": "f9554f7af48ae4403ecd2a31e3e58d20d504bf4324934d044f212b983512b552",
+      "heldOut": {
+        "groundTruth": "fixtures/ta-bench-mobile/ground-truth.heldout.json",
+        "groundTruthSha256": "b52f95a1b0c5436d9e5fbaaf5c2c516c042fb10c5679a8d9765d5cbaae0b93e9",
+        "branch": "fleet/contabo/W10-X1-heldout",
+        "mergeAfter": "scoring (W10 sealed bench)"
+      },
+      "recorded": "2026-11-29, W10 X1.2, before X4 and X5 start",
+      "select": {
+        "crossDevice": true
+      },
+      "counts": {
+        "open": 5,
+        "heldOut": 3,
+        "decoys": 1
+      }
     }
   }
 }
