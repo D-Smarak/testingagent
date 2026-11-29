@@ -11,6 +11,7 @@ import {runNodeChild, scriptTrust} from '../../runners/process-runner.ts';
 import {goalViewports} from '../../../../contracts/src/web-goal.ts';
 import type {EngineContext} from '../types.ts';
 import type {WebOutcome, WebSpec} from './types.ts';
+import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -59,7 +60,7 @@ async function runWeb(job: any, signal: AbortSignal | undefined, ctx: EngineCont
   if (sessionSecrets?.secrets.length) secrets.sessionSecrets = sessionSecrets.secrets.map(({name, kind, value}) => ({name, kind, value}));
   const spec: WebSpec = {
     jobId: job.id, mode, origin: env.config.origin, basePath: target.basePath, routes, viewports,
-    ignoreHTTPSErrors: env.kind === 'local' && env.config.tls?.allowSelfSigned === true,
+    ignoreHTTPSErrors: isLoopbackKind(env.kind) && env.config.tls?.allowSelfSigned === true,
     allowedThirdParty: target.explorer?.allowedThirdPartyOrigins ?? [], forbiddenExternalHosts: env.config.forbiddenExternalHosts ?? [], outDir: dir,
     maxMinutes: Number(job.input?.maxMinutes ?? (mode === 'explore' ? target.explorer.maxMinutes : 25)), settleMs: 1500,
     login, storageStatePath, storageTtlMinutes: 25, maxParallelViewports: job.input?.maxParallelViewports === 1 ? 1 : 2,

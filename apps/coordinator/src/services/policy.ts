@@ -1,24 +1,57 @@
 import type pg from 'pg';
-import {decide, LEGACY_LOCAL_ENVIRONMENT, safetyPolicySchema, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
+import {dataClassOf, decide, LEGACY_LOCAL_ENVIRONMENT, maxDataClass, safetyPolicySchema, type DataClass, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
 import {executionSettings} from '../db/settings.ts';
 
 type Querier = pg.Pool | pg.PoolClient;
 
-export type ResolvedEnvironment = {id: string | null; name: string; kind: EnvironmentKind; safety: SafetyPolicy; config: any};
+export type ResolvedEnvironment = {id: string | null; name: string; kind: EnvironmentKind; safety: SafetyPolicy; config: any; dataClass: DataClass};
 
 /** Phase 1 projects run in an implicit local environment with their historical permissions. */
 export async function resolveEnvironment(q: Querier, project: {id: string; config: any; schema_version?: number}, requested?: string): Promise<ResolvedEnvironment> {
   if ((project.schema_version ?? 1) < 2 && project.config?.schemaVersion !== 2) {
     if (requested) throw Object.assign(Error('Phase 1 projects have no named environments'), {statusCode: 400});
-    return {id: null, name: 'legacy-local', kind: 'local', safety: LEGACY_LOCAL_ENVIRONMENT.safety, config: null};
+    return {id: null, name: 'legacy-local', kind: 'local', safety: LEGACY_LOCAL_ENVIRONMENT.safety, config: null, dataClass: 0};
   }
   const rows = (await q.query('SELECT * FROM environments WHERE project_id=$1 ORDER BY name', [project.id])).rows;
   const row = requested ? rows.find(r => r.name === requested) : rows.length === 1 ? rows[0] : undefined;
   if (!row) throw Object.assign(Error(requested ? `Unknown environment ${requested}` : 'Environment is required for this project'), {statusCode: 400});
-  return {id: row.id, name: row.name, kind: row.kind, safety: safetyPolicySchema.parse(row.config.safety ?? {}), config: row.config};
+  return {id: row.id, name: row.name, kind: row.kind, safety: safetyPolicySchema.parse(row.config.safety ?? {}), config: row.config, dataClass: dataClassOf(row.kind, row.config?.dataClass)};
 }
 
-export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: Engine, project: any, input: Record<string, unknown>): Promise<PolicyDecision> {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ids = (...values: unknown[]) => [...new Set(values.flat(3).filter((v): v is string => typeof v === 'string' && UUID.test(v)))].slice(0, 50);
+
+/**
+ * The data class of the evidence a job is built from (CONTRACTS.md §6 inheritance): the referenced jobs and the
+ * jobs behind the referenced incidents. A referenced job in a Class 1 environment is Class 1 even if its own row
+ * predates the column. Returns 0 when nothing is referenced.
+ */
+export async function evidenceDataClass(q: Querier, projectId: string, refs: {jobIds?: unknown[]; incidentIds?: unknown[]}): Promise<DataClass> {
+  const jobIds = ids(refs.jobIds ?? []);
+  const incidentIds = ids(refs.incidentIds ?? []);
+  if (!jobIds.length && !incidentIds.length) return 0;
+  const rows = (await q.query(
+    `SELECT j.data_class, e.kind, e.config->'dataClass' AS declared FROM jobs j LEFT JOIN environments e ON e.id=j.environment_id
+     WHERE j.project_id=$1 AND (j.id=ANY($2::uuid[]) OR j.id IN (
+       SELECT unnest(ARRAY[i.job_id, i.last_job_id]) FROM incidents i WHERE i.project_id=$1 AND i.id=ANY($3::uuid[])))`,
+    [projectId, jobIds, incidentIds],
+  )).rows;
+  return maxDataClass(...rows.flatMap(r => [r.data_class, r.kind ? dataClassOf(r.kind, r.declared) : 0]));
+}
+
+/** Evidence references in a job input (incident ids for diagnose/repair, source job ids for review engines). */
+export function inputEvidenceRefs(input: Record<string, unknown> | undefined, parentJobId?: string | null) {
+  const i = input ?? {};
+  return {jobIds: [i.sourceJobId, i.sourceJobIds, parentJobId], incidentIds: [i.incidentId, i.incidentIds]} as {jobIds: unknown[]; incidentIds: unknown[]};
+}
+
+/** The job's data class at creation: the environment's class, raised by any Class 1 evidence it references. */
+export async function jobDataClass(q: Querier, env: ResolvedEnvironment, projectId: string, input: Record<string, unknown> | undefined, parentJobId?: string | null): Promise<DataClass> {
+  if (env.dataClass === 1) return 1;
+  return maxDataClass(env.dataClass, await evidenceDataClass(q, projectId, inputEvidenceRefs(input, parentJobId)));
+}
+
+export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: Engine, project: any, input: Record<string, unknown>, dataClass?: DataClass): Promise<PolicyDecision> {
   // mobile-explore defaults clearState to true when omitted (mobileExploreInputSchema); reflect that here so
   // coordinator admission stays fail-closed on environments with allowClearState=false.
   const clearState = engine === 'mobile-explore' ? input.clearState !== false : input.clearState === true;
@@ -30,6 +63,7 @@ export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: En
       repairPolicy: engine === 'repair' ? project.config?.repairPolicy : undefined,
       clearState,
       mutatingHttp: input.mutatingHttp === true,
+      dataClass: maxDataClass(env.dataClass, dataClass),
     },
     await executionSettings(q),
   );

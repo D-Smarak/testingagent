@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {auditKnowledgeText, isSubscriptionModel, type MobileExplorePersona} from '../../../../contracts/src/index.ts';
-import {subscriptionAdmitted, subscriptionStructured, type CliSchema} from '../../repair/codex-review.ts';
+import {jobModelAccess, subscriptionAdmitted, subscriptionStructured, type CliSchema} from '../../repair/codex-review.ts';
+import {subscriptionAllowedForClass} from '../../../../contracts/src/models.ts';
 import {runNodeChild} from '../../runners/process-runner.ts';
 import {chat, modelSession, toolArgs, type ModelSession} from '../../shared/model.ts';
 import {redactSecretValues, redactText} from '../../shared/redact.ts';
@@ -527,9 +528,15 @@ export class MobileAiPlanner {
     };
 
     // Path 1: Sandboxed subscription CLI (e.g. codex:gpt-6-luna) when no multimodal SoM screenshot is attached.
-    if (!opts.somImageDataUrl && isSubscriptionModel(this.model) && subscriptionAdmitted(this.model)) {
+    // A Class 1 job uses it only when the owner approved that exact id for Class 1 (CONTRACTS.md §6, D-30).
+    const access = jobModelAccess(this.job);
+    const classCheck = isSubscriptionModel(this.model) ? subscriptionAllowedForClass(this.model, access.dataClass, access.class1Subscription) : undefined;
+    if (classCheck && !classCheck.allowed && !this.stats.errors.some(e => e.startsWith('class1:')))
+      this.stats.errors.push(`class1: ${classCheck.reason}`.slice(0, 160));
+    if (!opts.somImageDataUrl && isSubscriptionModel(this.model) && classCheck?.allowed && subscriptionAdmitted(this.model)) {
       try {
         const res = await subscriptionStructured(this.model, `${system}\n\n${user}`, schema, {
+          access,
           timeoutMs: 90_000,
           signal: this.signal,
         });
