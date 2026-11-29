@@ -201,6 +201,13 @@ export const flutterExplorerConfigSchema = z.object({
   learning: z.boolean().default(false),
   /** W10 X0.1: explorer profile (`m9-baseline` when absent). A job's `explorerProfile` input overrides it. */
   profile: explorerProfileSchema.optional(),
+  /** W10 X7: ranking levels the `w10` profile turns on (default: every level the I2 measurement kept). Ignored by `m9-baseline`. */
+  rankLevels: z.array(z.enum(['L0', 'L1', 'L2', 'L3', 'L4'])).max(5).optional(),
+  /** W10 X6/X7: human input model of the `w10` profile (default fast mode, `careful` persona). Ignored by `m9-baseline`. */
+  human: z.object({
+    mode: z.enum(['fast', 'human']).default('fast'),
+    persona: z.enum(['careful', 'hurried', 'elderly', 'power-user', 'one-thumb']).default('careful'),
+  }).optional(),
 });
 export type FlutterExplorerConfig = z.infer<typeof flutterExplorerConfigSchema>;
 

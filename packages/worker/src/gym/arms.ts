@@ -25,6 +25,8 @@ export type GymArm = {
   loop?: (ctx: ArmContext) => Partial<LoopOptions>;
   /** Reference arms (sanity checks) are reported but not counted as candidates. */
   reference?: boolean;
+  /** Called once per shape before its seeds run (e.g. a warm-start pool learned on disjoint training seeds). */
+  prepare?: (shape: GymShape) => Promise<void>;
 };
 
 const registry = new Map<string, GymArm>();

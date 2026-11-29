@@ -12,9 +12,10 @@
  * observations; the human model places taps and adds think and typing time; checks see observations and act results.
  * With the `m9-baseline` plug-ins every hook is a no-op and the loop is the plain rule policy.
  */
-import type {CheckFinding, DriverActResult, DriverObservation, ExplorePlugins, RewardObservation} from '../engines/flutter/explore-driver.ts';
+import type {CheckFinding, DriverActResult, DriverObservation, ExplorePlugins, RankLevel, RewardObservation} from '../engines/flutter/explore-driver.ts';
 import type {GymBootstrapStep} from './shape-model.ts';
 import {normalizeRoute, ruleTextForField, ScreenGraph, type ExploreAction, type ExploreStepAction} from '../engines/flutter/explore-graph.ts';
+import {frontierHop, l1KeyFor, l2KeyFor, RULE_LEAVES_SCREEN} from '../engines/flutter/explore-w10.ts';
 
 export type BootstrapStep = GymBootstrapStep;
 
@@ -34,6 +35,11 @@ export type LoopOptions = {
   signal?: AbortSignal;
   /** Keep a compact per-step trace in the result (off by default for speed). */
   keepTrace?: boolean;
+  /**
+   * Feature area to start in after the bootstrap (an L0 campaign slot): the loop jumps there with `driver.navigate`,
+   * which pays nothing in the reward ledger. Unknown or gated routes are ignored.
+   */
+  startRoute?: string;
 };
 
 export type LoopStep = {step: number; fromRoute: string; action: string; toRoute: string; changed: boolean; atMs: number};
@@ -55,6 +61,8 @@ export type LoopResult = {
   apiOps: string[];
   stopReason: 'steps' | 'budget' | 'aborted';
   trace?: LoopStep[];
+  /** W10 levels that acted in this run (decisions they changed); present only with a ledger that credits the ranker. */
+  levelUse?: {l1Hops: number; l2Overrides: number; l3Inputs: number};
 };
 
 const actionKeyOf = (action: ExploreStepAction, actions: ExploreAction[]) =>
@@ -75,8 +83,16 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
   let path: ExploreStepAction[] = [];
   let step = 0, bootstrapSteps = 0, relaunches = 0, leftApp = 0, noChange = 0;
   let stopReason: LoopResult['stopReason'] = 'steps';
+  // W10: a ledger that credits the ranker itself gets the step's ranking keys and the driver clock on every event;
+  // the loop then never calls `ranker.credit` (no double credit). With the no-op sink this is all inert.
+  const ownsCredit = Boolean(reward.creditsRanker);
+  let stepKeys: Partial<Record<RankLevel, string>> = {};
+  let clock = 0;
+  const levelUse = {l1Hops: 0, l2Overrides: 0, l3Inputs: 0};
+  let lastL3Key: string | undefined;
+  let headingTo: string | undefined;
 
-  const emit = (e: RewardObservation) => reward.observe(e);
+  const emit = (e: RewardObservation) => reward.observe(ownsCredit ? {...e, atMs: e.atMs ?? clock, creditKeys: {...stepKeys, ...e.creditKeys}} : e);
   const addFindings = (fs: CheckFinding[]) => {
     let fresh = 0;
     for (const f of fs) {
@@ -92,37 +108,50 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
     opts.denyPattern ? {...obs, actions: obs.actions.filter((a) => !opts.denyPattern!.test(a.label || a.hint || ''))} : obs;
 
   /** Observe, recover a lost foreground, re-check spinners, and run observation checks. */
-  const look = async (): Promise<DriverObservation> => {
+  const look = async (idx = Math.max(0, step - 1)): Promise<DriverObservation> => {
     let obs = filtered(await driver.observe(opts.signal));
+    clock = obs.atMs;
     if (!obs.foreground) {
       await driver.relaunch(opts.signal);
       relaunches++;
       path = [];
       obs = filtered(await driver.observe(opts.signal));
+      clock = obs.atMs;
     }
-    addFindings(checks.observation(obs, Math.max(0, step - 1)));
+    addFindings(checks.observation(obs, idx));
     if (obs.uiHealth?.spinners && !spinnerRechecked.has(obs.stateId)) {
       spinnerRechecked.add(obs.stateId);
       await idle(5100);
       obs = filtered(await driver.observe(opts.signal));
-      addFindings(checks.observation(obs, Math.max(0, step - 1)));
+      clock = obs.atMs;
+      addFindings(checks.observation(obs, idx));
     }
     return obs;
   };
 
-  const record = (obs: DriverObservation) => {
+  const record = (obs: DriverObservation, idx = step) => {
     const route = normalizeRoute(obs.route);
     const {isNewState, isNewRoute, node} = graph.observe(route, obs.stateId, obs.actions, Boolean(obs.keyboardShown), step);
     const untried = node.actionKeys.filter((k) => !node.triedActionKeys.has(k)).length;
     world.recordCell({stateId: obs.stateId, route, untriedActions: untried});
-    if (isNewState) { emit({kind: 'new-cell', step, source: 'semantics', key: obs.stateId}); world.recordRecipe({stateId: obs.stateId, steps: [...path]}); }
-    if (!routesSeen.has(route)) { routesSeen.add(route); emit({kind: 'new-route-run', step, source: 'route-log', key: route}); }
-    return {route, isNewRoute};
+    if (isNewState) { emit({kind: 'new-cell', step: idx, source: 'semantics', key: obs.stateId}); world.recordRecipe({stateId: obs.stateId, steps: [...path]}); }
+    if (!routesSeen.has(route)) { routesSeen.add(route); emit({kind: 'new-route-run', step: idx, source: 'route-log', key: route, via: 'tap'}); }
+    return {route, isNewRoute, isNewState};
   };
 
   /** Perform one action; returns the observation after it. */
   const perform = async (before: DriverObservation, action: ExploreStepAction, target: ExploreAction | undefined, counted: boolean): Promise<DriverObservation> => {
     const index = step;
+    // Reward steps: bootstrap steps get their own (negative) indices so their discoveries never credit step 0's keys.
+    const rIdx = counted ? index : -2 - bootstrapSteps;
+    if (ownsCredit) {
+      stepKeys = counted ? {
+        L2: l2KeyFor(normalizeRoute(before.route), action, target),
+        ...(lastL3Key ? {L3: lastL3Key} : {}),
+        ...(human.lastBehaviourKey ? {L4: human.lastBehaviourKey} : {}),
+        ...(headingTo ? {L1: headingTo} : {}),
+      } : {};
+    }
     let result: DriverActResult;
     if (action.kind === 'relaunch') {
       await driver.relaunch(opts.signal);
@@ -133,25 +162,29 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
       result = await driver.act(action, target, opts.signal);
       path.push(action);
     }
-    if (result.leftApp) { leftApp++; emit({kind: 'left-app', step: index, source: 'driver'}); }
+    clock = before.atMs + (result.elapsedMs ?? 0);
+    if (result.leftApp) { leftApp++; emit({kind: 'left-app', step: rIdx, source: 'driver'}); }
     for (const op of result.apiOps ?? []) {
       const k = `${op.method} ${op.pathShape}`;
-      if (!apiOps.has(k)) { apiOps.add(k); emit({kind: 'new-api-op-run', step: index, source: 'network-tap', key: k}); }
+      if (!apiOps.has(k)) { apiOps.add(k); emit({kind: 'new-api-op-run', step: rIdx, source: 'network-tap', key: k}); }
     }
     if (counted) step++;
     else bootstrapSteps++;
-    const after = await look();
+    const findingsBefore = findings.length;
+    const after = await look(ownsCredit ? rIdx : undefined);
     const fromRoute = normalizeRoute(before.route);
     const changed = after.route !== before.route || after.stateId !== before.stateId || Boolean(after.keyboardShown) !== Boolean(before.keyboardShown);
     const actionKey = actionKeyOf(action, before.actions);
     graph.recordTransition(before.stateId, after.stateId, fromRoute, actionKey, labelOf(action), action.kind, changed, index);
     world.recordEdge({fromState: before.stateId, toState: after.stateId, actionKey, changed});
     const totalBefore = reward.total();
-    if (!changed) { noChange++; emit({kind: 'no-change', step: index, source: 'driver', creditKeys: {L2: actionKey}}); }
-    addFindings(checks.act(action, result, before, after, index));
-    const {isNewRoute} = record(after);
+    if (!changed) { noChange++; emit({kind: 'no-change', step: ownsCredit ? rIdx : index, source: 'driver', creditKeys: ownsCredit ? {} : {L2: actionKey}}); }
+    addFindings(checks.act(action, result, before, after, ownsCredit ? rIdx : index));
+    const {isNewRoute, isNewState} = record(after, ownsCredit ? rIdx : step);
     if (isNewRoute) await driver.screenshot(opts.signal);
-    ranker.credit('L2', actionKey, reward.total() - totalBefore);
+    if (!ownsCredit) ranker.credit('L2', actionKey, reward.total() - totalBefore);
+    human.afterAct?.({changed, newState: isNewState, newRoute: isNewRoute, newFindings: findings.length - findingsBefore, leftApp: Boolean(result.leftApp), elapsedMs: result.elapsedMs});
+    if (headingTo && (!changed || normalizeRoute(after.route) === headingTo.slice('frontier:'.length))) headingTo = undefined;
     if (opts.keepTrace) trace.push({step: index, fromRoute, action: `${action.kind}:${labelOf(action)}`, toRoute: normalizeRoute(after.route), changed, atMs: after.atMs});
     return after;
   };
@@ -159,13 +192,14 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
   const tapAction = (a: ExploreAction): ExploreStepAction => ({kind: 'tap', actionId: a.id, label: a.label, center: human.tapPoint(a.box, a.center), selector: a.selector});
   const typeAction = (a: ExploreAction, ctxStep: number, route: string, stateId: string): ExploreStepAction => {
     const chosen = ranker.chooseInput?.({route, stateId, step: ctxStep, seed: opts.seed}, a);
+    if (chosen) { lastL3Key = chosen.inputClass; levelUse.l3Inputs++; }
     const value = chosen ? {text: chosen.text, isSecret: false} : ruleTextForField(a, {...opts.creds, sampleInputs: opts.sampleInputs, step: ctxStep});
     return {kind: 'type', actionId: a.id, label: a.label, center: human.tapPoint(a.box, a.center), text: value.text, isSecret: value.isSecret, selector: a.selector};
   };
 
-  let cur = await look();
+  let cur = await look(ownsCredit ? -1 : undefined);
   const startedAtMs = cur.atMs;
-  record(cur);
+  record(cur, ownsCredit ? -1 : step);
   const outOfTime = () => cur.atMs - startedAtMs >= opts.budgetMs;
 
   // Bootstrap (sign-in recipe), like the project's authSteps.
@@ -180,6 +214,10 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
       : {kind: 'type', actionId: match.id, label: match.label, center: human.tapPoint(match.box, match.center), text, isSecret: /\{\{(?:email|password)\}\}/.test(b.text), selector: match.selector};
     cur = await perform(cur, action, match, false);
   }
+  if (opts.startRoute && driver.navigate && !outOfTime()) {
+    const nav = await driver.navigate(opts.startRoute, opts.signal).catch(() => undefined);
+    if (nav?.navigated) { path = []; cur = await look(ownsCredit ? -1 : undefined); record(cur, ownsCredit ? -1 : step); }
+  }
 
   while (step < opts.maxSteps) {
     if (opts.signal?.aborted) { stopReason = 'aborted'; break; }
@@ -189,12 +227,23 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
       creds: opts.creds, sampleInputs: opts.sampleInputs});
     let action = pick.action;
     let target = 'actionId' in action ? cur.actions.find((a) => a.id === (action as {actionId: string}).actionId) : undefined;
+    lastL3Key = undefined;
+    // L1: when the rule would leave this screen, the ranker may choose which frontier cell to head for.
+    if (RULE_LEAVES_SCREEN.test(pick.reason)) {
+      const hop = frontierHop(graph, cur.stateId, cur.actions, ranker);
+      if (hop) {
+        if (!('actionId' in pick.action) || pick.action.actionId !== hop.target.id) levelUse.l1Hops++;
+        action = {...hop.action, center: human.tapPoint(hop.target.box, hop.target.center)};
+        target = hop.target;
+        headingTo = l1KeyFor(hop.cell);
+      }
+    }
     // L2: the ranker may reorder the rule pick and the other untried enabled controls on this screen.
     if (target && ranker.levels.includes('L2')) {
       const node = graph.states.get(cur.stateId);
       const candidates = [target, ...cur.actions.filter((a) => a !== target && a.enabled && !node?.triedActionKeys.has(a.controlKey))];
       const best = ranker.rankActions({route, stateId: cur.stateId, step, seed: opts.seed}, candidates)[0];
-      if (best && best !== target) { target = best; action = best.kind === 'textField' ? typeAction(best, step, route, cur.stateId) : tapAction(best); }
+      if (best && best !== target) { target = best; action = best.kind === 'textField' ? typeAction(best, step, route, cur.stateId) : tapAction(best); levelUse.l2Overrides++; }
     }
     if (target && action === pick.action) {
       // Rule pick: let the human model place the touch and L3 choose the text.
@@ -214,5 +263,6 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
   return {
     steps: step, bootstrapSteps, startedAtMs, endedAtMs: cur.atMs, elapsedMs: cur.atMs - startedAtMs, routes: [...routesSeen], states: graph.states.size,
     findings, reward: reward.total(), relaunches, leftApp, noChange, apiOps: [...apiOps], stopReason, ...(opts.keepTrace ? {trace} : {}),
+    ...(ownsCredit ? {levelUse} : {}),
   };
 }

@@ -23,7 +23,9 @@ import {availableMemoryBytes} from '../../platform/memory.ts';
 import {evidence, state, stepEvent} from '../../runtime.ts';
 import type {EngineContext} from '../types.ts';
 import {MobileAiPlanner, buildSetOfMarkImage, resolvePlaceholders, shouldConsultAi, shouldUseSetOfMark, type AiPlannedStep, type ExploreCreds} from './explore-ai.ts';
-import type {CheckFinding, DriverActResult, DriverObservation, ExplorePlugins, SavedScreenshot} from './explore-driver.ts';
+import {NoveltyIndex, perceptualHash} from '../../../../contracts/src/reward-signals.ts';
+import type {RewardSummary} from '../../../../contracts/src/reward.ts';
+import type {CheckFinding, DriverActResult, DriverObservation, ExplorePlugins, RankLevel, RewardObservation, SavedScreenshot} from './explore-driver.ts';
 import {runFastCheckWalk, type WalkerSnapshot} from './explore-fastcheck.ts';
 import {
   ScreenGraph,
@@ -36,12 +38,14 @@ import {
   type ScreenSize,
   type SmallTouchTargetFinding,
   type UnlabeledInteractiveFinding,
+  ruleTextForField,
 } from './explore-graph.ts';
 import {abstractActionKey, ActionValueLearner, LearnStore, stepReward} from './explore-learn.ts';
 import {M7Explore, parseM7Input, systemOnePlan} from './explore-m7.ts';
 import {DecisionCardCollector, type StepTimingRecord, type UiHealthSnapshotEntry, type VisitedRouteSnapshot} from './explore-oracles.ts';
 import {shotRoute, stepsToScreen} from './explore-report.ts';
 import {captureTargetMemorySnapshot, sliceTargetMemory} from './memory-reflect.ts';
+import {frontierHop, l1KeyFor, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
 
 const slug = (s: string) => s.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'root';
 export {slug as exploreSlug};
@@ -126,7 +130,12 @@ export function createExploreSession(o: ExploreCoreOptions) {
     stopExploration: false,
     memory: {startMiB: memStartMiB, minMiB: memStartMiB},
     /** W10 plug-in accounting (all zero in `m9-baseline`). */
-    w10: {rewardTotal: 0, newCells: 0, checkFindings: 0},
+    w10: {rewardTotal: 0, newCells: 0, checkFindings: 0, apiOps: 0, novelShots: 0, modelCalls: 0, l1Hops: 0, l2Overrides: 0, l3Inputs: 0,
+      summary: undefined as RewardSummary | undefined},
+    /** W10: the trace index the current action will get (reward events of one step share it). */
+    rewardStep: 0,
+    /** W10: ranking keys of the step in flight (passed on every reward event when the sink credits the ranker). */
+    stepKeys: {} as Partial<Record<RankLevel, string>>,
     /** The last driver observation (for check-registry `onAct`). */
     lastObservation: undefined as DriverObservation | undefined,
     sampleMem() {
@@ -139,6 +148,9 @@ export function createExploreSession(o: ExploreCoreOptions) {
     maybeSnap,
     observe,
     performAction,
+    setNextKeys: (_keys: {L1?: string; L3?: string}) => {},
+    modelCalls: (_n: number) => {},
+    finishReward: () => {},
   };
 
   function recordAccessibility(
@@ -177,6 +189,15 @@ export function createExploreSession(o: ExploreCoreOptions) {
     });
   }
 
+  // W10: a ledger that credits the ranker gets the step's ranking keys and the driver clock on every event.
+  const ownsCredit = o.profile !== 'm9-baseline' && Boolean(reward.creditsRanker);
+  const novelty = new NoveltyIndex();
+  function emit(e: RewardObservation): number {
+    const paid = reward.observe(ownsCredit ? {...e, atMs: e.atMs ?? s.lastObservation?.atMs, creditKeys: {...s.stepKeys, ...e.creditKeys}} : e);
+    s.w10.rewardTotal += paid;
+    return paid;
+  }
+
   /** Screenshot through the driver: its own privacy-safe writer when it has one, else `screenshot()` bytes. */
   async function saveShot(name: string): Promise<SavedScreenshot | undefined> {
     if (driver.saveScreenshot) return driver.saveScreenshot(dir, name, signal);
@@ -193,6 +214,17 @@ export function createExploreSession(o: ExploreCoreOptions) {
     const name = `shot-${deviceProfile}-${slug(label)}-${s.shotsTaken + 1}.png`;
     const shot = await saveShot(name);
     if (!shot) return undefined;
+    if (o.profile !== 'm9-baseline') {
+      // Novel screenshot (X3.2): perceptual hash far from every stored shot of this route and display mode.
+      try {
+        const hash = perceptualHash(fs.readFileSync(shot.path));
+        const route = shotRoute(label, meta?.route, s.lastObservedScreenRoute);
+        if (novelty.observe(route, meta?.displayMode ?? s.activeDisplayMode, hash).novel) {
+          s.w10.novelShots++;
+          emit({kind: 'novel-screenshot', step: s.rewardStep, source: 'image-hash', key: hash, route});
+        }
+      } catch { /* not a decodable PNG (fake drivers): no novelty signal */ }
+    }
     s.shots.push(shot);
     s.shotsTaken++;
     s.capturedScreens.push({
@@ -269,12 +301,13 @@ export function createExploreSession(o: ExploreCoreOptions) {
     // W10 plug-ins (no-ops in `m9-baseline`): world graph cell, reward for independent observations, checks.
     const untried = actions.filter(a => !node.triedActionKeys.has(a.controlKey)).length;
     const cell = world.recordCell({stateId, route, untriedActions: untried});
+    const step = ownsCredit ? s.rewardStep : s.trace.length;
     if (cell.newForBuild) {
       s.w10.newCells++;
-      s.w10.rewardTotal += reward.observe({kind: 'new-cell', step: s.trace.length, source: 'driver', key: stateId});
+      emit({kind: 'new-cell', step, source: 'driver', key: stateId});
     }
-    if (isNewRoute) s.w10.rewardTotal += reward.observe({kind: 'new-route-run', step: s.trace.length, source: obs.route ? 'semantics' : 'driver', key: route});
-    applyCheckFindings(checks.observation(obs, s.trace.length));
+    if (isNewRoute) emit({kind: 'new-route-run', step, source: obs.route ? 'semantics' : 'driver', key: route, via: 'tap'});
+    applyCheckFindings(checks.observation(obs, step));
     return {route, stateId, imeShown, actions, rawLabels};
   }
 
@@ -282,7 +315,7 @@ export function createExploreSession(o: ExploreCoreOptions) {
     for (const f of findings) {
       s.w10.checkFindings++;
       addStepDefect(f.family, CHECK_SEVERITY[f.severity] ?? 'P2', f.route ?? '/unknown', f.signature, f.message);
-      s.w10.rewardTotal += reward.observe({kind: 'candidate-finding-e0', step: f.step, source: 'check', key: `${f.family}|${f.signature}`});
+      emit({kind: 'candidate-finding-e0', step: f.step, source: 'check', key: `${f.family}|${f.signature}`});
     }
   }
 
@@ -293,23 +326,55 @@ export function createExploreSession(o: ExploreCoreOptions) {
     return point === action.center ? action : {...action, center: point};
   }
 
+  /** W10: L3 / L1 keys of the next action (set by the loop right before `performAction`). */
+  let stepL3Key: string | undefined;
+  let stepL1Key: string | undefined;
+  function setNextKeys(keys: {L1?: string; L3?: string}) { stepL1Key = keys.L1; stepL3Key = keys.L3; }
+  /** Count model calls on the usage meter (each costs -0.05 in the ledger). */
+  function modelCalls(n: number) {
+    for (let i = 0; i < n; i++) { s.w10.modelCalls++; emit({kind: 'model-call', step: s.trace.length, source: 'usage-meter'}); }
+  }
+  /** Close the ledger (minutes, slot and campaign credit) and keep its summary. */
+  function finishReward() {
+    if (reward instanceof W10RewardSink) s.w10.summary = reward.finish(s.lastObservation?.atMs);
+  }
+  Object.assign(s, {setNextKeys, modelCalls, finishReward});
+
   async function performAction(action: ExploreStepAction, source: ExploreStepRecord['source'], reason: string, before: WalkerSnapshot & {rawLabels?: string[]}): Promise<PerformActionResult> {
     const stepStartedAtMs = Date.now();
     const defects: string[] = [];
     const beforeObs = s.lastObservation;
     const target = 'actionId' in action ? before.actions.find(a => a.id === action.actionId) : undefined;
     const thinkMs = human.thinkMs({labels: before.rawLabels?.length ?? 0});
+    if (ownsCredit) {
+      s.rewardStep = s.trace.length;
+      s.stepKeys = source === 'bootstrap' ? {} : {
+        L2: l2KeyFor(before.route, action, target),
+        ...(stepL3Key ? {L3: stepL3Key} : {}),
+        ...(human.lastBehaviourKey ? {L4: human.lastBehaviourKey} : {}),
+        ...(stepL1Key ? {L1: stepL1Key} : {}),
+      };
+    }
+    stepL3Key = undefined;
+    stepL1Key = undefined;
     if (thinkMs > 0) await delay(thinkMs, undefined, {signal});
     const res: DriverActResult = await driver.act(humanize(action, target), target, signal, {route: before.route, stateId: before.stateId});
     for (const d of res.defects ?? []) {
       defects.push(d.defectClass);
       addStepDefect(d.defectClass, d.severity, d.route, d.signature, d.title, d.evidenceRef);
     }
+    const rStep = ownsCredit ? s.rewardStep : s.trace.length;
     if (res.stop) {
       s.stopExploration = true;
-      s.w10.rewardTotal += reward.observe({kind: 'left-app', step: s.trace.length, source: 'driver'});
+      emit({kind: 'left-app', step: rStep, source: 'driver'});
       return {after: {...before, rawLabels: []}, changed: false, defects, stop: true};
     }
+    // API operations seen by the driver's network tap during the action (method + path shape only).
+    for (const op of res.apiOps ?? []) {
+      if (emit({kind: 'new-api-op-run', step: rStep, source: 'network-tap', key: `${op.method} ${op.pathShape}`}) > 0) s.w10.apiOps++;
+    }
+    const findingsBefore = s.w10.checkFindings;
+    const newStateBefore = s.graph.states.size, newRouteBefore = s.graph.routes.size;
 
     const after = await observe();
     const changed = after.route !== before.route || after.stateId !== before.stateId || after.imeShown !== before.imeShown;
@@ -360,12 +425,15 @@ export function createExploreSession(o: ExploreCoreOptions) {
       latencyMs: Date.now() - stepStartedAtMs, ...(defects.length ? {defects: defects.slice(0, 5)} : {})});
 
     // W10 plug-ins (no-ops in `m9-baseline`).
+    const wStep = ownsCredit ? rStep : s.trace.length;
     world.recordEdge({fromState: before.stateId, toState: after.stateId, actionKey, changed});
-    if (!changed) s.w10.rewardTotal += reward.observe({kind: 'no-change', step: s.trace.length, source: 'driver', key: actionKey});
-    if (res.leftApp) s.w10.rewardTotal += reward.observe({kind: 'left-app', step: s.trace.length, source: 'driver', key: actionKey});
-    for (const d of res.defects ?? []) s.w10.rewardTotal += reward.observe({kind: 'candidate-finding-e0', step: s.trace.length, source: 'driver', key: `${d.defectClass}|${d.signature}`});
-    if (beforeObs && s.lastObservation) applyCheckFindings(checks.act(action, res, beforeObs, s.lastObservation, s.trace.length));
-    if (o.profile !== 'm9-baseline') ranker.credit('L2', actionKey, stepReward({newState: s.graph.stepsSinceNewState === 0, newRoute: s.graph.stepsSinceNewRoute === 0, changed, newFindings: defects.length}));
+    if (!changed) emit({kind: 'no-change', step: wStep, source: 'driver', key: actionKey});
+    if (res.leftApp) emit({kind: 'left-app', step: wStep, source: 'driver', key: actionKey});
+    for (const d of res.defects ?? []) emit({kind: 'candidate-finding-e0', step: wStep, source: 'driver', key: `${d.defectClass}|${d.signature}`});
+    if (beforeObs && s.lastObservation) applyCheckFindings(checks.act(action, res, beforeObs, s.lastObservation, wStep));
+    if (o.profile !== 'm9-baseline' && !ownsCredit) ranker.credit('L2', actionKey, stepReward({newState: s.graph.stepsSinceNewState === 0, newRoute: s.graph.stepsSinceNewRoute === 0, changed, newFindings: defects.length}));
+    human.afterAct?.({changed, newState: s.graph.states.size > newStateBefore, newRoute: s.graph.routes.size > newRouteBefore,
+      newFindings: defects.length + (s.w10.checkFindings - findingsBefore), leftApp: Boolean(res.leftApp), elapsedMs: res.elapsedMs});
 
     return {after, changed, defects};
   }
@@ -517,6 +585,41 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
     bootstrapSucceeded = !isAuthRoute(postBoot.route);
   }
 
+  /**
+   * W10 levels on the rule pick (identity unless the ranker has the level on): L1 picks which frontier cell to head
+   * for when the rule would leave the screen; L2 may replace the pick with a better-ranked untried control; L3 chooses
+   * the text for a typed field (non-secret fields only).
+   */
+  const w10Pick = (cur: WalkerSnapshot, chosen: {action: ExploreStepAction; reason: string; source: ExploreStepRecord['source']}) => {
+    let {action, reason} = chosen;
+    let target = 'actionId' in action ? cur.actions.find(a => a.id === (action as {actionId: string}).actionId) : undefined;
+    let l1: string | undefined;
+    if (RULE_LEAVES_SCREEN.test(reason)) {
+      const hop = frontierHop(graph, cur.stateId, cur.actions, ranker);
+      if (hop) { action = hop.action; target = hop.target; reason = `[L1 frontier ${hop.cell.route}] ${reason}`; l1 = l1KeyFor(hop.cell); s.w10.l1Hops++; }
+    }
+    if (target && ranker.levels.includes('L2')) {
+      const node = graph.states.get(cur.stateId);
+      const candidates = [target, ...cur.actions.filter(a => a !== target && a.enabled && !node?.triedActionKeys.has(a.controlKey))];
+      const best = ranker.rankActions({route: cur.route, stateId: cur.stateId, step: trace.length, seed: input.seed}, candidates)[0];
+      if (best && best !== target) {
+        target = best;
+        action = best.kind === 'textField'
+          ? {kind: 'type', actionId: best.id, label: best.label, center: best.center, ...ruleTextForField(best, {...creds, sampleInputs: cfg.sampleInputs, step: trace.length}), selector: best.selector}
+          : {kind: 'tap', actionId: best.id, label: best.label, center: best.center, selector: best.selector};
+        reason = `[L2 ranked] tap "${best.label}"`;
+        s.w10.l2Overrides++;
+      }
+    }
+    let l3: string | undefined;
+    if (target && action.kind === 'type' && !action.isSecret && ranker.chooseInput) {
+      const pickIn = ranker.chooseInput({route: cur.route, stateId: cur.stateId, step: trace.length, seed: input.seed}, target);
+      if (pickIn) { action = {...action, text: pickIn.text, isSecret: false}; l3 = pickIn.inputClass; s.w10.l3Inputs++; }
+    }
+    s.setNextKeys({L1: l1, L3: l3});
+    return {action, reason, source: chosen.source};
+  };
+
   // Main exploration loop per arm (`rule`, `fast-check`, or `ai`).
   // Hermes frozen-snapshot pattern: capture target MEMORY.md once before the loop so prompt prefixes stay cacheable.
   const targetMemorySnapshot = captureTargetMemorySnapshot(cfg.memoryFile);
@@ -633,6 +736,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
                 });
               }
             }
+            const callsBefore = aiPlanner.stats.calls;
             const s1PickId = await m7.pick({step: trace.length, trigger: gate.trigger, route: cur.route, stateId: cur.stateId, goals, actions: m7Actions, tried: m7Tried, formEntry: gate.trigger === 'form-entry', signal});
             const s1Target = s1PickId ? cur.actions.find(a => a.id === s1PickId) : undefined;
             const plan = s1Target ? systemOnePlan(s1Target) : await aiPlanner.choose({
@@ -658,6 +762,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
               relevantBrdRules,
               somImageDataUrl,
             });
+            s.modelCalls(aiPlanner.stats.calls - callsBefore);
             if (plan.ambiguity) {
               const shot = node?.screenshotRef ?? await maybeSnap(`decision-${cur.route}`, false, {route: cur.route, stateId: cur.stateId, imeShown: cur.imeShown});
               decisionCards.add({
@@ -711,6 +816,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
           triedLinks,
         });
         chosen = {action: rulePick.action, reason: rulePick.reason, source: 'rule'};
+        if (o.profile !== 'm9-baseline') chosen = w10Pick(cur, chosen);
         if (learner) {
           // Candidates: the rule pick plus every untried, enabled, non-text control on this screen.
           const node = graph.states.get(cur.stateId);
@@ -742,5 +848,6 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
   }
 
   await o.plugins.world.flush();
+  s.finishReward();
   return {unauthPrePassExecuted, bootstrapStepsExecuted, bootstrapEndStep, bootstrapSucceeded, exploreStartStep, fastCheckSummary, aiPlanner, m7};
 }
