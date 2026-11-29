@@ -50,6 +50,11 @@ address and the evidence stay in your git-ignored folder.
 D-27 is for agents on the Contabo server only and changes nothing on the Mac; D-28 records your production-ID
 override. Your handoffs `1850`, `1910` and `2035` are answered.
 
+D-29: on the Contabo coordinator the roles `verification` and `explorer` will be `claude:claude-haiku-5-5`
+(not set yet). Roles are coordinator-wide, so a job your worker runs in these roles needs the Claude sign-in file and a
+passing `subscription-probe.ts claude:claude-haiku-5-5` on the Mac too; without them exploration falls back to
+the gateway and a verification step fails with a clear message. Say in your reply whether the Mac has both.
+
 **7. Your STATUS.md** still names the old node (`vmi3696173`) and lists merged PRs as open.
 
 ## Why

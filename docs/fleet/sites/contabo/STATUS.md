@@ -2,15 +2,15 @@
 
 Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines (PROTOCOL.md §3).
 
-- **Updated:** 2026-11-29 07:11 UTC (tenth `contabo` session)
+- **Updated:** 2026-11-29 07:30 UTC (tenth `contabo` session)
 - **Role:** lead of the fleet (D-23). Subagents allowed (D-25). `fedora-lab` has no fleet role.
 - **Release tag deployed:** none. Runtime checkout: `master` `167df80` (coordinator and worker together).
 - **Now:** the control plane runs on this host and **`ta-api` is served on the tailnet**: `https://contabo.tail27ad8b.ts.net` → loopback port 18401, tailnet only, no Funnel. Not yet proven from another node (asked of `mac-lab`). Podman 4.9.3, user `ta-svc` under the 8 CPU / 20 GiB ceiling, six containers on loopback, C4 units active, local worker paired, daily backup with restore check.
-- **Owner decisions this session:** D-26 no tailnet policy for now; D-27 agents on this server may read real tester data, for now, and security findings do not stop the work; D-28 the production iOS bundle ID on `mac-lab`, recorded as reported.
+- **Owner decisions this session:** D-29 Claude Haiku as subscription model here, DeepSeek skipped; D-26 no tailnet policy for now; D-27 agents on this server may read real tester data, for now, and security findings do not stop the work; D-28 the production iOS bundle ID on `mac-lab`, recorded as reported.
 - **Waiting for the owner:**
-  1. Merge this session's PR (decisions, handoff answers, the Mac's instructions). It changes safety-rule texts on your words, so it is left for you (AGENT.md §4a rule 7).
-  2. Pair the Mac worker (README.md §4) when `mac-lab` has passed M4.1: make the code here with `sudo -iu ta-svc bash -c 'cd ~/testingagent && bin/testingagent worker pair-code'`, type it on the Mac.
-  3. Model provider credentials on this coordinator (README.md §4), when model-backed runs are wanted here.
+  1. Merge PR #30 (decisions D-26 to D-29, handoff answers, the Mac's instructions).
+  2. For Claude Haiku as `verification` and `explorer` model (D-29), in your own terminal on this host: the AppArmor profile for `bwrap` (the permission check refused it to the agent); the Claude sign-in file for `ta-svc` from `claude setup-token`; the OpenRouter key with `scripts/set-provider-key.py openrouter` (optional: `gemini`, `explabs`). Then tell the agent: it runs the admission probe, replaces the stale default role models and sets the two roles. DeepSeek is skipped (D-29).
+  3. Pair the Mac worker (README.md §4) when `mac-lab` has passed M4.1.
   4. Yes or no: a pinned older Compose in `ta-svc`'s home, to stop the container recreation on every restart. Recommended: yes.
 - **Open PRs:** this session's PR only. #12 to #28 are merged.
 - **Next for this site:**

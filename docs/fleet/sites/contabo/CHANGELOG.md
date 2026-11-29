@@ -81,3 +81,23 @@ Written before the change. The owner, 2026-11-29: "https has been enabled along 
   - Step 3, 07:02–07:04 UTC: `scripts/linux-service.sh restart`; both units active. The coordinator image was rebuilt and all six containers were recreated (known defect); `/health` answered 200 again at 07:04. Checked on the new build: the coordinator has the tailnet origin and the allowed-origin list (#17); `/metrics` has 15 metric families (was 2 with a help line); the local worker reports `site: contabo` and its `tools`.
   - Step 4, 07:04 UTC: `tailscale serve` on, "tailnet only"; Funnel off. The node holds a certificate for its tailnet name. **Not proven from here:** a request through the tailnet name. From this host itself a connection to that name reaches staging's web server, which listens on every address, so only another tailnet node can prove it (asked of `mac-lab`).
   - Staging check at 07:10 UTC: 6 URLs, 180 requests, 0 non-2xx, medians 50–72 ms, p95 89–220 ms (baseline 42–50 ms, 74–203 ms). The medians are above the baseline; the host load at that time came mostly from staging's own processes (TestingAgent used about half a core). Same 22 staging containers; `docker`, `containerd` and `t3code` have the same start times as before.
+
+## 2026-11-29 — K2.1 — Claude Haiku as the subscription model for `verification` and `explorer`
+
+Written before the change. The owner, 2026-11-29: "Change the operator from codex to claude haiku for now as it is already connected here. Ask for me for keys here, i'll write in cache. Skip deepseek for now."
+
+- **What, in this order:**
+  1. `apt-get install bubblewrap` with `NEEDRESTART_MODE=l` (1 new package, 0 upgraded, 0 removed in the simulation). The worker runs a subscription CLI only inside this sandbox.
+  2. If the sandbox cannot start for `ta-svc` (Ubuntu 24.04 restricts unprivileged user namespaces): one AppArmor profile for `/usr/bin/bwrap` that allows it, the same way the Podman package does for `podman`.
+  3. A copy of the Claude Code program for `ta-svc` in its own `~/.local/bin` (the one on this host sits in the agent account's home, which `ta-svc` cannot read).
+  4. Role models on this coordinator: `verification` and `explorer` → `claude:claude-haiku-5-5`.
+  5. The owner's steps, not the agent's: the long-lived sign-in file for `ta-svc`, and the provider keys. Then the agent runs the admission probe.
+- **Why:** owner's instruction (D-29). Codex is not installed on this host; Claude is.
+- **Blast radius:** one package, one profile file, one file in `ta-svc`'s home, two settings in TestingAgent's own database. Nothing of staging or T3 is touched. Until the sign-in file exists and the probe has passed, a `verification` step that needs the model fails with a clear message, and exploration falls back to the gateway.
+- **Rollback:** as `ta-svc`: `bin/testingagent models set verification recursive/flint-v1.0:free`; remove the `explorer` role in the dashboard settings; `rm ~/.local/bin/claude`. `sudo apparmor_parser -R /etc/apparmor.d/bwrap && sudo rm /etc/apparmor.d/bwrap` (if step 2 was needed). `sudo apt-get remove --purge bubblewrap`.
+- **Result:**
+  - Step 1, 07:29 UTC: done. `bubblewrap` 0.9.0 installed, 0 upgraded, 0 removed. Same 22 staging containers; `docker`, `containerd` and `t3code` have the same start times.
+  - Step 2: **not done.** The sandbox does not start for `ta-svc` without the profile, as expected. This session's permission check refused the profile; it is the owner's step (STATUS.md).
+  - Step 3, 07:31 UTC: done. `ta-svc` has the Claude Code program, version 2.1.332, in `~/.local/bin`, which is on the worker's `PATH`.
+  - Step 4: **not done.** The coordinator checks every role against the provider catalog when one role is saved, and the default role models of this fresh install are no longer in the catalog. The roles are set after the OpenRouter key is installed and the models are probed.
+  - Step 5: waits for the owner.
