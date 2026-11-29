@@ -5,6 +5,7 @@ import {DeviceTracker, deviceSerialGone} from './android/adb.ts';
 import {iosDevices} from './ios/devices.ts';
 import {assertJobPolicy} from './android/policy.ts';
 import {ENGINES, admitJob} from './engines/index.ts';
+import {registerWorkerScenarioDrivers} from './engines/scenario/android-driver.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
 import {ENGINE_POLICY, LANES, type EngineResult, type Lane} from '../../contracts/src/index.ts';
@@ -19,6 +20,8 @@ let stopping = false;
 /** One running job per lane: `heavy` (device, builds, SDKs, containers, source) and `light` (browser, HTTP, model analysis). */
 const active = new Map<Lane, {job: any; abort: AbortController; guard: LeaseGuard}>();
 const capabilities = workerCapabilities();
+// W10 X8: device adapters for same-worker `mobile-scenario` jobs (Android; iOS roles run cross-worker).
+registerWorkerScenarioDrivers();
 /** Memory admission per lane (MiB of available memory before a new job is leased). */
 const ADMIT_MIB: Record<Lane, number> = {heavy: Number(process.env.TESTINGAGENT_HEAVY_MIN_MIB || 4096), light: Number(process.env.TESTINGAGENT_LIGHT_MIN_MIB || 1536)};
 /** Engines that talk to the target environment: a declared health path is checked first (down ⇒ blocked, not a product failure). */

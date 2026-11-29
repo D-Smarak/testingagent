@@ -30,12 +30,21 @@ Every text file is scrubbed of full serials, the checkout path and the home fold
 
 ## How the packets drive devices (read this once)
 
-At this commit, the `mobile-explore` engine cannot run the fixture app through the coordinator, for three reasons:
-- no target project declares `internal.testingagent.pilot`;
-- the engine requires a loopback-HTTPS origin and a `flutter-build` identity;
-- the fixture backend is plain HTTP on `127.0.0.1:18490`.
+The fixture now has a target project (`targets/ta-bench-mobile/project.json`: package `internal.testingagent.pilot`,
+lane `local`, origin `http://127.0.0.1:18490`, explorer profile `m9-baseline` by default and `w10` per job). With it,
+`mobile-scenario` jobs can target the fixture through the coordinator (the scenario engine needs no build identity).
+The `mobile-explore` engine still cannot run the fixture through the coordinator, for two reasons that live in files
+this change does not touch:
+- `explore-android-setup.ts` (`loopbackCertificate`) requires a loopback-**HTTPS** origin and pins its certificate in
+  the build identity; the fixture backend is plain HTTP;
+- the engine installs only an APK with a `flutter-build` (or upload) identity whose `origin` and `pinnedSha256` match
+  the environment; the fixture APK is built by the packet with `--dart-define=TA_BENCH_API=…`, not by `flutter-build`
+  (whose overlay and `TA_ORIGIN`/`TA_CERT_SHA256` defines are NepoLive's).
+A safe allowance (accept loopback HTTP only for a project whose every flavor is `internal.testingagent.pilot`, with the
+APK sha256 still pinned) belongs in `explore-android-setup.ts` and `build.ts`; it is left to the owner of those files.
 
-So the packets run in **direct mode**. They use the real core loop (`explore-core.ts`), the real Android driver
+So the explore packets run in **direct mode**; P4's scenario runs call the scenario engine (`runScenarioJob`) with the
+registered Android scenario driver, exactly as a worker does, minus the coordinator lease. They use the real core loop (`explore-core.ts`), the real Android driver
 (`AndroidExploreDriver` over `DeviceBroker`, with the same command allowlist), and the real passes and report. The
 Android setup follows `explore-android-setup.ts` step for step, without the APK identity check.
 
@@ -84,11 +93,11 @@ device. P0–P3, P5 and P8 use the first chosen device, P6 uses all of them, and
 | 0 | `preflight --expect-sha $SHA` | host, commit, tools, doctor, devices, grants, floors (≥ 40 GB SSD, ≥ 6 GiB RAM before a virtual device), capabilities | 1–2 min |
 | 1 | `P0 --expect-sha $SHA` | first fixture build (shared by later packets of the same commit), then two m9-baseline runs with the same seed | 20–30 min |
 | 2 | `P1 --expect-sha $SHA` | status-bar crop, error screen (planted vs clean), sign-in failure → `blocked`, no argument-route jumps, screenshot/route pairing | 25–40 min |
-| 3 | `P8 --expect-sha $SHA` | bridge extensions with the new pin, crash classifier on a clean run, one learning on/off pair | 20–30 min |
+| 3 | `P8 --expect-sha $SHA` | bridge extensions with the new pin, crash classifier on a clean run and on the diagnostic build (crash, freeze), one learning on/off pair | 25–35 min |
 | 4 | `P2 --expect-sha $SHA` | w10 vs m9-baseline, 5 seeds per arm, 10-minute slots | ≈ 2 h |
 | 5 | `P3 --expect-sha $SHA` | learner off/on, 5 seeds per arm, 6-minute slots | ≈ 1 h 10 min |
 | 6 | `P5 --expect-sha $SHA` | realism gate per device; realism-only plants, case on (planted) vs the clean build, 5 paired seeds | 1–2 h |
-| 7 | `P4 --expect-sha $SHA` | scenario capability checks (device part blocked today) | 2 min |
+| 7 | `P4 --expect-sha $SHA` | scenario checks, then 4 fixture scenarios × 3 clean restores on 2 phones | 40–60 min |
 | 8 | `P7 --expect-sha $SHA` | B3/I4 prerequisites (blocked today) | 1 min |
 | 9 | `P6 --expect-sha $SHA` | 2 h unattended soak on every granted phone | 2 h 10 min |
 | 10 | `bundle` | tar every run, print the sha256 | 1 min |
@@ -114,13 +123,13 @@ the full compiler output in `logs/fixture-<step>.log`. Send the summary line and
 | preflight | host floors, commit, tools, grants, bench pins (Suite C/D sha256), bridge pin | worker running, a missing grant or tool |
 | P0 | m9-baseline determinism on a real phone (S1 support) | the pre-split comparison is optional (`--baseline-trace`) |
 | P1 | the X0.2 fixes on a phone: crop, error screen, sign-in failure → `blocked`, no argument-route jumps, screenshot pairing | ffmpeg missing (crop); emulators are not cropped (SKIP) |
-| P2 | fixture route counts per arm, ratio of medians with a 95% interval (R1-style; a 10-minute slot is not R1) | `w10-not-wired` until the w10 plug-ins merge (`--force` runs anyway); the NepoLive half (R2) needs the qa-clone forward or a local stack, a NepoLive build job and grants. The NepoLive runs are coordinator jobs created from Contabo |
+| P2 | fixture route counts per arm, ratio of medians with a 95% interval (R1-style; a 10-minute slot is not R1); each arm's findings scored by the frozen Suite C matcher (`p2.clean-findings`: no E2+ finding on the clean build, B2-style) | `w10-not-wired` until the w10 plug-ins merge (`--force` runs anyway); the NepoLive half (R2) needs the qa-clone forward or a local stack, a NepoLive build job and grants. The NepoLive runs are coordinator jobs created from Contabo |
 | P3 | learner on/off on the fixture, with the interval, whatever it shows | the NepoLive half (I6), as for P2 |
-| P4 | scenario documents validate; two-device availability | no Android scenario driver adapter (`driver-unavailable`); no scenarios written for the fixture app's routes; no fixture project on the coordinator; iOS scenario driver |
-| P5 | the realism gate per device (OD-12: in-app lifecycle signal on phones, never Home or app-switch); case-on detection of the realism-only open plants and no realism-caused finding on the clean build (H2 on-arm, H3) | the case-off arm: realism is not invoked from the explore loop, and there is no frozen Suite C finding matcher. H2 also counts held-out plants, which are scored only at G10-code |
+| P4 | scenario documents validate; the Android scenario driver is registered at worker start; 4 fixture scenarios (`fixtures/ta-bench-mobile/scenarios/`: message delivery/order/read, follow counts, gift/wallet split, last-item race) run on 2 granted phones, 3 clean restores each (M2-style), backend expectations through the reviewed fixture probes; no cross-device finding on those clean runs by the frozen Suite D matcher (M1 clean half) | iOS roles: cross-worker only (a companion session job), needs a fixture iOS grant and the project registered on Contabo; NepoLive scenarios need the qa-clone forward; the same scenarios as coordinator jobs end `blocked` (backend expectations not evaluated) until a worker has a probe client for the project, and need the fixture accounts (with a synthetic phone) in OpenBao |
+| P5 | the realism gate per device (OD-12: in-app lifecycle signal on phones, never Home or app-switch); case-on detection of the realism-only open plants and no realism-caused finding on the clean build (H2 on-arm, H3); the case failures matched to plants by the frozen Suite C matcher (`p5.matcher-on`, E0/E1) | the case-off arm: realism is not invoked from the explore loop. H2 also counts held-out plants, which are scored only at G10-code |
 | P6 | 2 h unattended on every granted phone: slot outcome classes, memory growth, recovery events, reverse mappings released (A3) | the coordinator half of "no orphaned lease" (direct mode takes no lease) |
 | P7 | the B3 bug list exists | a synthetic NepoLive lane, a NepoLive package and grant, a model sign-in, and the plain-agent arm (not implemented) |
-| P8 | bridge extensions on a device with the new pin; no false crash on a clean run; one learning on/off pair | a real crash: no open fixture plant crashes the app, and the NepoLive repro needs a synthetic lane |
+| P8 | bridge extensions on a device with the new pin; no false crash on a clean run; one learning on/off pair; the crash classifier on a real uncaught Dart error (`p8.crash-real`, diagnostics-only plant X01 in a separate diagnostic build); the hang classifier on a 12 s UI freeze (`p8.hang`, X02) | `p8.hang` reports BLOCKED `no-system-anr` when the build's Flutter engine keeps Dart off the Android main thread (no ANR can exist; the classifier must then say none); the NepoLive crash repro needs a synthetic lane |
 
 ## What to send back
 
@@ -145,4 +154,6 @@ the full compiler output in `logs/fixture-<step>.log`. Send the summary line and
 - Never run a packet while the worker is running. Never run two packets at once on the same phone.
 - Never boot an AVD or a simulator with less than 6 GiB of available memory. Never boot more than one virtual device.
 - Never put full serials, grant files, tester data or raw logs into git or a handoff.
-- Never open the held-out ground truth or the held-out branch. The packets read only `ground-truth.json`.
+- Never open the held-out ground truth or the held-out branch. The packets read only `ground-truth.json`. The held-out
+  set is scored once, at G10-code, by `scripts/ta-bench/suite-cd.ts --heldout <path>` (pin-checked, lock-protected).
+- Never install the diagnostic build (`pilot-diagnostic.apk`, diagnostics-only plants) for anything but P8.

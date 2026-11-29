@@ -22,4 +22,14 @@ void main() {
     expect(Plants.parse('all'), kClientPlants.toSet());
     expect(() => Plants.parse('rm -rf'), throwsArgumentError);
   });
+
+  test('diagnostics-only plants are never part of all and must be named', () {
+    for (final id in kDiagnosticPlants) {
+      expect(kClientPlants.contains(id), isFalse);
+      expect(Plants.parse('all').contains(id), isFalse);
+      expect(Plants.parse(id), <String>{id});
+    }
+    expect(Plants.parse('all,TBM-X01'), <String>{...kClientPlants, 'TBM-X01'});
+    expect(() => Plants.parse('TBM-X1'), throwsArgumentError);
+  });
 }

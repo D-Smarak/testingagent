@@ -1,10 +1,12 @@
 // W10 X8.1 — what the code at this commit can and cannot do, detected (never assumed). A packet whose proof needs a
 // missing piece reports BLOCKED with that piece named instead of pretending.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {repoRoot} from './host.ts';
 import {FIXTURE_PACKAGE, fixtureRoutes, routeMatchesPattern} from './policy.ts';
 
+const sha256 = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const read = (rel: string) => { try { return fs.readFileSync(path.join(repoRoot, rel), 'utf8'); } catch { return ''; } };
 
 export type Capabilities = {
@@ -14,9 +16,11 @@ export type Capabilities = {
   exploreEngineNeedsHttps: boolean;
   /** `w10` resolves to at least one non-default plug-in (else the w10 arm equals the frozen baseline). */
   w10Plugins: {wired: boolean; nonDefault: string[]};
-  /** Scenario driver adapters registered (`registerScenarioDriver`). */
+  /** Scenario driver adapters registered (`registerScenarioDriver`), including the ones the worker registers at start. */
   scenarioDrivers: string[];
   scenarioDriverProbe: 'full-engine-registry' | 'scenario-module-only';
+  /** The worker start (`packages/worker/src/index.ts`) registers its scenario adapters (`registerWorkerScenarioDrivers`). */
+  workerRegistersScenarioDrivers: boolean;
   /** The realism catalogue is invoked from the explore loop or its passes. */
   realismInLoop: boolean;
   /** A frozen finding matcher for Suite C/D (fixture) ground truth exists. */
@@ -53,13 +57,20 @@ export async function detectCapabilities(opts: {fullRegistry: boolean}): Promise
   // 4. Scenario drivers. The full engine registry is slow to import (~10 s); dry runs probe the scenario module only.
   if (opts.fullRegistry) await import('../../packages/worker/src/engines/index.ts');
   const scen = await import('../../packages/worker/src/engines/scenario/index.ts');
+  // The worker registers its adapters at start; do what it does (and only if it does), then list them.
+  const workerRegistersScenarioDrivers = /^\s*registerWorkerScenarioDrivers\(\);/m.test(read('packages/worker/src/index.ts'));
+  if (workerRegistersScenarioDrivers) (await import('../../packages/worker/src/engines/scenario/android-driver.ts')).registerWorkerScenarioDrivers();
   const scenarioDrivers = scen.scenarioDriverPlatforms();
   // 5. Realism wired into the loop.
   const loopSrc = ['explore-core.ts', 'explore-passes.ts', 'explore-android-setup.ts', 'explore-driver.ts'].map(f => read('packages/worker/src/engines/flutter/' + f)).join('\n');
   const realismInLoop = /from '\.\/realism(?:\/index)?\.ts'|runRealismCase/.test(loopSrc);
   // 6. Suite C/D matcher and the plain agent arm.
   const bench = fs.existsSync(path.join(repoRoot, 'scripts/ta-bench')) ? fs.readdirSync(path.join(repoRoot, 'scripts/ta-bench')).filter(f => f.endsWith('.ts')).map(f => read('scripts/ta-bench/' + f)).join('\n') : '';
-  const suiteCMatcher = /ta-bench-mobile\/ground-truth\.json/.test(bench) && /function match/.test(bench);
+  // The frozen Suite C/D matcher: `scripts/ta-bench/suite-cd.ts`, its sha256 pinned in the manifest (Suites C and D).
+  const manifest = (() => { try { return JSON.parse(read('scripts/ta-bench/manifest.json')); } catch { return {}; } })();
+  const pin = manifest?.suites?.C?.matcher;
+  const suiteCMatcher = (/ta-bench-mobile\/ground-truth\.json/.test(bench) && /function match/.test(bench))
+    || (!!pin?.file && fs.existsSync(path.join(repoRoot, pin.file)) && sha256(path.join(repoRoot, pin.file)) === pin.sha256 && manifest.suites.D?.matcher?.sha256 === pin.sha256);
   const plainAgentArm = /plain[- ]agent|plainAgent/i.test(read('packages/worker/src/gym/arms.ts'));
   // 7. Fixture scenarios: every `goto` route must exist in the fixture route table.
   const contracts = await import('../../packages/contracts/src/index.ts');
@@ -77,7 +88,7 @@ export async function detectCapabilities(opts: {fullRegistry: boolean}): Promise
   }
   return {
     fixtureProject, exploreEngineNeedsHttps, w10Plugins: {wired: nonDefault.length > 0, nonDefault},
-    scenarioDrivers, scenarioDriverProbe: opts.fullRegistry ? 'full-engine-registry' : 'scenario-module-only',
+    scenarioDrivers, scenarioDriverProbe: opts.fullRegistry ? 'full-engine-registry' : 'scenario-module-only', workerRegistersScenarioDrivers,
     realismInLoop, suiteCMatcher, plainAgentArm, fixtureScenarios,
   };
 }

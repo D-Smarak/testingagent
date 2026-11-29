@@ -9,13 +9,13 @@ import path from 'node:path';
 import type {PacketRun} from './evidence.ts';
 import {sha256File} from './evidence.ts';
 import {repoRoot, which} from './host.ts';
-import {FIXTURE_PORT} from './policy.ts';
+import {FIXTURE_PORT, diagnosticPlants} from './policy.ts';
 
 export type FixtureBuild = {
   workDir: string;
   appDir: string;
-  apks: {clean?: string; plants?: string};
-  sha256: {clean?: string; plants?: string; iosSimulator?: string};
+  apks: {clean?: string; plants?: string; diagnostic?: string};
+  sha256: {clean?: string; plants?: string; diagnostic?: string; iosSimulator?: string};
   iosApp?: string;
 };
 
@@ -44,7 +44,7 @@ const dartDefines = (plants?: string) => [`--dart-define=TA_BENCH_API=http://127
  * Build everything the device packets need. Any compiler failure ends the step with BLOCKED and the compiler output
  * saved under `logs/` (the fixture was written without a Flutter SDK; small fixes are expected and easy to report).
  */
-export async function buildFixture(run: PacketRun, sha: string, opts: {ios: boolean; plants: boolean; reuse?: boolean}): Promise<FixtureBuild | undefined> {
+export async function buildFixture(run: PacketRun, sha: string, opts: {ios: boolean; plants: boolean; diagnostic?: boolean; reuse?: boolean}): Promise<FixtureBuild | undefined> {
   if (opts.reuse) {
     const cached = cachedBuild(sha, opts);
     if (cached) {
@@ -84,6 +84,13 @@ export async function buildFixture(run: PacketRun, sha: string, opts: {ios: bool
     out.apks.plants = keep('plants');
     out.sha256.plants = sha256File(out.apks.plants);
   }
+  if (opts.diagnostic) {
+    // Diagnostics-only plants (never in `all`, never scored): the crash and hang triggers for P8.
+    const ids = diagnosticPlants(repoRoot).map(p => p.id);
+    if (!(await step('apk-diagnostic', 'profile APK, diagnostics-only plants', ['build', 'apk', '--profile', ...dartDefines(ids.join(','))]))) return undefined;
+    out.apks.diagnostic = keep('diagnostic');
+    out.sha256.diagnostic = sha256File(out.apks.diagnostic);
+  }
   if (opts.ios) {
     if (process.platform !== 'darwin') {
       run.add({id: 'fixture.ios-sim', title: 'iOS simulator build', status: 'SKIP', reason: 'not-macos'});
@@ -98,11 +105,12 @@ export async function buildFixture(run: PacketRun, sha: string, opts: {ios: bool
 }
 
 /** A build of the same commit made by an earlier packet run (APK hashes re-verified). */
-export function cachedBuild(sha: string, opts: {ios: boolean; plants: boolean}): FixtureBuild | undefined {
+export function cachedBuild(sha: string, opts: {ios: boolean; plants: boolean; diagnostic?: boolean}): FixtureBuild | undefined {
   try {
     const rec = JSON.parse(fs.readFileSync(path.join(fixtureWorkDir(sha), 'fixture-build.json'), 'utf8')) as FixtureBuild & {sha: string};
     if (rec.sha !== sha || !rec.apks.clean || sha256File(rec.apks.clean) !== rec.sha256.clean) return undefined;
     if (opts.plants && (!rec.apks.plants || sha256File(rec.apks.plants) !== rec.sha256.plants)) return undefined;
+    if (opts.diagnostic && (!rec.apks.diagnostic || sha256File(rec.apks.diagnostic) !== rec.sha256.diagnostic)) return undefined;
     if (opts.ios && process.platform === 'darwin' && !(rec.iosApp && fs.existsSync(rec.iosApp))) return undefined;
     return rec;
   } catch {
