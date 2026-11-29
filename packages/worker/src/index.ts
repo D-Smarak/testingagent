@@ -120,9 +120,13 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
       try {
         const logs = await captureCorrelatedLogs(job.environment, job.id, dir, {since: '6h', signal: AbortSignal.timeout(30_000)});
         if (logs?.lines) result.evidence.push(await evidence(logs.file));
-        result.details = {...result.details, correlatedLogLines: logs?.lines ?? 0};
-      } catch (e) {
+        // `unavailable` (a container could not be read) is recorded explicitly so 0 lines is never read as an all-clear.
+        result.details = {...result.details, correlatedLogLines: logs?.lines ?? 0, correlatedLogStatus: logs?.status ?? 'not-configured',
+          ...(logs?.failures.length ? {correlatedLogFailures: logs.failures} : {})};
+      } catch (e: any) {
         console.error('Correlated log capture failed:', safeText(String(e)).slice(0, 200));
+        result.details = {...result.details, correlatedLogStatus: 'unavailable',
+          correlatedLogFailures: [{container: '*', reason: `capture failed (${String(e?.code ?? e?.name ?? 'Error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40)})`}]};
       }
     }
     const pending: any[] = [];

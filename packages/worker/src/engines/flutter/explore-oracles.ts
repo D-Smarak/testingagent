@@ -5,11 +5,11 @@ import {
   type MobileOracleSpec,
   type OwnerDecisionCard,
 } from '../../../../contracts/src/index.ts';
-import {run} from '../../runtime.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
 import {TargetClient} from '../../shared/http-client.ts';
 import {Mailpit} from '../../shared/mailpit.ts';
 import {redactText} from '../../shared/redact.ts';
+import {logReadStatus, readContainerLogs, type LogReadFailure, type LogReadStatus, type LogRunner} from '../../shared/logs.ts';
 import {signIn} from '../api/auth.ts';
 import {liveOperations} from '../api/common.ts';
 import {normalizeRoute, routePatternMatches, type ExploreStepRecord} from './explore-graph.ts';
@@ -44,6 +44,11 @@ export type CorrelatedTrafficReport = {
   clientErrors: CorrelatedRequest[];
   requestTimestampsMs: number[];
   sampleLines: string[];
+  /**
+   * Whether the backend logs were actually read. `unavailable` means at least one declared container could not be
+   * read (reason: exit code or error class only): an empty finding list is then NOT an all-clear.
+   */
+  backendLogs: {status: LogReadStatus; engine?: 'podman' | 'docker'; failures?: LogReadFailure[]};
 };
 
 export type AttributedFlutterException = {
@@ -189,7 +194,7 @@ export function analyzeCorrelatedRequests(
   requests: CorrelatedRequest[],
   liveOps: ApiOpTemplate[],
   opts: {pollingCutoffMs?: number} = {},
-): Omit<CorrelatedTrafficReport, 'runId' | 'sampleLines'> {
+): Omit<CorrelatedTrafficReport, 'runId' | 'sampleLines' | 'backendLogs'> {
   const uniqueOps = new Set<string>();
   const serverErrors: CorrelatedRequest[] = [];
   const clientErrors: CorrelatedRequest[] = [];
@@ -407,20 +412,19 @@ export async function collectCorrelatedApiTraffic(opts: {
   liveOps: ApiOpTemplate[];
   pollingCutoffMs?: number;
   signal?: AbortSignal;
+  runner?: LogRunner;
 }): Promise<CorrelatedTrafficReport> {
   const source = opts.env?.config?.logs;
   const requests: CorrelatedRequest[] = [];
   const sampleLines: string[] = [];
+  let backendLogs: CorrelatedTrafficReport['backendLogs'] = {status: 'not-configured'};
   if (source?.kind === 'container' && /^[a-f0-9-]{36}$/i.test(opts.appRunId)) {
-    const engine = source.engine === 'docker' ? 'docker' : 'podman';
-    for (const name of (source.containers ?? []).slice(0, 10)) {
-      if (!/^[a-zA-Z0-9_.-]+$/.test(name)) continue;
-      const r = await run(engine, ['logs', '--since', opts.sinceIso, name], {timeout: 20_000, signal: opts.signal}).catch(() => undefined);
-      if (!r) continue;
-      const parsed = parseCorrelatedAccessLines(r.stdout + '\n' + r.stderr, opts.appRunId, name);
+    const {engine, failures} = await readContainerLogs(source, opts.sinceIso, (name, text) => {
+      const parsed = parseCorrelatedAccessLines(text, opts.appRunId, name);
       requests.push(...parsed.requests);
       sampleLines.push(...parsed.matchedLines);
-    }
+    }, {timeoutMs: 20_000, signal: opts.signal, runner: opts.runner});
+    backendLogs = {status: logReadStatus(failures, sampleLines.length), engine, ...(failures.length ? {failures} : {})};
   }
 
   const analysis = analyzeCorrelatedRequests(requests, opts.liveOps, {pollingCutoffMs: opts.pollingCutoffMs});
@@ -428,6 +432,7 @@ export async function collectCorrelatedApiTraffic(opts: {
     runId: opts.appRunId,
     ...analysis,
     sampleLines: sampleLines.slice(-400),
+    backendLogs,
   };
 }
 

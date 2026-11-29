@@ -2158,6 +2158,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         pollingStorms: traffic.pollingStorms,
         slowEndpoints: traffic.slowEndpoints,
         duplicateBursts: traffic.duplicateBursts,
+        backendLogs: traffic.backendLogs,
       },
       observation: {
         bridgeSnapshots,
@@ -2218,13 +2219,18 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     }
 
     const failed = allAssertions.some(a => a.status === 'failed');
+    // Unreadable backend logs mean the backend oracles were not evaluated: never a pass, never a product defect.
+    const backendLogsRead = traffic.backendLogs.status !== 'unavailable';
     return {
-      status: failed ? 'failed' as const : diagnosticsComplete ? 'passed' as const : 'blocked' as const,
+      status: failed ? 'failed' as const : diagnosticsComplete && backendLogsRead ? 'passed' as const : 'blocked' as const,
       summary: failed
         ? `Mobile exploration (${input.strategy}) found ${allAssertions.length} confirmed defect(s) across ${routes.length} routes and ${graph.states.size} abstract states`
-        : diagnosticsComplete
-          ? `Mobile exploration (${input.strategy}) completed: ${routes.length} routes, ${graph.states.size} abstract states, ${traffic.uniqueApiOps.length} API ops, ${cards.length} decision card(s)`
-          : 'Mobile exploration diagnostics are incomplete',
+        : !diagnosticsComplete
+          ? 'Mobile exploration diagnostics are incomplete'
+          : backendLogsRead
+            ? `Mobile exploration (${input.strategy}) completed: ${routes.length} routes, ${graph.states.size} abstract states, ${traffic.uniqueApiOps.length} API ops, ${cards.length} decision card(s)`
+            : 'Mobile exploration diagnostics are incomplete: correlated backend logs unavailable (' +
+              (traffic.backendLogs.failures ?? []).slice(0, 3).map(f => `${f.container}: ${f.reason}`).join(', ') + ')',
       evidence: [...capturedEvidence, ...shots],
       assertions: allAssertions,
       coverage,
