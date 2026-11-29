@@ -2,32 +2,27 @@
 
 Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines (PROTOCOL.md §3).
 
-- **Updated:** 2026-11-28 20:36 UTC (ninth `contabo` session)
+- **Updated:** 2026-11-29 07:30 UTC (tenth `contabo` session)
 - **Role:** lead of the fleet (D-23). Subagents allowed (D-25). `fedora-lab` has no fleet role.
-- **Release tag deployed:** none. Runtime checkout: `master` `7bef53f`.
-- **Now:** the control plane runs on this host (K2.1, ahead of G1 on the owner's word, D-24): Podman 4.9.3, user `ta-svc` under the 8 CPU / 20 GiB ceiling, six containers on loopback, C4 units active, local worker paired. Daily backup with restore check is on (K2.2). **`ta-api` is not live on the tailnet yet.**
+- **Release tag deployed:** none. Runtime checkout: `master` `167df80` (coordinator and worker together).
+- **Now:** the control plane runs on this host and **`ta-api` is served on the tailnet**: `https://contabo.tail27ad8b.ts.net` → loopback port 18401, tailnet only, no Funnel. Not yet proven from another node (asked of `mac-lab`). Podman 4.9.3, user `ta-svc` under the 8 CPU / 20 GiB ceiling, six containers on loopback, C4 units active, local worker paired, daily backup with restore check.
+- **Owner decisions this session:** D-29 Claude Haiku as subscription model here, DeepSeek skipped; D-26 no tailnet policy for now; D-27 agents on this server may read real tester data, for now, and security findings do not stop the work; D-28 the production iOS bundle ID on `mac-lab`, recorded as reported.
 - **Waiting for the owner:**
-  1. Enable Tailscale Serve for the tailnet (admin console). Then this site runs `tailscale serve` for port 443.
-  2. Merge the open PRs. This session's permission check refuses merges by the agent, although D-20 allows them.
-  3. Pair the Mac worker (README.md §4), once 1 is done and `mac-lab` has passed M4.1.
-  4. Model provider credentials on this coordinator (README.md §4), when model-backed runs are wanted here.
-  5. Decide: a pinned older Compose in `ta-svc`'s home, to stop the container recreation (infra/linux/README.md). The permission check refused the download.
-  6. Put off by the owner (D-24): the tailnet policy and tags (O1.1). K1.1 waits; G1 stays open.
-- **Open PRs (all from this site):**
-  - #18 K2.1, K2.2, lead role, contracts v1.4, D-24, D-25, ENHANCEMENTS.md, handoffs. Label `contract`.
-  - #17 coordinator origins reach compose (needed before the dashboard works from the tailnet).
-  - #19 pipeline metrics. #21 backend log reads. #22 mobile run ID (stacked on #21).
-  - Drafts: #20 crash and ANR detection (needs a device run by `mac-lab`); #23 infrastructure failures as `blocked` (changes when incidents open: needs the owner's yes).
-  - Draft #24: C2 fleet lease routing. Unit tests pass; **the SQL and the integration suite have not run against a database**, so it must not merge yet.
+  1. Merge PR #30 (decisions D-26 to D-29, handoff answers, the Mac's instructions).
+  2. For Claude Haiku as `verification` and `explorer` model (D-29), in your own terminal on this host: the AppArmor profile for `bwrap` (the permission check refused it to the agent); the Claude sign-in file for `ta-svc` from `claude setup-token`; the OpenRouter key with `scripts/set-provider-key.py openrouter` (optional: `gemini`, `explabs`). Then tell the agent: it runs the admission probe, replaces the stale default role models and sets the two roles. DeepSeek is skipped (D-29).
+  3. Pair the Mac worker (README.md §4) when `mac-lab` has passed M4.1.
+  4. Yes or no: a pinned older Compose in `ta-svc`'s home, to stop the container recreation on every restart. Recommended: yes.
+- **Open PRs:** this session's PR only. #12 to #28 are merged.
 - **Next for this site:**
-  1. After #17 is on `master`: move the runtime checkout, restart the stack, check the coordinator's origin.
-  2. After Serve is enabled: `tailscale serve`, write "ta-api is live" here, check the Mac's join in `worker status --fleet`.
-  3. Lead tasks, in order: F1.2 (asked `mac-lab` to scan from the Mac); run the integration suite for C2 (#24) inside the `ta-svc` ceiling; C3, C1; then F2.1 (first release tag).
-  4. ENHANCEMENTS.md rows 8, 11 and 16 next; rows 9, 10, 12 with `mac-lab` once a phone run is possible.
-  5. K3.1 (`qa-clone`): unblocked by K2.1; needs the staging commits cloned locally (D-17).
-- **Known defects (infra/linux/README.md):** every `up` recreates all containers on Podman 4.9.3 (about 40 s without the API; volumes kept); C4 is not proven across a reboot (needs a maintenance window: a reboot stops staging).
+  1. Confirm the Mac's join in `worker status --fleet`; write the tailnet proof here when `mac-lab` reports it.
+  2. F1.2: take the result of scan run 4 from `mac-lab`. Run 3: five expected ports open, 400 ports unverified.
+  3. Lead tasks, in order: C3, C1 (W2), then F2.1 (first release tag; all checks passed on `167df80` on the Fedora workstation).
+  4. K3.1 (`qa-clone`): needs the staging commits cloned locally (D-17). Then K3.2, F3.1 (set `hostSite` for routing), K3.3.
+  5. ENHANCEMENTS.md rows 8, 11 and 16; rows 9, 10, 12 with `mac-lab` once a phone run is possible.
+- **Not proven:** the C4 units across a reboot (a reboot stops staging; needs a maintenance window); the crash classifier (#20) and the C6 Android changes on a device; the TLA+ lease spec (not model-checked).
+- **Known defect (infra/linux/README.md):** every `up` recreates all containers on Podman 4.9.3 (about 2 minutes with an image rebuild, 40 s without; volumes kept).
 - **Staging baseline (use for every later check):** 6 URLs, 30 requests each, 0 non-2xx, medians 42–50 ms, p95 74–203 ms. Script: `infra/fleet/contabo/staging-baseline.sh`.
-- **Last verified:** 2026-11-28 19:58 UTC, after K2.1: 180 requests, 0 non-2xx, medians 38–48 ms, p95 64–116 ms; staging containers and service PIDs unchanged.
-- **GCP region (D-14):** `asia-south1`. **Tailnet:** `contabo.tail27ad8b.ts.net`, no tag, no serve configuration.
-- **Open handoffs sent:** to `mac-lab`: `…2002-…-join-and-enhancements.md` (M4.1, join steps, device notes, proof of #20, the F1.2 scan).
-- **Handoffs to this site:** `…1939-…-lead-handover.md`: done. From `mac-lab` to the former lead, now mine: `…1850-…-ios-od3-and-findings.md` (answered in #14; flip when #12 is merged) and `…1910-…-ios-prod-id-override.md` (in #15, **not answered**: it asks to change never-list items; that needs the owner's words in DECISIONS.md first).
+- **Last verified:** 2026-11-29 07:10 UTC, after the upgrade and `tailscale serve`: 180 requests, 0 non-2xx, medians 50–72 ms, p95 89–220 ms; staging containers and service start times unchanged.
+- **GCP region (D-14):** `asia-south1`. **Tailnet:** `contabo.tail27ad8b.ts.net`, no tag, serve on 443.
+- **Open handoffs sent:** to `mac-lab`: `20261129-0711-…-wrap-up-join.md` (update, tailnet proof, M4.1 and join, scan run 4, device proofs) and the older `20261128-2002-…`.
+- **Handoffs to this site:** all answered (`…0651`, `…2130`, and as lead `…1850`, `…1910`, `…2035`).

@@ -8,7 +8,7 @@ This is the plan every agent follows. It says **what** happens, **in which order
 | Gate | Status | Date | Evidence |
 |---|---|---|---|
 | G0 Baseline + discovery | **passed** | 2026-11-28 | Reports: PRs #3, #5. Contracts: PR #8. Owner answered the open findings (D-15 to D-21) and took the rest as read. |
-| G1 Private network | open | | The owner put O1.1 off; K2.1 went ahead on the owner's word (D-24). F1.2 has no reliable scan yet. |
+| G1 Private network | open | | The owner wants no tailnet policy for now (D-24, D-26); the setup goes ahead without it. F1.2: scan run 3 saw only the five expected ports but could not verify 400 ports; run 4 is asked of `mac-lab`. |
 | G2 Core + control plane | open | | |
 | G3 `qa-clone` | open | | |
 | G4 Mac device lab (Android) | open | | |

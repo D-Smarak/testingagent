@@ -101,7 +101,7 @@ only after the owning site agrees in the PR. A contract change always goes throu
 
 ## 6. Data handling
 
-- **Class 1 data never enters an agent's context.** Claude Code and every other agent is a hosted model that the owner has not approved for tester data (only DeepSeek, inside TestingAgent's gateway, is; D-13). So you never read, print or paste real tester data: staging database rows, messages, media, user lists, emails, phone numbers, raw staging logs, raw live Sentry events. Work with counts, schemas, health endpoints, metrics and synthetic events. If a command could print such data, pipe it through `wc -l`, `head -c 0` or a field filter first.
+- **Class 1 data never enters an agent's context.** Claude Code and every other agent is a hosted model that the owner has not approved for tester data (only DeepSeek, inside TestingAgent's gateway, is; D-13). So you never read, print or paste real tester data: staging database rows, messages, media, user lists, emails, phone numbers, raw staging logs, raw live Sentry events. Work with counts, schemas, health endpoints, metrics and synthetic events. If a command could print such data, pipe it through `wc -l`, `head -c 0` or a field filter first. **Exceptions on the owner's word, for now:** agents running on the Contabo server may read it (DECISIONS.md D-27); `mac-lab`, for the iOS app of D-28. Such data still never goes into git, a PR or a handoff.
 - **Secrets are never printed.** Do not run `bin/testingagent auth`, `env`/`printenv` inside app containers, unformatted `docker|podman inspect` (it prints environment variables), `docker|podman compose config` to the terminal, `cat` of `.env*`, `.secrets/*`, key or token files, or `ps` with full command lines (`ps -eo user,pid,comm` is fine). Use `--format` filters that cannot include environment variables.
 - If a secret or tester data reaches your output by accident: stop, do not repeat it, tell the owner what and where (not the value), and recommend rotating it. Record the incident in your CHANGELOG without the value.
 
@@ -125,9 +125,9 @@ Applies to every change on Contabo, the Mac mini and the GCP VMs:
 
 ## 9. Never-list (no autonomy level overrides these)
 
-1. No production execution, no production app (`com.nepolive.nepo_live`), no production iOS bundle ID. `productionEnabled` stays `false`.
+1. No production execution, no production app (`com.nepolive.nepo_live`), no production iOS bundle ID (owner's exception for `mac-lab`: D-28). `productionEnabled` stays `false`.
 2. Never print or read secret values (§6).
-3. Never bring Class 1 data into any model context, including your own (§6).
+3. Never bring Class 1 data into any model context, including your own (§6). Owner's exceptions, for now: D-27 (agents on Contabo), D-28 (`mac-lab`, iOS).
 4. Never mutate or delete `staging-live` data, configuration or containers, except in a change the owner explicitly asked for. TestingAgent sends `staging-live` only what CONTRACTS.md §4 allows.
 5. Never copy staging configuration, env files, data or backups into `qa-clone`, TestingAgent or any other place.
 6. Never open a public listener beyond the public surface in CONTRACTS.md §5.

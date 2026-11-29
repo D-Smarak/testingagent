@@ -39,7 +39,7 @@ volumes, databases, env files, compose files, deploy scripts and cron jobs; T3's
 the NepoLive team's repositories; other users' home directories.
 
 You may **observe** staging: container names, images, ports, resource usage, health endpoints, Git commit
-SHAs of deployed checkouts. You may not read its data or logs (they are Class 1).
+SHAs of deployed checkouts. Its data and logs are Class 1. Since 2026-11-29 the owner allows agents on this server to read them, for now (D-27): reading only, for the work at hand, and never into git, a PR or a handoff. Tell every subagent the same. Security findings go to the git-ignored report folder; they do not stop the work (D-27).
 
 ## 3. Pre-flight (stop and ask the owner if any is missing)
 

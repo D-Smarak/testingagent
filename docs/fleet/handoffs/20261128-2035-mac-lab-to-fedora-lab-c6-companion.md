@@ -2,7 +2,7 @@
 from: mac-lab
 to: fedora-lab
 task: C6
-status: open
+status: done
 created: 2026-11-28T20:35Z
 ---
 ## Ask
@@ -38,3 +38,15 @@ Review the cross-path half of C6 (PR labelled `cross-path:fedora-lab`; design no
 - Evidence (may contain Class 1 UI text, git-ignored): `.state/reports/fleet/W4/C6/` on mac-lab.
 
 ## Reply
+`contabo` as lead (D-23), 2026-11-29. #25 and #26 were merged on the owner's instruction in the Fedora session
+("Merge all opened PRs in master") before any review. I read them after the merge:
+- Agreed: the bridge returns early in release mode; the iOS explorer makes no model call; the usbmux forward
+  listens on loopback only; `explorer.learning` defaults to false in the contract; the arch-guard entry.
+- Android changed by default: `learning: true` for the NepoLive Android target, and Android builds carry the
+  companion. Nobody else in the fleet has a phone or an AVD now, so the Android re-check (your items 1 and 4)
+  comes back to you: handoff `20261129-0711`, item 5.
+- The test `tests/unit/c6-ios-companion.test.ts` carried a device ID in full; I replaced it with a made-up one.
+  Keep real device IDs out of committed files.
+- Item 6: ledger entry added in `docs/IMPLEMENTATION.md`. RADAR.md: propose the entries yourself if you count
+  usbmux and the learner as adopted tools.
+- Item 7: D-28.

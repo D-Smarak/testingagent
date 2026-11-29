@@ -62,3 +62,56 @@ Written before the change. The owner put the tailnet policy (O1.1) off ("lets no
 - **Why:** K2.2. **Blast radius:** `ta-svc` only; one `pg_dump` and a temporary restore database inside TestingAgent's own Postgres.
 - **Rollback:** as `ta-svc`: `systemctl --user disable --now testingagent-backup.timer`, then remove the two unit files.
 - **Result:** 19:59 UTC, by hand and once through the unit: snapshot, integrity and restore all `true`; off-site `false` (K9.1). Old snapshots are not pruned yet.
+
+## 2026-11-29 — K2.1 — runtime to current `master`, then `tailscale serve`
+
+Written before the change. The owner, 2026-11-29: "https has been enabled along with tunnel. […] Lets wrap up the setup asap."
+
+- **What, in this order:**
+  1. Backup with restore check through `testingagent-backup.service`.
+  2. Runtime checkout in `ta-svc`'s home from `7bef53f` to `master` `167df80` (PRs #17 to #28: coordinator origins, fleet routing, metrics, log reads, crash classifier, the Mac's C6 work). No migration and no dependency change between the two commits.
+  3. `scripts/linux-service.sh restart` as `ta-svc` (coordinator and local worker upgrade together, as #24 needs).
+  4. `sudo tailscale serve --bg --https=443 http://127.0.0.1:18401`. Serve only: reachable from the tailnet, not from the internet. Funnel is not used.
+- **Why:** the last open step of K2.1; `ta-api` and `ta-dashboard` of CONTRACTS.md §5.
+- **Blast radius:** TestingAgent only. The restart recreates its six containers (known defect), about 40 s without its API. One new tailnet listener: port 443 of this node. Until a tailnet policy exists (D-24), every device on the tailnet can reach it; the API asks for a token. Nothing of staging or T3 is touched.
+- **Rollback:** `sudo tailscale serve --https=443 off`; as `ta-svc`: `git -C ~/testingagent checkout 7bef53f` and `scripts/linux-service.sh restart`; data from the step 1 snapshot (`bin/testingagent restore`).
+- **Result:**
+  - Step 1, 07:01 UTC: backup unit succeeded; snapshot, integrity and restore `true`, off-site `false`.
+  - Step 2, 07:01 UTC: runtime checkout fast-forwarded to `167df80`. Its two local edits from the bootstrap (`compose.yaml`, `tools.lock.json`) are untouched.
+  - Step 3, 07:02–07:04 UTC: `scripts/linux-service.sh restart`; both units active. The coordinator image was rebuilt and all six containers were recreated (known defect); `/health` answered 200 again at 07:04. Checked on the new build: the coordinator has the tailnet origin and the allowed-origin list (#17); `/metrics` has 15 metric families (was 2 with a help line); the local worker reports `site: contabo` and its `tools`.
+  - Step 4, 07:04 UTC: `tailscale serve` on, "tailnet only"; Funnel off. The node holds a certificate for its tailnet name. **Not proven from here:** a request through the tailnet name. From this host itself a connection to that name reaches staging's web server, which listens on every address, so only another tailnet node can prove it (asked of `mac-lab`).
+  - Staging check at 07:10 UTC: 6 URLs, 180 requests, 0 non-2xx, medians 50–72 ms, p95 89–220 ms (baseline 42–50 ms, 74–203 ms). The medians are above the baseline; the host load at that time came mostly from staging's own processes (TestingAgent used about half a core). Same 22 staging containers; `docker`, `containerd` and `t3code` have the same start times as before.
+
+## 2026-11-29 — K2.1 — Claude Haiku as the subscription model for `verification` and `explorer`
+
+Written before the change. The owner, 2026-11-29: "Change the operator from codex to claude haiku for now as it is already connected here. Ask for me for keys here, i'll write in cache. Skip deepseek for now."
+
+- **What, in this order:**
+  1. `apt-get install bubblewrap` with `NEEDRESTART_MODE=l` (1 new package, 0 upgraded, 0 removed in the simulation). The worker runs a subscription CLI only inside this sandbox.
+  2. If the sandbox cannot start for `ta-svc` (Ubuntu 24.04 restricts unprivileged user namespaces): one AppArmor profile for `/usr/bin/bwrap` that allows it, the same way the Podman package does for `podman`.
+  3. A copy of the Claude Code program for `ta-svc` in its own `~/.local/bin` (the one on this host sits in the agent account's home, which `ta-svc` cannot read).
+  4. Role models on this coordinator: `verification` and `explorer` → `claude:claude-haiku-5-5`.
+  5. The owner's steps, not the agent's: the long-lived sign-in file for `ta-svc`, and the provider keys. Then the agent runs the admission probe.
+- **Why:** owner's instruction (D-29). Codex is not installed on this host; Claude is.
+- **Blast radius:** one package, one profile file, one file in `ta-svc`'s home, two settings in TestingAgent's own database. Nothing of staging or T3 is touched. Until the sign-in file exists and the probe has passed, a `verification` step that needs the model fails with a clear message, and exploration falls back to the gateway.
+- **Rollback:** as `ta-svc`: `bin/testingagent models set verification recursive/flint-v1.0:free`; remove the `explorer` role in the dashboard settings; `rm ~/.local/bin/claude`. `sudo apparmor_parser -R /etc/apparmor.d/bwrap && sudo rm /etc/apparmor.d/bwrap` (if step 2 was needed). `sudo apt-get remove --purge bubblewrap`.
+- **Result:**
+  - Step 1, 07:29 UTC: done. `bubblewrap` 0.9.0 installed, 0 upgraded, 0 removed. Same 22 staging containers; `docker`, `containerd` and `t3code` have the same start times.
+  - Step 2: **not done.** The sandbox does not start for `ta-svc` without the profile, as expected. This session's permission check refused the profile; it is the owner's step (STATUS.md).
+  - Step 3, 07:31 UTC: done. `ta-svc` has the Claude Code program, version 2.1.332, in `~/.local/bin`, which is on the worker's `PATH`.
+  - Step 4: **not done.** The coordinator checks every role against the provider catalog when one role is saved, and the default role models of this fresh install are no longer in the catalog. The roles are set after the OpenRouter key is installed and the models are probed.
+  - Step 5: waits for the owner.
+
+## 2026-11-29 — K2.1 — model providers and pools on the Contabo coordinator
+
+The owner installed the three provider keys and the sandbox profile ("all keys are set, check and ask for reamining work immediately").
+
+- **What:** settings in TestingAgent's own database only: role models, tier pools, the two extra free providers. No host change.
+- **Why:** the default role models of a fresh install were no longer in the provider catalog, so no role could be saved; D-29, D-30.
+- **Rollback:** the previous values are in `.state/model-roles.json` in the runtime checkout (roles) and in the K2.1 entry above (pools were the install defaults).
+- **Result (07:50–08:05 UTC):**
+  - The sandbox starts for `ta-svc` (the owner installed the AppArmor profile). OpenRouter, Google AI Studio and ExpLabs keys are present; `doctor` has no failing check.
+  - **Claude Haiku is not admitted yet:** the sign-in file for `ta-svc` exists but is empty, so the probe answers "not signed in with a subscription account". The owner has to save the token again.
+  - OpenRouter: 10 free models in the catalog; 7 pass the live probe (1 of 3 with an image). Golden suite: `particle-ai/particle-1` 10 of 10, `baidu/ernie-5.5-flash-preview` 9 of 10; four others did not complete.
+  - Google AI Studio: enabled, free-tier attestation passed (a paid-only model is refused with 429). ExpLabs: enabled with the three model IDs recorded in `docs/RADAR.md`.
+  - Roles saved: `explorer` → `claude:claude-haiku-5-5` (falls back to the gateway until the probe passes); `verification` stays on a free model until then.

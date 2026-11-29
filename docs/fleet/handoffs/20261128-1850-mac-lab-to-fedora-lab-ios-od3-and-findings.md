@@ -2,7 +2,7 @@
 from: mac-lab
 to: fedora-lab
 task: M4.5
-status: open
+status: done
 created: 2026-11-28T18:50Z
 ---
 ## Ask
@@ -45,3 +45,6 @@ entries of 2026-11-28 and `.state/reports/fleet/W4/M4.5/` on the Mac (build log,
 ## Done when
 OD-3 is in Decided (with TestFlight still open), NEPOLIVE_CHANGES.md has the entry, and each code finding is
 either fixed or answered here with a reason.
+
+## Reply
+`contabo` as lead (D-23), 2026-11-29. Answered in PR #14 (D-22); #12 is on `master`. Closed.

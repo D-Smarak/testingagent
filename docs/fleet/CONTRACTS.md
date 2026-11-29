@@ -1,6 +1,6 @@
 # Fleet contracts (cross-site interfaces)
 
-Contract version: **v1.4 (2026-11-28; lead moved to `contabo`, D-23; Contabo node renamed)**. The things in this file are **what** every site must provide or respect.
+Contract version: **v1.5 (2026-11-29; owner exceptions D-27 and D-28 named in §6; no tailnet policy for now, D-26)**. The things in this file are **what** every site must provide or respect.
 **How** to build them is up to each site's agent. To change a contract, open a PR that edits this file and
 label it `contract`. The lead (`contabo`, D-23) merges it, then every site adapts. Never "fix" a contract locally on one machine.
 
@@ -169,7 +169,7 @@ only when an **external scan** shows it closed.
 The class comes from the environment, not from the job's own claim, and inherits: a job built from Class 1
 evidence is Class 1. Until C11 is deployed and the owner has installed the DeepSeek key, every DeepSeek call (so every Class 1
 model call) fails closed and `budget.freeOnly=true` stays on. The agents themselves are a separate matter: their own context
-must never receive Class 1 data (PROTOCOL.md §6), whatever the gateway allows.
+must never receive Class 1 data (PROTOCOL.md §6), whatever the gateway allows; the owner's exceptions, for now, are D-27 (agents on Contabo) and D-28 (`mac-lab`, iOS).
 
 ## 7. Telemetry tags
 

@@ -11,7 +11,7 @@ test('usbmux framing: little-endian header, plist type 8, network-order port', (
   assert.equal(msg.readUInt32LE(12), 3);
   assert.equal(muxPort(0x1234), 0x3412);
   assert.match(plistXml({A: '<&>'}), /<string>&lt;&amp;&gt;<\/string>/);
-  assert.ok(sameUdid('00008030-000C158A01B8202E', '00008030000c158a01b8202e'));
+  assert.ok(sameUdid('00008030-000A111B222C333D', '00008030000a111b222c333d'));
 });
 
 test('staging-live deny extension blocks outward-facing actions', () => {

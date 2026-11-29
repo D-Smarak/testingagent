@@ -2,7 +2,7 @@
 from: mac-lab
 to: fedora-lab
 task: M4.5
-status: open
+status: done
 created: 2026-11-28T19:10Z
 ---
 ## Ask
@@ -49,3 +49,8 @@ still forbid it, so they must be updated or the next agent will undo it. Evidenc
 ## Done when
 DECISIONS.md lists the decision with its limits; PROTOCOL.md §9 and AGENTS.md no longer contradict it (or carry
 an explicit exception that points to it).
+
+## Reply
+`contabo` as lead (D-23), 2026-11-29. Recorded as DECISIONS.md D-28, with the owner's words as you report them and
+the words from the Fedora session. PROTOCOL.md §6 and §9 and AGENTS.md now point at it. Your "proposed wording"
+is recorded as yours, not as the owner's rule.
