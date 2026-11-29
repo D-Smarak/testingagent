@@ -161,6 +161,7 @@ void installTestingAgentBridge() {
       final ratio = view?.devicePixelRatio ?? 1.0;
       return developer.ServiceExtensionResponse.result(jsonEncode({
         'route': semantics['route'],
+        'routeHasExtra': _currentRouteHasExtra(),
         'devicePixelRatio': ratio,
         'viewport': {
           'width': view == null ? 0 : (view.physicalSize.width / ratio).round(),
@@ -227,6 +228,29 @@ void _watchRouter() {
 /// The route pattern (go_router `fullPath`, e.g. `/product/:id`), never concrete ids or query strings.
 /// Unwraps `ShellRouteMatch` and `ImperativeRouteMatch` (`context.push(...)`) so pushed screens are logged accurately.
 String? _currentRoute() {
+  final dynamic activeList = _activeMatchList();
+  if (activeList == null) return null;
+  try {
+    final Object? pattern = activeList.fullPath;
+    if (pattern is String && pattern.isNotEmpty) return pattern;
+  } catch (_) {}
+  return null;
+}
+
+/// Whether the active go_router match was entered with an `extra` argument object. Such a screen cannot be rebuilt
+/// by a plain `go(location)`, so the host never jumps to it programmatically (W10 X0.2). Null when unknown.
+bool? _currentRouteHasExtra() {
+  final dynamic activeList = _activeMatchList();
+  if (activeList == null) return null;
+  try {
+    final Object? extra = activeList.extra;
+    return extra != null;
+  } catch (_) {}
+  return null;
+}
+
+/// The innermost active `RouteMatchList` (shell and imperative matches unwrapped), or null.
+dynamic _activeMatchList() {
   if (_delegate == null) _attachRouter();
   final config = _delegate?.currentConfiguration;
   if (config == null) return null;
@@ -251,8 +275,7 @@ String? _currentRoute() {
       }
       break;
     }
-    final Object? pattern = activeList.fullPath;
-    if (pattern is String && pattern.isNotEmpty) return pattern;
+    return activeList;
   } catch (_) {}
   return null;
 }
@@ -428,7 +451,7 @@ Future<Map<String, Object?>> _semanticsSnapshot() async {
     final root = view.owner?.semanticsOwner?.rootSemanticsNode;
     if (root != null) _collect(root, Matrix4.identity(), nodes);
   }
-  return {'route': _currentRoute(), 'devicePixelRatio': ratio, 'nodes': nodes};
+  return {'route': _currentRoute(), 'routeHasExtra': _currentRouteHasExtra(), 'devicePixelRatio': ratio, 'nodes': nodes};
 }
 
 void _collect(SemanticsNode node, Matrix4 parent, List<Map<String, Object?>> out) {
@@ -548,6 +571,8 @@ Map<String, Object?> _uiHealthSnapshot() {
   final seenRaw = <String>{};
   final seenClipped = <String>{};
   final seenImages = <String>{};
+  final errorWidgets = <Map<String, Object?>>[];
+  int errorWidgetCount = 0;
   int visited = 0;
   const maxNodes = 2000;
 
@@ -615,6 +640,16 @@ Map<String, Object?> _uiHealthSnapshot() {
       }
     }
 
+    // 4. Flutter's error screen: an ErrorWidget (red box in debug, grey box in profile/release) replaced a widget
+    //    whose build threw. It paints through RenderErrorBox, not RenderParagraph, so step 2 never sees its text.
+    if (widget is ErrorWidget || ro is RenderErrorBox) {
+      errorWidgetCount++;
+      if (errorWidgets.length < 5) {
+        final message = widget is ErrorWidget ? widget.message : '';
+        errorWidgets.add({'text': _taRedactSnippet(message), 'rect': rect ?? <int>[0, 0, 0, 0]});
+      }
+    }
+
     element.visitChildElements(visit);
   }
 
@@ -631,6 +666,8 @@ Map<String, Object?> _uiHealthSnapshot() {
     'clippedTexts': {'count': clippedTexts.length, 'samples': clippedTexts},
     'brokenImages': {'count': brokenImages.length, 'samples': brokenImages},
     'rawErrorTexts': {'count': rawErrorTexts.length, 'samples': rawErrorTexts},
+    'errorScreen': errorWidgetCount > 0,
+    'errorWidgets': {'count': errorWidgetCount, 'samples': errorWidgets},
     'displayOverrides': {
       'textScale': ov.textScale,
       'brightness': ov.brightness?.name,

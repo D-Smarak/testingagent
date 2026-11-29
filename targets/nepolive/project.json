@@ -300,7 +300,7 @@
           {
             "from": "targets/nepolive/flutter/testingagent_bridge.dart",
             "to": "lib/testingagent_bridge.dart",
-            "sha256": "57a6705050e8a3acbb4db56f0a12c111601ae8ac45df8dee2df6eae5b0a8bf78"
+            "sha256": "8fcd6522a3c66245f3e141e7afc0edea9483c643d802c53dab644ec7e379a30a"
           },
           {
             "from": "targets/nepolive/flutter/AndroidManifest.xml",

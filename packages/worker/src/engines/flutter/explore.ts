@@ -22,7 +22,7 @@ import {
 import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {resolveDeviceProfile} from '../../android/device-profile.ts';
-import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, type Bounds} from '../../android/diagnostics.ts';
+import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, parseStatusBarPx, safeShotCropFilter, type Bounds} from '../../android/diagnostics.ts';
 import {routesFromLog} from '../../android/flow-outcomes.ts';
 import {FlutterBridge, imeFromSnapshot, type BridgeSnapshot, type BridgeStepSnapshot, type BridgeUiHealth} from '../../android/flutter-bridge.ts';
 import {jobPackage} from '../../android/policy.ts';
@@ -66,7 +66,6 @@ import {
   detectSilentApiFailures,
   evaluateUiHealthSnapshots,
   extractBoundedFlutterErrorLog,
-  humanStepsFromTrace,
   loadLiveApiCatalog,
   oracleFindingsToAssertions,
   runDeclarativeOracles,
@@ -80,6 +79,8 @@ import {runFaultUxPass, type FaultUxReport} from './fault-ux.ts';
 import {compileFlutterIntegrationTest} from './promotion.ts';
 import {abstractActionKey, ActionValueLearner, LearnStore, stepReward} from './explore-learn.ts';
 import {classifyCrash, isAppCrashKind} from './crash-classifier.ts';
+import {exploreRunStatus, shotRoute, stepsToScreen} from './explore-report.ts';
+import {adaptabilityCandidateRoutes} from './explore-passes.ts';
 
 const decodeXml = (text: string) => text.replace(/&(amp|quot|apos|lt|gt);/g, (_, name) =>
   ({amp: '&', quot: '"', apos: "'", lt: '<', gt: '>'})[name as 'amp']);
@@ -125,13 +126,14 @@ async function resolveVerifiedApk(job: any, target: ReturnType<typeof flutterTar
   return {apk, url, identity};
 }
 
-async function readDisplaySize(broker: DeviceBroker): Promise<ScreenSize> {
+/** Display size for action geometry, plus the real status bar height (X0.2) for the physical-device screenshot crop. */
+async function readDisplaySize(broker: DeviceBroker): Promise<{screen: ScreenSize; statusBarPx?: number}> {
   const r = await broker.adb(['shell', 'dumpsys', 'window', 'displays'], {timeout: 5000}).catch(() => undefined);
   const out = r?.stdout ?? '';
   const m = /\bcur=(\d+)x(\d+)\b/.exec(out) ?? /\binit=(\d+)x(\d+)\b/.exec(out);
   const width = m ? Number(m[1]) : 720;
   const height = m ? Number(m[2]) : 1280;
-  return {width: width > 100 ? width : 720, height: height > 100 ? height : 1280};
+  return {screen: {width: width > 100 ? width : 720, height: height > 100 ? height : 1280}, statusBarPx: parseStatusBarPx(out)};
 }
 
 async function readPlatformNodes(broker: DeviceBroker, signal?: AbortSignal, attempts = 3): Promise<PlatformNode[]> {
@@ -156,10 +158,10 @@ async function readPlatformNodes(broker: DeviceBroker, signal?: AbortSignal, att
 }
 
 /**
- * Capture screenshot safely: directly on TestingAgent-owned emulators; on physical devices crop the
- * top status bar (8% height) so owner notifications are never persisted in artifacts.
+ * Capture screenshot safely: directly on TestingAgent-owned emulators; on physical devices crop the top status bar
+ * (its real height when the display reports it, else a fail-safe 8%) so owner notifications are never persisted.
  */
-async function captureSafeShot(broker: DeviceBroker, dir: string, name: string, isEmulator: boolean, signal?: AbortSignal) {
+async function captureSafeShot(broker: DeviceBroker, dir: string, name: string, isEmulator: boolean, crop: {screen: ScreenSize; statusBarPx?: number}, signal?: AbortSignal) {
   const safeName = name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
   if (isEmulator) return androidCapture(broker, dir, safeName).catch(() => undefined);
   const rawName = 'raw-' + safeName;
@@ -167,7 +169,7 @@ async function captureSafeShot(broker: DeviceBroker, dir: string, name: string, 
   if (!raw?.path) return undefined;
   const cropped = path.join(dir, safeName);
   try {
-    const r = await run('ffmpeg', ['-y', '-i', raw.path, '-vf', 'crop=iw:ih*0.92:0:ih*0.08', cropped], {timeout: 10_000, signal});
+    const r = await run('ffmpeg', ['-y', '-i', raw.path, '-vf', safeShotCropFilter(crop.screen, crop.statusBarPx), cropped], {timeout: 10_000, signal});
     fs.rmSync(raw.path, {force: true});
     if (r.code === 0 && fs.existsSync(cropped)) return await evidence(cropped, 'image/png');
     fs.rmSync(cropped, {force: true});
@@ -313,7 +315,8 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     const resolvedProfile = await resolveDeviceProfile(broker);
     // M7: display-override runs get their own incident bucket (Tier 1 `profile@scale` convention), never merging with normal runs.
     const deviceProfile = resolvedProfile.id + (m7Display.status === 'applied' ? m7Display.variant : '');
-    const screen = await readDisplaySize(broker);
+    const display = await readDisplaySize(broker);
+    const screen = display.screen;
 
     // Load live OpenAPI catalog read-only once so correlated API coverage uses exact operation templates.
     const {ops: liveOps, apiTarget} = await loadLiveApiCatalog(job, input.apiTargetId, signal);
@@ -432,6 +435,10 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     let activeDisplayMode = m7Display.status === 'applied' ? m7Display.variant.replace(/^@/, '') : '1x-light';
     let shotsTaken = 0;
     const maxShots = 14;
+    /** X0.2: the route on display at the last observation (screenshots without route metadata pair with it). */
+    let lastObservedScreenRoute: string | undefined;
+    /** X0.2: routes the app entered with a go_router `extra` argument object (never jumped to by a plain `go`). */
+    const routesWithArgs = new Set<string>();
     let bridgeSnapshots = 0;
     let platformFallbacks = 0;
     let smallTouchTargetsSeen = 0;
@@ -496,13 +503,13 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
       if (!force && shotsTaken >= maxShots) return undefined;
       if (shotsTaken >= maxShots + 10) return undefined;
       const name = `shot-${deviceProfile}-${slug(label)}-${shotsTaken + 1}.png`;
-      const shot = await captureSafeShot(broker, dir, name, isEmulator, signal);
+      const shot = await captureSafeShot(broker, dir, name, isEmulator, display, signal);
       if (!shot) return undefined;
       shots.push(shot);
       shotsTaken++;
       capturedScreens.push({
         artifactName: shot.name,
-        route: normalizeRoute(meta?.route ?? label),
+        route: shotRoute(label, meta?.route, lastObservedScreenRoute),
         ...(meta?.stateId ? {stateId: meta.stateId} : {}),
         deviceProfile,
         imeShown: Boolean(meta?.imeShown),
@@ -550,6 +557,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
           observeStats.samples.push(Math.round(performance.now() - observeStartedAt));
           bridgeSnapshots++;
           route = normalizeRoute(snap.route);
+          if (snap.routeHasExtra === true) routesWithArgs.add(route);
           const extracted = extractBridgeActions(snap, screen, denyRegex, imeFrame);
           actions = extracted.actions;
           smallTouchTargetsSeen = Math.max(smallTouchTargetsSeen, extracted.smallTouchTargets.length);
@@ -577,6 +585,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
       }
 
       const {stateId} = abstractStateHash(route, actions, ime.shown, screen.height);
+      lastObservedScreenRoute = route;
       const {isNewRoute, node} = graph.observe(route, stateId, actions, ime.shown, trace.length);
       if (isNewRoute && !node.screenshotRef) {
         node.screenshotRef = await maybeSnap(route, false, {route, stateId, imeShown: ime.shown, displayMode: activeDisplayMode});
@@ -589,7 +598,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         const health = batchedHealth ?? await b.uiHealth().catch(() => undefined);
         if (health) {
           const firstAtMs = Date.now();
-          const shotRef = node.screenshotRef ?? (health.rawErrorTexts.count > 0 || health.brokenImages.count > 0
+          const shotRef = node.screenshotRef ?? (health.rawErrorTexts.count > 0 || health.brokenImages.count > 0 || health.errorScreen
             ? await maybeSnap(`health-${route}`, true, {route, stateId, imeShown: ime.shown, displayMode: activeDisplayMode})
             : undefined);
           uiHealthSnapshots.push({route, stateId, atMs: firstAtMs, displayMode: activeDisplayMode, health, screenshotRef: shotRef});
@@ -650,7 +659,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         const focused = pNodes.find(n => n.focused && n.className === 'android.widget.EditText');
         const settledIme = await keyboardState(broker).catch(() => ime);
         if (focused && settledIme.shown && settledIme.frame && intersects(focused.box, settledIme.frame)) {
-          const shot = await maybeSnap(`occlusion-${route}`, true);
+          const shot = await maybeSnap(`occlusion-${route}`, true, {route, imeShown: true});
           defects.push('keyboard-occlusion');
           addStepDefect('keyboard-occlusion', 'P2', route, `focused-field-occluded:${route}`, `Focused text field is occluded by keyboard on ${route}`, shot);
         }
@@ -689,7 +698,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
               inputAccepted = entered.entered ? entered.accepted : false;
               // Record an Owner Decision Card when Nepali Devanagari digits are rejected by a field formatter.
               if (/[\u0966-\u096f]/.test(action.text) && entered.entered && entered.accepted === false) {
-                const shot = await maybeSnap(`nepali-digits-${before.route}`, true);
+                const shot = await maybeSnap(`nepali-digits-${before.route}`, true, {route: before.route, stateId: before.stateId});
                 defects.push('nepali-numeral-rejected');
                 addStepDefect(
                   'nepali-numeral-rejected', 'P2', before.route,
@@ -1109,12 +1118,12 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
                 somImageDataUrl,
               });
               if (plan.ambiguity) {
-                const shot = node?.screenshotRef ?? await maybeSnap(`decision-${cur.route}`);
+                const shot = node?.screenshotRef ?? await maybeSnap(`decision-${cur.route}`, false, {route: cur.route, stateId: cur.stateId, imeShown: cur.imeShown});
                 decisionCards.add({
                   title: plan.ambiguity.title,
                   screen: {route: cur.route, stateId: cur.stateId},
                   summary: plan.ambiguity.summary,
-                  minimalSteps: humanStepsFromTrace(trace),
+                  minimalSteps: stepsToScreen(trace, {route: cur.route, stateId: cur.stateId}),
                   screenshotRef: shot,
                   brdCitation: plan.ambiguity.brdNote,
                   choices: [
@@ -1240,9 +1249,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     if (input.adaptabilityPass && !stopExploration && !signal?.aborted && Date.now() < deadline) {
       const bAdapt = await ensureBridge(6000);
       if (bAdapt) {
-        const candidateRoutes = [...visitedRoutes.keys()]
-          .filter(r => r !== '/unknown' && !r.includes(':'))
-          .slice(0, 8);
+        const candidateRoutes = adaptabilityCandidateRoutes(visitedRoutes.keys(), routesWithArgs);
         const modes: {label: string; textScale: number; brightness: 'light' | 'dark'}[] = [
           {label: '1.3x-light', textScale: 1.3, brightness: 'light'},
           {label: '1x-dark', textScale: 1.0, brightness: 'dark'},
@@ -1257,7 +1264,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
             const targetRoutes = candidateRoutes.length ? candidateRoutes : [trace.at(-1)?.toRoute ?? '/unknown'];
             for (const route of targetRoutes) {
               if (signal?.aborted || Date.now() >= deadline) break;
-              if (route !== '/unknown') {
+              if (route !== '/unknown' && !routesWithArgs.has(route)) {
                 await bAdapt.navigate(route, 'go').catch(() => undefined);
                 await delay(650, undefined, {signal}).catch(() => undefined);
               }
@@ -1675,12 +1682,25 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         brokenImg.screenshotRef,
       );
     }
+    // X0.2: Flutter's error screen (ErrorWidget) on a rendered route, from the bridge's own render tree.
+    for (const entry of uiHealthSnapshots) {
+      if (!entry.health.errorScreen) continue;
+      const sample = entry.health.errorWidgets?.samples[0]?.text;
+      addStepDefect(
+        'ux-error-screen',
+        'P1',
+        entry.route,
+        `error-screen:${entry.route}:${entry.displayMode}`,
+        `Flutter error screen (ErrorWidget) shown on ${entry.route} (${entry.displayMode})${sample ? `: "${sample.slice(0, 100)}"` : ''}`,
+        entry.screenshotRef,
+      );
+    }
     for (const clipped of uiHealthAudit.clippedTextFindings.slice(0, 6)) {
       decisionCards.add({
         title: `Is clipped text "${clipped.text.slice(0, 48)}" on ${clipped.route} (${clipped.displayMode}) a layout defect?`,
         screen: {route: clipped.route, stateId: clipped.stateId},
         summary: `RenderParagraph reported ${clipped.overflowsViewport ? 'viewport overflow' : `hard clipping (${clipped.overflow})`} for text "${clipped.text}" on ${clipped.route} under ${clipped.displayMode}.`,
-        minimalSteps: humanStepsFromTrace(trace),
+        minimalSteps: stepsToScreen(trace, {route: clipped.route, stateId: clipped.stateId}),
         screenshotRef: clipped.screenshotRef ?? visitedRoutes.get(clipped.route)?.screenshotRef,
         brdCitation: 'Visual readability — text should not clip silently or overflow viewport',
         choices: [
@@ -1735,7 +1755,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         title: `Should the app poll GET ${poll.path} ${poll.count} times in one short session?`,
         screen: scr,
         summary: `During interactive exploration, the mobile app sent ${poll.count} identical 2xx GET requests to ${poll.path} (peak ${poll.peakIn60s ?? poll.count}/60s, average ${poll.avgDurationMs} ms). Repeated polling can drain battery and overload the API.`,
-        minimalSteps: humanStepsFromTrace(trace),
+        minimalSteps: stepsToScreen(trace, scr),
         screenshotRef: visitedRoutes.get(scr.route)?.screenshotRef,
         apiObservation: {method: 'GET', path: poll.path, status: 200, durationMs: poll.avgDurationMs},
         brdCitation: 'Performance & battery budget — repeated 2xx GET polling (>=10 calls/60s)',
@@ -1754,7 +1774,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         title: `Is ${slow.maxDurationMs} ms latency acceptable for ${slow.method} ${slow.path}?`,
         screen: scr,
         summary: `${slow.method} ${slow.path} took up to ${slow.maxDurationMs} ms (avg ${slow.avgDurationMs} ms across ${slow.count} slow call(s), HTTP ${slow.status}) during local mobile execution.`,
-        minimalSteps: humanStepsFromTrace(trace),
+        minimalSteps: stepsToScreen(trace, scr),
         screenshotRef: visitedRoutes.get(scr.route)?.screenshotRef,
         apiObservation: {method: slow.method, path: slow.path, status: slow.status, durationMs: slow.maxDurationMs},
         brdCitation: 'Mobile latency budget — API response exceeded 1500 ms threshold',
@@ -1773,7 +1793,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         title: `Should ${burst.method} ${burst.path} fire ${burst.burstCount} rapid duplicate requests?`,
         screen: scr,
         summary: `The mobile client sent ${burst.burstCount} mutating/tracking request(s) to ${burst.path} within ${burst.windowMs} ms (${burst.totalCount} total in this run). Duplicate writes can skew analytics or double-submit user actions.`,
-        minimalSteps: humanStepsFromTrace(trace),
+        minimalSteps: stepsToScreen(trace, scr),
         screenshotRef: visitedRoutes.get(scr.route)?.screenshotRef,
         apiObservation: {method: burst.method, path: burst.path.slice(0, 280), status: 200},
         brdCitation: 'Client request deduplication — duplicate mutation/tracking burst within 2s',
@@ -1796,7 +1816,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         title: `Should ${cErr.method} ${cErr.path} return HTTP ${cErr.status} during mobile use?`,
         screen: scr,
         summary: `While exploring the app, a mobile request to ${cErr.method} ${cErr.path} returned HTTP ${cErr.status}. No locked product rule specifies whether this error is expected or a defect.`,
-        minimalSteps: humanStepsFromTrace(trace),
+        minimalSteps: stepsToScreen(trace, scr),
         screenshotRef: visitedRoutes.get(scr.route)?.screenshotRef,
         apiObservation: {method: cErr.method, path: cErr.path, status: cErr.status, durationMs: cErr.durationMs},
         brdCitation: 'No locked BRD rule specifies expected status for this mobile API interaction',
@@ -2235,11 +2255,16 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     const failed = allAssertions.some(a => a.status === 'failed');
     // Unreadable backend logs mean the backend oracles were not evaluated: never a pass, never a product defect.
     const backendLogsRead = traffic.backendLogs.status !== 'unavailable';
+    // X0.2: a configured sign-in that failed, with no API traffic at all, is `blocked`, never `passed`.
+    const runStatus = exploreRunStatus({failed, diagnosticsComplete, backendLogsRead,
+      signInAttempted: Boolean(input.authenticate && cfg.authSteps.length), signInSucceeded: bootstrapSucceeded, observedRequests: traffic.observedRequests});
     return {
-      status: failed ? 'failed' as const : diagnosticsComplete && backendLogsRead ? 'passed' as const : 'blocked' as const,
+      status: runStatus.status,
       summary: failed
         ? `Mobile exploration (${input.strategy}) found ${allAssertions.length} confirmed defect(s) across ${routes.length} routes and ${graph.states.size} abstract states`
-        : !diagnosticsComplete
+        : runStatus.reason && diagnosticsComplete && backendLogsRead
+          ? `Mobile exploration (${input.strategy}) blocked: ${runStatus.reason}`
+          : !diagnosticsComplete
           ? 'Mobile exploration diagnostics are incomplete'
           : backendLogsRead
             ? `Mobile exploration (${input.strategy}) completed: ${routes.length} routes, ${graph.states.size} abstract states, ${traffic.uniqueApiOps.length} API ops, ${cards.length} decision card(s)`
