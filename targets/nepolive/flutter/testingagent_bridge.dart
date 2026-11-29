@@ -7,8 +7,8 @@
 //   and the bridge works the same on physical phones and emulators.
 // - Text values of obscured fields are never returned; only their lengths.
 // - Companion (identical on Android and iOS): pointer input (`tap`, `swipe`), `back`, `screenshot`, a `logs` ring
-//   and a `frames` ring, plus `info`. The host needs no adb input, no XCUITest and no OS screenshot tool for
-//   ordinary Flutter screens. The VM service URI is also printed as `TA_VM_SERVICE <uri>` on stdout, which is how
+//   and a `frames` ring, plus `info` and an in-app `lifecycle` signal. The host needs no adb input, no XCUITest
+//   and no OS screenshot tool for ordinary Flutter screens. The VM service URI is also printed as `TA_VM_SERVICE <uri>` on stdout, which is how
 //   iOS hosts find it (iOS does not print the Dart announcement to the console in profile builds).
 import 'dart:async';
 import 'dart:convert';
@@ -792,6 +792,38 @@ Future<Map<String, Object?>> _taScreenshot(double scale) async {
   }
 }
 
+/// W10 X6.3: in-app lifecycle signal for realism cases, so phones never need a real Home press (OD-12). Steps through
+/// the order the engine reports (resumed, inactive, hidden where the Flutter version has it, paused); never `detached`.
+/// No frame wait: a paused app schedules no frames.
+Map<String, Object?> _taLifecycle(String target) {
+  final want = target == 'resume'
+      ? AppLifecycleState.resumed
+      : target == 'inactive'
+          ? AppLifecycleState.inactive
+          : target == 'pause'
+              ? AppLifecycleState.paused
+              : null;
+  if (want == null) return {'ok': false, 'reason': 'state must be pause, resume or inactive'};
+  final ladder = <AppLifecycleState>[
+    AppLifecycleState.resumed,
+    AppLifecycleState.inactive,
+    ...AppLifecycleState.values.where((s) => s.name == 'hidden'),
+    AppLifecycleState.paused,
+  ];
+  final binding = WidgetsBinding.instance;
+  final from = ladder.indexOf(binding.lifecycleState ?? AppLifecycleState.resumed);
+  final to = ladder.indexOf(want);
+  final steps = <String>[];
+  var i = from < 0 ? 0 : from;
+  while (i != to) {
+    i += to > i ? 1 : -1;
+    // ignore: invalid_use_of_protected_member
+    binding.handleAppLifecycleStateChanged(ladder[i]);
+    steps.add(ladder[i].name);
+  }
+  return {'ok': true, 'state': binding.lifecycleState?.name, 'transitions': steps, 'route': _currentRoute()};
+}
+
 void _registerCompanionExtensions() {
   developer.registerExtension('ext.testingagent.tap', (method, params) async {
     try {
@@ -823,6 +855,13 @@ void _registerCompanionExtensions() {
       return _taOk(await _taScreenshot(double.tryParse(params['scale'] ?? '') ?? 0.5));
     } catch (error) {
       return _taFail('screenshot', error);
+    }
+  });
+  developer.registerExtension('ext.testingagent.lifecycle', (method, params) async {
+    try {
+      return _taOk(_taLifecycle(params['state'] ?? ''));
+    } catch (error) {
+      return _taFail('lifecycle', error);
     }
   });
   developer.registerExtension('ext.testingagent.logs', (method, params) async {

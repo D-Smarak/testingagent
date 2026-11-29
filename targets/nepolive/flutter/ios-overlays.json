@@ -5,7 +5,7 @@
     "entrypoint": "lib/main_prod_phase1.dart",
     "patch": "targets/nepolive/flutter/companion-staging.patch",
     "sha256": "5c57efc5bbb08fa7e7809e4ef72912535187fe0ea218a52b8c9690c6fa6cc277",
-    "files": [{"from": "targets/nepolive/flutter/testingagent_bridge.dart", "to": "lib/testingagent_bridge.dart", "sha256": "57a6705050e8a3acbb4db56f0a12c111601ae8ac45df8dee2df6eae5b0a8bf78"}],
+    "files": [{"from": "targets/nepolive/flutter/testingagent_bridge.dart", "to": "lib/testingagent_bridge.dart", "sha256": "3bcfbfc1663aba7c2025925e7e3d1054f509a43450cfc89396c49a0ae43f2116"}],
     "dartDefines": ["TA_RUN_ID"]
   },
   "local": {
@@ -15,7 +15,7 @@
     "sha256": "39160873fcba994cdb2c58c6ff045b7db684f15b9dded8b0ae272921b22bb4ee",
     "files": [
       {"from": "targets/nepolive/flutter/testingagent_transport-profile.dart", "to": "lib/testingagent_transport.dart", "sha256": "fdb93b3577be568f83c593c776f937f268813ef07a9c8c268285334bcb3dce40"},
-      {"from": "targets/nepolive/flutter/testingagent_bridge.dart", "to": "lib/testingagent_bridge.dart", "sha256": "57a6705050e8a3acbb4db56f0a12c111601ae8ac45df8dee2df6eae5b0a8bf78"}
+      {"from": "targets/nepolive/flutter/testingagent_bridge.dart", "to": "lib/testingagent_bridge.dart", "sha256": "3bcfbfc1663aba7c2025925e7e3d1054f509a43450cfc89396c49a0ae43f2116"}
     ],
     "dartDefines": ["TA_RUN_ID", "TA_ORIGIN", "TA_CERT_SHA256"]
   }
