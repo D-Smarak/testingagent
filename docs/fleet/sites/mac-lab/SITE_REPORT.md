@@ -66,6 +66,7 @@ The iOS bundle allowlist stays empty until OD-3; nothing was installed or launch
 - Node: `glonepas-mac-mini` (MagicDNS name under the tailnet's `ts.net` suffix), macOS, online, BackendState `Running`.
 - Tags: **none** (expected before O1.1).
 - Peers visible: **0** (no Contabo node is visible from here yet).
+- Update 2026-11-28T17:00Z: one peer visible, `vmi3696173` (Linux, online, untagged; the name pattern suggests the Contabo VPS). M1.1 still waits for O1.1 (policy + tags).
 
 ## TestingAgent state
 
@@ -74,14 +75,14 @@ The iOS bundle allowlist stays empty until OD-3; nothing was installed or launch
 ## Gaps vs. pre-flight (README.md §3, AGENT.md §3)
 
 1. ~~**Wrong account.**~~ **Owner-accepted exception (2026-11-28): keep `glonepa`.** The agent and fleet worker run in `glonepa` (admin, also holds the owner's other work) instead of a dedicated non-admin user (README.md §3.3). The agent touches only TestingAgent's own files here, never `~/work`; `sudo` steps still go to the owner. The unused `testingagent` user is left as is. Handoff `20261128-1645-mac-lab-to-fedora-lab-account-exception` asks `fedora-lab` to record it in DECISIONS.md.
-2. **SSD below 40 GB free** (~33 GiB). Builds, Gradle caches and an AVD system image (~6–8 GB) would push it lower. Needs the owner to free space or attach the HDD for cold data; the agent will not delete anything outside TestingAgent's own files.
-3. **1 TB HDD not connected.**
-4. **No UPS** reported to macOS (not connected, or no USB data link).
+2. ~~**SSD below 40 GB free** (~33 GiB).~~ **Re-measured 2026-11-28T18:45Z: ~58 GiB available, above the 40 GB floor** (the owner freed space; contabo handoff 1751). Each iOS build briefly needs ~6 GB of DerivedData, which `ios-local-build` now removes.
+3. **1 TB HDD not connected:** the owner attaches it later (D-21); cold archives stay on the SSD until then.
+4. ~~**No UPS**~~ Closed: the Mac runs without a UPS (D-21).
 5. **Python 3.12+ not first on PATH** (fix inside the account: PATH order, no install needed).
 6. **Android emulator + arm64 system image not installed** (installable without `sudo` via `sdkmanager`; needed before an AVD boots, not for physical phones).
 7. **No Android phone connected** yet.
 8. **Tailnet tag missing and no peers visible** (expected until W1/O1.1; Contabo may not be joined yet).
-9. **`gh` uses the owner's own account**, so "only the owner merges" is a rule, not GitHub-enforced (README.md §3.1 step 4 is not done as recommended).
+9. ~~**`gh` uses the owner's own account**~~ Closed: intended (D-20).
 
 ## Surprises
 

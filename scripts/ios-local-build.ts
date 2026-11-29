@@ -1,11 +1,12 @@
 #!/usr/bin/env node
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {Command, Option} from 'commander';
 import {assertIOSBundleId, localIOSBundleIds} from '../packages/worker/src/ios/policy.ts';
 import {findTool} from '../packages/worker/src/platform/tools.ts';
 import {hashFile, root, run, state, under, underWorkspace} from '../packages/worker/src/runtime.ts';
-import {verifyIosBuildDir, verifyPackagedIosApp} from './ios-build-verify.ts';
+import {type IosBuildTarget, verifyIosBuildDir, verifyPackagedIosApp} from './ios-build-verify.ts';
 
 const program = new Command()
   .description('Build an owner-approved dev/stg Flutter iOS app from a clean local source snapshot')
@@ -14,9 +15,43 @@ const program = new Command()
   .addOption(new Option('--flavor <flavor>').choices(['dev', 'stg']).makeOptionMandatory())
   .option('--flutter <path>')
   .option('--entrypoint <file>', 'Committed Dart entrypoint', 'lib/main.dart')
-  .option('--physical-unsigned', 'Produce an unsigned device app');
+  .option('--physical-unsigned', 'Produce an unsigned device app')
+  .option('--physical-signed', 'Produce a device app signed by the Xcode project team (automatic signing)');
 program.parse();
 const options = program.opts();
+if (options.physicalUnsigned && options.physicalSigned) program.error('Choose one of --physical-unsigned or --physical-signed');
+const target: IosBuildTarget = options.physicalSigned ? 'physical-signed' : options.physicalUnsigned ? 'physical-unsigned' : 'simulator';
+const deviceFlag: Record<IosBuildTarget, string[]> = {
+  'simulator': ['--simulator'],
+  'physical-unsigned': ['--no-codesign'],
+  'physical-signed': [],
+};
+
+/**
+ * Staging never copies GoogleService-Info.plist (it may hold project credentials), but Xcode projects
+ * often copy one per flavor in a build phase. Like the Android builder's synthetic google-services.json,
+ * write an inert plist for the approved bundle ID at the usual paths. No real Firebase project is reachable.
+ */
+function writeSyntheticFirebasePlists(checkout: string, bundleId: string, flavor: string) {
+  const values: Record<string, string> = {
+    API_KEY: 'SYNTHETIC_TESTINGAGENT_KEY',
+    GCM_SENDER_ID: '000000000000',
+    PLIST_VERSION: '1',
+    BUNDLE_ID: bundleId,
+    PROJECT_ID: 'testingagent-local',
+    STORAGE_BUCKET: 'testingagent-local.invalid',
+    GOOGLE_APP_ID: '1:000000000000:ios:0000000000000000',
+  };
+  const body = Object.entries(values).map(([key, value]) => `\t<key>${key}</key>\n\t<string>${value}</string>`).join('\n');
+  const plist = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" ' +
+    '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n' + body + '\n</dict>\n</plist>\n';
+  for (const relative of ['ios/Runner/GoogleService-Info.plist', `ios/Runner/Firebase/${flavor}/GoogleService-Info.plist`]) {
+    const destination = path.join(checkout, relative);
+    fs.mkdirSync(path.dirname(destination), {recursive: true});
+    under(checkout, path.dirname(destination));
+    fs.writeFileSync(destination, plist, {mode: 0o600});
+  }
+}
 
 async function build() {
   const bundleId = assertIOSBundleId(options.bundleId);
@@ -35,16 +70,24 @@ async function build() {
     const stage = await run('python3', [path.join(root, 'scripts/phase-a/stage-flutter.py'), source, checkout, bundleId, 'ios'], {timeout: 120_000});
     if (stage.code !== 0 || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(stage.stdout.trim())) throw Error('Could not export approved Flutter inputs');
     if (!fs.existsSync(path.join(checkout, options.entrypoint))) throw Error('Entrypoint missing from committed inputs');
+    writeSyntheticFirebasePlists(checkout, bundleId, options.flavor);
     const deps = await run(flutter, ['pub', 'get', '--offline', '--enforce-lockfile'], {cwd: checkout, timeout: 120_000});
     if (deps.code !== 0) throw Error('Could not hydrate locked Flutter dependencies from the local cache');
-    const target = options.physicalUnsigned ? 'physical-unsigned' : 'simulator';
     const compilation = await run(flutter, ['build', 'ios', '--debug', '--no-pub',
-      target === 'simulator' ? '--simulator' : '--no-codesign', '--flavor', options.flavor, '--target', options.entrypoint],
+      ...deviceFlag[target], '--flavor', options.flavor, '--target', options.entrypoint],
     {cwd: checkout, timeout: 900_000});
-    if (compilation.code !== 0) throw Error('Flutter iOS build failed; check the Xcode scheme and local dependencies');
+    if (compilation.code !== 0) {
+      const log = path.join(output, 'last-failure.log');
+      fs.writeFileSync(log, compilation.stdout + '\n--- stderr ---\n' + compilation.stderr, {mode: 0o600});
+      throw Error(`Flutter iOS build failed; check the Xcode scheme and local dependencies (log: ${path.relative(root, log)})`);
+    }
     const products = under(checkout, path.join(checkout, 'build', 'ios', target === 'simulator' ? 'iphonesimulator' : 'iphoneos'));
     const apps = fs.readdirSync(products, {withFileTypes: true}).filter(file => file.isDirectory() && file.name.endsWith('.app'));
     if (apps.length !== 1) throw Error('Flutter did not produce a single app bundle');
+    if (target === 'physical-signed') {
+      const signature = await run('/usr/bin/codesign', ['--verify', '--strict', path.join(products, apps[0].name)], {timeout: 60_000});
+      if (signature.code !== 0) throw Error('Signed iOS app failed codesign verification');
+    }
     const name = 'TestingAgent.app.zip';
     const artifact = path.join(result, name);
     const zip = await run('/usr/bin/ditto', ['-c', '-k', '--norsrc', '--keepParent', path.join(products, apps[0].name), artifact], {timeout: 120_000});
@@ -68,7 +111,23 @@ async function build() {
     fs.rmSync(result, {recursive: true, force: true});
     throw error;
   } finally {
+    removeOwnDerivedData(checkout);
     fs.rmSync(checkout, {recursive: true, force: true});
+  }
+}
+
+/** Each staged checkout gets its own Xcode DerivedData folder (several GB). Remove only the ones whose workspace is this checkout. */
+function removeOwnDerivedData(checkout: string) {
+  const derived = path.join(process.env.HOME || '', 'Library/Developer/Xcode/DerivedData');
+  if (!process.env.HOME || !fs.existsSync(derived)) return;
+  for (const entry of fs.readdirSync(derived, {withFileTypes: true})) {
+    if (!entry.isDirectory() || !entry.name.startsWith('Runner-')) continue;
+    const info = path.join(derived, entry.name, 'info.plist');
+    try {
+      const workspace = execFileSync('/usr/bin/plutil', ['-extract', 'WorkspacePath', 'raw', '-o', '-', info],
+        {encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore']}).trim();
+      if (workspace.startsWith(checkout + path.sep)) fs.rmSync(path.join(derived, entry.name), {recursive: true, force: true});
+    } catch {}
   }
 }
 
