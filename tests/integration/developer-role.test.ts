@@ -4,7 +4,7 @@ import {digest} from '../../apps/coordinator/src/config.ts';
 import {laneOf} from '../../packages/contracts/src/index.ts';
 import {setup} from './harness.ts';
 
-/** C1 against real Postgres: migration 0012, hashed storage, expiry/revocation SQL, observe-only admission and lease re-check. */
+/** C1 against real Postgres: migration 0013, hashed storage, expiry/revocation SQL, observe-only admission and lease re-check. */
 let h: Awaited<ReturnType<typeof setup>>;
 let projectId: string;
 const permissiveLocal = {name: 'local', kind: 'local', origin: 'https://localhost:8443', tls: {allowSelfSigned: true}, safety: {allowMutatingHttp: true}};
