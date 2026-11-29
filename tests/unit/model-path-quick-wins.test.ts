@@ -10,6 +10,8 @@ import {coordinatorAgent} from '../../packages/worker/src/runtime.ts';
 import {resolveIntent} from '../../packages/worker/src/shared/locator-cache.ts';
 import {runAiAction} from '../../packages/worker/src/shared/ai-action.ts';
 import {independentReview, reviewerUnavailable} from '../../packages/worker/src/repair/index.ts';
+import {subscriptionProbeCapability, withCurrentProbeStatus} from '../../packages/worker/src/capabilities.ts';
+import {routableWorker} from '../../packages/contracts/src/worker-routing.ts';
 
 const job = {id: '00000000-0000-4000-8000-000000000001', fence: 1};
 
@@ -223,4 +225,26 @@ test('repair: an unprobed subscription reviewer blocks before the Pi run; the re
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('capabilities report subscription probe status (model, pass, expiresAt only); fleet routing ignores it', () => {
+  const probes: any = {
+    'claude:claude-sonnet-5-5': {model: 'claude:claude-sonnet-5-5', at: '2026-11-20T10:00:00.000Z', pass: true, auth: '/home/x/.claude/.credentials.json', ms: 900},
+    'codex:gpt-6-luna': {model: 'codex:gpt-6-luna', at: '2026-11-01T00:00:00.000Z', pass: false, error: 'sign-in expired token=abc'},
+    'not-a-subscription': {model: 'x', at: '2026-11-20T10:00:00.000Z', pass: true},
+  };
+  const cap = subscriptionProbeCapability(probes);
+  assert.deepEqual(cap, {subscriptionProbes: [
+    {model: 'claude:claude-sonnet-5-5', pass: true, expiresAt: '2026-12-04T10:00:00.000Z'},
+    {model: 'codex:gpt-6-luna', pass: false, expiresAt: null},
+  ]});
+  assert.doesNotMatch(JSON.stringify(cap), /credentials|token|auth|error/);
+  assert.deepEqual(subscriptionProbeCapability({}), {}, 'no probe records: no field');
+  // The heartbeat re-reads the probes instead of sending the startup snapshot.
+  const startup = {engines: ['repair'], subscriptionProbes: [{model: 'claude:old', pass: true, expiresAt: null}]};
+  assert.deepEqual(withCurrentProbeStatus(startup, {}), {engines: ['repair']});
+  assert.deepEqual(withCurrentProbeStatus(startup, probes).subscriptionProbes, cap.subscriptionProbes);
+  // Routing reads only its own fields.
+  const base = {engines: ['repair', 'web'], platform: 'linux', site: 'contabo', workspaces: ['qa'], devicePlatforms: [], tools: ['modelGateway']};
+  assert.deepEqual(routableWorker('w1', {...base, ...cap}), routableWorker('w1', base));
 });
