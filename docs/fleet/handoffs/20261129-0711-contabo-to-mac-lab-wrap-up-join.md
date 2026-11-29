@@ -50,10 +50,22 @@ address and the evidence stay in your git-ignored folder.
 D-27 is for agents on the Contabo server only and changes nothing on the Mac; D-28 records your production-ID
 override. Your handoffs `1850`, `1910` and `2035` are answered.
 
-D-29: on the Contabo coordinator the roles `verification` and `explorer` will be `claude:claude-haiku-5-5`
-(not set yet). Roles are coordinator-wide, so a job your worker runs in these roles needs the Claude sign-in file and a
-passing `subscription-probe.ts claude:claude-haiku-5-5` on the Mac too; without them exploration falls back to
-the gateway and a verification step fails with a clear message. Say in your reply whether the Mac has both.
+**6a. Models on the Mac (D-29, D-30).** No provider API key is needed on the Mac: every gateway call goes to
+the coordinator on Contabo, which holds the keys (OpenRouter, Google AI Studio, ExpLabs; all three work since
+2026-11-29). What the Mac needs is its own Claude sign-in for the subscription roles, because that call goes
+straight from the worker to the provider:
+- the `claude` program at a path outside the home folder, the checkout and the workspaces (for example under
+  `/opt/homebrew/bin` or `/usr/local/bin`), or the Seatbelt sandbox setup refuses it;
+- the owner's step: `claude setup-token`, saved with
+  `install -m 600 /dev/stdin ~/.config/testingagent/claude-oauth-token` (paste, then Ctrl-D);
+- then you: `node_modules/.bin/tsx scripts/phase-a/subscription-probe.ts claude:claude-haiku-5-5` from the worker
+  checkout as the worker user. It is valid for 14 days.
+The coordinator's `explorer` role is `claude:claude-haiku-5-5`. Without the probe a mobile exploration step
+falls back to the gateway; a repair review in the `verification` role would fail, so that role stays on a
+gateway model until both workers have a passing probe. Send me the probe line (pass or the error).
+
+Do not start a second worker process on the Mac to get more parallel jobs: device ownership would flip between
+the two. A setting for more parallel light jobs per worker is in work.
 
 **7. Your STATUS.md** still names the old node (`vmi3696173`) and lists merged PRs as open.
 
