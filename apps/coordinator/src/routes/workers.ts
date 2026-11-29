@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
-import {ENGINE_POLICY, LANES, jobEligibleForWorker, laneOf, routableWorker, type Lane} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, HEARTBEAT_MAX_JOBS, LANES, jobEligibleForWorker, laneCapacity, laneOf, routableWorker, type Lane} from '../../../../packages/contracts/src/index.ts';
 import {digest, redact} from '../config.ts';
 import {admin, ownsJob, transaction} from '../auth/guards.ts';
 import {setting, executionSettings} from '../db/settings.ts';
@@ -96,7 +96,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
       );
     }
     // Lane workers renew several jobs per heartbeat; older single-job workers send jobId/fence.
-    const held: {jobId: string; fence: string}[] = Array.isArray(req.body?.jobs) ? req.body.jobs.slice(0, 8) : req.body?.jobId ? [{jobId: req.body.jobId, fence: req.body.fence}] : [];
+    const held: {jobId: string; fence: string}[] = Array.isArray(req.body?.jobs) ? req.body.jobs.slice(0, HEARTBEAT_MAX_JOBS) : req.body?.jobId ? [{jobId: req.body.jobId, fence: req.body.fence}] : [];
     const jobs: Record<string, {active: boolean; leaseSeconds?: number}> = {};
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     for (const h of held) {
@@ -125,6 +125,19 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
     try {
       await c.query('BEGIN');
       await c.query('DELETE FROM resource_leases WHERE expires_at<now()');
+      // Per-worker lane capacity (lane workers only; a lane-less legacy request keeps its historical behavior): the heavy
+      // lane holds at most one job, the light lane at most the `lightJobs` the worker reported (1 when absent or
+      // invalid). This worker's attempts for the lane are serialized by a transaction advisory lock, so two concurrent
+      // requests cannot both see a free slot; jobs whose lease has expired do not count (reconcile requeues them).
+      if (lane) {
+        await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`lease:${workerId}:${lane}`]);
+        const held = (await c.query("SELECT engine FROM jobs WHERE worker_id=$1 AND status='running' AND lease_until>now()", [workerId])).rows
+          .filter(r => laneOf(r.engine) === lane).length;
+        if (held >= laneCapacity(worker.capabilities, lane)) {
+          await c.query('COMMIT');
+          return {job: null};
+        }
+      }
       // C2 fleet routing: the queued jobs this worker may lease are scanned in order (no row locks), the pure
       // requirement check picks the ones whose device, platform, environment host site and tools this worker
       // satisfies, and only those ids go to the unchanged FOR UPDATE SKIP LOCKED claim. An ineligible job is never

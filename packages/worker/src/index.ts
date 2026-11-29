@@ -7,18 +7,26 @@ import {assertJobPolicy} from './android/policy.ts';
 import {ENGINES, admitJob} from './engines/index.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
-import {ENGINE_POLICY, LANES, type EngineResult, type Lane} from '../../contracts/src/index.ts';
+import {ENGINE_POLICY, HEARTBEAT_MAX_JOBS, LANES, laneCapacity, type EngineResult, type Lane} from '../../contracts/src/index.ts';
 import {appBuildCorrelation, captureCorrelatedLogs} from './shared/logs.ts';
 import {redactJson, redactSecretValuesDeep} from './shared/redact.ts';
 import {TargetClient} from './shared/http-client.ts';
 import {workerCapabilities} from './capabilities.ts';
 import {availableMemoryBytes} from './platform/memory.ts';
 import {exceptionOutcome} from './shared/error-class.ts';
+import {runLane} from './lane-runner.ts';
 
 let stopping = false;
-/** One running job per lane: `heavy` (device, builds, SDKs, containers, source) and `light` (browser, HTTP, model analysis). */
-const active = new Map<Lane, {job: any; abort: AbortController; guard: LeaseGuard}>();
+/**
+ * Running jobs keyed by job id. Lanes: `heavy` (device, builds, SDKs, containers, source; always one job) and `light`
+ * (browser, HTTP, model analysis; `capabilities.lightJobs` jobs at once, default 1).
+ */
+const active = new Map<string, {job: any; lane: Lane; abort: AbortController; guard: LeaseGuard}>();
 const capabilities = workerCapabilities();
+const CAPACITY: Record<Lane, number> = {heavy: laneCapacity(capabilities, 'heavy'), light: laneCapacity(capabilities, 'light')};
+// Every job held at once must be renewed by one heartbeat (the coordinator renews at most HEARTBEAT_MAX_JOBS).
+if (CAPACITY.heavy + CAPACITY.light > HEARTBEAT_MAX_JOBS) throw Error(`Lane capacity ${CAPACITY.heavy}+${CAPACITY.light} exceeds the ${HEARTBEAT_MAX_JOBS} jobs a heartbeat renews`);
+if (capabilities.lightJobs !== CAPACITY.light) throw Error('Configured light-lane jobs are outside the supported range');
 /** Memory admission per lane (MiB of available memory before a new job is leased). */
 const ADMIT_MIB: Record<Lane, number> = {heavy: Number(process.env.TESTINGAGENT_HEAVY_MIN_MIB || 4096), light: Number(process.env.TESTINGAGENT_LIGHT_MIN_MIB || 1536)};
 /** Engines that talk to the target environment: a declared health path is checked first (down ⇒ blocked, not a product failure). */
@@ -80,7 +88,7 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
   const abort = new AbortController();
   const guard = new LeaseGuard(leaseSentAt, job.leaseSeconds || 90);
   const stopWatchdog = startWatchdog(guard, abort);
-  active.set(lane, {job, abort, guard});
+  active.set(job.id, {job, lane, abort, guard});
   setAttempt(job.id, job.fence);
   const startedAtMs = Date.now();
   try {
@@ -169,7 +177,7 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
   } finally {
     stopWatchdog();
     clearAttempt(job.id);
-    active.delete(lane);
+    active.delete(job.id);
     if (job.device_id) tracker.invalidate();
   }
 }
@@ -185,7 +193,7 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const)
 fs.mkdirSync(state, {recursive: true});
 credentials();
 fs.writeFileSync(path.join(state, 'worker.pid'), String(process.pid));
-console.log(`TestingAgent worker started; outbound only (dispatch ${DISPATCH}${DISPATCH === 'longpoll' ? `, wait ${LEASE_WAIT_MS} ms` : ''})`);
+console.log(`TestingAgent worker started; outbound only (dispatch ${DISPATCH}${DISPATCH === 'longpoll' ? `, wait ${LEASE_WAIT_MS} ms` : ''}; lanes heavy ${CAPACITY.heavy}, light ${CAPACITY.light})`);
 const timer = setInterval(() => heartbeat().catch(e => console.error(new Date().toISOString(), 'Heartbeat:', safeText(String(e?.cause ?? e)))), 15000);
 timer.unref();
 let flushInFlight: Promise<void> | null = null;
@@ -202,36 +210,21 @@ function runSerializedFlush(): Promise<void> {
   }
   return flushInFlight;
 }
-async function laneLoop(lane: Lane) {
-  let admissionLogged = false;
-  while (!stopping) {
-    try {
-      await runSerializedFlush();
-      const availableMiB = availableMemoryBytes() / 1024 / 1024;
-      if (availableMiB < ADMIT_MIB[lane]) {
-        if (!admissionLogged) console.error(new Date().toISOString(), `Lane ${lane}: ${Math.round(availableMiB)} MiB available < ${ADMIT_MIB[lane]} MiB; postponing new jobs`);
-        admissionLogged = true;
-        await new Promise(r => setTimeout(r, 15000));
-        continue;
-      }
-      admissionLogged = false;
-      const sentAt = performance.now();
-      if (DISPATCH === 'poll') {
-        const {job} = await api('/api/v1/worker/lease', {lane});
-        if (job) await execute(job, sentAt, lane);
-        else await new Promise(r => setTimeout(r, 2000));
-        continue;
-      }
-      // Long-poll: the coordinator answers the instant a matching job is queued. A job leased while this request is in
-      // flight is executed with the lease deadline measured from the request send time (conservative for the watchdog).
-      const {job} = await api('/api/v1/worker/lease', {lane, waitMs: LEASE_WAIT_MS}, undefined, undefined, {timeoutMs: LEASE_WAIT_MS + 15_000, signal: stopSignal.signal});
-      if (job) await execute(job, sentAt, lane);
-    } catch (e) {
-      if (stopping) break;
-      console.error(new Date().toISOString(), `Worker ${lane} lane reconnect:`, safeText(String((e as any)?.cause ?? e)));
-      await new Promise(r => setTimeout(r, 5000));
-    }
-  }
+function laneLoop(lane: Lane) {
+  return runLane(lane, {
+    capacity: CAPACITY[lane],
+    minMiB: ADMIT_MIB,
+    dispatch: DISPATCH,
+    stopping: () => stopping,
+    flush: runSerializedFlush,
+    availableMiB: () => availableMemoryBytes() / 1024 / 1024,
+    // Long-poll: the coordinator answers the instant a matching job is queued. A job leased while this request is in
+    // flight is executed with the lease deadline measured from the request send time (conservative for the watchdog).
+    lease: l => DISPATCH === 'poll' ? api('/api/v1/worker/lease', {lane: l})
+      : api('/api/v1/worker/lease', {lane: l, waitMs: LEASE_WAIT_MS}, undefined, undefined, {timeoutMs: LEASE_WAIT_MS + 15_000, signal: stopSignal.signal}),
+    execute,
+    log: m => console.error(new Date().toISOString(), safeText(m)),
+  });
 }
 await Promise.all(LANES.map(laneLoop));
 clearInterval(timer);

@@ -3,6 +3,7 @@ import path from 'node:path';
 import type {Command} from 'commander';
 import {secretDir, state} from '../paths.ts';
 import {loadWorkerConfig, workerConfigFile} from '../../../worker/src/config.ts';
+import {parseLightJobs} from '../../../contracts/src/index.ts';
 import {IOS_BUNDLE_ID} from '../../../worker/src/ios/policy.ts';
 import {workerCapabilities, workerName} from '../../../worker/src/capabilities.ts';
 import {adminApi, show} from '../api.ts';
@@ -39,6 +40,7 @@ export function register(program: Command) {
     .option('--ios-bundle-id <ids...>', 'Exact owner-approved iOS dev/stg bundle IDs')
     .option('--clear-ios-bundle-ids', 'Disable local iOS builds')
     .option('--tool-dir <dirs...>', 'Tool search directories')
+    .option('--light-jobs <n>', 'Concurrent light-lane jobs on this worker (1-6, default 1; the heavy lane always runs one)')
     .option('--show', 'Print the resolved configuration')
     .action(opts => {
       const saved = fs.existsSync(workerConfigFile) ? JSON.parse(fs.readFileSync(workerConfigFile, 'utf8')) : {};
@@ -53,6 +55,7 @@ export function register(program: Command) {
       if (opts.toolDir?.some((dir: string) => !path.isAbsolute(dir) || !fs.statSync(dir).isDirectory())) throw Error('Tool directories must be existing absolute paths');
       if (opts.iosBundleId && opts.clearIosBundleIds) throw Error('Choose either setting or clearing the iOS bundle IDs');
       if (opts.iosBundleId?.some((id: string) => !IOS_BUNDLE_ID.test(id))) throw Error('Invalid iOS bundle ID');
+      const lightJobs = opts.lightJobs !== undefined ? parseLightJobs(opts.lightJobs) : undefined;
       const next = {
         ...saved,
         workspaceRoots: {...(saved.workspaceRoots ?? {}), ...pairs(opts.workspace)},
@@ -64,6 +67,7 @@ export function register(program: Command) {
         ...(opts.site ? {site: opts.site} : {}),
         ...(opts.iosBundleId || opts.clearIosBundleIds ? {iosAllowedBundleIds: [...new Set<string>(opts.iosBundleId ?? [])]} : {}),
         ...(opts.toolDir ? {toolDirs: opts.toolDir} : {}),
+        ...(lightJobs !== undefined ? {lightJobs} : {}),
       };
       if (!opts.show) {
         fs.mkdirSync(state, {recursive: true, mode: 0o700});

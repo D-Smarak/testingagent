@@ -28,6 +28,47 @@ export function laneOf(engine: string): Lane {
 }
 export const enginesForLane = (lane: Lane) => (Object.keys(ENGINE_POLICY) as Engine[]).filter(e => laneOf(e) === lane);
 
+/**
+ * Concurrent jobs per lane on one worker. The heavy lane is always exactly one job (devices, builds, source repair,
+ * emulators and the subscription CLI home are single-instance host resources). The light lane runs 1 job by default;
+ * a worker may opt in to up to LIGHT_LANE_JOBS_MAX (`worker configure --light-jobs`, env TESTINGAGENT_LIGHT_JOBS).
+ * The coordinator heartbeat renews at most HEARTBEAT_MAX_JOBS jobs per worker, so every job a worker can hold at once
+ * must fit inside one heartbeat.
+ */
+export const HEAVY_LANE_JOBS = 1;
+export const LIGHT_LANE_JOBS_DEFAULT = 1;
+export const LIGHT_LANE_JOBS_MAX = 6;
+export const HEARTBEAT_MAX_JOBS = 8;
+if (HEAVY_LANE_JOBS + LIGHT_LANE_JOBS_MAX > HEARTBEAT_MAX_JOBS)
+  throw Error(`Lane concurrency ${HEAVY_LANE_JOBS}+${LIGHT_LANE_JOBS_MAX} exceeds the ${HEARTBEAT_MAX_JOBS} jobs one heartbeat renews`);
+
+/** Strict parse of a configured light-lane concurrency (CLI flag, saved config, env): an integer 1..LIGHT_LANE_JOBS_MAX. */
+export function parseLightJobs(value: unknown): number {
+  const n = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > LIGHT_LANE_JOBS_MAX)
+    throw Error(`Light-lane jobs must be an integer from 1 to ${LIGHT_LANE_JOBS_MAX}`);
+  return n;
+}
+
+/**
+ * Jobs a worker may hold at once in a lane, read from the capabilities it reported. Heavy is always 1. A missing or
+ * invalid light value (an older worker, a malformed report, a value above the maximum) falls back to 1: never more.
+ */
+export function laneCapacity(capabilities: unknown, lane: Lane): number {
+  if (lane === 'heavy') return HEAVY_LANE_JOBS;
+  const v = capabilities && typeof capabilities === 'object' ? (capabilities as {lightJobs?: unknown}).lightJobs : undefined;
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= LIGHT_LANE_JOBS_MAX ? v : LIGHT_LANE_JOBS_DEFAULT;
+}
+
+/**
+ * Memory admission for one more job in a lane (MiB of available memory measured right before the lease request).
+ * Heavy: the heavy minimum, as before. Light: one light minimum per light job already running plus one for the new
+ * job, so the first light job needs exactly the light minimum (unchanged) and each further one needs one more.
+ */
+export function laneAdmissionMiB(lane: Lane, runningInLane: number, minMiB: Record<Lane, number>): number {
+  return lane === 'heavy' ? minMiB.heavy : minMiB.light * (Math.max(0, runningInLane) + 1);
+}
+
 export const scheduleJobSchema = z.object({
   engine: engineSchema,
   target: z.string().optional(),

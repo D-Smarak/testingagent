@@ -68,3 +68,17 @@ test('a standalone worker (engines only, no site) leases every job in creation o
     await h.admin('POST', '/api/v1/jobs', {projectId, engine: 'web', environment: 'local'})];
   for (const j of jobs) assert.equal((await solo.call('POST', '/api/v1/worker/lease', {})).body.job?.id, j.body.id);
 });
+
+test('lane guard: a light-lane worker holds at most its reported lightJobs, real SQL (advisory lock + running count)', async () => {
+  await clearQueue();
+  const w = await h.worker(['web']);
+  await h.db.query('UPDATE workers SET capabilities=$2,last_seen=now() WHERE id=$1', [w.id, {engines: ['web'], lightJobs: 2}]);
+  for (let i = 0; i < 3; i++) assert.equal((await h.admin('POST', '/api/v1/jobs', {projectId, engine: 'web', environment: 'local'})).status, 200);
+  // Concurrent requests: the per-worker lane lock serializes them, so exactly two leases succeed.
+  const leased = (await Promise.all([0, 1, 2].map(() => w.call('POST', '/api/v1/worker/lease', {lane: 'light'})))).map(r => r.body.job?.id).filter(Boolean);
+  assert.equal(leased.length, 2);
+  assert.equal((await w.call('POST', '/api/v1/worker/lease', {lane: 'light'})).body.job, null);
+  // An expired lease no longer counts.
+  await h.db.query("UPDATE jobs SET lease_until=now()-interval '1 second' WHERE id=$1", [leased[0]]);
+  assert.ok((await w.call('POST', '/api/v1/worker/lease', {lane: 'light'})).body.job?.id);
+});

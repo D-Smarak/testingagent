@@ -31,6 +31,8 @@ export function workerCapabilities() {
     workspaces: Object.keys(workerConfig.workspaceRoots),
     devicePlatforms,
     tools: workerTools(),
+    /** Concurrent light-lane jobs this worker runs (the coordinator caps its light leases at this; heavy is always 1). */
+    lightJobs: workerConfig.lightJobs,
     version: '0.3.0-phase-a',
   };
 }

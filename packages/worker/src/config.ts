@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {LIGHT_LANE_JOBS_DEFAULT, parseLightJobs} from '../../contracts/src/index.ts';
 
 export const root = path.resolve(process.env.TESTINGAGENT_ROOT || process.cwd());
 export const state = path.join(root, '.state');
@@ -20,6 +21,8 @@ export type WorkerConfig = {
   toolDirs: string[];
   site?: string;
   iosAllowedBundleIds: string[];
+  /** Concurrent light-lane jobs (1..6, default 1). The heavy lane always runs one job. */
+  lightJobs: number;
 };
 
 function firstExisting(candidates: string[]) {
@@ -43,6 +46,9 @@ export function loadWorkerConfig(file = workerConfigFile, env = process.env): Wo
     }
   const engine = (env.TESTINGAGENT_CONTAINER_ENGINE || saved.containerEngine || 'podman') as WorkerConfig['containerEngine'];
   if (engine !== 'docker' && engine !== 'podman') throw Error('Container engine must be podman or docker');
+  // An invalid value fails worker start instead of silently running a different concurrency than configured.
+  const lightJobs = env.TESTINGAGENT_LIGHT_JOBS !== undefined && env.TESTINGAGENT_LIGHT_JOBS !== '' ? parseLightJobs(env.TESTINGAGENT_LIGHT_JOBS)
+    : saved.lightJobs !== undefined ? parseLightJobs(saved.lightJobs) : LIGHT_LANE_JOBS_DEFAULT;
   return {
     workspaceRoots,
     androidSdk,
@@ -54,6 +60,7 @@ export function loadWorkerConfig(file = workerConfigFile, env = process.env): Wo
     site,
     iosAllowedBundleIds: Array.isArray(saved.iosAllowedBundleIds) && saved.iosAllowedBundleIds.every(id => typeof id === 'string')
       ? saved.iosAllowedBundleIds : [],
+    lightJobs,
   };
 }
 

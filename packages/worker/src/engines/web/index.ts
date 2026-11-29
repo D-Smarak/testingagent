@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {root, state} from '../../config.ts';
+import {root, state, workerConfig} from '../../config.ts';
 import {isSubscriptionModel} from '../../../../contracts/src/models.ts';
 import {api, credentials, evidence, evidenceDir, logEvidence} from '../../runtime.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
@@ -13,6 +13,15 @@ import type {EngineContext} from '../types.ts';
 import type {WebOutcome, WebSpec} from './types.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Parallel viewports inside one web job. The matrix child runs two Chromium contexts only when it measures 5 GiB
+ * available; that per-process check cannot see other web jobs, so a worker configured for several concurrent light
+ * jobs runs one viewport per job (the concurrency is across jobs, each admitted by the worker's lane memory check).
+ */
+export function webParallelViewports(input: any, lightJobs = workerConfig.lightJobs): 1 | 2 {
+  return input?.maxParallelViewports === 1 || lightJobs > 1 ? 1 : 2;
+}
 
 /** Web matrix / exploration for a Phase A web target. */
 export async function web(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
@@ -62,7 +71,7 @@ async function runWeb(job: any, signal: AbortSignal | undefined, ctx: EngineCont
     ignoreHTTPSErrors: env.kind === 'local' && env.config.tls?.allowSelfSigned === true,
     allowedThirdParty: target.explorer?.allowedThirdPartyOrigins ?? [], forbiddenExternalHosts: env.config.forbiddenExternalHosts ?? [], outDir: dir,
     maxMinutes: Number(job.input?.maxMinutes ?? (mode === 'explore' ? target.explorer.maxMinutes : 25)), settleMs: 1500,
-    login, storageStatePath, storageTtlMinutes: 25, maxParallelViewports: job.input?.maxParallelViewports === 1 ? 1 : 2,
+    login, storageStatePath, storageTtlMinutes: 25, maxParallelViewports: webParallelViewports(job.input),
     quality: {...(target.quality ?? {}), ...(job.input?.quality ?? {})},
     explorer: mode === 'explore' ? {maxSteps: Math.min(Number(job.input?.maxSteps ?? target.explorer.maxSteps), 25), startRoutes: routes, allowedPathPrefixes: target.explorer.allowedPathPrefixes, denyActionPattern: target.explorer.denyActionPattern, model: gatewayExplorerModel(job.modelRoles),
       // Operator goal from the dashboard "Describe what to test" box (admin-authored, capped); it steers, never grades.
