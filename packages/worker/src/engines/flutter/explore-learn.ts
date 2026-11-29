@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {normalizeRoute, normalizeTextForHash, type ExploreAction, type ExploreStepAction} from './explore-graph.ts';
+import {RewardLedger, type RewardObservation, type RewardRankLevel} from '../../../../contracts/src/reward.ts';
+import type {RewardSink} from './explore-driver.ts';
 
 /**
  * Continuous self-learning for the explorer (Android and iOS share this module). Two learners, both persisted
@@ -33,6 +35,7 @@ export type StepOutcome = {
   elapsedMs?: number;
 };
 
+/** v1 weights, kept for the iOS path (`explore-ios.ts`) and the v1 tests. The Android path moves to `stepRewardV2`. */
 export const REWARD_WEIGHTS = {newState: 1, newRoute: 2, finding: 3, apiOp: 0.5, noChange: -0.25, leftApp: -1} as const;
 
 export function stepReward(o: StepOutcome): number {
@@ -45,6 +48,56 @@ export function stepReward(o: StepOutcome): number {
   if (o.leftApp) r += REWARD_WEIGHTS.leftApp;
   return r;
 }
+
+/**
+ * v2 step outcome: the v1 flags plus the dedup keys the reward ledger v2 needs. Every extra field is optional; without
+ * keys the adapter falls back to per-step keys (v1 semantics: the caller's own `newState`/`newRoute` flags dedup).
+ */
+export type StepOutcomeV2 = StepOutcome & {
+  /** Abstract state id of the screen after the step (`abstractStateHash`). */
+  stateId?: string;
+  /** Route after the step, from the route log. */
+  route?: string;
+  /** How the screen was reached; anything but `tap` earns no route reward. */
+  via?: RewardObservation['via'];
+  /** API operations seen during the step: `METHOD /path/:id` from `pathShape`. */
+  apiOps?: string[];
+  /** Signatures of check findings that fired on this step (E1 candidates). */
+  findingSignatures?: string[];
+  /** Perceptual hash of the step's screenshot when the novelty index judged it novel. */
+  novelShotHash?: string;
+  /** Driver clock after the step. */
+  atMs?: number;
+};
+
+/** Translate one step outcome into ledger observations (all from driver-side, independent sources). */
+export function stepObservations(step: number, o: StepOutcomeV2, creditKeys?: Partial<Record<RewardRankLevel, string>>): RewardObservation[] {
+  const base = {step, creditKeys, atMs: o.atMs};
+  const out: RewardObservation[] = [];
+  if (o.newState) out.push({...base, kind: 'new-cell', source: 'semantics', key: o.stateId ?? `legacy-step:${step}`});
+  if (o.newRoute) out.push({...base, kind: 'new-route-run', source: 'route-log', key: o.route ? normalizeRoute(o.route) : `legacy-step:${step}`, via: o.via ?? 'tap'});
+  const sigs = o.findingSignatures ?? Array.from({length: Math.max(0, o.newFindings)}, (_, i) => `legacy-step:${step}:${i}`);
+  for (const sig of sigs) out.push({...base, kind: 'candidate-finding-e1', source: 'check', key: sig});
+  const ops = o.apiOps ?? Array.from({length: Math.max(0, o.newApiOps ?? 0)}, (_, i) => `legacy-step:${step}:${i}`);
+  for (const op of ops) out.push({...base, kind: 'new-api-op-run', source: 'network-tap', key: op});
+  if (o.novelShotHash) out.push({...base, kind: 'novel-screenshot', source: 'image-hash', key: o.novelShotHash, route: o.route ? normalizeRoute(o.route) : undefined});
+  if (!o.changed) out.push({...base, kind: 'no-change', source: 'driver'});
+  if (o.leftApp) out.push({...base, kind: 'left-app', source: 'driver'});
+  return out;
+}
+
+/**
+ * Drop-in v2 replacement for `stepReward`: feeds the step into the ledger (which applies Appendix A's dedup, caps
+ * and minute accounting) and returns what this step paid, for `ActionValueLearner.observe`.
+ */
+export function stepRewardV2(ledger: RewardLedger, step: number, o: StepOutcomeV2, creditKeys?: Partial<Record<RewardRankLevel, string>>): number {
+  let r = 0;
+  for (const obs of stepObservations(step, o, creditKeys)) r += ledger.observe(obs);
+  return Math.round(r * 1e6) / 1e6;
+}
+
+/** Compile-time check that the ledger satisfies the explorer seam. */
+export const rewardLedgerAsSink = (ledger: RewardLedger): RewardSink => ledger;
 
 /** Abstract key for a concrete step: stable across builds, data and coordinates. */
 export function abstractActionKey(route: string, step: ExploreStepAction, action?: Pick<ExploreAction, 'kind' | 'label' | 'hint' | 'identifier'>): string {
@@ -77,7 +130,10 @@ export class LearnStore {
     loaded.runs++;
     this.data = loaded;
   }
+  /** A store that is never read from or written to disk (simulator runs, tests, coordinator-backed stats). */
+  static inMemory(): LearnStore { return new LearnStore(''); }
   save() {
+    if (!this.file) return;
     this.data.updatedAt = new Date().toISOString();
     // Bound the file: keep the 4000 most-evidenced action keys.
     const entries = Object.entries(this.data.actions);
@@ -141,7 +197,10 @@ export type BehaviourParams = Record<keyof typeof BEHAVIOUR_ARMS, number>;
 export class BehaviourOptimizer {
   c = 0.6;
   private pulls = 0;
-  constructor(private readonly store: LearnStore, private readonly rand: () => number = Math.random) {}
+  /**
+   * `objective` replaces the default reward (fast mode: effect minus time) — used by the L4 human-mode objective.
+   */
+  constructor(private readonly store: LearnStore, private readonly rand: () => number = Math.random, private readonly objective?: (params: BehaviourParams, o: StepOutcome) => number) {}
 
   private arms(param: keyof typeof BEHAVIOUR_ARMS) {
     return (this.store.data.behaviour[param] ??= {});
@@ -170,7 +229,7 @@ export class BehaviourOptimizer {
 
   /** Reward: effect (1/0) plus a small bonus for new states, minus time spent (per 4 s). */
   observe(params: BehaviourParams, o: StepOutcome, which: (keyof typeof BEHAVIOUR_ARMS)[] = Object.keys(BEHAVIOUR_ARMS) as any) {
-    const reward = (o.changed ? 1 : 0) + (o.newState ? 0.3 : 0) - (o.leftApp ? 1 : 0) - (o.elapsedMs ?? 0) / 4000;
+    const reward = this.objective ? this.objective(params, o) : (o.changed ? 1 : 0) + (o.newState ? 0.3 : 0) - (o.leftApp ? 1 : 0) - (o.elapsedMs ?? 0) / 4000;
     for (const param of which) {
       const stats = this.arms(param);
       stats[String(params[param])] = update(stats[String(params[param])], reward);
