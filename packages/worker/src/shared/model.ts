@@ -1,4 +1,4 @@
-import {api} from '../runtime.ts';
+import {api, credentials} from '../runtime.ts';
 import {redactText} from './redact.ts';
 
 /**
@@ -6,9 +6,13 @@ import {redactText} from './redact.ts';
  * one-hour token bound to this job, and every call is routed, priced and audited by the coordinator.
  */
 export type ModelSession = {token: string; baseUrl: string};
-export async function modelSession(job: any): Promise<ModelSession> {
-  const t = await api(`/api/v1/jobs/${job.id}/model-token`, {}, job);
-  return {token: t.token, baseUrl: t.baseUrl};
+export async function modelSession(job: any, deps: {api?: typeof api; server?: () => string | undefined} = {}): Promise<ModelSession> {
+  const t = await (deps.api ?? api)(`/api/v1/jobs/${job.id}/model-token`, {}, job);
+  // The gateway is on the coordinator this worker is paired with, the same origin every other model call site uses
+  // (repair, Pi, web, Artemis). The response's `baseUrl` is built from the coordinator's PUBLIC_URL, which a second
+  // machine may not reach; it is still accepted, but only as a fallback when the worker has no paired server.
+  const server = (deps.server ?? (() => credentials().server))();
+  return {token: t.token, baseUrl: server ? server + '/model/v1' : t.baseUrl};
 }
 
 export type ChatResult =
