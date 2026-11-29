@@ -22,7 +22,7 @@ export const iosBuildArtifactSchema = z.strictObject({
   producer: z.string().regex(IOS_BUILD_PRODUCER),
   buildId: z.string().regex(IOS_BUILD_ID),
   bundleId: z.string().regex(/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){1,8}$/).max(160).nullable(),
-  flavor: z.enum(['dev', 'stg']).nullable(),
+  flavor: z.enum(['dev', 'stg', 'prod_phase1']).nullable(), // prod_phase1: owner override 2026-11-28 (mac-lab handoff 1910)
   status: z.string().max(40).optional(),
   branch: z.string().max(200).nullable().optional(),
   sourceCommit: z.string().regex(/^[a-f0-9]{7,64}$/).nullable().optional(),

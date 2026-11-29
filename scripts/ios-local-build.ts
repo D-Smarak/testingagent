@@ -12,14 +12,20 @@ const program = new Command()
   .description('Build an owner-approved dev/stg Flutter iOS app from a clean local source snapshot')
   .requiredOption('--source <repo>')
   .requiredOption('--bundle-id <id>')
-  .addOption(new Option('--flavor <flavor>').choices(['dev', 'stg']).makeOptionMandatory())
+  // prod_phase1 builds only with the production bundle ID, under the owner override recorded in the mac-lab CHANGELOG (2026-11-28).
+  .addOption(new Option('--flavor <flavor>').choices(['dev', 'stg', 'prod_phase1']).makeOptionMandatory())
   .option('--flutter <path>')
   .option('--entrypoint <file>', 'Committed Dart entrypoint', 'lib/main.dart')
   .option('--physical-unsigned', 'Produce an unsigned device app')
-  .option('--physical-signed', 'Produce a device app signed by the Xcode project team (automatic signing)');
+  .option('--physical-signed', 'Produce a device app signed by the Xcode project team (automatic signing)')
+  .addOption(new Option('--firebase-config <source>', 'synthetic: inert plist (default); committed: the source repo\'s own committed GoogleService-Info.plist, for apps that must start with real Firebase (owner override)')
+    .choices(['synthetic', 'committed']).default('synthetic'))
+  .addOption(new Option('--build-mode <mode>', 'Flutter build mode; iOS opens profile/release builds from the home screen, debug builds only under Flutter tooling')
+    .choices(['debug', 'profile', 'release']).default('debug'));
 program.parse();
 const options = program.opts();
 if (options.physicalUnsigned && options.physicalSigned) program.error('Choose one of --physical-unsigned or --physical-signed');
+if (options.buildMode !== 'debug' && !options.physicalSigned && !options.physicalUnsigned) program.error('Simulator builds support only --build-mode debug');
 const target: IosBuildTarget = options.physicalSigned ? 'physical-signed' : options.physicalUnsigned ? 'physical-unsigned' : 'simulator';
 const deviceFlag: Record<IosBuildTarget, string[]> = {
   'simulator': ['--simulator'],
@@ -32,6 +38,24 @@ const deviceFlag: Record<IosBuildTarget, string[]> = {
  * often copy one per flavor in a build phase. Like the Android builder's synthetic google-services.json,
  * write an inert plist for the approved bundle ID at the usual paths. No real Firebase project is reachable.
  */
+/** Copy the repo's committed Firebase client plists (same revision as the staged inputs) without printing them. */
+function copyCommittedFirebasePlists(source: string, revision: string, checkout: string, flavor: string) {
+  const firebaseEnv = flavor.startsWith('prod') ? 'prod' : flavor;
+  for (const relative of ['ios/Runner/GoogleService-Info.plist', `ios/Runner/Firebase/${firebaseEnv}/GoogleService-Info.plist`]) {
+    // Not run(): its output redaction would rewrite the API key. Raw bytes, never printed.
+    let blob: Buffer;
+    try {
+      blob = execFileSync('git', ['-C', source, 'show', `${revision}:${relative}`], {timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1024 ** 2});
+    } catch {
+      throw Error('Committed Firebase config missing: ' + relative);
+    }
+    const destination = path.join(checkout, relative);
+    fs.mkdirSync(path.dirname(destination), {recursive: true});
+    under(checkout, path.dirname(destination));
+    fs.writeFileSync(destination, blob, {mode: 0o600});
+  }
+}
+
 function writeSyntheticFirebasePlists(checkout: string, bundleId: string, flavor: string) {
   const values: Record<string, string> = {
     API_KEY: 'SYNTHETIC_TESTINGAGENT_KEY',
@@ -45,7 +69,9 @@ function writeSyntheticFirebasePlists(checkout: string, bundleId: string, flavor
   const body = Object.entries(values).map(([key, value]) => `\t<key>${key}</key>\n\t<string>${value}</string>`).join('\n');
   const plist = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" ' +
     '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n' + body + '\n</dict>\n</plist>\n';
-  for (const relative of ['ios/Runner/GoogleService-Info.plist', `ios/Runner/Firebase/${flavor}/GoogleService-Info.plist`]) {
+  // NepoLive's 'Copy Firebase Config' phase maps *-prod and *-prod_phase1 configurations to Firebase/prod.
+  const firebaseEnv = flavor.startsWith('prod') ? 'prod' : flavor;
+  for (const relative of ['ios/Runner/GoogleService-Info.plist', `ios/Runner/Firebase/${firebaseEnv}/GoogleService-Info.plist`]) {
     const destination = path.join(checkout, relative);
     fs.mkdirSync(path.dirname(destination), {recursive: true});
     under(checkout, path.dirname(destination));
@@ -70,10 +96,11 @@ async function build() {
     const stage = await run('python3', [path.join(root, 'scripts/phase-a/stage-flutter.py'), source, checkout, bundleId, 'ios'], {timeout: 120_000});
     if (stage.code !== 0 || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(stage.stdout.trim())) throw Error('Could not export approved Flutter inputs');
     if (!fs.existsSync(path.join(checkout, options.entrypoint))) throw Error('Entrypoint missing from committed inputs');
-    writeSyntheticFirebasePlists(checkout, bundleId, options.flavor);
+    if (options.firebaseConfig === 'committed') copyCommittedFirebasePlists(source, stage.stdout.trim(), checkout, options.flavor);
+    else writeSyntheticFirebasePlists(checkout, bundleId, options.flavor);
     const deps = await run(flutter, ['pub', 'get', '--offline', '--enforce-lockfile'], {cwd: checkout, timeout: 120_000});
     if (deps.code !== 0) throw Error('Could not hydrate locked Flutter dependencies from the local cache');
-    const compilation = await run(flutter, ['build', 'ios', '--debug', '--no-pub',
+    const compilation = await run(flutter, ['build', 'ios', `--${options.buildMode}`, '--no-pub',
       ...deviceFlag[target], '--flavor', options.flavor, '--target', options.entrypoint],
     {cwd: checkout, timeout: 900_000});
     if (compilation.code !== 0) {
