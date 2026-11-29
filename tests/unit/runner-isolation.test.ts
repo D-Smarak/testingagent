@@ -35,6 +35,12 @@ test('subprocess env allowlist drops arbitrary caller variables', () => {
   assert.deepEqual(Object.keys(filtered).sort(), ['HOME', 'LC_ALL', 'PATH', 'TESTINGAGENT_SERVER']);
 });
 
+test('subprocess env allowlist keeps the coordinator origins that compose reads at up time', () => {
+  const origins = {TA_PUBLIC_URL: 'https://ta.example.ts.net', TA_ALLOWED_ORIGINS: 'https://ta.example.ts.net,http://127.0.0.1:18401'};
+  const filtered = baseEnv({...origins, TA_DATABASE_PASSWORD: 'x', TA_ADMIN_TOKEN: 'y'});
+  assert.deepEqual(filtered, origins);
+});
+
 test('scripts outside reviewed TestingAgent paths are untrusted and refused by the process runner', async () => {
   assert.equal(scriptTrust(path.join(root, 'fixtures/web/check.mjs')), 'trusted');
   const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ta-untrusted-')), 'check.mjs');

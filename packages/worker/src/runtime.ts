@@ -21,6 +21,8 @@ const ENV_ALLOW = new Set([
   'HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'LANG', 'LANGUAGE', 'TZ', 'TMPDIR', 'TERM', 'XDG_RUNTIME_DIR', 'DISPLAY', 'WAYLAND_DISPLAY',
   'JAVA_HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'CONTAINER_CONNECTION', 'DEVELOPER_DIR', 'HOMEBREW_PREFIX', 'FLUTTER_ROOT', 'CP_HOME_DIR',
   'ADB_PATH', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH', 'GRADLE_USER_HOME', 'PUB_CACHE',
+  // Coordinator origins, read by compose at `up` time (scripts/infra.py). Not secrets.
+  'TA_PUBLIC_URL', 'TA_ALLOWED_ORIGINS',
 ]);
 const ENV_ALLOW_PREFIX = ['LC_', 'TESTINGAGENT_'];
 export function baseEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
