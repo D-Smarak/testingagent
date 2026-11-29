@@ -1,9 +1,11 @@
 import http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chat, decide, modelSession} from '../../packages/worker/src/shared/model.ts';
+import {chat, decide, jobModelSession, MODEL_TOKEN_RENEW_MS, modelSession} from '../../packages/worker/src/shared/model.ts';
 import {gateway, modelRequest} from '../../apps/coordinator/src/models.ts';
 import {coordinatorAgent} from '../../packages/worker/src/runtime.ts';
+import {resolveIntent} from '../../packages/worker/src/shared/locator-cache.ts';
+import {runAiAction} from '../../packages/worker/src/shared/ai-action.ts';
 
 const job = {id: '00000000-0000-4000-8000-000000000001', fence: 1};
 
@@ -75,6 +77,112 @@ test('chat() and decide() go through the worker keep-alive coordinator pool', as
     assert.equal(d.ok, true);
     assert.deepEqual(seen, ['/model/v1/chat/completions', '/model/v1/systemone']);
     assert.ok(origin in (coordinatorAgent as any).stats, 'the calls were dispatched by coordinatorAgent');
+  } finally {
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
+  }
+});
+
+test('jobModelSession: one token per job, renewed before expiry, on a 401, and never caching a failed mint', async () => {
+  // chat() checks renewal against the real clock, so the fake clock starts at real time.
+  const t0 = Date.now();
+  let clock = t0, mints = 0;
+  const mint = async () => ({token: 'tok-' + ++mints, baseUrl: 'http://gw.invalid/model/v1'});
+  const deps = {mint, now: () => clock};
+  const j = {id: '00000000-0000-4000-8000-0000000000a1', fence: 7};
+  const [a, b] = await Promise.all([jobModelSession(j, deps), jobModelSession(j, deps)]);
+  const c = await jobModelSession(j, deps);
+  assert.equal(mints, 1, 'concurrent and repeated calls share one token');
+  assert.ok(a === b && b === c);
+  assert.equal(a.token, 'tok-1');
+  assert.equal(a.renewAt, t0 + MODEL_TOKEN_RENEW_MS);
+  assert.ok(MODEL_TOKEN_RENEW_MS < 60 * 60_000, 'renewal happens before the one-hour token expiry');
+  // Shortly before expiry the same session object is renewed in place.
+  clock += MODEL_TOKEN_RENEW_MS;
+  assert.equal((await jobModelSession(j, deps)).token, 'tok-2');
+  assert.equal(mints, 2);
+  // A re-leased job (new fence) gets its own token.
+  assert.equal((await jobModelSession({...j, fence: 8}, deps)).token, 'tok-3');
+
+  // A 401 from the gateway renews once and retries with the new token.
+  const auths: string[] = [];
+  const fetch401 = (async (_url: string, init: any) => {
+    auths.push(init.headers.authorization);
+    return auths.length === 1 ? new Response(JSON.stringify({error: 'Invalid or expired job token'}), {status: 401}) : new Response(JSON.stringify({choices: [{message: {content: 'ok'}}]}), {status: 200});
+  }) as any;
+  const s = await jobModelSession({...j, fence: 8}, deps);
+  const r = await chat(s, {model: 'tier:light', messages: []}, {fetch: fetch401});
+  assert.equal(r.ok, true);
+  assert.deepEqual(auths, ['Bearer tok-3', 'Bearer tok-4']);
+  // A persistent 401 is returned after one retry, not looped on.
+  const always401 = (async () => new Response(JSON.stringify({error: 'Invalid or expired job token'}), {status: 401})) as any;
+  const r2 = await chat(s, {model: 'tier:light', messages: []}, {fetch: always401});
+  assert.equal(r2.ok, false);
+  assert.equal(!r2.ok && r2.status, 401);
+  assert.equal(mints, 5);
+
+  // A failed mint is not cached: the next call mints again.
+  const k = {id: '00000000-0000-4000-8000-0000000000a2', fence: 1};
+  let fail = true;
+  const flaky = async () => {
+    if (fail) throw Error('coordinator down');
+    return {token: 'tok-ok', baseUrl: 'http://gw.invalid/model/v1'};
+  };
+  await assert.rejects(() => jobModelSession(k, {mint: flaky, now: () => clock}), /coordinator down/);
+  fail = false;
+  assert.equal((await jobModelSession(k, {mint: flaky, now: () => clock})).token, 'tok-ok');
+});
+
+test('locator resolution reuses the job model session instead of minting a token per resolution', async () => {
+  const server = http.createServer((_req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({choices: [{message: {tool_calls: [{function: {name: 'select_target', arguments: JSON.stringify({
+      selectedIndex: 1, reasoning: 'matches', confidence: 0.9, causalWeights: {text: 0.5, role: 0.1, label: 0.1, identifier: 0.1, position: 0.1, neighborhood: 0.1}, alternativeIndices: []})}}]}}]}));
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    let mints = 0;
+    const j = {id: '00000000-0000-4000-8000-0000000000b1', fence: 1};
+    const baseUrl = `http://127.0.0.1:${(server.address() as any).port}/model/v1`;
+    await jobModelSession(j, {mint: async () => ({token: 'tok-' + ++mints, baseUrl})});
+    const candidates = [{index: 0, text: 'Home', role: 'button', label: '', identifier: '', rect: [0, 0, 10, 10], enabled: true}, {index: 1, text: 'Cart', role: 'button', label: '', identifier: '', rect: [0, 20, 10, 10], enabled: true}] as any;
+    const client = {lookup: async () => null, record: async () => undefined} as any;
+    for (let i = 0; i < 3; i++) {
+      const r = await resolveIntent({client, intent: 'tap "Cart"', observe: async () => ({candidates, viewport: {width: 100, height: 100}, route: '/'}), settle: async () => undefined,
+        settleTimeoutMs: 1, job: j, mode: 'model-only'});
+      assert.equal(r.source, 'model');
+      assert.equal(r.index, 1);
+    }
+    assert.equal(mints, 1, 'three resolutions, one token');
+  } finally {
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
+  }
+});
+
+test('aiAction reuses the job model session across its steps', async () => {
+  let calls = 0;
+  const server = http.createServer((_req, res) => {
+    calls++;
+    const args = calls === 1 ? {reasoning: 'open cart', done: false, action: {kind: 'tap', index: 1}} : {reasoning: 'there', done: true, action: {kind: 'none'}};
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({choices: [{message: {tool_calls: [{function: {name: 'next_action', arguments: JSON.stringify(args)}}]}}]}));
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    let mints = 0;
+    const j = {id: '00000000-0000-4000-8000-0000000000c1', fence: 1};
+    const baseUrl = `http://127.0.0.1:${(server.address() as any).port}/model/v1`;
+    await jobModelSession(j, {mint: async () => ({token: 'tok-' + ++mints, baseUrl})});
+    const candidates = [{index: 0, text: 'Home', role: 'button', label: '', identifier: '', rect: [0, 0, 10, 10], enabled: true}, {index: 1, text: 'Cart', role: 'button', label: '', identifier: '', rect: [0, 20, 10, 10], enabled: true}] as any;
+    const acts: unknown[] = [];
+    const r = await runAiAction({goal: 'open the cart', maxSteps: 4, job: j, client: {surface: 'web', flowKey: 'f', branch: 'main', record: async () => undefined} as any,
+      observe: async () => ({candidates, viewport: {width: 100, height: 100}, route: '/'}), act: async a => void acts.push(a), settle: async () => undefined});
+    assert.equal(r.modelCalls, 2);
+    assert.equal(r.goalClaimedDone, true);
+    assert.equal(acts.length, 1);
+    assert.equal(calls, 2);
+    assert.equal(mints, 1, 'two steps, one token');
   } finally {
     server.closeAllConnections();
     await new Promise(r => server.close(r));

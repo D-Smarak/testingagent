@@ -6,7 +6,14 @@ import {redactText} from './redact.ts';
  * Job-scoped access to the coordinator's metered model gateway. The worker never holds a provider key: it gets a
  * one-hour token bound to this job, and every call is routed, priced and audited by the coordinator.
  */
-export type ModelSession = {token: string; baseUrl: string};
+export type ModelSession = {
+  token: string;
+  baseUrl: string;
+  /** Set on a reused job session (jobModelSession): renew the token from this time on (ms since epoch). */
+  renewAt?: number;
+  /** Re-mint the token in place; chat()/decide() call it shortly before expiry and once on a 401. */
+  renew?: () => Promise<void>;
+};
 export async function modelSession(job: any, deps: {api?: typeof api; server?: () => string | undefined} = {}): Promise<ModelSession> {
   const t = await (deps.api ?? api)(`/api/v1/jobs/${job.id}/model-token`, {}, job);
   // The gateway is on the coordinator this worker is paired with, the same origin every other model call site uses
@@ -14,6 +21,47 @@ export async function modelSession(job: any, deps: {api?: typeof api; server?: (
   // machine may not reach; it is still accepted, but only as a fallback when the worker has no paired server.
   const server = (deps.server ?? (() => credentials().server))();
   return {token: t.token, baseUrl: server ? server + '/model/v1' : t.baseUrl};
+}
+
+/** Job model tokens live one hour (coordinator `scopedToken`); a reused session is renewed five minutes before that. */
+export const MODEL_TOKEN_RENEW_MS = 55 * 60_000;
+const jobSessions = new Map<string, {fence: unknown; session: ModelSession; ready: Promise<ModelSession>}>();
+
+/**
+ * One model session per job (like the Flutter explorer's `ensureGateway`), instead of a new token per step or locator
+ * resolution. The session renews itself: before `renewAt` and on a 401 from the gateway. A failed mint is not cached.
+ */
+export async function jobModelSession(job: any, deps: {mint?: (job: any) => Promise<ModelSession>; now?: () => number} = {}): Promise<ModelSession> {
+  const now = deps.now ?? Date.now;
+  const cached = jobSessions.get(job.id);
+  if (cached && cached.fence === job.fence) {
+    const session = await cached.ready;
+    await renewIfDue(session, now());
+    return session;
+  }
+  // Forget sessions whose token has expired (finished or re-leased jobs) so the map stays small.
+  for (const [id, e] of jobSessions) if (e.session.renewAt !== undefined && e.session.renewAt + 5 * 60_000 <= now()) jobSessions.delete(id);
+  const mint = deps.mint ?? ((j: any) => modelSession(j));
+  const session: ModelSession = {token: '', baseUrl: ''};
+  let pending: Promise<void> | undefined;
+  session.renew = () => (pending ??= (async () => {
+    const started = now();
+    const fresh = await mint(job);
+    Object.assign(session, {token: fresh.token, baseUrl: fresh.baseUrl, renewAt: started + MODEL_TOKEN_RENEW_MS});
+  })().finally(() => (pending = undefined)));
+  const entry = {fence: job.fence, session, ready: session.renew().then(() => session)};
+  jobSessions.set(job.id, entry);
+  try {
+    return await entry.ready;
+  } catch (e) {
+    if (jobSessions.get(job.id) === entry) jobSessions.delete(job.id);
+    throw e;
+  }
+}
+
+/** Early renewal is best effort: the current token stays valid for a few more minutes, and the next call retries. */
+async function renewIfDue(session: ModelSession, now = Date.now()) {
+  if (session.renew && session.renewAt !== undefined && now >= session.renewAt) await session.renew().catch(() => undefined);
 }
 
 export type ChatResult =
@@ -26,13 +74,25 @@ export type GatewayCallOptions = {timeoutMs?: number; signal?: AbortSignal; /** 
 /** The gateway is on the coordinator: reuse the worker's keep-alive pool (runtime.ts) instead of a handshake per call. */
 export const gatewayFetch: GatewayFetch = (url, init) => undiciFetch(url, {...init, dispatcher: coordinatorAgent}) as unknown as Promise<Response>;
 
+/** POST to the gateway with the session's current token; a renewable session is refreshed when due and once on a 401. */
+async function gatewayPost(session: ModelSession, route: string, body: unknown, opts: GatewayCallOptions, defaultTimeoutMs: number) {
+  const signal = AbortSignal.any([AbortSignal.timeout(opts.timeoutMs ?? defaultTimeoutMs), ...(opts.signal ? [opts.signal] : [])]);
+  await renewIfDue(session);
+  const send = () => (opts.fetch ?? gatewayFetch)(session.baseUrl + route, {
+    method: 'POST', headers: {authorization: 'Bearer ' + session.token, 'content-type': 'application/json'}, body: JSON.stringify(body), signal,
+  });
+  let r = await send();
+  if (r.status === 401 && session.renew && (await session.renew().then(() => true, () => false))) {
+    await r.text().catch(() => undefined);
+    r = await send();
+  }
+  return r;
+}
+
 /** One gateway call. Rate limits, quota and "no candidate" answers are `unavailable` (inconclusive), never a verdict. */
 export async function chat(session: ModelSession, body: any, opts: GatewayCallOptions = {}): Promise<ChatResult> {
-  const signals = [AbortSignal.timeout(opts.timeoutMs ?? 180_000), ...(opts.signal ? [opts.signal] : [])];
   try {
-    const r = await (opts.fetch ?? gatewayFetch)(session.baseUrl + '/chat/completions', {
-      method: 'POST', headers: {authorization: 'Bearer ' + session.token, 'content-type': 'application/json'}, body: JSON.stringify(body), signal: AbortSignal.any(signals),
-    });
+    const r = await gatewayPost(session, '/chat/completions', body, opts, 180_000);
     const json: any = await r.json().catch(() => ({}));
     if (!r.ok) {
       const error = redactText(String(json?.error ?? json?.message ?? 'HTTP ' + r.status)).slice(0, 300);
@@ -61,14 +121,8 @@ export async function decide(
   body: {model?: string; state: unknown; questions: Record<string, SystemOneQuestion>},
   opts: GatewayCallOptions = {},
 ): Promise<DecisionResult> {
-  const signals = [AbortSignal.timeout(opts.timeoutMs ?? 60_000), ...(opts.signal ? [opts.signal] : [])];
   try {
-    const r = await (opts.fetch ?? gatewayFetch)(session.baseUrl + '/systemone', {
-      method: 'POST',
-      headers: {authorization: 'Bearer ' + session.token, 'content-type': 'application/json'},
-      body: JSON.stringify(body),
-      signal: AbortSignal.any(signals),
-    });
+    const r = await gatewayPost(session, '/systemone', body, opts, 60_000);
     const json: any = await r.json().catch(() => ({}));
     if (!r.ok) {
       const error = redactText(String(json?.error ?? json?.message ?? 'HTTP ' + r.status)).slice(0, 300);
