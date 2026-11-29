@@ -1,0 +1,320 @@
+// W10 X8.1 — direct device harness: the real core loop (`explore-core.ts`), the real Android driver
+// (`AndroidExploreDriver` over `DeviceBroker`), the real passes and report, against the fixture on a phone.
+//
+// Why direct: the `mobile-explore` engine cannot run the fixture through the coordinator at this commit (no target
+// project for `internal.testingagent.pilot`, and the engine requires a loopback-HTTPS origin plus a `flutter-build`
+// identity; the fixture backend is plain HTTP on loopback). The harness reproduces the engine's Android setup
+// (`explore-android-setup.ts`) step for step, minus APK identity verification, and takes no coordinator lease, so the
+// packets refuse to run while a worker process is running on this host.
+//
+// Safety is the broker's: one device, one allowlisted package, every command on the broker allowlist, never global
+// settings. The packet layer adds the per-device grant check before a device is opened.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import type {ExplorerProfile, MobileExploreStrategy} from '../../packages/contracts/src/index.ts';
+import {normalizeRoute as normalize} from '../../packages/worker/src/engines/flutter/explore-graph.ts';
+import {FIXTURE_PORT, type AdbDevice} from './policy.ts';
+
+export const FIXTURE_DEEP_LINKS = {schemes: ['tapilot'], hosts: ['open']};
+export const FIXTURE_AUTH_PREFIXES = ['/splash', '/onboarding', '/sign-in', '/sign-up', '/forgot-password'];
+const DENY = 'delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|block';
+
+/** Sign-in for the fixture (labels from `lib/screens/auth.dart`); placeholders are resolved from the run's synthetic creds. */
+export const FIXTURE_AUTH_STEPS = [
+  {kind: 'waitRoute', route: '/sign-in', timeoutMs: 12000},
+  {kind: 'type', field: 'Email', text: '{{email}}', waitMs: 400},
+  {kind: 'type', field: 'Password', text: '{{password}}', waitMs: 400},
+  {kind: 'hideKeyboard', waitMs: 400},
+  {kind: 'tap', text: 'Sign in', waitMs: 2500},
+  {kind: 'waitRoute', route: '/home', timeoutMs: 12000},
+];
+
+export type DeviceHandle = {
+  serial: string;
+  pkg: string;
+  isEmulator: boolean;
+  broker: any;
+  driver: any;
+  /** Reverse mapping added by the harness (removed on close). */
+  addedReverse: boolean;
+  close(): Promise<void>;
+};
+
+/** Open one device for one allowlisted package and map the fixture port. The grant check happens before this. */
+export async function openDevice(d: AdbDevice, pkg: string, signal?: AbortSignal, port = FIXTURE_PORT): Promise<DeviceHandle> {
+  const {DeviceBroker} = await import('../../packages/worker/src/android/broker.ts');
+  const {AndroidExploreDriver} = await import('../../packages/worker/src/engines/flutter/explore-driver-android.ts');
+  const isEmulator = d.kind === 'emulator';
+  const broker = new DeviceBroker(d.serial, pkg, undefined, signal);
+  const driver = new AndroidExploreDriver(broker, {pkg, observeMode: 'batched', isEmulator, denyRegex: new RegExp(DENY, 'i'), deepLinks: FIXTURE_DEEP_LINKS, signal});
+  await driver.ready();
+  const portSpec = 'tcp:' + port;
+  const list = await driver.reverseList();
+  if (list.code) throw Error('Could not inspect Android reverse mappings');
+  const existing = list.stdout.trim().split('\n').map((l: string) => l.trim().split(/\s+/)).find((p: string[]) => p.at(-2) === portSpec);
+  if (existing && existing.at(-1) !== portSpec) throw Error(`device port ${port} is already mapped to another host port`);
+  let addedReverse = false;
+  if (!existing) {
+    if ((await driver.reverseAdd(portSpec)).code) throw Error('adb reverse for the fixture port failed');
+    addedReverse = true;
+  }
+  return {
+    serial: d.serial, pkg, isEmulator, broker, driver, addedReverse,
+    close: async () => {
+      await driver.close({removeForward: true}).catch(() => undefined);
+      if (addedReverse) await driver.reverseRemove(portSpec).catch(() => undefined);
+    },
+  };
+}
+
+export async function installApk(h: DeviceHandle, apk: string) {
+  const r = await h.driver.install(apk, false);
+  if (r.code) throw Error('install failed' + ((r.stdout + r.stderr).match(/\bINSTALL_[A-Z0-9_]+\b/)?.[0] ? ` (${(r.stdout + r.stderr).match(/\bINSTALL_[A-Z0-9_]+\b/)![0]})` : ''));
+}
+
+// ---- Recording proxy: what the loop and the passes did, observed from outside ------------------------------------
+
+export type Recording = {
+  observedRoutes: string[];
+  navigations: {route: string; navigated: boolean; at: number}[];
+  shots: {name: string; observedRoute: string | null; ok: boolean}[];
+  lastRoute: string | null;
+};
+
+/** Wrap a driver so every observe/navigate/screenshot is recorded. All other members pass through unchanged. */
+export function recordingProxy<T extends object>(driver: T): {proxy: T; rec: Recording} {
+  const rec: Recording = {observedRoutes: [], navigations: [], shots: [], lastRoute: null};
+  const proxy = new Proxy(driver, {
+    get(target, prop) {
+      const v = Reflect.get(target, prop, target);
+      if (typeof v !== 'function') return v;
+      if (prop === 'observe') return async (...a: unknown[]) => {
+        const o = await v.apply(target, a);
+        rec.lastRoute = o?.route ?? null;
+        if (rec.observedRoutes.at(-1) !== rec.lastRoute && rec.lastRoute) rec.observedRoutes.push(rec.lastRoute);
+        return o;
+      };
+      if (prop === 'navigate') return async (route: string, ...a: unknown[]) => {
+        const r = await v.apply(target, [route, ...a]);
+        rec.navigations.push({route, navigated: !!r?.navigated, at: Date.now()});
+        return r;
+      };
+      if (prop === 'saveScreenshot') return async (dir: string, name: string, ...a: unknown[]) => {
+        const routeAtCapture = rec.lastRoute;
+        const r = await v.apply(target, [dir, name, ...a]);
+        rec.shots.push({name, observedRoute: routeAtCapture, ok: !!r});
+        return r;
+      };
+      return v.bind(target);
+    },
+    set(target, prop, value) { return Reflect.set(target, prop, value, target); },
+  });
+  return {proxy, rec};
+}
+
+// ---- One exploration run -----------------------------------------------------------------------------------------
+
+export type ExploreOptions = {
+  apk: string;
+  profile: ExplorerProfile;
+  strategy: MobileExploreStrategy;
+  seed: number;
+  maxSteps: number;
+  maxMinutes: number;
+  learning: boolean;
+  /** Names the learner store (`.state/learn/<targetId>-android.json`). */
+  targetId: string;
+  creds: {email?: string; password?: string};
+  authenticate: boolean;
+  adaptabilityPass?: boolean;
+  outDir: string;
+  signal?: AbortSignal;
+};
+
+export type ExploreOutcome = {
+  status: string;
+  summary: string;
+  steps: number;
+  states: number;
+  /** Routes reached by the explorer's own actions (bootstrap excluded), normalized. */
+  tapRoutes: string[];
+  /** Every route the graph saw (includes route log and passes). */
+  graphRoutes: string[];
+  trace: {step: number; source: string; from: string; to: string; action: string; changed: boolean}[];
+  rec: Recording;
+  capturedScreens: {artifactName: string; route: string}[];
+  driverStats: Record<string, number>;
+  bootstrapSucceeded: boolean;
+  statusBarPx?: number;
+  screen?: {width: number; height: number};
+  rssStartMiB: number;
+  rssEndMiB: number;
+  ms: number;
+  reportError?: string;
+  details?: Record<string, unknown>;
+};
+
+const actionText = (a: any) => a?.kind + (a?.label ? ':' + a.label : a?.direction ? ':' + a.direction : '');
+
+export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<ExploreOutcome> {
+  const t0 = Date.now();
+  const rssStartMiB = Math.round(process.memoryUsage().rss / 1024 ** 2);
+  const contracts = await import('../../packages/contracts/src/index.ts');
+  const {createExploreSession, runExploreLoop} = await import('../../packages/worker/src/engines/flutter/explore-core.ts');
+  const {resolvePlugins} = await import('../../packages/worker/src/engines/flutter/explore-driver.ts');
+  const {runExplorePasses} = await import('../../packages/worker/src/engines/flutter/explore-passes.ts');
+  const {buildExploreReport} = await import('../../packages/worker/src/engines/flutter/explore-report.ts');
+  const {resolveDeviceProfile} = await import('../../packages/worker/src/android/device-profile.ts');
+  const {availableMemoryBytes} = await import('../../packages/worker/src/platform/memory.ts');
+
+  fs.mkdirSync(o.outDir, {recursive: true});
+  const cfg = contracts.flutterExplorerConfigSchema.parse({
+    enabled: true, maxSteps: o.maxSteps, maxMinutes: o.maxMinutes, denyActionPattern: DENY, authRole: 'userA',
+    authSteps: FIXTURE_AUTH_STEPS, learning: o.learning, profile: o.profile, routeCatalogCount: 57, authRoutePrefixes: FIXTURE_AUTH_PREFIXES,
+    sampleInputs: ['TA bench', '42'],
+  });
+  const rawInput = {
+    buildJobId: '00000000-0000-4000-8000-000000000010', buildSha256: crypto.createHash('sha256').update(fs.readFileSync(o.apk)).digest('hex'),
+    strategy: o.strategy, explorerProfile: o.profile, maxSteps: o.maxSteps, maxMinutes: o.maxMinutes, seed: o.seed, clearState: true,
+    authenticate: o.authenticate, adaptabilityPass: !!o.adaptabilityPass, exportDartTest: false, updateMemory: false, shrinkOnFailure: false, autoUxReview: false,
+  };
+  const input = contracts.mobileExploreInputSchema.parse(rawInput);
+  const job = {
+    id: crypto.randomUUID(), engine: 'mobile-explore', input: rawInput, device_id: h.serial, packageName: h.pkg,
+    project: {name: 'ta-bench-mobile', config: {}, targets: []},
+    environment: {name: 'local', kind: 'local', config: {origin: `http://127.0.0.1:${FIXTURE_PORT}`}, safety: {allowClearState: true}},
+  };
+  const target: any = {id: 'ta-bench-mobile-x10', kind: 'flutter', environment: 'local', deepLinks: FIXTURE_DEEP_LINKS, flavors: {}, explorer: cfg};
+  const driver = h.driver;
+  const memStartMiB = Math.round(availableMemoryBytes() / 1024 / 1024);
+  const runStartedAt = new Date();
+  const runStartMs = Date.now();
+  const deadline = runStartMs + o.maxMinutes * 60_000;
+
+  await installApk(h, o.apk);
+  const resolvedProfile = await resolveDeviceProfile(h.broker);
+  const display = await driver.readDisplay();
+  if (o.profile === 'w10' && display.statusBarPx) driver.screen = {...display.screen, statusBarPx: display.statusBarPx};
+  const screen = driver.screen;
+  if ((await driver.clearPackage()).code) throw Error('Could not clear the granted package');
+  const deviceSince = (await driver.deviceEpochSec({tolerant: false})) || Math.floor(Date.now() / 1000);
+  const uptime = await driver.gfxFramestats();
+  const sinceIso = new Date(Date.now() - 2000).toISOString();
+  await driver.launchAndWait(true);
+
+  const {proxy, rec} = recordingProxy(driver);
+  const plugins = resolvePlugins(o.profile, proxy);
+  const s = createExploreSession({
+    job, input, cfg, ctx: {}, signal: o.signal, profile: o.profile, plugins, dir: o.outDir, deviceProfile: resolvedProfile.id, screen, runStartMs, deadline,
+    maxSteps: o.maxSteps, maxMinutes: o.maxMinutes, goals: [], creds: o.creds, initialDisplayMode: '1x-light', targetId: o.targetId, memStartMiB,
+    resetForAuth: async () => { await driver.clearPackage().catch(() => undefined); await driver.launchAndWait(true); },
+  });
+  const loop = await runExploreLoop(s);
+  const rc: any = {job, ctx: {}, signal: o.signal, target, pkg: h.pkg, dir: o.outDir, input, cfg, maxSteps: o.maxSteps, maxMinutes: o.maxMinutes, goals: [],
+    denyRegex: new RegExp(DENY, 'i'), isEmulator: h.isEmulator, broker: h.broker, driver: proxy, profile: o.profile, capturedEvidence: [],
+    m7Display: {status: 'not-requested'}, runStartedAt, runStartMs, deadline, resolvedProfile, deviceProfile: resolvedProfile.id, screen, liveOps: [], apiTarget: undefined,
+    creds: o.creds, effectivePermissions: {}, deviceSince, uptime, sinceIso, s, loop};
+  let report: any, reportError: string | undefined;
+  try {
+    const passes = await runExplorePasses(rc);
+    report = await buildExploreReport(rc, passes);
+  } catch (e: any) {
+    reportError = String(e?.message ?? e).slice(0, 400);
+  }
+  const trace = s.trace.map((t: any) => ({step: t.step, source: t.source, from: normalize(t.fromRoute), to: normalize(t.toRoute), action: actionText(t.action), changed: !!t.changed}));
+  const tapRoutes = [...new Set(trace.filter(t => t.source !== 'bootstrap').flatMap(t => [t.from, t.to]).filter(r => r && r !== '/unknown'))].sort();
+  return {
+    status: report?.status ?? 'error',
+    summary: String(report?.summary ?? reportError ?? '').slice(0, 400),
+    steps: s.trace.length,
+    states: s.graph.states.size,
+    tapRoutes,
+    graphRoutes: [...s.graph.routes].sort(),
+    trace,
+    rec,
+    capturedScreens: s.capturedScreens.map((c: any) => ({artifactName: c.artifactName, route: c.route})),
+    driverStats: {...driver.stats},
+    bootstrapSucceeded: !!loop.bootstrapSucceeded,
+    statusBarPx: display.statusBarPx,
+    screen: display.screen,
+    rssStartMiB,
+    rssEndMiB: Math.round(process.memoryUsage().rss / 1024 ** 2),
+    ms: Date.now() - t0,
+    reportError,
+    details: report?.details ? pickDetails(report.details) : undefined,
+  };
+}
+
+const pickDetails = (d: any) => Object.fromEntries(Object.entries(d).filter(([k]) => /route|coverage|crash|bootstrap|blocked|error|incident|class|auth/i.test(k)).slice(0, 30));
+
+// ---- Fixture sign-in for realism and bridge probes (same labels as FIXTURE_AUTH_STEPS) ------------------------------
+
+export async function signIn(driver: any, creds: {email: string; password: string}, signal?: AbortSignal): Promise<boolean> {
+  for (let i = 0; i < 20; i++) {
+    const o = await driver.observe(signal);
+    if (o.route && !FIXTURE_AUTH_PREFIXES.some(p => o.route.startsWith(p))) return true;
+    if (o.route?.startsWith('/sign-in')) {
+      const field = (re: RegExp) => o.actions.find((a: any) => a.kind === 'textField' && re.test(a.label + ' ' + a.hint));
+      const email = field(/email/i), pass = field(/password/i);
+      const button = o.actions.find((a: any) => a.kind !== 'textField' && /^sign in$/i.test(a.label.trim()));
+      if (!email || !pass || !button) return false;
+      const type = (a: any, text: string, secret = false) => driver.act({kind: 'type', actionId: a.id, label: a.label, center: a.center, text, ...(secret ? {isSecret: true} : {}), selector: a.selector}, a, signal);
+      await type(email, creds.email);
+      await type(pass, creds.password, true);
+      await driver.act({kind: 'hide-keyboard'}, undefined, signal);
+      await driver.act({kind: 'tap', actionId: button.id, label: button.label, center: button.center, selector: button.selector}, button, signal);
+    }
+    await delay(700, undefined, {signal});
+  }
+  return false;
+}
+
+// ---- Class D network shaping on the fixture backend (loopback control endpoints) --------------------------------
+
+export function fixtureNetworkShaper(control: (p: string, body?: object) => Promise<any>) {
+  const prefix = (shape?: string) => (shape ? shape.split(/[{:]/)[0] : '/api/');
+  return {
+    async setProfile(profile: 'normal' | 'slow' | 'offline') {
+      await control('/__faults', profile === 'normal' ? {mode: 'none'} : profile === 'slow' ? {mode: 'slow', match: '/api/', delayMs: 4000} : {mode: 'offline', match: '/api/'});
+      return true;
+    },
+    async failNext(match: {method: string; pathShape?: string}, status: number, count = 1) {
+      // The fixture matches one method exactly; MUTATING maps to POST (every fixture mutation but likes uses POST).
+      await control('/__faults', {mode: 'error', match: prefix(match.pathShape), method: match.method === 'MUTATING' ? 'POST' : match.method.toUpperCase(), status, times: count});
+      return true;
+    },
+    async expireSession() { await control('/__expire', {}); return true; },
+    async reset() { await control('/__faults', {mode: 'none'}); },
+  };
+}
+
+/** Add the bridge's in-app lifecycle signal and display overrides to a driver (OD-12: no real Home press on phones). */
+export async function realismDriver(driver: any) {
+  const {BridgeLifecycle, lifecycleTransportFor} = await import('../../packages/worker/src/engines/flutter/bridge-lifecycle.ts');
+  const bridge = await driver.ensureBridge(10_000);
+  const lc = bridge ? new BridgeLifecycle(lifecycleTransportFor(bridge)) : undefined;
+  const {proxy, rec} = recordingProxy(driver);
+  const withLifecycle: any = new Proxy(proxy, {
+    get(t, p) {
+      if (p === 'lifecycle') return lc?.available ? lc.driverHook() : undefined;
+      return Reflect.get(t, p, t);
+    },
+  });
+  const display = bridge ? {setDisplay: async (opts: any) => !!(await bridge.setDisplayOverrides(opts))} : undefined;
+  return {driver: withLifecycle, rec, lifecycleAvailable: !!lc?.available, display, bridge};
+}
+
+export const pngSize = (file: string): {width: number; height: number} | undefined => {
+  try {
+    const b = fs.readFileSync(file);
+    if (b.length < 24 || b.toString('ascii', 1, 4) !== 'PNG') return undefined;
+    return {width: b.readUInt32BE(16), height: b.readUInt32BE(20)};
+  } catch { return undefined; }
+};
+
+export function writeJson(dir: string, name: string, v: unknown) {
+  fs.mkdirSync(dir, {recursive: true});
+  fs.writeFileSync(path.join(dir, name), JSON.stringify(v, null, 2) + '\n');
+}
