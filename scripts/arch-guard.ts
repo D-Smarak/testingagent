@@ -48,6 +48,8 @@ const ALLOW_CHILD_PROCESS = new Set([
   'packages/worker/src/platform/tools.ts',
   'packages/worker/src/android/adb.ts',
   'packages/worker/src/android/avd.ts',
+  // C6: long-lived iOS app console (simctl/devicectl launch) and the system plist decoder for usbmux replies.
+  'packages/worker/src/ios/xcrun.ts',
   'packages/worker/src/runners/process-runner.ts',
   'packages/worker/src/engines/flutter/build-artifact.ts',
   'packages/worker/src/engines/diagnose/mcp-client.ts',

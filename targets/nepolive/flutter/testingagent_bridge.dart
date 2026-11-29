@@ -6,12 +6,18 @@
 //   per-launch auth code that the app prints to its own log, so no extra APK, port or global setting is needed
 //   and the bridge works the same on physical phones and emulators.
 // - Text values of obscured fields are never returned; only their lengths.
+// - Companion (identical on Android and iOS): pointer input (`tap`, `swipe`), `back`, `screenshot`, a `logs` ring
+//   and a `frames` ring, plus `info`. The host needs no adb input, no XCUITest and no OS screenshot tool for
+//   ordinary Flutter screens. The VM service URI is also printed as `TA_VM_SERVICE <uri>` on stdout, which is how
+//   iOS hosts find it (iOS does not print the Dart announcement to the console in profile builds).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:io' show stdout;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -36,6 +42,10 @@ class TestingAgentDisplayHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return RepaintBoundary(key: _taCaptureKey, child: _build(context));
+  }
+
+  Widget _build(BuildContext context) {
     return ValueListenableBuilder<TaDisplayOverrides>(
       valueListenable: taDisplayOverrides,
       builder: (context, ov, _) {
@@ -57,9 +67,16 @@ class TestingAgentDisplayHost extends StatelessWidget {
   }
 }
 
+/// Staging/companion entry point: bridge only, no origin redirect (the app keeps its own backend and Firebase).
+void installTestingAgentCompanion() {
+  WidgetsFlutterBinding.ensureInitialized();
+  installTestingAgentBridge();
+}
+
 void installTestingAgentBridge() {
   if (_installed || kReleaseMode) return;
   _installed = true;
+  _installCompanion();
   // Preserve exception type/message even in --profile builds where Flutter strips full diagnostics.
   final prevOnError = FlutterError.onError;
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -76,6 +93,7 @@ void installTestingAgentBridge() {
   };
   // Route logging: attach to the router's delegate once the app has built one; a cheap poll catches rebuilds.
   Timer.periodic(const Duration(milliseconds: 750), (_) => _watchRouter());
+  _registerCompanionExtensions();
   developer.registerExtension('ext.testingagent.route', (method, params) async =>
       developer.ServiceExtensionResponse.result(jsonEncode({'route': _currentRoute()})));
   developer.registerExtension('ext.testingagent.semantics', (method, params) async {
@@ -663,4 +681,169 @@ Future<Map<String, Object?>> _setDisplayOverrides(Map<String, String> params) as
     'textScale': nextScale,
     'brightness': nextBrightness?.name,
   };
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// Companion: input, capture, logs and frames through the VM service (Android and iOS alike).
+
+final GlobalKey _taCaptureKey = GlobalKey(debugLabel: 'testingagent-capture');
+final List<String> _taLogRing = <String>[];
+int _taLogSeq = 0;
+final List<List<int>> _taFrameRing = <List<int>>[];
+int _taFrameSeq = 0;
+int _taPointer = 7000000;
+final Stopwatch _taClock = Stopwatch()..start();
+const int _taLogCap = 1000;
+const int _taFrameCap = 600;
+
+void _taRecordLog(String line) {
+  _taLogSeq++;
+  _taLogRing.add('$_taLogSeq\t${DateTime.now().millisecondsSinceEpoch}\t${line.length > 600 ? line.substring(0, 600) : line}');
+  if (_taLogRing.length > _taLogCap) _taLogRing.removeRange(0, _taLogRing.length - _taLogCap);
+}
+
+void _installCompanion() {
+  final previous = debugPrint;
+  debugPrint = (String? message, {int? wrapWidth}) {
+    if (message != null) _taRecordLog(message);
+    previous(message, wrapWidth: wrapWidth);
+  };
+  SchedulerBinding.instance.addTimingsCallback((timings) {
+    for (final t in timings) {
+      _taFrameSeq++;
+      _taFrameRing.add([_taFrameSeq, t.buildDuration.inMicroseconds, t.rasterDuration.inMicroseconds, t.totalSpan.inMicroseconds]);
+    }
+    if (_taFrameRing.length > _taFrameCap) _taFrameRing.removeRange(0, _taFrameRing.length - _taFrameCap);
+  });
+  _announceVmService(0);
+}
+
+void _announceVmService(int attempt) {
+  developer.Service.getInfo().then((info) async {
+    var uri = info.serverUri;
+    if (uri == null && attempt == 3) uri = (await developer.Service.controlWebServer(enable: true, silenceOutput: true)).serverUri;
+    if (uri != null) {
+      final line = 'TA_VM_SERVICE $uri';
+      try {
+        stdout.writeln(line);
+      } catch (_) {}
+      debugPrint(line);
+    } else if (attempt < 20) {
+      Timer(const Duration(milliseconds: 500), () => _announceVmService(attempt + 1));
+    }
+  });
+}
+
+ui.FlutterView? _taView() {
+  final views = RendererBinding.instance.renderViews;
+  return views.isEmpty ? null : views.first.flutterView;
+}
+
+Duration _taNow() => Duration(microseconds: _taClock.elapsedMicroseconds);
+
+developer.ServiceExtensionResponse _taOk(Map<String, Object?> body) => developer.ServiceExtensionResponse.result(jsonEncode(body));
+developer.ServiceExtensionResponse _taFail(String what, Object error) =>
+    developer.ServiceExtensionResponse.error(developer.ServiceExtensionResponse.extensionError, '$what unavailable: ${error.runtimeType}');
+
+/// Physical-pixel point list from `[[x, y, dtMs], ...]` (the coordinates `stepSnapshot` rects use).
+List<List<double>> _taPoints(String? raw) {
+  final decoded = jsonDecode(raw ?? '[]');
+  if (decoded is! List || decoded.length < 2 || decoded.length > 400) throw ArgumentError('points');
+  return decoded.map<List<double>>((p) {
+    if (p is! List || p.length < 2) throw ArgumentError('point');
+    return [(p[0] as num).toDouble(), (p[1] as num).toDouble(), p.length > 2 ? (p[2] as num).toDouble() : 16.0];
+  }).toList();
+}
+
+Future<Map<String, Object?>> _taGesture(List<List<double>> points, {int holdMs = 0}) async {
+  final view = _taView();
+  if (view == null) return {'ok': false, 'reason': 'no-view'};
+  final ratio = view.devicePixelRatio;
+  final id = ++_taPointer;
+  final binding = GestureBinding.instance;
+  Offset at(List<double> p) => Offset(p[0] / ratio, p[1] / ratio);
+  var last = at(points.first);
+  binding.handlePointerEvent(PointerDownEvent(viewId: view.viewId, pointer: id, position: last, timeStamp: _taNow()));
+  if (holdMs > 0) await Future<void>.delayed(Duration(milliseconds: holdMs.clamp(1, 3000)));
+  for (final p in points.skip(1)) {
+    await Future<void>.delayed(Duration(milliseconds: p[2].round().clamp(1, 1000)));
+    final next = at(p);
+    binding.handlePointerEvent(PointerMoveEvent(viewId: view.viewId, pointer: id, position: next, delta: next - last, timeStamp: _taNow()));
+    last = next;
+  }
+  binding.handlePointerEvent(PointerUpEvent(viewId: view.viewId, pointer: id, position: last, timeStamp: _taNow()));
+  await SchedulerBinding.instance.endOfFrame;
+  return {'ok': true, 'points': points.length, 'holdMs': holdMs, 'route': _currentRoute()};
+}
+
+Future<Map<String, Object?>> _taScreenshot(double scale) async {
+  final view = _taView();
+  final boundary = _taCaptureKey.currentContext?.findRenderObject();
+  if (view == null || boundary is! RenderRepaintBoundary) return {'ok': false, 'reason': 'no-capture-boundary'};
+  final image = await boundary.toImage(pixelRatio: view.devicePixelRatio * scale.clamp(0.1, 1.0));
+  try {
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    if (bytes == null) return {'ok': false, 'reason': 'encode-failed'};
+    return {'ok': true, 'format': 'png', 'width': image.width, 'height': image.height, 'route': _currentRoute(),
+      'base64': base64Encode(bytes.buffer.asUint8List())};
+  } finally {
+    image.dispose();
+  }
+}
+
+void _registerCompanionExtensions() {
+  developer.registerExtension('ext.testingagent.tap', (method, params) async {
+    try {
+      final x = double.parse(params['x'] ?? ''), y = double.parse(params['y'] ?? '');
+      final hold = int.tryParse(params['holdMs'] ?? '') ?? 70;
+      return _taOk(await _taGesture([[x, y, 0], [x, y, 1]], holdMs: hold));
+    } catch (error) {
+      return _taFail('tap', error);
+    }
+  });
+  developer.registerExtension('ext.testingagent.swipe', (method, params) async {
+    try {
+      return _taOk(await _taGesture(_taPoints(params['points'])));
+    } catch (error) {
+      return _taFail('swipe', error);
+    }
+  });
+  developer.registerExtension('ext.testingagent.back', (method, params) async {
+    try {
+      final popped = await (_delegate?.popRoute() ?? Future<bool>.value(false));
+      await SchedulerBinding.instance.endOfFrame;
+      return _taOk({'ok': true, 'popped': popped, 'route': _currentRoute()});
+    } catch (error) {
+      return _taFail('back', error);
+    }
+  });
+  developer.registerExtension('ext.testingagent.screenshot', (method, params) async {
+    try {
+      return _taOk(await _taScreenshot(double.tryParse(params['scale'] ?? '') ?? 0.5));
+    } catch (error) {
+      return _taFail('screenshot', error);
+    }
+  });
+  developer.registerExtension('ext.testingagent.logs', (method, params) async {
+    final since = int.tryParse(params['since'] ?? '') ?? 0;
+    final lines = _taLogRing.where((l) => (int.tryParse(l.split('\t').first) ?? 0) > since).take(300).toList();
+    return _taOk({'next': _taLogSeq, 'dropped': _taLogSeq - since > _taLogCap ? _taLogSeq - since - _taLogCap : 0, 'lines': lines});
+  });
+  developer.registerExtension('ext.testingagent.frames', (method, params) async {
+    final since = int.tryParse(params['since'] ?? '') ?? 0;
+    return _taOk({'next': _taFrameSeq, 'frames': _taFrameRing.where((f) => f[0] > since).toList()});
+  });
+  developer.registerExtension('ext.testingagent.info', (method, params) async {
+    final view = _taView();
+    return _taOk({
+      'platform': defaultTargetPlatform.name,
+      'mode': kProfileMode ? 'profile' : (kDebugMode ? 'debug' : 'release'),
+      'devicePixelRatio': view?.devicePixelRatio,
+      'physicalSize': view == null ? null : [view.physicalSize.width.round(), view.physicalSize.height.round()],
+      'locale': ui.PlatformDispatcher.instance.locale.toLanguageTag(),
+      'route': _currentRoute(),
+      'companion': 1,
+    });
+  });
 }

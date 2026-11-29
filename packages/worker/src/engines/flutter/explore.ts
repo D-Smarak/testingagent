@@ -78,6 +78,7 @@ import {flutterTarget} from './matrix.ts';
 import {runMobileMissions, type EntryRecipe, type MissionOutcome} from './explore-missions.ts';
 import {runFaultUxPass, type FaultUxReport} from './fault-ux.ts';
 import {compileFlutterIntegrationTest} from './promotion.ts';
+import {abstractActionKey, ActionValueLearner, LearnStore, stepReward} from './explore-learn.ts';
 
 const decodeXml = (text: string) => text.replace(/&(amp|quot|apos|lt|gt);/g, (_, name) =>
   ({amp: '&', quot: '"', apos: "'", lt: '<', gt: '>'})[name as 'amp']);
@@ -191,6 +192,7 @@ function defaultExplorerConfig(): FlutterExplorerConfig {
     oracles: [],
     missions: [],
     monotonicRules: [],
+    learning: false,
   };
 }
 
@@ -412,6 +414,9 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     let stopExploration = false;
 
     const graph = new ScreenGraph();
+    // C6 reward learner (opt-in): shared with the iOS companion explorer; persisted per target and platform.
+    const learnStore = cfg.learning ? new LearnStore(path.join(state, 'learn', `${String(target.id ?? 'target').replace(/[^A-Za-z0-9_-]/g, '_')}-android.json`)) : undefined;
+    const learner = learnStore ? new ActionValueLearner(learnStore) : undefined;
     const trace: ExploreStepRecord[] = [];
     const visitedRoutes = new Map<string, VisitedRouteSnapshot>();
     const decisionCards = new DecisionCardCollector();
@@ -1005,6 +1010,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         ctx.guard?.assertValid();
 
         let chosen: {action: ExploreStepAction; reason: string; source: ExploreStepRecord['source']} | undefined;
+        let learnKey: string | undefined;
 
         if (input.strategy === 'ai' && aiPlanner) {
           // Consume validated follow-up actions from an active multi-step mini-plan before making another model call.
@@ -1143,10 +1149,28 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
             triedLinks,
           });
           chosen = {action: rulePick.action, reason: rulePick.reason, source: 'rule'};
+          if (learner) {
+            // Candidates: the rule pick plus every untried, enabled, non-text control on this screen.
+            const node = graph.states.get(cur.stateId);
+            const options: {action: ExploreStepAction; reason: string; control?: ExploreAction}[] = [{action: rulePick.action, reason: rulePick.reason,
+              control: 'actionId' in rulePick.action ? cur.actions.find(a => a.id === (rulePick.action as {actionId: string}).actionId) : undefined}];
+            for (const a of cur.actions) {
+              if (!a.enabled || a.kind === 'textField' || node?.triedActionKeys.has(a.controlKey)) continue;
+              if ('actionId' in rulePick.action && rulePick.action.actionId === a.id) continue;
+              options.push({action: {kind: 'tap', actionId: a.id, label: a.label, center: a.center, selector: a.selector}, reason: `Learned: tap "${a.label}"`, control: a});
+            }
+            const ranked = learner.rank(options, o => abstractActionKey(cur.route, o.action, o.control));
+            if (ranked.best && ranked.best !== options[0]) chosen = {action: ranked.best.action, reason: ranked.best.reason, source: 'rule'};
+            learnKey = abstractActionKey(cur.route, chosen.action, ranked.best?.control);
+          }
         }
 
         const prevRoute = cur.route;
         const res = await performAction(chosen.action, chosen.source, chosen.reason, cur);
+        if (learner && learnKey) {
+          learner.observe(learnKey, stepReward({newState: graph.stepsSinceNewState === 0, newRoute: graph.stepsSinceNewRoute === 0, changed: res.changed, newFindings: res.defects.length}));
+          learnStore?.save();
+        }
         m7.endDecision(trace.at(-1), {newState: graph.stepsSinceNewState === 0, newRoute: graph.stepsSinceNewRoute === 0});
         if (res.defects.length > 0 || res.after.route !== prevRoute || res.stop) {
           aiQueue.length = 0;
