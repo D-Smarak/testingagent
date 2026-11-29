@@ -1,0 +1,236 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "nl-order-admin-sees",
+  "title": "A buys a seeded item; admin (web) sees exactly one new order; stock falls by exactly one",
+  "feature": "cart-vat-checkout",
+  "source": "appendix-e#4-replacement",
+  "replaces": {
+    "source": "appendix-e#4",
+    "reason": "Gifts are sent inside live rooms (Feature Map live-reels-games); on a lane without a working streaming path e4-gift cannot run, so this conservation scenario (counters across mobile and the admin web) stands in for it there."
+  },
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [
+    "signed-in-synthetic-accounts",
+    "seed-ta-display-names",
+    "seed-ta-m1-stock-item",
+    "admin-web-session"
+  ],
+  "roles": [
+    {
+      "id": "userA",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "admin",
+      "platform": "web",
+      "account": "admin",
+      "device": "browser"
+    }
+  ],
+  "steps": {
+    "userA": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/search-product"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Search"
+          },
+          "text": "TA M1 Stock Item"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA M1 Stock Item"
+          }
+        }
+      },
+      {
+        "kind": "captureBackend",
+        "name": "stock-before",
+        "probe": "ecom-product",
+        "path": "stock",
+        "params": {
+          "product": "ta-m1-stock-item"
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Add to Cart"
+          }
+        },
+        "id": "a-add"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/cart"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Checkout"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Confirm"
+          }
+        },
+        "id": "a-confirm"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Order"
+        },
+        "timeoutMs": 30000,
+        "id": "a-confirmed"
+      },
+      {
+        "kind": "captureBackend",
+        "name": "stock-after",
+        "probe": "ecom-product",
+        "path": "stock",
+        "params": {
+          "product": "ta-m1-stock-item"
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ],
+    "admin": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/admin/ecommerce/orders"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "orders-before",
+        "pattern": "Total\\D{0,8}(\\d+)"
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "userA",
+          "step": "a-confirmed"
+        },
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/admin/ecommerce/orders"
+        }
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA M1 Stock Item"
+        },
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "captureUi",
+        "name": "orders-after",
+        "pattern": "Total\\D{0,8}(\\d+)"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [
+      {
+        "id": "admin-sees-order",
+        "after": {
+          "role": "userA",
+          "step": "a-confirm"
+        },
+        "observer": "admin",
+        "sees": {
+          "text": "TA M1 Stock Item"
+        },
+        "withinMs": 60000
+      }
+    ],
+    "backend": []
+  },
+  "checks": [
+    {
+      "kind": "conservation",
+      "id": "stock-minus-one",
+      "terms": [
+        {
+          "before": "stock-before",
+          "after": "stock-after"
+        }
+      ],
+      "expectedSum": -1
+    },
+    {
+      "kind": "conservation",
+      "id": "one-new-order",
+      "terms": [
+        {
+          "before": "orders-before",
+          "after": "orders-after"
+        }
+      ],
+      "expectedSum": 1
+    },
+    {
+      "kind": "nonNegative",
+      "id": "stock-non-negative",
+      "pattern": "Stock\\D{0,4}(-?\\d+)",
+      "captures": [
+        "stock-after"
+      ]
+    }
+  ]
+}

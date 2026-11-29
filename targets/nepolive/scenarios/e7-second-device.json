@@ -1,0 +1,172 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "nl-second-device",
+  "title": "One account signs in on a second device: the first device behaves as designed, no mixed state",
+  "feature": "auth-onboarding",
+  "source": "appendix-e#7",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [
+    "signed-in-first-device",
+    "second-device-signed-out",
+    "credential-broker"
+  ],
+  "roles": [
+    {
+      "id": "first",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "second",
+      "platform": "android",
+      "account": "userA"
+    }
+  ],
+  "steps": {
+    "first": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        },
+        "id": "f-profile"
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "second",
+          "step": "s-signed-in"
+        },
+        "timeoutMs": 300000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/home"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        },
+        "id": "f-after"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Something went wrong",
+          "absent": true
+        },
+        "timeoutMs": 10000,
+        "id": "f-no-error"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ],
+    "second": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/sign-in"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Email Login"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Email"
+          },
+          "text": "{{secret:userA.email}}"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Password"
+          },
+          "text": "{{secret:userA.password}}"
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Sign In"
+          }
+        },
+        "id": "s-signed-in"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Home"
+        },
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [],
+    "backend": [
+      {
+        "id": "sessions-known",
+        "after": {
+          "role": "second",
+          "step": "s-signed-in"
+        },
+        "probe": "auth-sessions",
+        "path": "count",
+        "expect": {
+          "atLeast": 1
+        },
+        "withinMs": 15000
+      }
+    ]
+  },
+  "checks": [
+    {
+      "kind": "nonNegative",
+      "id": "no-negative-counters",
+      "pattern": "(?:Followers|Following|Diamonds?)\\D{0,6}(-?\\d+)"
+    }
+  ]
+}

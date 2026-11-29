@@ -1,0 +1,183 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "nl-gift",
+  "title": "A sends B a gift: A's balance falls and B's rises by the documented amounts; totals conserved",
+  "feature": "live-reels-games",
+  "source": "appendix-e#4",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [
+    "signed-in-synthetic-accounts",
+    "seed-ta-display-names",
+    "streaming-path",
+    "seed-ta-gift-price-10",
+    "seed-diamond-balance"
+  ],
+  "roles": [
+    {
+      "id": "userA",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "userB",
+      "platform": "android",
+      "account": "userB"
+    }
+  ],
+  "steps": {
+    "userA": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/wallet"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "a-diamonds-before",
+        "pattern": "Diamonds?\\D{0,6}(\\d[\\d,]*)"
+      },
+      {
+        "kind": "barrier",
+        "name": "room-open",
+        "timeoutMs": 300000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Gift"
+          }
+        },
+        "id": "a-open-gifts"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA Gift"
+          }
+        },
+        "id": "a-gift"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "sent"
+        },
+        "timeoutMs": 15000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/wallet"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "a-diamonds-after",
+        "pattern": "Diamonds?\\D{0,6}(\\d[\\d,]*)"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ],
+    "userB": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/beans"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "b-beans-before",
+        "pattern": "Beans?\\D{0,6}(\\d[\\d,]*)"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/live"
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "room-open",
+        "timeoutMs": 300000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "userA",
+          "step": "a-gift"
+        },
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/beans"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "b-beans-after",
+        "pattern": "Beans?\\D{0,6}(\\d[\\d,]*)"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [],
+    "backend": []
+  },
+  "checks": [
+    {
+      "kind": "conservation",
+      "id": "a-pays-price",
+      "terms": [
+        {
+          "before": "a-diamonds-before",
+          "after": "a-diamonds-after"
+        }
+      ],
+      "expectedSum": -10
+    },
+    {
+      "kind": "conservation",
+      "id": "b-earns-documented",
+      "terms": [
+        {
+          "before": "b-beans-before",
+          "after": "b-beans-after"
+        }
+      ],
+      "expectedSum": 10
+    },
+    {
+      "kind": "nonNegative",
+      "id": "no-negative-balance",
+      "pattern": "(?:Diamonds?|Beans?)\\D{0,6}(-?\\d[\\d,]*)",
+      "captures": [
+        "a-diamonds-after",
+        "b-beans-after"
+      ]
+    }
+  ]
+}

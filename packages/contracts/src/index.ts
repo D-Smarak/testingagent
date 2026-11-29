@@ -30,3 +30,5 @@ export * from './replay-align.ts';
 export * from './workspace.ts';
 export * from './session-secrets.ts';
 export * from './web-goal.ts';
+export * from './scenario.ts';
+export * from './scenario-checks.ts';
