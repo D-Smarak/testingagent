@@ -16,6 +16,6 @@ test('usbmux framing: little-endian header, plist type 8, network-order port', (
 
 test('staging-live deny extension blocks outward-facing actions', () => {
   const deny = new RegExp(STAGING_EXTRA_DENY, 'i');
-  for (const label of ['Send gift', 'Recharge coins', 'Top up', 'Report user', 'Follow', 'Like reel, 1', 'Bookmark reel', 'Start a Live Stream']) assert.ok(deny.test(label), label);
+  for (const label of ['Send gift', 'Recharge coins', 'Top up', 'Report user', 'Follow', 'Like reel, 1', 'Bookmark reel', 'Start a Live Stream', 'Sign in with Face ID', 'Use the saved session on this device.']) assert.ok(deny.test(label), label);
   assert.ok(!deny.test('Explore'));
 });

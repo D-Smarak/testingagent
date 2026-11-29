@@ -16,7 +16,7 @@ import {IosAppSession, type IosDeviceKind} from './session.ts';
  * outward-facing controls (on staging-live it is extended — see `STAGING_EXTRA_DENY`). No credentials are typed:
  * text fields get synthetic values only.
  */
-export const STAGING_EXTRA_DENY = 'purchase|buy|recharge|top ?up|gift|send|report|block|pay|subscribe|donate|invite|contact|follow|unfollow|comment|post|upload|confirm|like|bookmark|save|vote|join|start a live|go live';
+export const STAGING_EXTRA_DENY = 'purchase|buy|recharge|top ?up|gift|send|report|block|pay|subscribe|donate|invite|contact|follow|unfollow|comment|post|upload|confirm|like|bookmark|save|vote|join|start a live|go live|face id|touch id|biometric|saved session|passkey';
 
 export type IosExploreOptions = {
   udid: string; bundleId: string; kind: IosDeviceKind;
@@ -58,12 +58,15 @@ export async function exploreIos(opts: IosExploreOptions) {
   let logCursor = 0, frameCursor = 0, jank = 0, frames = 0, relaunches = 0;
 
   const session = new IosAppSession(opts.udid, opts.bundleId, opts.kind);
-  /** (Re)launch and wait until the router reports a route (splash finished) or 12 s pass. */
+  /**
+   * (Re)launch and wait until the router reports a route (splash finished) or 20 s pass. Polls the cheap `info`
+   * call: a semantics snapshot requested before the first frame blocks until that frame (physical-device cold start).
+   */
   const launch = async () => {
     const b = await session.start();
-    const until = Date.now() + 12_000;
-    while (Date.now() < until && !(await b.stepSnapshot().catch(() => undefined))?.route) await sleep(400);
-    await sleep(800);
+    const until = Date.now() + 20_000;
+    while (Date.now() < until && !(await b.info().catch(() => undefined))?.route) await sleep(400);
+    await sleep(1200);
     return b;
   };
   let bridge: FlutterBridge = await launch();

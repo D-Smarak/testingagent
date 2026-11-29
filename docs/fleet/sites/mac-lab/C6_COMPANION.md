@@ -65,7 +65,9 @@ seeded, and the seed is in `summary.json` for replay.
 | Companion smoke on the `ta-iphone` simulator (iPhone 17 Pro, iOS 27.2) | connect 2.8–7.6 s; `stepSnapshot` 1 RPC, 19–45 ms; screenshot 483×1049 PNG in 125–142 ms; logs and frames rings ok |
 | Explorer run 1, empty learner (40 steps, `staging-live`) | 11 states, 5 routes, 8 findings, total reward 36.8, 1.2 min, 0 relaunches |
 | Explorer run 2, learned from run 1 | **21 states**, 6 routes, 10 findings, total reward **58.2**, 1.3 min; skipped the dead carousel "Next" and reached the phone sign-up and password-reset routes |
-| Physical iPhone 11 over the USB tunnel | **not yet proven**: the phone is offline to `devicectl` and absent from `usbmuxd` since the session started (needs a cable and an unlocked screen) |
+| Physical iPhone 11 (iOS, …202E) over the USB tunnel, build `local-mac-uSgZwP` | connect 2.1–2.6 s; companion RPCs 1–2 ms; `stepSnapshot` 1 RPC, 42 ms; screenshot 332×717 PNG in 445 ms |
+| Explorer run 3, **physical iPhone**, learner carried over from the simulator runs | 18 states, 4 routes, 14 findings, total reward **63.2**, 0.9 min; observation p50 17 ms / p90 26 ms; 2 of 2069 frames > 32 ms; went straight to the learned phone-login path |
+| Safety audit, all three runs | 0 taps on denied labels; typed values were synthetic only (fictional `555…` number, test password) |
 
 Run 2 against run 1 is one pair of runs with different seeds, not a statistical result. The comparison to make
 next is ≥ 5 seeded runs per arm, learner on and off. Findings in these runs: small touch targets, clipped text
@@ -75,7 +77,10 @@ content).
 
 ## 4. Known gaps
 
-1. The physical-iPhone tunnel proof, and a ≥ 10-minute soak on the phone.
+1. A ≥ 10-minute soak on the phone. Cold start: a semantics snapshot requested before the first frame blocks, so
+   launch waits on the cheap `info().route` instead (seen on the iPhone, not on the simulator). The phone shows a
+   "Sign in with Face ID / saved session" button for the previous TestFlight user. It is denied on
+   `staging-live` (biometric/saved-session terms), so the explorer never acts as a real account.
 2. API-operation reward reads only log lines that carry `METHOD /path`. NepoLive's Dio does not log requests
    in profile builds, so the reward currently gets 0 API ops. A small interceptor in the companion overlay
    (operation shape only, no bodies) would fix it.
