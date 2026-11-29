@@ -1,0 +1,8 @@
+// TestingAgent bridge hook (installed by bootstrap.sh --with-bridge; debug and profile builds only).
+import 'package:flutter/widgets.dart';
+
+import 'testingagent_bridge.dart';
+
+void taInstall() => installTestingAgentCompanion();
+
+Widget taWrap(Widget app) => TestingAgentDisplayHost(child: app);
