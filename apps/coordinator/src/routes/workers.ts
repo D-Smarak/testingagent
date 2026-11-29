@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
-import {ENGINE_POLICY, LANES, jobEligibleForWorker, laneOf, routableWorker, type Lane} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, LANES, jobEligibleForWorker, laneOf, routableWorker, scenarioLeaseDeviceIds, type Lane} from '../../../../packages/contracts/src/index.ts';
 import {digest, redact} from '../config.ts';
 import {admin, ownsJob, transaction} from '../auth/guards.ts';
 import {setting, executionSettings} from '../db/settings.ts';
@@ -13,7 +13,7 @@ import {diagnoseInputs, incidentHistory, investigationHistory, investigationProf
 import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {z} from 'zod';
 import type {BusEvent} from '../services/event-bus.ts';
-import {acquireLease, declaredLeasesSchema} from '../services/leases.ts';
+import {acquireAllLeases, declaredLeasesSchema} from '../services/leases.ts';
 import {ROUTING_COLUMNS, ROUTING_JOINS, routingJob} from '../services/routing.ts';
 import type {Deps} from './types.ts';
 
@@ -31,7 +31,10 @@ const LEASABLE = `j.status='queued' AND j.engine=ANY($1)
            AND (j.engine!='repair' OR NOT EXISTS(SELECT 1 FROM resource_leases WHERE name='source:'||j.project_id::text))
            AND (j.device_id IS NULL OR NOT EXISTS(SELECT 1 FROM resource_leases WHERE name='device:'||j.device_id))
            AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(j.input->'resourceLeases')='array' THEN j.input->'resourceLeases' ELSE '[]'::jsonb END) rl
-             JOIN resource_leases r ON r.name = rl->>'name' AND r.expires_at > now() WHERE r.lease_mode='exclusive' OR rl->>'mode'='exclusive')`;
+             JOIN resource_leases r ON r.name = rl->>'name' AND r.expires_at > now() WHERE r.lease_mode='exclusive' OR rl->>'mode'='exclusive')
+           AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN j.engine='mobile-scenario' AND jsonb_typeof(j.input->'devices')='array' THEN j.input->'devices' ELSE '[]'::jsonb END) sd
+             WHERE NOT EXISTS(SELECT 1 FROM devices d WHERE d.id=sd->>'deviceId' AND d.worker_id=$2 AND d.info->>'status'='connected' AND d.last_seen>now()-interval '60 seconds')
+                OR EXISTS(SELECT 1 FROM resource_leases r WHERE r.name='device:'||(sd->>'deviceId')))`;
 
 /** Which bus events can make a queued job leasable for this lane: a queued/finished job or a released resource lease. */
 export function leaseRelevant(e: BusEvent, lane: Lane | undefined) {
@@ -171,9 +174,16 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
       const known = job.engine in ENGINE_POLICY;
       const decision = known || job.environment_id ? await decideJob(c, env, job.engine, {config: job.project}, job.input || {}) : ({allowed: true} as const);
       const pkg = job.policy_snapshot?.packageName ?? job.project?.packageName;
-      const grantOk = !isDeviceEngine(job.engine) || (job.device_id && pkg && (await hasGrant(c, job.device_id, pkg)));
+      // W10 X5.2: a mobile-scenario job leases every device it drives (anchor included); each needs its own grant.
+      let deviceIds: string[] = job.device_id ? [job.device_id] : [];
+      let scenarioInputOk = true;
+      if (job.engine === 'mobile-scenario') {
+        try { deviceIds = scenarioLeaseDeviceIds(job.input, job.device_id); } catch { scenarioInputOk = false; }
+      }
+      let grantOk = !isDeviceEngine(job.engine) || !!(job.device_id && pkg && scenarioInputOk);
+      if (grantOk && isDeviceEngine(job.engine)) for (const id of deviceIds) if (!(await hasGrant(c, id, pkg))) { grantOk = false; break; }
       if (!decision.allowed || !grantOk) {
-        const reason = !decision.allowed ? decision.reason : 'Device package grant missing at lease time';
+        const reason = !decision.allowed ? decision.reason : !scenarioInputOk ? 'Invalid mobile-scenario input' : 'Device package grant missing at lease time';
         await c.query("UPDATE jobs SET status='blocked',result=$2,updated_at=now() WHERE id=$1", [job.id, {status: 'blocked', summary: reason, evidence: [], details: {policyBlocked: true}}]);
         await audit(c, 'coordinator', 'policy.lease-denied', job.id, {engine: job.engine, reason});
         await c.query('COMMIT');
@@ -188,22 +198,17 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
         return {job: null};
       }
       const wanted: {name: string; mode: 'shared' | 'exclusive'}[] = [
-        ...(job.device_id ? [{name: 'device:' + job.device_id, mode: 'exclusive' as const}] : []),
+        ...deviceIds.map(id => ({name: 'device:' + id, mode: 'exclusive' as const})),
         ...(job.engine === 'repair' ? [{name: 'source:' + job.project_id, mode: 'exclusive' as const}] : []),
         ...declared.data,
       ];
-      for (const {name, mode} of wanted) {
-        if (name.startsWith('device:')) {
-          const device = (await c.query("SELECT 1 FROM devices WHERE id=$1 AND worker_id=$2 AND last_seen>now()-interval '60 seconds'", [job.device_id, workerId])).rows[0];
-          if (!device) {
-            await c.query('ROLLBACK');
-            return {job: null};
-          }
-        }
-        if (!(await acquireLease(c, name, mode, job.id, fence, LEASE))) {
-          await c.query('ROLLBACK');
-          return {job: null};
-        }
+      // W10 X5.2: sorted, all or nothing (a multi-device job never holds some devices while waiting for others), with
+      // the device ownership/freshness check per device; any failure releases every row and rolls back.
+      const acquired = await acquireAllLeases(c, wanted, job.id, fence, LEASE, async name => !name.startsWith('device:') ||
+        !!(await c.query("SELECT 1 FROM devices WHERE id=$1 AND worker_id=$2 AND last_seen>now()-interval '60 seconds'", [name.slice('device:'.length), workerId])).rows[0]);
+      if (!acquired.ok) {
+        await c.query('ROLLBACK');
+        return {job: null};
       }
       await c.query(`UPDATE jobs SET status='running',worker_id=$2,fence=$3,lease_until=now()+${LEASE},attempts=attempts+1,updated_at=now() WHERE id=$1`, [job.id, workerId, fence]);
       await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'leased',$2)", [job.id, {workerId, fence}]);

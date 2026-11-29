@@ -31,6 +31,7 @@ import {apkAudit} from './apk/index.ts';
 import {apkImport} from './flutter/apk-import.ts';
 import {sessionEngine} from '../sessions/manager.ts';
 import {reproGate} from './repro-gate.ts';
+import {mobileScenario} from './scenario/index.ts';
 
 import {admitJob, registerEngines, type EngineFn} from './registry.ts';
 
@@ -73,6 +74,7 @@ export const ENGINES = registerEngines([
   [m('session-mobile', 'device', ['flutter'], 'M9 warm interactive Flutter/Android session for the developer MCP (DeviceBroker + bridge)', {timeoutMinutes: 60, memoryMiB: 512}, {device: true}), sessionEngine as EngineFn],
   [m('repro-gate', 'mutating', ['web', 'api', 'project'], 'M9 Clean-Room Reproducer Gate for web/API candidates (fresh context, 0-model replay)', {timeoutMinutes: 30, memoryMiB: 768}), reproGate as EngineFn],
   [m('repro-gate-mobile', 'device', ['flutter', 'project'], 'M9 Clean-Room Reproducer Gate for Flutter candidates (cleared app data, 0-model replay)', {timeoutMinutes: 45, memoryMiB: 512}, {device: true}), reproGate as EngineFn],
+  [m('mobile-scenario', 'device', ['flutter'], 'W10 X5 multi-device scenario: N leased devices (sorted, all or nothing), barriers, cross-device checks; synthetic lanes only', {timeoutMinutes: 32, memoryMiB: 768}, {device: true}), mobileScenario as EngineFn],
   [m('prompt-tune', 'model', ['project'], 'Offline Harness² prompt probes: golden floor, decision-point corpus replay, guidance proposals', {timeoutMinutes: 30, memoryMiB: 256}, {modelGateway: true}), promptTune as EngineFn],
   [m('apk-audit', 'observe', ['flutter'], 'Deterministic manifest, signing and bundled-content audit of a local APK', {timeoutMinutes: 20, memoryMiB: 2048}), apkAudit as EngineFn],
   [m('apk-import', 'observe', ['flutter'], 'Verify an uploaded dev/staging APK (package allowlist, synthetic environment, identity) so mobile jobs can use it', {timeoutMinutes: 20, memoryMiB: 1024}), apkImport as EngineFn],

@@ -52,6 +52,9 @@ export const ENGINE_POLICY = {
   // M9 Clean-Room Reproducer Gate: replays shrunk candidates in a fresh context (web may click through product APIs).
   'repro-gate': 'mutating',
   'repro-gate-mobile': 'device',
+  // W10 X5.2 multi-device scenarios: one job leases N granted devices (sorted, all or nothing) and drives a scenario
+  // across them, same safety class as mobile-explore; synthetic lanes only (scenarioLaneDecision, scenario.ts).
+  'mobile-scenario': 'device',
 } as const;
 
 export type Engine = keyof typeof ENGINE_POLICY;
