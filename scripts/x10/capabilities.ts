@@ -1,0 +1,83 @@
+// W10 X8.1 — what the code at this commit can and cannot do, detected (never assumed). A packet whose proof needs a
+// missing piece reports BLOCKED with that piece named instead of pretending.
+import fs from 'node:fs';
+import path from 'node:path';
+import {repoRoot} from './host.ts';
+import {FIXTURE_PACKAGE, fixtureRoutes, routeMatchesPattern} from './policy.ts';
+
+const read = (rel: string) => { try { return fs.readFileSync(path.join(repoRoot, rel), 'utf8'); } catch { return ''; } };
+
+export type Capabilities = {
+  /** A target project manifest declares a Flutter target with the fixture's package (needed for coordinator jobs). */
+  fixtureProject: string | null;
+  /** `mobile-explore` insists on a loopback-HTTPS origin and a `flutter-build` identity (the fixture is HTTP). */
+  exploreEngineNeedsHttps: boolean;
+  /** `w10` resolves to at least one non-default plug-in (else the w10 arm equals the frozen baseline). */
+  w10Plugins: {wired: boolean; nonDefault: string[]};
+  /** Scenario driver adapters registered (`registerScenarioDriver`). */
+  scenarioDrivers: string[];
+  scenarioDriverProbe: 'full-engine-registry' | 'scenario-module-only';
+  /** The realism catalogue is invoked from the explore loop or its passes. */
+  realismInLoop: boolean;
+  /** A frozen finding matcher for Suite C/D (fixture) ground truth exists. */
+  suiteCMatcher: boolean;
+  /** A plain-agent arm exists (bar I4). */
+  plainAgentArm: boolean;
+  /** Fixture scenario documents whose UI routes all exist in the fixture app. */
+  fixtureScenarios: {file: string; id: string; valid: boolean; routesInFixture: boolean; unknownRoutes: string[]}[];
+};
+
+export async function detectCapabilities(opts: {fullRegistry: boolean}): Promise<Capabilities> {
+  // 1. Fixture project manifest.
+  let fixtureProject: string | null = null;
+  const targetsDir = path.join(repoRoot, 'targets');
+  for (const d of fs.existsSync(targetsDir) ? fs.readdirSync(targetsDir) : []) {
+    const f = path.join('targets', d, 'project.json');
+    const raw = read(f);
+    if (raw && raw.includes(`"${FIXTURE_PACKAGE}"`) && /"kind"\s*:\s*"flutter"/.test(raw)) fixtureProject = f;
+  }
+  // 2. HTTPS requirement of the engine's Android setup.
+  const exploreEngineNeedsHttps = /requires loopback HTTPS/.test(read('packages/worker/src/engines/flutter/explore-android-setup.ts'));
+  // 3. w10 plug-ins.
+  const drv = await import('../../packages/worker/src/engines/flutter/explore-driver.ts');
+  const {FakeExploreDriver} = await import('../../packages/worker/src/engines/flutter/explore-driver-fake.ts');
+  const fake = new FakeExploreDriver({start: '/a', screens: {'/a': {controls: []}}});
+  const p = drv.resolvePlugins('w10', fake as any);
+  const nonDefault = [
+    ...(p.ranker !== drv.ruleOrderRanker ? ['ranker'] : []),
+    ...(!(p.reward instanceof drv.NullRewardSink) ? ['reward'] : []),
+    ...(p.human !== drv.fixedHumanModel ? ['human'] : []),
+    ...(!(p.world instanceof drv.MemoryWorldGraph) ? ['world'] : []),
+    ...(p.checks.list().length ? ['checks'] : []),
+  ];
+  // 4. Scenario drivers. The full engine registry is slow to import (~10 s); dry runs probe the scenario module only.
+  if (opts.fullRegistry) await import('../../packages/worker/src/engines/index.ts');
+  const scen = await import('../../packages/worker/src/engines/scenario/index.ts');
+  const scenarioDrivers = scen.scenarioDriverPlatforms();
+  // 5. Realism wired into the loop.
+  const loopSrc = ['explore-core.ts', 'explore-passes.ts', 'explore-android-setup.ts', 'explore-driver.ts'].map(f => read('packages/worker/src/engines/flutter/' + f)).join('\n');
+  const realismInLoop = /from '\.\/realism(?:\/index)?\.ts'|runRealismCase/.test(loopSrc);
+  // 6. Suite C/D matcher and the plain agent arm.
+  const bench = fs.existsSync(path.join(repoRoot, 'scripts/ta-bench')) ? fs.readdirSync(path.join(repoRoot, 'scripts/ta-bench')).filter(f => f.endsWith('.ts')).map(f => read('scripts/ta-bench/' + f)).join('\n') : '';
+  const suiteCMatcher = /ta-bench-mobile\/ground-truth\.json/.test(bench) && /function match/.test(bench);
+  const plainAgentArm = /plain[- ]agent|plainAgent/i.test(read('packages/worker/src/gym/arms.ts'));
+  // 7. Fixture scenarios: every `goto` route must exist in the fixture route table.
+  const contracts = await import('../../packages/contracts/src/index.ts');
+  const patterns = fixtureRoutes(repoRoot).map(r => r.pattern);
+  const fixtureScenarios: Capabilities['fixtureScenarios'] = [];
+  for (const dir of ['fixtures/fake-social-scenarios', 'fixtures/ta-bench-mobile/scenarios']) {
+    const abs = path.join(repoRoot, dir);
+    for (const f of fs.existsSync(abs) ? fs.readdirSync(abs).filter(n => n.endsWith('.json')).sort() : []) {
+      const raw = JSON.parse(fs.readFileSync(path.join(abs, f), 'utf8'));
+      const v = contracts.validateScenario(raw);
+      const routes = [...JSON.stringify(raw).matchAll(/"action":"goto","route":"([^"]+)"/g)].map(m => m[1]);
+      const unknownRoutes = [...new Set(routes.filter(r => !patterns.some(p => routeMatchesPattern(r, p))))];
+      fixtureScenarios.push({file: `${dir}/${f}`, id: String(raw.id ?? f), valid: v.ok, routesInFixture: routes.length > 0 && unknownRoutes.length === 0, unknownRoutes});
+    }
+  }
+  return {
+    fixtureProject, exploreEngineNeedsHttps, w10Plugins: {wired: nonDefault.length > 0, nonDefault},
+    scenarioDrivers, scenarioDriverProbe: opts.fullRegistry ? 'full-engine-registry' : 'scenario-module-only',
+    realismInLoop, suiteCMatcher, plainAgentArm, fixtureScenarios,
+  };
+}
