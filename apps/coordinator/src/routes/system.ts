@@ -15,6 +15,7 @@ import {MODEL_PROVIDERS, MODEL_TIERS, ROLE_TIER, SUBSCRIPTION_ROLES, isSubscript
 import {baoSealed, baoStatus} from '../secrets/bao.ts';
 import type {Deps} from './types.ts';
 import {audit} from '../services/audit.ts';
+import {collectPipelineMetrics, renderMetrics} from '../services/metrics.ts';
 
 export async function systemRoutes(app: FastifyInstance, deps: Deps) {
   const {db} = deps;
@@ -46,6 +47,7 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     }
     const sealed = await baoSealed();
     if (sealed !== null) lines.push('# HELP testingagent_bao_sealed 1 when OpenBao is sealed (credentials and model calls unavailable)', `testingagent_bao_sealed ${sealed ? 1 : 0}`);
+    lines.push(...renderMetrics(await collectPipelineMetrics(db)));
     return reply.type('text/plain; version=0.0.4').send(lines.join('\n') + '\n');
   });
 
