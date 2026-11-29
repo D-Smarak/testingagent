@@ -1,0 +1,311 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "tbm-gift-wallet",
+  "title": "Fixture: A sends B a Rose; A pays its price, B is credited 80% (GIFT-2), no balance negative",
+  "feature": "wallet-gifts",
+  "source": "fixture-ta-bench-mobile",
+  "lanes": [
+    "local"
+  ],
+  "requires": [
+    "signed-in-synthetic-accounts",
+    "fixture-backend-reset"
+  ],
+  "roles": [
+    {
+      "id": "alice",
+      "platform": "android",
+      "account": "userA",
+      "device": "any"
+    },
+    {
+      "id": "bob",
+      "platform": "android",
+      "account": "userB",
+      "device": "any"
+    }
+  ],
+  "steps": {
+    "alice": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/me/wallet"
+        }
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Balance",
+          "route": "/me/wallet"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "captureUi",
+        "name": "a-balance-before",
+        "pattern": "^रु (-?[\\d,]+)$",
+        "route": "/me/wallet"
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/me/gifts"
+        }
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Rose",
+          "route": "/me/gifts"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Rose"
+          }
+        }
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Choose who receives it",
+          "route": "/me/gifts/send"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Bikash Thapa"
+          }
+        }
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "goes from your wallet to Bikash Thapa"
+        },
+        "timeoutMs": 10000
+      },
+      {
+        "kind": "ui",
+        "id": "a-gift",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        }
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Balance",
+          "route": "/me/wallet"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 1000
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "a-balance-after",
+        "pattern": "^रु (-?[\\d,]+)$",
+        "route": "/me/wallet"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ],
+    "bob": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/me/wallet"
+        }
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Balance",
+          "route": "/me/wallet"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "captureUi",
+        "name": "b-balance-before",
+        "pattern": "^रु (-?[\\d,]+)$",
+        "route": "/me/wallet"
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "alice",
+          "step": "a-gift"
+        },
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 1500
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/me"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/me/wallet"
+        }
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Balance",
+          "route": "/me/wallet"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "captureUi",
+        "name": "b-balance-after",
+        "pattern": "^रु (-?[\\d,]+)$",
+        "route": "/me/wallet"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [],
+    "backend": [
+      {
+        "id": "api-a-debited",
+        "after": {
+          "role": "alice",
+          "step": "a-gift"
+        },
+        "probe": "wallet",
+        "as": "alice",
+        "params": {},
+        "path": "balance",
+        "expect": {
+          "deltaFrom": "a-balance-before",
+          "delta": -10
+        },
+        "withinMs": 10000
+      },
+      {
+        "id": "api-b-credited",
+        "after": {
+          "role": "alice",
+          "step": "a-gift"
+        },
+        "probe": "wallet",
+        "as": "bob",
+        "params": {},
+        "path": "balance",
+        "expect": {
+          "deltaFrom": "b-balance-before",
+          "delta": 8
+        },
+        "withinMs": 10000
+      }
+    ]
+  },
+  "checks": [
+    {
+      "kind": "conservation",
+      "id": "a-pays-price",
+      "terms": [
+        {
+          "before": "a-balance-before",
+          "after": "a-balance-after",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": -10,
+      "tolerance": 0
+    },
+    {
+      "kind": "conservation",
+      "id": "b-credited-80",
+      "terms": [
+        {
+          "before": "b-balance-before",
+          "after": "b-balance-after",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": 8,
+      "tolerance": 0
+    },
+    {
+      "kind": "conservation",
+      "id": "split-as-specified",
+      "terms": [
+        {
+          "before": "a-balance-before",
+          "after": "a-balance-after",
+          "coefficient": 0.8
+        },
+        {
+          "before": "b-balance-before",
+          "after": "b-balance-after",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": 0,
+      "tolerance": 0
+    },
+    {
+      "kind": "nonNegative",
+      "id": "balances-non-negative",
+      "pattern": "^रु (-?[\\d,]+)$",
+      "route": "/me/wallet",
+      "captures": [
+        "a-balance-after",
+        "b-balance-after"
+      ]
+    }
+  ]
+}

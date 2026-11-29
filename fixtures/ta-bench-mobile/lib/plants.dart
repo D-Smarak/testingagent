@@ -13,7 +13,12 @@ const List<String> kClientPlants = <String>[
   'TBM-12', 'TBM-13', 'TBM-14', 'TBM-15', 'TBM-16', 'TBM-17', 'TBM-21', 'TBM-22', 'TBM-23', 'TBM-24',
 ];
 
-final RegExp _kPlantId = RegExp(r'^TBM-H?\d\d$');
+/// Diagnostics-only plants (not scored, not part of the 36 bench plants): they exist so the crash and hang
+/// classifiers can be proven on a device. `all` never turns them on; they must be named explicitly
+/// (`TA_PLANTS=TBM-X01,TBM-X02`, or `all,TBM-X01`).
+const List<String> kDiagnosticPlants = <String>['TBM-X01', 'TBM-X02'];
+
+final RegExp _kPlantId = RegExp(r'^TBM-(H?\d\d|X\d\d)$');
 
 class Plants {
   Plants._();
@@ -30,8 +35,12 @@ class Plants {
     for (final part in v.split(',')) {
       final id = part.trim();
       if (id.isEmpty) continue;
+      if (id == 'all') {
+        out.addAll(kClientPlants);
+        continue;
+      }
       if (!_kPlantId.hasMatch(id)) throw ArgumentError.value(id, 'TA_PLANTS', 'not a plant id');
-      if (kClientPlants.contains(id)) out.add(id);
+      if (kClientPlants.contains(id) || kDiagnosticPlants.contains(id)) out.add(id);
     }
     return out;
   }

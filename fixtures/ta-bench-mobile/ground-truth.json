@@ -655,5 +655,39 @@
       "summary": "An expired session goes to sign-in with a notice and returns to the same screen afterwards",
       "trigger": "POST /__expire, then act"
     }
-  ]
+  ],
+  "diagnostic": {
+    "note": "Diagnostics-only plants: not scored, not part of the 36 bench plants or any suite count, never on under TA_PLANTS=all. They let a device packet prove the crash and hang classifiers (requirements.md section 11).",
+    "plants": [
+      {
+        "id": "TBM-X01",
+        "side": "client",
+        "switch": {
+          "client": "TA_PLANTS=TBM-X01"
+        },
+        "route": "/me/settings/about",
+        "trigger": "Tap \"Diagnostics: uncaught error\"",
+        "expect": {
+          "classifier": "flutter-unhandled",
+          "appCrashKind": true
+        },
+        "codeRef": "fixtures/ta-bench-mobile/lib/screens/settings.dart:AboutScreen"
+      },
+      {
+        "id": "TBM-X02",
+        "side": "client",
+        "switch": {
+          "client": "TA_PLANTS=TBM-X02"
+        },
+        "route": "/me/settings/about",
+        "trigger": "Tap \"Diagnostics: freeze the UI\", then tap the screen while it is frozen",
+        "expect": {
+          "classifier": "anr",
+          "freezeMs": 12000,
+          "note": "A system ANR needs Dart on the Android main thread (merged platform and UI threads) and input during the freeze; otherwise the freeze is measured and the classifier must say none."
+        },
+        "codeRef": "fixtures/ta-bench-mobile/lib/screens/settings.dart:AboutScreen"
+      }
+    ]
+  }
 }

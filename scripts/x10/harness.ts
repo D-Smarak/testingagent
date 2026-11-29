@@ -154,6 +154,8 @@ export type ExploreOutcome = {
   ms: number;
   reportError?: string;
   details?: Record<string, unknown>;
+  /** Failed assertions of the report (probe, signature, title, severity): the input of the frozen Suite C/D matcher. */
+  findings: {probe: {surface: string; location: string; defectClass: string}; signature: string; title: string; severity: string; status: 'failed'}[];
 };
 
 const actionText = (a: any) => a?.kind + (a?.label ? ':' + a.label : a?.direction ? ':' + a.direction : '');
@@ -244,6 +246,8 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
     ms: Date.now() - t0,
     reportError,
     details: report?.details ? pickDetails(report.details) : undefined,
+    findings: (report?.assertions ?? []).filter((a: any) => a?.status === 'failed').slice(0, 200)
+      .map((a: any) => ({probe: {surface: a.probe?.surface, location: a.probe?.location, defectClass: a.probe?.defectClass}, signature: String(a.signature ?? ''), title: String(a.title ?? '').slice(0, 200), severity: a.severity, status: 'failed' as const})),
   };
 }
 

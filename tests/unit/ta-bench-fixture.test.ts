@@ -9,6 +9,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 // @ts-ignore fixture is plain JS
 import {start, parsePlants, isLoopback, toLatinDigits, SERVER_PLANTS, ACCOUNTS} from '../../fixtures/ta-bench-social/server.mjs';
+import {fixtureRoutes} from '../../scripts/x10/policy.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (p: string) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -16,6 +17,7 @@ const sha256 = (p: string) => crypto.createHash('sha256').update(fs.readFileSync
 const manifest = JSON.parse(read('scripts/ta-bench/manifest.json'));
 const gt = JSON.parse(read('fixtures/ta-bench-mobile/ground-truth.json'));
 const heldoutPath = 'fixtures/ta-bench-mobile/ground-truth.heldout.json';
+const fixtureRouteExists = (r: string) => fixtureRoutes(root).some(x => x.pattern === r);
 const hasHeldout = fs.existsSync(path.join(root, heldoutPath));
 
 type Fx = {port: number; close: () => Promise<void>; routes: string[]; state: any};
@@ -95,7 +97,10 @@ test('plant switches in code match the ground truth; core code never names a pla
   const used = new Set<string>();
   const walk = (d: string): string[] => fs.readdirSync(d, {withFileTypes: true}).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   for (const f of walk(libDir).filter(f => f.endsWith('.dart'))) for (const m of fs.readFileSync(f, 'utf8').matchAll(/Plants\.on\('([^']+)'\)/g)) used.add(m[1]);
-  assert.deepEqual([...used].sort(), clientIds, 'every client plant is guarded by its switch, and only listed ids are used');
+  // W10 X8: diagnostics-only plants (ground truth `diagnostic`) are guarded by their own switch too, and nothing else is.
+  const diagnosticIds = ((gt.diagnostic?.plants ?? []) as any[]).map(p => p.id).sort();
+  assert.deepEqual([...used].sort(), [...clientIds, ...diagnosticIds].sort(), 'every client plant is guarded by its switch, and only listed ids are used');
+  assert.deepEqual([...used].filter(id => !diagnosticIds.includes(id)).sort(), clientIds, 'the scored client plants are exactly the ground-truth client plants');
   if (!hasHeldout) {
     const server = read('fixtures/ta-bench-social/server.mjs');
     assert.ok(!/TBM-H\d\d/.test(server) && !walk(libDir).some(f => /TBM-H\d\d/.test(fs.readFileSync(f, 'utf8'))), 'main branch carries no held-out plant code');
@@ -113,6 +118,37 @@ test('the app declares 57 routes, 13 of them argument routes', () => {
   const routes = read('fixtures/ta-bench-mobile/lib/routes.dart');
   assert.equal((routes.match(/AppRoute\(path:/g) ?? []).length, 57);
   assert.equal((routes.match(/needsExtra: true/g) ?? []).length, 13);
+});
+
+test('W10 X8 diagnostics-only plants: separate key, never scored, never in all, documented, crash and hang on About', () => {
+  const diag = gt.diagnostic?.plants as any[];
+  assert.ok(Array.isArray(diag) && diag.length === 2, 'two diagnostic plants');
+  const scored = new Set([...gt.plants.map((p: any) => p.id), ...gt.decoys.map((d: any) => d.id)]);
+  const plantsDart = read('fixtures/ta-bench-mobile/lib/plants.dart');
+  const allList = plantsDart.slice(plantsDart.indexOf('kClientPlants')).split('];')[0];
+  const diagList = [...plantsDart.slice(plantsDart.indexOf('kDiagnosticPlants')).split('];')[0].matchAll(/'(TBM-X\d\d)'/g)].map(m => m[1]).sort();
+  assert.deepEqual(diagList, diag.map(p => p.id).sort(), 'kDiagnosticPlants lists exactly the diagnostic ids');
+  const req = read('fixtures/ta-bench-mobile/requirements.md');
+  const settings = read('fixtures/ta-bench-mobile/lib/screens/settings.dart');
+  for (const p of diag) {
+    assert.match(p.id, /^TBM-X\d\d$/);
+    assert.ok(!scored.has(p.id), `${p.id} is not a scored plant or decoy`);
+    assert.ok(!allList.includes(p.id), `${p.id} is not in kClientPlants (so TA_PLANTS=all never enables it)`);
+    assert.ok(!(SERVER_PLANTS as readonly string[]).includes(p.id), `${p.id} is client-side`);
+    assert.equal(p.side, 'client');
+    assert.equal(p.route, '/me/settings/about');
+    assert.ok(fixtureRouteExists(p.route), `${p.id}: route exists`);
+    assert.ok(req.includes(`| ${p.id.replace('TBM-', '')} |`), `${p.id} is documented in requirements.md`);
+    assert.ok(settings.includes(`Plants.on('${p.id}')`), `${p.id} is guarded on the About screen`);
+  }
+  assert.ok(/Diagnostics-only plants \(not scored\)/.test(req));
+  assert.equal(diag.find(p => p.id === 'TBM-X01').expect.classifier, 'flutter-unhandled');
+  assert.match(settings, /Future<void>\.delayed\(Duration\.zero, \(\) => throw StateError/, 'X01 throws an uncaught asynchronous error');
+  assert.equal(diag.find(p => p.id === 'TBM-X02').expect.classifier, 'anr');
+  assert.match(settings, /while \(watch\.elapsedMilliseconds < 12000\)/, 'X02 blocks the UI isolate synchronously');
+  // The 24 open plants and their counts are unchanged by the diagnostic key.
+  assert.equal(gt.plants.length, 24);
+  for (const id of ['C', 'D']) assert.equal(gt.plants.filter((p: any) => p.crossDevice === manifest.suites[id].select.crossDevice).length, manifest.suites[id].counts.open);
 });
 
 test('switch parsing: clean, all, lists, unknown ids refused; loopback detection', () => {

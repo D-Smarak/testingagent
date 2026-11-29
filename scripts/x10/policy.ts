@@ -140,6 +140,23 @@ export const FIXTURE_ACCOUNTS = Object.freeze({
   userA: {email: 'usera@bench.test', password: 'bench-usera-1'},
   userB: {email: 'userb@bench.test', password: 'bench-userb-1'},
 });
+/** The same accounts for scenario runs (P4): role sign-in plus a synthetic mobile number for checkout (SHOP-4). */
+export const FIXTURE_SCENARIO_ACCOUNTS = Object.freeze({
+  userA: {...FIXTURE_ACCOUNTS.userA, phone: '9800000001'},
+  userB: {...FIXTURE_ACCOUNTS.userB, phone: '9800000002'},
+});
+
+export type DiagnosticPlant = {id: string; route: string; trigger: string; switch?: Record<string, string>; expect?: {classifier?: string; freezeMs?: number}};
+
+/** Diagnostics-only plants (open ground truth, key `diagnostic`): never scored, never in `TA_PLANTS=all`. */
+export function diagnosticPlants(repoRoot: string): DiagnosticPlant[] {
+  const g = JSON.parse(fs.readFileSync(path.join(repoRoot, 'fixtures/ta-bench-mobile/ground-truth.json'), 'utf8'));
+  return Array.isArray(g.diagnostic?.plants) ? g.diagnostic.plants : [];
+}
+
+/** The row a diagnostic plant's trigger names (`Tap "<label>"…`). */
+export const diagnosticLabel = (p: DiagnosticPlant) => /"([^"]+)"/.exec(p.trigger)?.[1] ?? null;
+
 /** A wrong password for the "sign-in failed" probe (P1). Synthetic. */
 export const FIXTURE_WRONG_PASSWORD = 'bench-wrong-0';
 

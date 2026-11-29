@@ -76,13 +76,22 @@ export function resolveTarget(actions: ExploreAction[], target: SessionTarget | 
 }
 
 const SECRET = /\{\{secret:/;
+/** A whole-field credential reference, `{{secret:<account>.<field>}}` (the form `validateScenario` accepts). */
+const SECRET_REF = /^\{\{secret:([a-zA-Z][\w-]{0,40})\.(email|password|phone|username|identifier)\}\}$/;
+
+/**
+ * Resolves `{{secret:<account>.<field>}}` for a same-worker role from the job's synthetic accounts (in memory only).
+ * Returns undefined when this worker has no value: the step is then reported unsupported, never typed half-resolved.
+ */
+export type ScenarioSecrets = (account: string, field: string) => string | undefined;
+export type DriverRoleRunnerOptions = {secrets?: ScenarioSecrets};
 
 /** A role on this worker, through an `ExploreDriver`. */
 export class DriverRoleRunner implements RoleRunner {
   readonly kind: string;
   readonly deviceId: string;
   private readonly lock = new Mutex();
-  constructor(readonly role: string, private readonly driver: ExploreDriver, private readonly clock: ScenarioClock) {
+  constructor(readonly role: string, private readonly driver: ExploreDriver, private readonly clock: ScenarioClock, private readonly opts: DriverRoleRunnerOptions = {}) {
     this.kind = driver.kind;
     this.deviceId = driver.deviceId;
   }
@@ -131,11 +140,24 @@ export class DriverRoleRunner implements RoleRunner {
         return this.act({kind: 'tap', actionId: a.id, label: a.label, center: a.center, selector: a.selector}, a, signal);
       }
       case 'type': {
-        if (step.secretRef || SECRET.test(step.text)) return {ok: false, unsupported: true, error: 'Secret references are resolved by the credential broker on device-side sessions, not by the scenario runner'};
+        let text = step.text, secret = false;
+        if (step.secretRef || SECRET.test(step.text)) {
+          const ref = step.secretRef ? null : SECRET_REF.exec(step.text);
+          const value = ref && this.opts.secrets ? this.opts.secrets(ref[1], ref[2]) : undefined;
+          if (!value) {
+            return {ok: false, unsupported: true, error: ref && this.opts.secrets
+              ? `No synthetic ${ref[2]} for account ${ref[1]} on this worker`
+              : 'Secret references are resolved by the credential broker on device-side sessions, not by the scenario runner'};
+          }
+          text = value;
+          secret = true;
+        }
         const o = await this.driver.observe(signal);
         const t = resolveTarget(o.actions, step.target, 'textField');
         if (t.error || !t.action) return {ok: false, error: t.error ?? 'No text field'};
         const a = t.action;
+        // A resolved credential is typed as a secret and never recorded in the timeline (`typed` is omitted).
+        if (secret) return this.act({kind: 'type', actionId: a.id, label: a.label, center: a.center, text, isSecret: true, redactedText: '***', selector: a.selector}, a, signal);
         return this.act({kind: 'type', actionId: a.id, label: a.label, center: a.center, text: step.text, selector: a.selector}, a, signal, {typed: step.text});
       }
       case 'press': {

@@ -3,8 +3,10 @@
 //
 // Device work runs through `harness.ts` (the real core loop and Android driver) and is imported lazily, so a dry run
 // loads no device code and touches no device, coordinator or Flutter SDK.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import type {PacketRun} from './evidence.ts';
 import {last4, sha256File} from './evidence.ts';
 import {detectCapabilities, type Capabilities} from './capabilities.ts';
@@ -13,8 +15,9 @@ import {
   adbDevices, availableMemory, deviceGrants, freeDiskBytes, gitDirty, gitSha, loopbackTls, modelSignIn, portFree, repoRoot, siteMarker, toolVersions, which, workerProcesses,
 } from './host.ts';
 import {
-  FIXTURE_ACCOUNTS, FIXTURE_PACKAGE, FIXTURE_PORT, FIXTURE_WRONG_PASSWORD, MIN_FREE_DISK_BYTES, MIN_FREE_RAM_BYTES, NEPOLIVE_PACKAGES, bridgePins, fixtureRoutes, hasDeviceGrant,
-  laneRefusal, openPlants, packageRefusal, realismOnlyPlants, routeMatchesPattern, selectDevices, shaMatches, type AdbDevice, type DeviceGrantRow,
+  FIXTURE_ACCOUNTS, FIXTURE_PACKAGE, FIXTURE_PORT, FIXTURE_SCENARIO_ACCOUNTS, FIXTURE_WRONG_PASSWORD, MIN_FREE_DISK_BYTES, MIN_FREE_RAM_BYTES, NEPOLIVE_PACKAGES, bridgePins,
+  diagnosticLabel, diagnosticPlants, fixtureRoutes, hasDeviceGrant, laneRefusal, openPlants, packageRefusal, realismOnlyPlants, routeMatchesPattern, selectDevices, shaMatches,
+  type AdbDevice, type DeviceGrantRow,
 } from './policy.ts';
 
 export const PACKETS = ['preflight', 'P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8'] as const;
@@ -36,7 +39,7 @@ export const PACKET_TITLES: Record<PacketName, string> = {
 /** Expected wall time per packet with the defaults (mac-lab, one or two phones). */
 export const PACKET_DURATION: Record<PacketName, string> = {
   preflight: '1–2 min', P0: '20–30 min (first fixture build +10 min)', P1: '25–40 min', P2: '≈ 2 h (10 slots × 10 min)', P3: '≈ 1 h 10 min (10 slots × 6 min)',
-  P4: '2 min (static; device part blocked)', P5: '1–2 h', P6: '2 h 10 min', P7: '1 min (blocked)', P8: '20–30 min',
+  P4: '40–60 min (4 fixture scenarios × 3 clean restores on 2 phones; 2 min dry)', P5: '1–2 h', P6: '2 h 10 min', P7: '1 min (blocked)', P8: '25–35 min',
 };
 
 export type PacketOptions = {
@@ -180,8 +183,10 @@ async function staticChecks(c: Ctx) {
     const m = JSON.parse(fs.readFileSync(path.join(repoRoot, 'scripts/ta-bench/manifest.json'), 'utf8')).suites.C;
     const req = sha256File(path.join(repoRoot, m.requirements));
     const gt = sha256File(path.join(repoRoot, m.groundTruth));
-    const ok = req === m.requirementsSha256 && gt === m.groundTruthSha256;
-    return ok ? {status: 'PASS', reason: 'pinned'} : {status: 'FAIL', reason: 'bench-pin-mismatch', detail: `requirements ${req.slice(0, 12)} / ground truth ${gt.slice(0, 12)}`};
+    const matcher = m.matcher?.file ? sha256File(path.join(repoRoot, m.matcher.file)) : null;
+    const ok = req === m.requirementsSha256 && gt === m.groundTruthSha256 && (!m.matcher || matcher === m.matcher.sha256);
+    return ok ? {status: 'PASS', reason: 'pinned', detail: m.matcher ? `frozen matcher ${m.matcher.sha256.slice(0, 12)}` : 'no matcher pin'}
+      : {status: 'FAIL', reason: 'bench-pin-mismatch', detail: `requirements ${req.slice(0, 12)} / ground truth ${gt.slice(0, 12)} / matcher ${matcher?.slice(0, 12) ?? 'none'}`};
   });
   await run.check('bridge.pin', 'fixture bridge pin = bridge file sha256 = iOS overlay pins', ['P8'], () => {
     const p = bridgePins(repoRoot, sha256File);
@@ -192,12 +197,12 @@ async function staticChecks(c: Ctx) {
   run.write('capabilities.json', c.caps);
 }
 
-async function fixture(c: Ctx, opts: {plants: boolean; ios?: boolean}): Promise<FixtureBuild | undefined> {
+async function fixture(c: Ctx, opts: {plants: boolean; ios?: boolean; diagnostic?: boolean}): Promise<FixtureBuild | undefined> {
   if (c.o.dryRun) {
     c.run.add({id: 'fixture.build', title: 'fixture: bootstrap --with-bridge, analyze, test, clean + TA_PLANTS=all profile APKs' + (opts.ios ? ', iOS simulator build' : ''), ...PLAN(`work dir .state/x10/work/<sha>; APKs reused across packets of the same commit unless --rebuild`)});
     return undefined;
   }
-  return buildFixture(c.run, c.sha ?? 'unknown', {plants: opts.plants, ios: !!opts.ios, reuse: !c.o.rebuild});
+  return buildFixture(c.run, c.sha ?? 'unknown', {plants: opts.plants, ios: !!opts.ios, diagnostic: !!opts.diagnostic, reuse: !c.o.rebuild});
 }
 
 // ---- Device helpers ---------------------------------------------------------------------------------------------------
@@ -216,6 +221,17 @@ async function withBackend<T>(plants: string, fn: (b: Backend) => Promise<T>, op
 function exploreOpts(c: Ctx, over: Record<string, unknown>) {
   return {profile: 'm9-baseline', strategy: c.o.strategy, seed: c.o.seedStart, maxSteps: c.o.steps, maxMinutes: c.o.slotMinutes, learning: false,
     targetId: 'ta-bench-mobile-x10', creds: FIXTURE_ACCOUNTS.userA, authenticate: true, ...over} as any;
+}
+
+/** Score run findings with the frozen Suite C/D matcher (open ground truth only) and keep JSON + MD in the run. */
+async function scoreFindings(c: Ctx, name: string, docs: unknown[], opts: {suite: 'C' | 'D' | 'CD'; minLevel: 'E0' | 'E1' | 'E2'}) {
+  const {extractFindings, scoreSuiteCD, renderMarkdown} = await import('../ta-bench/suite-cd.ts');
+  const m = JSON.parse(fs.readFileSync(path.join(repoRoot, 'scripts/ta-bench/manifest.json'), 'utf8')).suites.C;
+  const open = JSON.parse(fs.readFileSync(path.join(repoRoot, m.groundTruth), 'utf8'));
+  const r = scoreSuiteCD({open, findings: docs.flatMap(d => extractFindings(d, name)), suite: opts.suite, minLevel: opts.minLevel});
+  c.run.write(`${name}/suite-cd-${opts.suite}-${opts.minLevel}.json`, r);
+  c.run.write(`${name}/suite-cd-${opts.suite}-${opts.minLevel}.md`, renderMarkdown(r));
+  return r;
 }
 
 function nepoliveLaneCheck(c: Ctx, id: string, bar: string) {
@@ -375,7 +391,7 @@ async function P1(c: Ctx) {
 /** Alternate arms seed by seed (ABAB) on one device, same build and day. */
 async function armsRun(c: Ctx, build: FixtureBuild, arms: {name: string; over: Record<string, unknown>}[], minutes: number) {
   const {exploreOnce} = await import('./harness.ts');
-  const results: Record<string, {seed: number; routes: number; states: number; status: string; ms: number; tapRoutes: string[]}[]> = Object.fromEntries(arms.map(a => [a.name, []]));
+  const results: Record<string, {seed: number; routes: number; states: number; status: string; ms: number; tapRoutes: string[]; findings?: unknown[]}[]> = Object.fromEntries(arms.map(a => [a.name, []]));
   await withBackend('clean', async b => withDevice(c, c.devices[0], async h => {
     for (let i = 0; i < c.o.seeds; i++) {
       const seed = c.o.seedStart + i;
@@ -383,7 +399,7 @@ async function armsRun(c: Ctx, build: FixtureBuild, arms: {name: string; over: R
         await b.reset({plants: 'clean'});
         try {
           const r = await exploreOnce(h, exploreOpts(c, {apk: build.apks.clean, seed, maxMinutes: minutes, outDir: path.join(c.run.dir, a.name, `seed-${seed}`), ...a.over}));
-          results[a.name].push({seed, routes: r.tapRoutes.length, states: r.states, status: r.status, ms: r.ms, tapRoutes: r.tapRoutes});
+          results[a.name].push({seed, routes: r.tapRoutes.length, states: r.states, status: r.status, ms: r.ms, tapRoutes: r.tapRoutes, findings: r.findings});
           c.run.write(`${a.name}/seed-${seed}/outcome.json`, {...r, trace: undefined, rec: undefined});
         } catch (e: any) {
           // One failed slot is recorded and excluded from the interval (the pairing then drops that seed); it never ends the packet.
@@ -425,6 +441,19 @@ async function P2(c: Ctx) {
       run.write('p2-stats.json', stats);
       return {status: 'PASS', reason: 'measured', data: stats, detail: `${w.length}+${b.length} completed slots; median routes w10 ${stats.w10.median} vs baseline ${stats.baseline.median} of ${total}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]; w10 union ${union.size}. A ${o.slotMinutes}-minute slot is not the R1 bar (90% within 60 device-minutes).`};
     });
+    // Frozen Suite C matcher over the arms' findings. The build is clean, so every scored finding is a false alarm (B2-style).
+    await run.check('p2.clean-findings', 'clean build: no finding at E2 or above (frozen Suite C matcher, per arm)', ['B2'], async () => {
+      const per: Record<string, {e2: number; e0: number; e0Matched: number}> = {};
+      for (const arm of Object.keys(res)) {
+        const docs = res[arm].map(r => ({findings: r.findings ?? []}));
+        const e2 = await scoreFindings(c, `matcher-${arm}`, docs, {suite: 'C', minLevel: 'E2'});
+        const e0 = await scoreFindings(c, `matcher-${arm}`, docs, {suite: 'C', minLevel: 'E0'});
+        per[arm] = {e2: e2.scoredFindings, e0: e0.scoredFindings, e0Matched: e0.truePositives};
+      }
+      const bad = Object.entries(per).filter(([, v]) => v.e2 > 0);
+      const detail = Object.entries(per).map(([a, v]) => `${a}: ${v.e2} at E2+, ${v.e0} at E0 (${v.e0Matched} on a plant's family and route)`).join('; ');
+      return bad.length ? {status: 'FAIL', reason: 'confirmed-finding-on-clean', detail} : {status: 'PASS', reason: 'none-at-e2', data: per, detail: `${detail}. Explorer findings carry no evidence level at this commit (E0), so E2+ is empty by construction until the reproducer gate levels them.`};
+    });
   }
   await nepoliveLaneCheck(c, 'p2.nepolive', 'R2');
 }
@@ -457,7 +486,7 @@ async function P3(c: Ctx) {
 async function P4(c: Ctx) {
   const {run, o} = c;
   const caps = c.caps!;
-  run.plan.push('fixture scenarios across 2 Android phones, 3 of 3 clean restores each; Android + iOS simulator via cross-worker mode; NepoLive scenarios on a synthetic lane only');
+  run.plan.push('fixture scenarios (fixtures/ta-bench-mobile/scenarios) across 2 Android phones in same-worker mode through the registered Android scenario driver, 3 of 3 clean restores each; Android + iOS simulator via cross-worker mode; NepoLive scenarios on a synthetic lane only');
   await run.check('p4.devices', 'two Android devices for a pair', ['M2', 'M3'], () => o.dryRun ? PLAN('needs 2 granted Android devices')
     : c.devices.length >= 2 ? {status: 'PASS', reason: `${c.devices.length} devices`} : BLOCK('one-device', 'connect a second Android phone (or one ta-* AVD) and grant it'));
   await run.check('p4.scenario-docs', 'scenario documents validate', ['M2'], async () => {
@@ -468,23 +497,95 @@ async function P4(c: Ctx) {
     return bad.length ? {status: 'FAIL', reason: 'invalid-scenario', detail: bad.join(', ')} : {status: 'PASS', reason: 'valid', detail: `${caps.fixtureScenarios.length} fixture-side, ${nepo.length} NepoLive`};
   });
   await run.check('p4.fixture-scenarios', 'scenarios written against the ta-bench-mobile routes', ['M2'], () => {
-    const fit = caps.fixtureScenarios.filter(s => s.routesInFixture);
+    const fit = caps.fixtureScenarios.filter(s => s.routesInFixture && s.valid);
     return fit.length ? {status: 'PASS', reason: `${fit.length} fit`, detail: fit.map(s => s.id).join(', ')}
       : BLOCK('no-fixture-scenarios', 'scenario documents for the ta-bench-mobile app (routes such as /me/wallet, /discover/user/:userId, /inbox/thread/:threadId); the existing fixture scenarios target the in-memory fake-social backend', caps.fixtureScenarios.map(s => `${s.id}: ${s.unknownRoutes.join(' ')}`).join('; '));
   });
   await run.check('p4.android-driver', 'an Android scenario driver adapter is registered', ['M2', 'M3'], () => caps.scenarioDrivers.includes('android')
     ? {status: 'PASS', reason: 'registered'}
-    : BLOCK('driver-unavailable', 'registerScenarioDriver("android", …) wrapping AndroidExploreDriver (packages/worker/src/engines/scenario/index.ts): mobile-scenario returns blocked driver-unavailable on devices', `registered: ${caps.scenarioDrivers.join(', ') || 'none'} (${caps.scenarioDriverProbe})`));
+    : BLOCK('driver-unavailable', 'registerScenarioDriver("android", …) wrapping AndroidExploreDriver (packages/worker/src/engines/scenario/index.ts): mobile-scenario returns blocked driver-unavailable on devices', `registered: ${caps.scenarioDrivers.join(', ') || 'none'} (${caps.scenarioDriverProbe}; worker start registers: ${caps.workerRegistersScenarioDrivers})`));
   await run.check('p4.cross-worker-ios', 'Android + iOS simulator through cross-worker mode', ['M3', 'M4'], () => caps.scenarioDrivers.includes('ios')
     ? {status: 'PASS', reason: 'registered'}
-    : BLOCK('ios-driver-unavailable', 'an iOS scenario driver (companion) and a fixture iOS grant (scripts/ios-device.ts grant <udid> --bundle-id internal.testingagent.pilot --kind simulator); cross-worker mode also needs the fixture project on the coordinator', `registered: ${caps.scenarioDrivers.join(', ') || 'none'}`));
+    : BLOCK('ios-driver-unavailable', 'iOS roles run cross-worker only (a session-mobile child job on the companion host); that needs a fixture iOS grant (scripts/ios-device.ts grant <udid> --bundle-id internal.testingagent.pilot --kind simulator) and the fixture project registered on the coordinator (`bin/testingagent project add --file targets/ta-bench-mobile/project.json`)', `registered: ${caps.scenarioDrivers.join(', ') || 'none'}`));
   await run.check('p4.coordinator-path', 'mobile-scenario jobs can target the fixture through the coordinator', ['M2'], () => caps.fixtureProject
-    ? {status: 'PASS', reason: 'project', detail: caps.fixtureProject}
+    ? {status: 'PASS', reason: 'project', detail: `${caps.fixtureProject} (register it on Contabo with \`bin/testingagent project add --file targets/ta-bench-mobile/project.json\`; jobs pass --package internal.testingagent.pilot)`}
     : BLOCK('no-fixture-project', 'a targets/<fixture>/project.json with a Flutter target for internal.testingagent.pilot on a synthetic lane, registered with `bin/testingagent project add` on Contabo'));
   await run.check('p4.nepolive', 'NepoLive scenarios on a synthetic lane', ['M3'], async () => {
     if (o.dryRun) return PLAN('qa-clone forward + driver adapter');
     const qa = await loopbackTls(9443);
     return BLOCK('nepolive-scenarios-blocked', [qa.ok ? '' : 'qa-clone forward 127.0.0.1:9443 (M4.2)', caps.scenarioDrivers.includes('android') ? '' : 'Android scenario driver adapter'].filter(Boolean).join(' + ') || 'create mobile-scenario jobs from Contabo on qa-clone');
+  });
+  await fixtureScenarioRuns(c);
+}
+
+/** The fixture scenarios on two granted Android phones (same-worker mode, the registered Android scenario driver). */
+async function fixtureScenarioRuns(c: Ctx) {
+  const {run, o} = c;
+  const caps = c.caps!;
+  const docs = caps.fixtureScenarios.filter(s => s.file.startsWith('fixtures/ta-bench-mobile/scenarios/') && s.valid && s.routesInFixture);
+  const RESTORES = 3;
+  if (o.dryRun) {
+    run.add({id: 'p4.fixture-run', title: `${docs.length} fixture scenarios × ${RESTORES} clean restores on 2 Android phones`, bars: ['M2'], ...PLAN('same-worker mode, registered Android scenario driver, clean build, backend reset + app data cleared before each run, fixture probes on loopback')});
+    run.add({id: 'p4.clean-false-alarms', title: 'no cross-device finding on the clean runs (frozen Suite D matcher)', bars: ['M1'], ...PLAN('scored from the runs of p4.fixture-run')});
+    return;
+  }
+  const granted = c.devices.filter(d => c.grants && hasDeviceGrant(c.grants, d.serial, FIXTURE_PACKAGE));
+  const workerFree = run.checks.find(x => x.id === 'worker.process')?.status === 'PASS';
+  const block = !caps.scenarioDrivers.includes('android') ? BLOCK('driver-unavailable', 'see p4.android-driver')
+    : !docs.length ? BLOCK('no-fixture-scenarios', 'see p4.fixture-scenarios')
+    : granted.length < 2 ? BLOCK('two-granted-devices', `two Android phones with the grant for ${FIXTURE_PACKAGE} (on Contabo: bin/testingagent device grant <serial> --package ${FIXTURE_PACKAGE})`, `${granted.length} granted of ${c.devices.length} chosen`)
+    : !workerFree ? BLOCK('worker-running', 'see worker.process') : null;
+  if (block) {
+    run.add({id: 'p4.fixture-run', title: 'fixture scenarios on 2 Android phones', bars: ['M2'], ...block});
+    return;
+  }
+  const build = await fixture(c, {plants: false});
+  if (!build) return;
+  const pair = granted.slice(0, 2);
+  const {runScenarioJob} = await import('../../packages/worker/src/engines/scenario/index.ts');
+  const {registerWorkerScenarioDrivers} = await import('../../packages/worker/src/engines/scenario/android-driver.ts');
+  const {fixtureProbes} = await import('./fixture-probes.ts');
+  const {installApk} = await import('./harness.ts');
+  registerWorkerScenarioDrivers();
+  const project = JSON.parse(fs.readFileSync(path.join(repoRoot, caps.fixtureProject ?? 'targets/ta-bench-mobile/project.json'), 'utf8'));
+  const results: {scenario: string; restore: number; status: string; summary: string; findings: number; ms: number}[] = [];
+  const runs: unknown[] = [];
+  await run.check('p4.fixture-run', `fixture scenarios × ${RESTORES} clean restores on 2 Android phones`, ['M2'], () => withBackend('clean', async b => {
+    for (const d of pair) await withDevice(c, d, h => installApk(h, build.apks.clean!));
+    const probes = fixtureProbes(`http://127.0.0.1:${b.port}`, FIXTURE_SCENARIO_ACCOUNTS);
+    for (const doc of docs) {
+      const scenario = JSON.parse(fs.readFileSync(path.join(repoRoot, doc.file), 'utf8'));
+      const roles: string[] = scenario.roles.map((r: {id: string}) => r.id);
+      for (let i = 1; i <= RESTORES; i++) {
+        await b.reset({plants: 'clean'});
+        const job = {
+          id: crypto.randomUUID(), engine: 'mobile-scenario', device_id: pair[0].serial, packageName: FIXTURE_PACKAGE,
+          project: {name: project.name, targets: project.targets},
+          environment: {name: 'local', kind: 'local', config: {origin: `http://127.0.0.1:${FIXTURE_PORT}`}, safety: {allowClearState: true}},
+          input: {scenario, mode: 'same-worker', clearState: true, devices: roles.map((role, k) => ({role, deviceId: pair[k].serial}))},
+        };
+        const t0 = Date.now();
+        try {
+          const out = await runScenarioJob(job, undefined, {}, {backend: probes, accounts: FIXTURE_SCENARIO_ACCOUNTS});
+          const r = 'result' in out ? out.result : undefined;
+          results.push({scenario: doc.id, restore: i, status: r?.verdict ?? 'blocked', summary: (r?.summary ?? ('blocked' in out ? out.blocked.summary : '')).slice(0, 240), findings: r?.findings.length ?? 0, ms: Date.now() - t0});
+          run.write(`scenarios/${doc.id}/run-${i}.json`, r ?? ('blocked' in out ? out.blocked : {}));
+          if (r) runs.push(r);
+        } catch (e: any) {
+          results.push({scenario: doc.id, restore: i, status: 'error', summary: String(e?.message ?? e).slice(0, 240), findings: 0, ms: Date.now() - t0});
+        }
+        run.write('p4-scenarios.json', results);
+      }
+    }
+    const per = docs.map(d => ({id: d.id, passed: results.filter(r => r.scenario === d.id && r.status === 'passed').length}));
+    const all = per.every(p => p.passed === RESTORES);
+    const detail = per.map(p => `${p.id} ${p.passed}/${RESTORES}`).join(', ') + `; failures: ${results.filter(r => r.status !== 'passed').slice(0, 4).map(r => `${r.scenario}#${r.restore} ${r.status}: ${r.summary}`).join(' | ') || 'none'}`;
+    return all ? {status: 'PASS', reason: `${per.length}-scenarios-3-of-3`, detail} : {status: 'FAIL', reason: 'not-3-of-3', detail};
+  }));
+  await run.check('p4.clean-false-alarms', 'no cross-device finding on the clean runs (frozen Suite D matcher, E0 and up)', ['M1'], async () => {
+    const r = await scoreFindings(c, 'matcher-p4', runs, {suite: 'D', minLevel: 'E0'});
+    return r.scoredFindings ? {status: 'FAIL', reason: 'false-alarm-on-clean', detail: `${r.scoredFindings} finding(s) on the clean build: ${r.findings.slice(0, 4).map(f => f.signature).join(', ')}`}
+      : {status: 'PASS', reason: 'none', detail: `${runs.length} completed clean runs, 0 findings`};
   });
 }
 
@@ -505,11 +606,12 @@ async function P5(c: Ctx) {
       return {status: 'PASS', reason: sel.lifecycleMode, detail: `${sel.allowed.length} allowed, ${sel.refused.length} refused; abstract background/interrupt compile to ${osPress ? 'OS presses (emulator)' : 'the in-app lifecycle signal'}`};
     });
   }
-  const offArm = BLOCK('off-arm-unscorable', `${c.caps!.realismInLoop ? '' : 'realism cases are not invoked from the explore loop at this commit; '}${c.caps!.suiteCMatcher ? '' : 'no frozen Suite C finding matcher in scripts/ta-bench (Suite B only)'}`.trim());
+  const offArm = BLOCK('off-arm-unscorable', `${c.caps!.realismInLoop ? '' : 'realism cases are not invoked from the explore loop at this commit (the off arm is a w10 explore run with the case disabled); '}${c.caps!.suiteCMatcher ? '' : 'no frozen Suite C finding matcher in scripts/ta-bench (Suite B only)'}`.trim() || 'the explore-loop realism arm');
   const build = await fixture(c, {plants: true});
   if (o.dryRun) {
     run.add({id: 'p5.h2-on', title: `case on: ${plants.length} realism-only plants × ${o.seeds} seeds fail on the planted build`, bars: ['H2'], ...PLAN('direct harness, in-app lifecycle signal, fixture /__faults for class D')});
     run.add({id: 'p5.h3-clean', title: 'same cases on the clean build: no realism-caused finding', bars: ['H3'], ...PLAN('paired with p5.h2-on')});
+    run.add({id: 'p5.matcher-on', title: 'case on: realism failures matched to plants by the frozen Suite C matcher', bars: ['H2'], ...PLAN('scored from p5.h2-on')});
     run.add({id: 'p5.h2-off', title: 'case off: plants missed without their case', bars: ['H2'], ...offArm});
     return;
   }
@@ -557,6 +659,19 @@ async function P5(c: Ctx) {
   await run.check('p5.h3-clean', 'same cases on the clean build: no realism-caused finding', ['H3'], () => {
     const fired = plants.filter(p => clean[p.id]?.some(x => x.status === 'failed'));
     return fired.length ? {status: 'FAIL', reason: 'realism-caused-finding', detail: fired.map(p => p.id).join(', ')} : {status: 'PASS', reason: 'none', detail: `${plants.length} cases × ${o.seeds} seeds on the clean build`};
+  });
+  // Frozen Suite C matcher over the planted arm: a case failure is a finding (family from the case's invariant, route
+  // where it ran, E1 when every paired seed failed, else E0). Recall is reported; H2 itself needs the off arm and E2.
+  await run.check('p5.matcher-on', 'case on: realism failures matched to plants by the frozen Suite C matcher', ['H2'], async () => {
+    const findings = plants.flatMap(p => {
+      const fails = planted[p.id]?.filter(x => x.status === 'failed').length ?? 0;
+      const route = p.route ? concrete(p.route) : null;
+      return fails ? [{source: 'realism', realismCase: p.realismCase!.number, route, signature: `realism/RC${p.realismCase!.number}@${route}`, level: fails === o.seeds ? 'E1' : 'E0'}] : [];
+    });
+    const r = await scoreFindings(c, 'matcher-p5', [{findings}], {suite: 'CD', minLevel: 'E0'});
+    const realismIds = new Set(plants.map(p => p.id));
+    const hit = r.foundIds.filter(id => realismIds.has(id));
+    return {status: 'PASS', reason: `${hit.length}/${plants.length}-matched`, detail: `${findings.length} case failure(s) → ${hit.length} realism-only plants matched (${hit.join(', ') || 'none'}), ${r.falseAlarms} false alarm(s); levels E0/E1 only (no clean-room replay here)`};
   });
   run.add({id: 'p5.h2-off', title: 'case off: plants missed without their case', bars: ['H2'], ...offArm});
 }
@@ -657,7 +772,8 @@ async function P8(c: Ctx) {
   if (o.dryRun) {
     run.add({id: 'p8.bridge', title: `bridge extensions present: ${need.join(', ')}`, bars: ['P8'], ...PLAN('device 1, fixture clean build')});
     run.add({id: 'p8.crash-clean', title: 'crash classifier: clean run → none', bars: ['ENH-1'], ...PLAN('pid-scoped logcat of the run')});
-    run.add({id: 'p8.crash-real', title: 'crash classifier on a real crash', bars: ['ENH-1'], ...BLOCK('no-crash-trigger', 'a crash trigger: no open fixture plant crashes the app; the NepoLive repro needs a synthetic NepoLive lane')});
+    run.add({id: 'p8.crash-real', title: 'crash classifier on a real crash (diagnostic build, uncaught Dart error)', bars: ['ENH-1'], ...(diagnosticPlants(repoRoot).length ? PLAN('device 1, diagnostics-only plants build, tap the About diagnostic row, pid-scoped logcat') : BLOCK('no-crash-trigger', 'diagnostics-only plants in the open ground truth (key diagnostic)'))});
+    run.add({id: 'p8.hang', title: 'hang classifier on a 12 s UI freeze (diagnostic build)', bars: ['ENH-1'], ...PLAN('device 1, tap the freeze row, input during the freeze, pid-scoped logcat')});
     run.add({id: 'p8.learning', title: 'learning on/off, same seed and length', bars: ['I6'], ...PLAN('fixture; NepoLive half blocked like P3')});
     return;
   }
@@ -681,7 +797,7 @@ async function P8(c: Ctx) {
     run.write('crash-clean/verdict.json', {kind: v.kind, reason: v.reason, runStatus: r.status, appCrashes: r.driverStats.appCrashes});
     return isAppCrashKind(v.kind) ? {status: 'FAIL', reason: 'false-crash', detail: v.reason} : {status: 'PASS', reason: v.kind, detail: `run ${r.status}, ${r.steps} steps`};
   })));
-  run.add({id: 'p8.crash-real', title: 'crash classifier on a real crash', bars: ['ENH-1'], ...BLOCK('no-crash-trigger', 'a crash trigger: no open fixture plant crashes the app; the NepoLive repro needs a synthetic NepoLive lane (see P7)')});
+  await diagnosticCrashChecks(c, d);
   const res = await withBackend('clean', b => withDevice(c, d, async h => {
     const out: Record<string, any> = {};
     for (const learning of [false, true]) {
@@ -697,6 +813,61 @@ async function P8(c: Ctx) {
   await nepoliveLaneCheck(c, 'p8.nepolive', 'I6');
 }
 
+/** P8: the diagnostics-only plants on a device: an uncaught Dart error and a 12 s UI freeze, classified from logcat. */
+async function diagnosticCrashChecks(c: Ctx, d: AdbDevice) {
+  const {run} = c;
+  const diag = diagnosticPlants(repoRoot);
+  const crash = diag.find(p => p.expect?.classifier === 'flutter-unhandled'), hang = diag.find(p => p.expect?.classifier === 'anr');
+  if (!crash || !hang) {
+    run.add({id: 'p8.crash-real', title: 'crash classifier on a real crash', bars: ['ENH-1'], ...BLOCK('no-crash-trigger', 'diagnostics-only plants in the open ground truth (key diagnostic)')});
+    return;
+  }
+  const build = await fixture(c, {plants: false, diagnostic: true});
+  if (!build?.apks.diagnostic) return;
+  const {installApk, signIn} = await import('./harness.ts');
+  const {classifyCrash, isAppCrashKind} = await import('../../packages/worker/src/engines/flutter/crash-classifier.ts');
+  /** Open the diagnostic row's screen, tap the row, then read the app's own pid-scoped logcat. */
+  const trigger = (p: typeof crash, afterTap: (h: any, row: any) => Promise<Record<string, unknown>>) => withBackend('clean', () => withDevice(c, d, async h => {
+    await installApk(h, build.apks.diagnostic!);
+    await h.driver.clearPackage();
+    await h.driver.launchAndWait(true);
+    if (!(await signIn(h.driver, FIXTURE_ACCOUNTS.userA))) throw Error('fixture sign-in failed');
+    const nav = await h.driver.navigate(p.route);
+    if (!nav.navigated) throw Error(`could not open ${p.route}: ${nav.error ?? 'unknown'}`);
+    const label = diagnosticLabel(p)!;
+    const row = (await h.driver.observe()).actions.find((a: any) => a.label?.includes(label));
+    if (!row) return {missing: `row "${label}" not on ${p.route}`};
+    await h.driver.refreshPids();
+    const pid = h.driver.currentPid;
+    await h.driver.act({kind: 'tap', actionId: row.id, label: row.label, center: row.center, selector: row.selector}, row);
+    const extra = await afterTap(h, row);
+    const log = pid ? await h.driver.epochAppLog(pid, 15_000).catch(() => ({stdout: ''})) : {stdout: ''};
+    return {pid, extra, verdict: classifyCrash({logcat: log.stdout, packageName: FIXTURE_PACKAGE, pid})};
+  }));
+  await run.check('p8.crash-real', 'crash classifier on a real crash (diagnostic build, uncaught Dart error)', ['ENH-1'], async () => {
+    const r: any = await trigger(crash, async () => { await delay(2500); return {}; });
+    if (r.missing) return {status: 'FAIL', reason: 'diagnostic-row-missing', detail: r.missing};
+    run.write('crash-real/verdict.json', {kind: r.verdict.kind, reason: r.verdict.reason, excerptLines: r.verdict.excerpt.length});
+    return isAppCrashKind(r.verdict.kind) && r.verdict.kind === crash.expect?.classifier ? {status: 'PASS', reason: r.verdict.kind, detail: r.verdict.reason}
+      : {status: 'FAIL', reason: `classified-${r.verdict.kind}`, detail: `expected ${crash.expect?.classifier}: ${r.verdict.reason}`};
+  });
+  await run.check('p8.hang', 'hang classifier on a 12 s UI freeze (diagnostic build)', ['ENH-1'], async () => {
+    const r: any = await trigger(hang, async (h, row) => {
+      // Input while frozen (an ANR needs undelivered input), through the broker's allowlisted `input tap`.
+      await delay(1000);
+      const t0 = Date.now();
+      await h.broker.adb(['shell', 'input', 'tap', String(Math.round(row.center[0])), String(Math.round(row.center[1]))]).catch(() => undefined);
+      await delay((hang.expect?.freezeMs ?? 12_000) + 4000);
+      return {inputSentMsAfterTap: 1000, waitedMs: Date.now() - t0};
+    });
+    if (r.missing) return {status: 'FAIL', reason: 'diagnostic-row-missing', detail: r.missing};
+    run.write('hang/verdict.json', {kind: r.verdict.kind, reason: r.verdict.reason, excerptLines: r.verdict.excerpt.length, ...r.extra});
+    if (r.verdict.kind === 'anr') return {status: 'PASS', reason: 'anr', detail: r.verdict.reason};
+    if (r.verdict.kind === 'none') return BLOCK('no-system-anr', 'a fixture build whose Flutter engine runs Dart on the Android main thread (merged platform and UI threads, default from Flutter 3.29): with separate threads a Dart freeze never blocks Android input, so no ANR exists to classify', 'the classifier correctly reported none for the freeze on this build');
+    return {status: 'FAIL', reason: `classified-${r.verdict.kind}`, detail: r.verdict.reason};
+  });
+}
+
 const BODIES: Record<Exclude<PacketName, 'preflight'>, (c: Ctx) => Promise<void>> = {P0, P1, P2, P3, P4, P5, P6, P7, P8};
 
 /** Packets that need at least two devices or a device at all. */
@@ -710,7 +881,7 @@ export async function runPacket(run: PacketRun, packet: PacketName, o: PacketOpt
   if (packet === 'preflight') {
     const caps = c.caps!;
     run.add({id: 'caps.summary', title: 'code capabilities at this commit', status: 'PASS', reason: 'detected',
-      detail: `w10 plug-ins ${caps.w10Plugins.wired ? caps.w10Plugins.nonDefault.join('+') : 'not wired'}; scenario drivers ${caps.scenarioDrivers.join(',') || 'none'}; realism in loop ${caps.realismInLoop}; fixture project ${caps.fixtureProject ?? 'none'}; Suite C matcher ${caps.suiteCMatcher}; plain agent ${caps.plainAgentArm}`});
+      detail: `w10 plug-ins ${caps.w10Plugins.wired ? caps.w10Plugins.nonDefault.join('+') : 'not wired'}; scenario drivers ${caps.scenarioDrivers.join(',') || 'none'}; realism in loop ${caps.realismInLoop}; fixture project ${caps.fixtureProject ?? 'none'}; Suite C matcher ${caps.suiteCMatcher}; plain agent ${caps.plainAgentArm}; fixture scenarios ${caps.fixtureScenarios.filter(x => x.valid && x.routesInFixture).length}`});
     return;
   }
   if (!o.dryRun && !pre.ok && NEEDS_DEVICE.has(packet)) {

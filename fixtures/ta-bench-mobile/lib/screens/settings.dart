@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
@@ -197,6 +199,27 @@ class AboutScreen extends StatelessWidget {
         const ListTile(title: Text('TA Pilot'), subtitle: Text('A bench app for TestingAgent. All data is synthetic.')),
         ListTile(title: const Text('Version'), subtitle: Text('$kAppVersion ($build)')),
         const ListTile(title: Text('Server'), subtitle: Text(kApiBase)),
+        // Diagnostics-only plants (never in `all`, never scored): a crash and a hang the classifiers must see.
+        if (Plants.on('TBM-X01'))
+          ListTile(
+            title: const Text('Diagnostics: uncaught error'),
+            subtitle: const Text('Diagnostic build only'),
+            onTap: () => unawaited(Future<void>.delayed(Duration.zero, () => throw StateError('TA diagnostic uncaught error'))),
+          ),
+        if (Plants.on('TBM-X02'))
+          ListTile(
+            title: const Text('Diagnostics: freeze the UI'),
+            subtitle: const Text('Diagnostic build only'),
+            onTap: () {
+              // A long synchronous loop on the UI isolate: no frame, no input handling for 12 s.
+              final watch = Stopwatch()..start();
+              var spins = 0;
+              while (watch.elapsedMilliseconds < 12000) {
+                spins++;
+              }
+              showSnack(context, 'Diagnostics: the UI was frozen for ${watch.elapsedMilliseconds} ms ($spins spins)');
+            },
+          ),
       ]),
     );
   }

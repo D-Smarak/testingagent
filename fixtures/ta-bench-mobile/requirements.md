@@ -185,3 +185,15 @@ The order cancel button stays visible after 5 minutes and the server then refuse
 `POST /__reset`, `GET|POST /__plants`, `GET|POST /__faults` (`none`, `slow`, `offline`, `drop-response`, `error`,
 `timeout`), `POST /__expire`, `POST /__clock`, `POST /__tick`, `GET /__stats`. See the header of
 `fixtures/ta-bench-social/server.mjs`. Faults are the lane-side realism cases (catalogue class D).
+
+## 11. Diagnostics-only plants (not scored)
+
+Two extra plants exist only so a device run can prove the crash and hang classifiers. They are not among the 36
+bench plants, are never turned on by `TA_PLANTS=all`, and must be named explicitly (`TA_PLANTS=TBM-X01,TBM-X02`). A
+build with them is a diagnostic build; no campaign, suite score or bar uses it. With either switch on, the About
+screen (`/me/settings/about`) shows one extra row per plant:
+
+| Id | Row | What it does |
+|---|---|---|
+| X01 | "Diagnostics: uncaught error" | A tap throws an uncaught asynchronous Dart error (the app's Flutter engine logs `Unhandled Exception`). |
+| X02 | "Diagnostics: freeze the UI" | A tap runs a 12-second synchronous loop on the UI isolate: no frame and no input handling meanwhile. Where the Flutter engine runs Dart on the Android main thread (merged platform and UI threads), input during the freeze can raise a system ANR. |
