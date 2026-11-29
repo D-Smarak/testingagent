@@ -19,11 +19,14 @@ export type ChatResult =
   | {ok: true; message: any; servedBy?: string; provider?: string; attempts?: unknown; structuredVerdict?: boolean; usage?: any}
   | {ok: false; status: number; unavailable: boolean; error: string};
 
+export type GatewayFetch = (url: string, init: {method: string; headers: Record<string, string>; body: string; signal: AbortSignal}) => Promise<Response>;
+export type GatewayCallOptions = {timeoutMs?: number; signal?: AbortSignal; /** Test seam only: replaces the transport. */ fetch?: GatewayFetch};
+
 /** One gateway call. Rate limits, quota and "no candidate" answers are `unavailable` (inconclusive), never a verdict. */
-export async function chat(session: ModelSession, body: any, opts: {timeoutMs?: number; signal?: AbortSignal} = {}): Promise<ChatResult> {
+export async function chat(session: ModelSession, body: any, opts: GatewayCallOptions = {}): Promise<ChatResult> {
   const signals = [AbortSignal.timeout(opts.timeoutMs ?? 180_000), ...(opts.signal ? [opts.signal] : [])];
   try {
-    const r = await fetch(session.baseUrl + '/chat/completions', {
+    const r = await (opts.fetch ?? fetch)(session.baseUrl + '/chat/completions', {
       method: 'POST', headers: {authorization: 'Bearer ' + session.token, 'content-type': 'application/json'}, body: JSON.stringify(body), signal: AbortSignal.any(signals),
     });
     const json: any = await r.json().catch(() => ({}));
@@ -52,11 +55,11 @@ export type DecisionResult =
 export async function decide(
   session: ModelSession,
   body: {model?: string; state: unknown; questions: Record<string, SystemOneQuestion>},
-  opts: {timeoutMs?: number; signal?: AbortSignal} = {},
+  opts: GatewayCallOptions = {},
 ): Promise<DecisionResult> {
   const signals = [AbortSignal.timeout(opts.timeoutMs ?? 60_000), ...(opts.signal ? [opts.signal] : [])];
   try {
-    const r = await fetch(session.baseUrl + '/systemone', {
+    const r = await (opts.fetch ?? fetch)(session.baseUrl + '/systemone', {
       method: 'POST',
       headers: {authorization: 'Bearer ' + session.token, 'content-type': 'application/json'},
       body: JSON.stringify(body),

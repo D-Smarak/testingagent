@@ -438,7 +438,8 @@ async function attempt(pool: pg.Pool, jobId: string | null, body: any, model: an
     await client.query('SELECT pg_advisory_xact_lock(79183642)');
     const total = Number((await client.query('SELECT COALESCE(SUM(COALESCE(actual_usd,reserved_usd)),0) AS total FROM model_usage')).rows[0].total);
     const active = Number((await client.query("SELECT COUNT(*) AS n FROM model_usage WHERE status='reserved'")).rows[0].n);
-    if (active >= budget.maxParallel) throw Error('Model concurrency limit reached');
+    // 429 like /v1/systemone: a full gateway is temporary, so callers retry or fall back instead of recording a hard error.
+    if (active >= budget.maxParallel) throw Object.assign(Error('Model concurrency limit reached'), {statusCode: 429});
     if (reservation > 0 && total + reservation > budget.limitUsd) throw Error('Application model budget exhausted');
     // Paid spend needs explicit owner caps (0 = no paid spend) for the UTC day, the UTC month and this job.
     if (reservation > 0) {
