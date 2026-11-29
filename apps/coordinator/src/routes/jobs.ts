@@ -6,6 +6,7 @@ import {config, redact} from '../config.ts';
 import {admin, ownsJob, transaction} from '../auth/guards.ts';
 import {audit} from '../services/audit.ts';
 import {createJob} from '../services/job-create.ts';
+import {explainQueuedJob} from '../services/routing.ts';
 import {getEvidence, putEvidenceStream, ArtifactStreamError} from '../storage.ts';
 import {scopedToken} from '../models.ts';
 import type {Deps} from './types.ts';
@@ -35,8 +36,11 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
       ),
     ]);
     if (!job.rows[0]) return reply.code(404).send({error: 'Unknown job'});
+    // C2: a queued job says which worker it is waiting for, instead of sitting in a silent queue.
+    const routing = job.rows[0].status === 'queued' ? await explainQueuedJob(db, id) : undefined;
     return {
       ...job.rows[0],
+      ...(routing ? {routing} : {}),
       events: events.rows,
       artifacts: artifacts.rows,
       assertions: assertions.rows,

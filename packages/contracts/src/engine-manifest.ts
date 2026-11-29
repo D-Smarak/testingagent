@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {ENGINE_POLICY, engineSchema, type Engine} from './engines.ts';
+import {engineToolRequirements, WORKER_TOOLS} from './worker-routing.ts';
 
 /**
  * Uniform, fail-closed engine registration. The six policy classes stay closed: an engine can only register
@@ -31,5 +32,9 @@ export const engineManifestSchema = z
       ctx.addIssue({code: 'custom', path: ['policyClass'], message: `Engine ${m.name} is ${ENGINE_POLICY[m.name as Engine]} in ENGINE_POLICY; it cannot register as ${m.policyClass}`});
     if (m.policyClass === 'device' && !m.requires.device) ctx.addIssue({code: 'custom', path: ['requires', 'device'], message: 'Device-class engines must require a device'});
     if (m.policyClass !== 'device' && m.requires.device) ctx.addIssue({code: 'custom', path: ['requires', 'device'], message: 'Only device-class engines may drive a device'});
+    // Fleet routing (C2) reads the reviewed tool table in contracts; a manifest may not silently disagree with it.
+    const declared = WORKER_TOOLS.filter(tool => m.requires[tool]), reviewed = engineToolRequirements(m.name);
+    if (declared.length !== reviewed.length || declared.some(tool => !reviewed.includes(tool)))
+      ctx.addIssue({code: 'custom', path: ['requires'], message: `Engine ${m.name} tools must match ENGINE_TOOL_REQUIREMENTS (${reviewed.join(', ') || 'none'})`});
   });
 export type EngineManifest = z.infer<typeof engineManifestSchema>;

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {leaseGrantable} from '../../apps/coordinator/src/services/leases.ts';
+import {jobEligibleForWorker, routableWorker, type RoutingJob} from '../../packages/contracts/src/index.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import {root} from '../../packages/worker/src/config.ts';
@@ -364,4 +365,66 @@ test('M9 Phase 9D: SharedExclusiveLeaseExclusion holds for atomic acquisition an
   assert.equal(race.violation?.invariant, 'SharedExclusiveLeaseExclusion');
   assert.ok(race.violation!.trace.length <= 4, `minimal counterexample expected, got ${race.violation!.trace.join(' -> ')}`);
   assert.ok(race.violation!.trace.some(t => t.startsWith('Checkexclusive')), race.violation!.trace.join(' -> '));
+});
+
+// ---------------------------------------------------------------------------
+// C2: LeaseOnlyToEligibleWorker / IneligibleJobStaysQueued (fleet lease routing), mirroring CoordinatorLifecycle.tla's
+// LeaseJob(w) / ExpireAndRelease(w). Eligibility is the production function (packages/contracts/src/worker-routing.ts).
+// ---------------------------------------------------------------------------
+type RouteState = {status: ('queued' | 'running' | 'done')[]; holder: (string | null)[]};
+function checkRoutingModel(opts: {ignoreEligibility?: boolean} = {}): ModelResult<RouteState> & {states: RouteState[]} {
+  const workers = [
+    routableWorker('lab', {engines: ['web', 'mobile-flow'], platform: 'linux', site: 'contabo', tools: ['containerEngine']}),
+    routableWorker('mac', {engines: ['web', 'mobile-flow'], platform: 'darwin', site: 'mac-lab', devicePlatforms: ['android']}),
+  ];
+  const states: RouteState[] = [];
+  const jobs: RoutingJob[] = [
+    {engine: 'web', environment: {hostSite: 'contabo', logs: {kind: 'container'}}},
+    {engine: 'mobile-flow', deviceId: 'R5', device: {id: 'R5', workerId: 'mac', platform: 'android', connected: true}},
+    {engine: 'web'},
+    // No registered worker can take this one (device owned by an unregistered worker): it must stay queued.
+    {engine: 'mobile-flow', deviceId: 'R9', device: {id: 'R9', workerId: 'gone', platform: 'android', connected: true}},
+  ];
+  const ok = (w: (typeof workers)[number], j: RoutingJob) => opts.ignoreEligibility || jobEligibleForWorker(w, j);
+  const result = bfsModelCheck<RouteState>({
+    init: {status: jobs.map(() => 'queued'), holder: jobs.map(() => null)},
+    key: s => JSON.stringify(s),
+    transitions: s => {
+      states.push(s);
+      const out: {action: string; next: RouteState}[] = [];
+      for (const w of workers) {
+        // tryLease: the first queued job (creation order) this worker may lease; ineligible ones are skipped, not claimed.
+        const i = s.status.findIndex((st, k) => st === 'queued' && ok(w, jobs[k]));
+        if (i >= 0) out.push({action: `LeaseJob(${w.id},j${i})`, next: {status: s.status.map((st, k) => (k === i ? 'running' : st)), holder: s.holder.map((h, k) => (k === i ? w.id : h))}});
+        for (const [k, st] of s.status.entries()) {
+          if (st === 'running' && ok(w, jobs[k]) && s.holder[k] !== w.id)
+            out.push({action: `ExpireAndRelease(${w.id},j${k})`, next: {...s, holder: s.holder.map((h, n) => (n === k ? w.id : h))}});
+        }
+      }
+      for (const [k, st] of s.status.entries())
+        if (st === 'running') out.push({action: `Finish(j${k})`, next: {...s, status: s.status.map((x, n) => (n === k ? 'done' : x))}});
+      return out;
+    },
+    invariants: [
+      {name: 'LeaseOnlyToEligibleWorker', holds: s => s.status.every((st, k) => st === 'queued' || jobEligibleForWorker(workers.find(w => w.id === s.holder[k])!, jobs[k]))},
+      {name: 'IneligibleJobStaysQueued', holds: s => s.status[3] === 'queued'},
+    ],
+  });
+  return {...result, states};
+}
+
+test('C2: leases go only to eligible workers, an unservable job stays queued, and the jobs behind it still finish', () => {
+  const tla = fs.readFileSync(path.join(root, 'specs/formal/CoordinatorLifecycle.tla'), 'utf8');
+  const cfg = fs.readFileSync(path.join(root, 'specs/formal/CoordinatorLifecycle.cfg'), 'utf8');
+  assert.match(tla, /LeaseOnlyToEligibleWorker ==/);
+  assert.match(tla, /IneligibleJobStaysQueued ==/);
+  assert.match(tla, /LeaseJob\(w\) ==/);
+  assert.match(cfg, /LeaseOnlyToEligibleWorker/);
+  const clean = checkRoutingModel();
+  assert.equal(clean.violation, undefined);
+  // No starvation behind an unservable job: a reachable state has every servable job done while j3 still waits.
+  assert.ok(clean.states.some(s => s.status.slice(0, 3).every(st => st === 'done') && s.status[3] === 'queued'), 'servable jobs complete while j3 waits');
+  const bug = checkRoutingModel({ignoreEligibility: true});
+  assert.ok(bug.violation, 'a lease that ignores eligibility (pre-C2 LIMIT 1) is caught');
+  assert.ok(bug.violation!.trace.length <= 2, `minimal counterexample expected, got ${bug.violation!.trace.join(' -> ')}`);
 });

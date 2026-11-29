@@ -1,11 +1,23 @@
 import fs from 'node:fs';
 import os from 'node:os';
-import {LANES} from '../../contracts/src/index.ts';
+import {LANES, type WorkerTool} from '../../contracts/src/index.ts';
 import {workerConfig} from './config.ts';
-import {hasIOSRuntimeTools} from './platform/tools.ts';
+import {findTool, hasIOSRuntimeTools} from './platform/tools.ts';
 import {ENGINE_REGISTRY} from './engines/index.ts';
 
 export const workerName = () => `${os.hostname()}-${process.platform}`;
+
+/**
+ * Host tools from the engine manifests' `requires` (C2 routing; enforced for fleet workers, those with a `site`).
+ * `modelGateway` is the coordinator's own gateway, which every paired worker reaches; Flutter counts only when an SDK
+ * is configured, because the Flutter engines refuse an unconfigured one.
+ */
+export function workerTools(config = workerConfig, find: (name: string) => string | undefined = findTool): WorkerTool[] {
+  const tools: WorkerTool[] = ['modelGateway'];
+  if (find(config.containerEngine)) tools.push('containerEngine');
+  if (Object.keys(config.flutterSdks).length) tools.push('flutterSdk');
+  return tools;
+}
 
 export function workerCapabilities() {
   const devicePlatforms: string[] = fs.existsSync(workerConfig.adb) ? ['android'] : [];
@@ -18,6 +30,7 @@ export function workerCapabilities() {
     site: workerConfig.site,
     workspaces: Object.keys(workerConfig.workspaceRoots),
     devicePlatforms,
+    tools: workerTools(),
     version: '0.3.0-phase-a',
   };
 }

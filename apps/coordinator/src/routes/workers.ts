@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
-import {ENGINE_POLICY, LANES, laneOf, type Lane} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, LANES, jobEligibleForWorker, laneOf, routableWorker, type Lane} from '../../../../packages/contracts/src/index.ts';
 import {digest, redact} from '../config.ts';
 import {admin, ownsJob, transaction} from '../auth/guards.ts';
 import {setting, executionSettings} from '../db/settings.ts';
@@ -14,12 +14,24 @@ import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {z} from 'zod';
 import type {BusEvent} from '../services/event-bus.ts';
 import {acquireLease, declaredLeasesSchema} from '../services/leases.ts';
+import {ROUTING_COLUMNS, ROUTING_JOINS, routingJob} from '../services/routing.ts';
 import type {Deps} from './types.ts';
 
 const LEASE = "interval '90 seconds'";
 export const LEASE_SECONDS = 90;
 export const MAX_LEASE_WAIT_MS = 25_000;
 const LEASE_RECHECK_MS = 5_000;
+/** C2 routing scan: queued candidates read per page, and at most this many pages per lease attempt. */
+export const ROUTING_SCAN_BATCH = 100;
+export const ROUTING_SCAN_PAGES = 20;
+
+/** The pre-C2 lease predicates ($1 = engines, $2 = worker id): device owner + freshness and resource leases. */
+const LEASABLE = `j.status='queued' AND j.engine=ANY($1)
+           AND (j.device_id IS NULL OR EXISTS(SELECT 1 FROM devices d WHERE d.id=j.device_id AND d.worker_id=$2 AND d.info->>'status'='connected' AND d.last_seen>now()-interval '60 seconds'))
+           AND (j.engine!='repair' OR NOT EXISTS(SELECT 1 FROM resource_leases WHERE name='source:'||j.project_id::text))
+           AND (j.device_id IS NULL OR NOT EXISTS(SELECT 1 FROM resource_leases WHERE name='device:'||j.device_id))
+           AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(j.input->'resourceLeases')='array' THEN j.input->'resourceLeases' ELSE '[]'::jsonb END) rl
+             JOIN resource_leases r ON r.name = rl->>'name' AND r.expires_at > now() WHERE r.lease_mode='exclusive' OR rl->>'mode'='exclusive')`;
 
 /** Which bus events can make a queued job leasable for this lane: a queued/finished job or a released resource lease. */
 export function leaseRelevant(e: BusEvent, lane: Lane | undefined) {
@@ -105,7 +117,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
     return {ok: true, jobActive: true, leaseSeconds: LEASE_SECONDS, jobs};
   });
 
-  /** One lease attempt (unchanged M8 semantics): the next eligible queued job, or `{job: null}`. */
+  /** One lease attempt (M8 semantics plus C2 routing): the oldest queued job this worker may lease, or `{job: null}`. */
   async function tryLease(workerId: string, lane: Lane | undefined): Promise<{job: any}> {
     const worker = (await db.query('SELECT capabilities FROM workers WHERE id=$1', [workerId])).rows[0];
     const engines = (worker.capabilities.engines || []).filter((e: string) => !lane || laneOf(e) === lane);
@@ -113,22 +125,45 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
     try {
       await c.query('BEGIN');
       await c.query('DELETE FROM resource_leases WHERE expires_at<now()');
-      const r = await c.query(
-        `SELECT j.*, p.config AS project, p.schema_version AS project_schema_version FROM jobs j JOIN projects p ON p.id=j.project_id
-         WHERE j.status='queued' AND j.engine=ANY($1)
-           AND (j.device_id IS NULL OR EXISTS(SELECT 1 FROM devices d WHERE d.id=j.device_id AND d.worker_id=$2 AND d.info->>'status'='connected' AND d.last_seen>now()-interval '60 seconds'))
-           AND (j.engine!='repair' OR NOT EXISTS(SELECT 1 FROM resource_leases WHERE name='source:'||j.project_id::text))
-           AND (j.device_id IS NULL OR NOT EXISTS(SELECT 1 FROM resource_leases WHERE name='device:'||j.device_id))
-           AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(j.input->'resourceLeases')='array' THEN j.input->'resourceLeases' ELSE '[]'::jsonb END) rl
-             JOIN resource_leases r ON r.name = rl->>'name' AND r.expires_at > now() WHERE r.lease_mode='exclusive' OR rl->>'mode'='exclusive')
-         ORDER BY j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1`,
-        [engines, workerId],
-      );
-      const job = r.rows[0];
+      // C2 fleet routing: the queued jobs this worker may lease are scanned in order (no row locks), the pure
+      // requirement check picks the ones whose device, platform, environment host site and tools this worker
+      // satisfies, and only those ids go to the unchanged FOR UPDATE SKIP LOCKED claim. An ineligible job is never
+      // locked or touched: it stays queued for a matching worker, and the jobs behind it remain leasable.
+      const routable = routableWorker(workerId, worker.capabilities);
+      let job: any;
+      let cursor: [string, string] | undefined;
+      for (let page = 0; page < ROUTING_SCAN_PAGES && !job; page++) {
+        const scan = (await c.query(
+          `SELECT j.id, j.created_at::text AS routing_cursor, ${ROUTING_COLUMNS} FROM jobs j ${ROUTING_JOINS}
+           WHERE ${LEASABLE} AND ($3::timestamptz IS NULL OR (j.created_at, j.id) > ($3::timestamptz, $4::uuid))
+           ORDER BY j.created_at, j.id LIMIT ${ROUTING_SCAN_BATCH}`,
+          [engines, workerId, cursor?.[0] ?? null, cursor?.[1] ?? null],
+        )).rows;
+        const eligible = scan.filter(row => jobEligibleForWorker(routable, routingJob(row))).map(row => row.id);
+        if (eligible.length) {
+          const r = await c.query(
+            `SELECT j.*, p.config AS project, p.schema_version AS project_schema_version, ${ROUTING_COLUMNS}
+             FROM jobs j JOIN projects p ON p.id=j.project_id ${ROUTING_JOINS}
+             WHERE ${LEASABLE} AND j.id=ANY($3::uuid[])
+             ORDER BY j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1`,
+            [engines, workerId, eligible],
+          );
+          job = r.rows[0];
+        }
+        if (scan.length < ROUTING_SCAN_BATCH) break;
+        const last = scan[scan.length - 1];
+        cursor = [last.routing_cursor, last.id];
+      }
       if (!job) {
         await c.query('COMMIT');
         return {job: null};
       }
+      // Re-check under the row lock: the environment or device owner may have changed since the scan.
+      if (!jobEligibleForWorker(routable, routingJob(job))) {
+        await c.query('ROLLBACK');
+        return {job: null};
+      }
+      for (const key of Object.keys(job)) if (key.startsWith('routing_')) delete job[key];
       // Re-check policy at lease time: the environment, kill switch or device grants may have changed since creation.
       const env = await resolveEnvironment(c, {id: job.project_id, config: job.project, schema_version: job.project_schema_version}, job.environment_id ? (await c.query('SELECT name FROM environments WHERE id=$1', [job.environment_id])).rows[0]?.name : undefined);
       // Jobs created through the API always carry a known engine; Phase 1 probes inserted directly with
