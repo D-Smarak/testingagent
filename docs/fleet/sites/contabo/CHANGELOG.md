@@ -101,3 +101,17 @@ Written before the change. The owner, 2026-11-29: "Change the operator from code
   - Step 3, 07:31 UTC: done. `ta-svc` has the Claude Code program, version 2.1.332, in `~/.local/bin`, which is on the worker's `PATH`.
   - Step 4: **not done.** The coordinator checks every role against the provider catalog when one role is saved, and the default role models of this fresh install are no longer in the catalog. The roles are set after the OpenRouter key is installed and the models are probed.
   - Step 5: waits for the owner.
+
+## 2026-11-29 — K2.1 — model providers and pools on the Contabo coordinator
+
+The owner installed the three provider keys and the sandbox profile ("all keys are set, check and ask for reamining work immediately").
+
+- **What:** settings in TestingAgent's own database only: role models, tier pools, the two extra free providers. No host change.
+- **Why:** the default role models of a fresh install were no longer in the provider catalog, so no role could be saved; D-29, D-30.
+- **Rollback:** the previous values are in `.state/model-roles.json` in the runtime checkout (roles) and in the K2.1 entry above (pools were the install defaults).
+- **Result (07:50–08:05 UTC):**
+  - The sandbox starts for `ta-svc` (the owner installed the AppArmor profile). OpenRouter, Google AI Studio and ExpLabs keys are present; `doctor` has no failing check.
+  - **Claude Haiku is not admitted yet:** the sign-in file for `ta-svc` exists but is empty, so the probe answers "not signed in with a subscription account". The owner has to save the token again.
+  - OpenRouter: 10 free models in the catalog; 7 pass the live probe (1 of 3 with an image). Golden suite: `particle-ai/particle-1` 10 of 10, `baidu/ernie-5.5-flash-preview` 9 of 10; four others did not complete.
+  - Google AI Studio: enabled, free-tier attestation passed (a paid-only model is refused with 429). ExpLabs: enabled with the three model IDs recorded in `docs/RADAR.md`.
+  - Roles saved: `explorer` → `claude:claude-haiku-5-5` (falls back to the gateway until the probe passes); `verification` stays on a free model until then.
