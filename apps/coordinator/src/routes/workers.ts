@@ -169,7 +169,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
       // Jobs created through the API always carry a known engine; Phase 1 probes inserted directly with
       // synthetic engines (scripts/queue-checks.ts) and no environment keep their historical lease behavior.
       const known = job.engine in ENGINE_POLICY;
-      const decision = known || job.environment_id ? await decideJob(c, env, job.engine, {config: job.project}, job.input || {}) : ({allowed: true} as const);
+      const decision = known || job.environment_id ? await decideJob(c, env, job.engine, {config: job.project}, job.input || {}, {observeOnly: job.policy_snapshot?.observeOnly === true}) :({allowed: true} as const);
       const pkg = job.policy_snapshot?.packageName ?? job.project?.packageName;
       const grantOk = !isDeviceEngine(job.engine) || (job.device_id && pkg && (await hasGrant(c, job.device_id, pkg)));
       if (!decision.allowed || !grantOk) {

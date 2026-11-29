@@ -1,25 +1,30 @@
 #!/usr/bin/env node
-import {Command} from 'commander';
-import {redactText} from '../../worker/src/shared/redact.ts';
-import {register as lifecycle} from './commands/lifecycle.ts';
-import {register as worker} from './commands/worker.ts';
-import {register as devices} from './commands/devices.ts';
-import {register as projects} from './commands/projects.ts';
-import {register as models} from './commands/models.ts';
-import {register as secrets} from './commands/secrets.ts';
-import {register as report} from './commands/report.ts';
-import {register as init} from './commands/init.ts';
-import {register as operations} from './commands/operations.ts';
-import {register as mcp} from './commands/mcp.ts';
-import {register as buildCommands} from './commands/build.ts';
+import type {Command} from 'commander';
 
 export {adminApi} from './api.ts';
 
-const program = new Command().name('testingagent').description('Local testing, evidence and verified repairs').version('0.2.0');
-for (const register of [lifecycle, worker, devices, projects, models, secrets, report, init, operations, mcp, buildCommands]) register(program);
+const argv = process.argv.slice(2);
+// C1: the standalone developer MCP client loads only its own module graph (no coordinator, worker or CLI config), so it
+// runs on a machine without TestingAgent state and never creates `.state/` or `.secrets/`.
+const standaloneMcp = argv[0] === 'mcp' && argv.some(a => a === '--server' || a.startsWith('--server='));
+
+async function fullProgram(): Promise<Command> {
+  const {Command} = await import('commander');
+  const modules = await Promise.all([
+    import('./commands/lifecycle.ts'), import('./commands/worker.ts'), import('./commands/devices.ts'), import('./commands/projects.ts'),
+    import('./commands/models.ts'), import('./commands/secrets.ts'), import('./commands/report.ts'), import('./commands/init.ts'),
+    import('./commands/operations.ts'), import('./commands/mcp.ts'), import('./commands/build.ts'), import('./commands/developers.ts'),
+  ]);
+  const program = new Command().name('testingagent').description('Local testing, evidence and verified repairs').version('0.2.0');
+  for (const m of modules) m.register(program);
+  return program;
+}
+
 try {
+  const program = standaloneMcp ? (await import('./mcp-client.ts')).standaloneProgram() : await fullProgram();
   await program.parseAsync(process.argv);
 } catch (e) {
+  const {redactText} = await import('../../worker/src/shared/redact.ts');
   console.error(redactText(String(e)));
   process.exitCode = 1;
 }

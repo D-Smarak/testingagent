@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import {decide, LEGACY_LOCAL_ENVIRONMENT, safetyPolicySchema, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
+import {decide, decideObserveOnly, LEGACY_LOCAL_ENVIRONMENT, safetyPolicySchema, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
 import {executionSettings} from '../db/settings.ts';
 
 type Querier = pg.Pool | pg.PoolClient;
@@ -18,11 +18,12 @@ export async function resolveEnvironment(q: Querier, project: {id: string; confi
   return {id: row.id, name: row.name, kind: row.kind, safety: safetyPolicySchema.parse(row.config.safety ?? {}), config: row.config};
 }
 
-export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: Engine, project: any, input: Record<string, unknown>): Promise<PolicyDecision> {
+export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: Engine, project: any, input: Record<string, unknown>, opts: {observeOnly?: boolean} = {}): Promise<PolicyDecision> {
   // mobile-explore defaults clearState to true when omitted (mobileExploreInputSchema); reflect that here so
   // coordinator admission stays fail-closed on environments with allowClearState=false.
   const clearState = engine === 'mobile-explore' ? input.clearState !== false : input.clearState === true;
-  return decide(
+  // C1: developer-started jobs (and their lease-time re-check) additionally require an observe-class engine.
+  return (opts.observeOnly ? decideObserveOnly : decide)(
     env.kind,
     env.safety,
     {

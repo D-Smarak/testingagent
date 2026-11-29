@@ -54,3 +54,17 @@ export function decide(kind: EnvironmentKind, declared: SafetyPolicy, request: P
     return deny('repair-policy-blocked', `Repair policy ${request.repairPolicy} is not permitted in a ${kind} environment`);
   return {allowed: true};
 }
+
+/**
+ * C1 `developer` tokens (OD-10 unanswered, safe default): `decide()` must allow the job AND the engine must be
+ * observe-class in `ENGINE_POLICY`, without mutating HTTP, clearState or a repair policy. Mutating, destructive,
+ * device, source and model engines are refused for a developer in every environment.
+ */
+export function decideObserveOnly(kind: EnvironmentKind, declared: SafetyPolicy, request: PolicyRequest, execution: ExecutionSettings): PolicyDecision {
+  const decision = decide(kind, declared, request, execution);
+  if (!decision.allowed) return decision;
+  const cls = ENGINE_POLICY[request.engine];
+  if (cls !== 'observe' || request.mutatingHttp || request.clearState || request.repairPolicy)
+    return deny('developer-observe-only', `A developer token may start only observe-class checks; ${request.engine} is ${cls}${request.mutatingHttp ? ' with mutating HTTP' : ''}${request.clearState ? ' with clearState' : ''}`);
+  return decision;
+}

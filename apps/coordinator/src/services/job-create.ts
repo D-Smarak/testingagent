@@ -4,21 +4,30 @@ import {ENGINE_POLICY, knowledgePromptBlock, investigationInputSchema, investiga
 import {audit} from './audit.ts';
 import {assertDevicePackage, isDeviceEngine, jobPackage} from './devices.ts';
 import {decideJob, resolveEnvironment} from './policy.ts';
+
+/** C1: the developer token that starts a job (recorded in the policy snapshot; restricts it to observe-class). */
+export type DeveloperActor = {tokenId: string; name: string};
 import {bindSecrets, resolveSecretInput} from './session-secrets.ts';
 
 /**
  * The single job-creation path (admin API, CI runs and the scheduler): schema, environment policy, device package
  * and grant checks, a policy snapshot and the worker lane. A denial is audited and returned, never thrown past it.
  */
-export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, actor: string, extra: {scheduleRunId?: string; parentJobId?: string} = {}) {
+export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, actor: string, extra: {scheduleRunId?: string; parentJobId?: string; developer?: DeveloperActor} = {}) {
   const job = jobSchema.parse(body);
   const project = (await db.query('SELECT * FROM projects WHERE id=$1', [job.projectId])).rows[0];
   if (!project) throw Object.assign(Error('Unknown project'), {statusCode: 400});
   const env = await resolveEnvironment(db, project, job.environment);
-  const decision = await decideJob(db, env, job.engine, project, job.input);
+  const developer = extra.developer;
+  const decision = await decideJob(db, env, job.engine, project, job.input, {observeOnly: Boolean(developer)});
   if (!decision.allowed) {
     await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, environment: env.name, kind: env.kind, code: decision.code});
     return {denied: {error: decision.reason, code: decision.code}};
+  }
+  // C1: a developer token never attaches (or re-attaches) session/project secrets.
+  if (developer && ((job.input as any)?.secrets !== undefined || (job.input as any)?.sessionSecrets !== undefined)) {
+    await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, environment: env.name, kind: env.kind, code: 'developer-secrets-denied'});
+    return {denied: {error: 'A developer token may not attach secrets to a job', code: 'developer-secrets-denied'}};
   }
   if (job.engine === 'investigate') {
     const input = investigationInputSchema.parse(job.input);
@@ -61,7 +70,8 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
     const block = knowledgePromptBlock(items);
     if (block) job.input = {...(job.input as any), teamKnowledge: block};
   }
-  const snapshot = {environment: env.name, kind: env.kind, engineClass: ENGINE_POLICY[job.engine], packageName, decidedAt: new Date().toISOString(), actor};
+  const snapshot = {environment: env.name, kind: env.kind, engineClass: ENGINE_POLICY[job.engine], packageName, decidedAt: new Date().toISOString(), actor,
+    ...(developer ? {observeOnly: true, startedBy: {role: 'developer', tokenId: developer.tokenId, name: developer.name}} : {})};
   const id = crypto.randomUUID();
   const inserted = await db.query(
     `INSERT INTO jobs(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id)
