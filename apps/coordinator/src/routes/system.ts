@@ -11,7 +11,7 @@ import {root} from '../config.ts';
 import {buildDossier, renderDossierHtml, renderSarif} from '../services/dossier.ts';
 import {buildDigest, digestMarkdown} from '../services/digest.ts';
 import {config} from '../config.ts';
-import {MODEL_PROVIDERS, MODEL_TIERS, ROLE_TIER, SUBSCRIPTION_ROLES, isSubscriptionModel, modelProvidersSchema, modelTierSchema, modelTiersSchema, providerOf} from '../../../../packages/contracts/src/models.ts';
+import {CLASS1_SUBSCRIPTION_SETTING, MODEL_PROVIDERS, MODEL_TIERS, ROLE_TIER, SUBSCRIPTION_ROLES, class1SubscriptionSchema, isSubscriptionModel, modelProvidersSchema, modelTierSchema, modelTiersSchema, providerOf} from '../../../../packages/contracts/src/models.ts';
 import {baoSealed, baoStatus} from '../secrets/bao.ts';
 import type {Deps} from './types.ts';
 import {audit} from '../services/audit.ts';
@@ -105,8 +105,17 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     admin(req);
     const value = req.body;
     for (const role of ['triage', 'coding', 'vision', 'verification', 'escalation']) if (typeof value[role] !== 'string') throw Error('Missing model role ' + role);
+    // Owner decision D-30: exact subscription ids approved for Class 1 (live data) jobs. Not a role; default empty.
+    const previous = await setting('models', db);
+    let class1: string[] | undefined;
+    if (value[CLASS1_SUBSCRIPTION_SETTING] !== undefined) {
+      const parsed = class1SubscriptionSchema.safeParse(value[CLASS1_SUBSCRIPTION_SETTING]);
+      if (!parsed.success) throw Object.assign(Error(`Invalid ${CLASS1_SUBSCRIPTION_SETTING}: ${parsed.error.issues.map(i => i.message).join('; ')}`), {statusCode: 400});
+      class1 = parsed.data;
+    }
     const budget = await setting('budget', db);
     for (const [role, model] of Object.entries(value)) {
+      if (role === CLASS1_SUBSCRIPTION_SETTING) continue;
       if (isSubscriptionModel(model)) {
         if (!SUBSCRIPTION_ROLES.includes(role)) throw Object.assign(Error(`Subscription model ${model} is only allowed for: ${SUBSCRIPTION_ROLES.join(', ')}`), {statusCode: 400});
         continue;
@@ -114,7 +123,11 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
       const {entry, reason} = await catalogEntry(String(model), {pool: db, freeOnly: !!budget?.freeOnly});
       if (!entry) throw Error('Unavailable model ' + model + (reason && reason !== 'not-in-catalog' ? ` (${reason})` : ''));
     }
+    if (class1 !== undefined) value[CLASS1_SUBSCRIPTION_SETTING] = class1;
     await db.query("UPDATE settings SET value=$1 WHERE key='models'", [value]);
+    const before = previous?.[CLASS1_SUBSCRIPTION_SETTING] ?? [];
+    if (JSON.stringify(before) !== JSON.stringify(class1 ?? []))
+      await audit(db, 'admin', 'models.class1-subscription', 'models', {before, after: class1 ?? []});
     return value;
   });
 
@@ -122,7 +135,7 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     admin(req);
     const roles = await setting('models', db);
     const catalog = await modelsCatalog(true);
-    return Object.entries(roles).map(([role, id]) => {
+    return Object.entries(roles).filter(([role]) => role !== CLASS1_SUBSCRIPTION_SETTING).map(([role, id]) => {
       if (isSubscriptionModel(id)) return {role, id, provider: String(id).split(':')[0] + '-subscription', available: null, note: 'Runs sandboxed on the worker through the local CLI sign-in (Claude/Gemini only after a passing live probe); not in the gateway catalog'};
       const m = providerOf(String(id)) === 'openrouter' ? catalog.data.find((m: any) => m.id === id) : undefined;
       return {role, id, provider: providerOf(String(id)), available: providerOf(String(id)) === 'openrouter' ? !!m : null, inputModalities: m?.architecture?.input_modalities, toolCalling: m?.supported_parameters?.includes('tools'), pricing: m?.pricing};

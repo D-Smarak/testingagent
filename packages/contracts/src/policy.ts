@@ -1,18 +1,31 @@
-import {ENGINE_POLICY, type Engine} from './engines.ts';
-import {PRODUCTION_CEILING, type EnvironmentKind, type SafetyPolicy} from './environment.ts';
+import {ENGINE_POLICY, type Engine, type EnginePolicyClass} from './engines.ts';
+import {PRODUCTION_CEILING, dataClassOf, isLoopbackKind, maxDataClass, type DataClass, type EnvironmentKind, type SafetyPolicy} from './environment.ts';
 
 export type PolicyRequest = {
   engine: Engine;
   repairPolicy?: 'report' | 'branch' | 'integrate';
   clearState?: boolean;
   mutatingHttp?: boolean;
+  /**
+   * The job's data class as the coordinator derived it (environment kind plus inherited evidence, CONTRACTS.md §6).
+   * Never the job's own claim. Omitted: the environment kind's class.
+   */
+  dataClass?: DataClass;
 };
 export type ExecutionSettings = {productionEnabled: boolean};
 export type PolicyDecision = {allowed: true} | {allowed: false; code: string; reason: string};
 
-/** The effective policy never exceeds the production ceiling, whatever was stored. */
+/** The `staging-live` ceiling (CONTRACTS.md §4): observe traffic is read-only, ≤ 60 req/min, canary accounts only. */
+export const STAGING_CEILING = {
+  maxRequestsPerMinute: 60,
+  requireCanaryAccounts: true,
+  allowedRepairPolicies: ['report'] as const,
+};
+
+/** The effective policy never exceeds the production (or staging) ceiling, whatever was stored. */
 export function effectivePolicy(kind: EnvironmentKind, declared: SafetyPolicy): SafetyPolicy {
-  if (kind !== 'production') return declared;
+  if (kind !== 'production' && kind !== 'staging') return declared;
+  const ceiling = kind === 'production' ? PRODUCTION_CEILING : STAGING_CEILING;
   return {
     ...declared,
     allowMutatingHttp: false,
@@ -21,11 +34,29 @@ export function effectivePolicy(kind: EnvironmentKind, declared: SafetyPolicy): 
     allowLoad: false,
     allowFaultInjection: false,
     allowClearState: false,
-    allowedRepairPolicies: declared.allowedRepairPolicies.filter(p => (PRODUCTION_CEILING.allowedRepairPolicies as readonly string[]).includes(p)),
-    maxRequestsPerMinute: Math.min(declared.maxRequestsPerMinute, PRODUCTION_CEILING.maxRequestsPerMinute),
+    allowedRepairPolicies: declared.allowedRepairPolicies.filter(p => (ceiling.allowedRepairPolicies as readonly string[]).includes(p)),
+    maxRequestsPerMinute: Math.min(declared.maxRequestsPerMinute, ceiling.maxRequestsPerMinute),
     requireCanaryAccounts: true,
   };
 }
+
+/**
+ * The engine × lane matrix of docs/fleet/CONTRACTS.md §4, as data. A cell is:
+ *  'allow'  – permitted (still subject to the per-environment safety flags below),
+ *  'flags'  – permitted only when the environment's own safety flag for that engine is on,
+ *  'deny'   – refused whatever the flags say,
+ *  string[] – only these engines of the class are permitted.
+ * The `staging` column is fixed by contract; per-environment flags may make any cell stricter, never looser.
+ * `production` is not a matrix column: it keeps the production ceiling and stays disabled (`productionEnabled=false`).
+ */
+type LaneCell = 'allow' | 'flags' | 'deny' | readonly Engine[];
+export const LANE_MATRIX: Readonly<Record<'local' | 'qa' | 'staging', Readonly<Record<EnginePolicyClass, LaneCell>>>> = {
+  local: {observe: 'allow', mutating: 'allow', destructive: 'flags', device: 'allow', source: 'allow', model: 'allow'},
+  qa: {observe: 'allow', mutating: 'allow', destructive: 'flags', device: 'allow', source: ['flutter-build'], model: 'allow'},
+  staging: {observe: 'allow', mutating: 'deny', destructive: 'deny', device: ['mobile-flow'], source: ['flutter-build'], model: ['diagnose']},
+};
+/** A Class 1 job may run only these model engines (CONTRACTS.md §4 model row: "`diagnose` only, as a Class 1 job"). */
+export const CLASS1_MODEL_ENGINES: readonly Engine[] = ['diagnose'];
 
 const deny = (code: string, reason: string): PolicyDecision => ({allowed: false, code, reason});
 
@@ -36,12 +67,24 @@ export function decide(kind: EnvironmentKind, declared: SafetyPolicy, request: P
   const policy = effectivePolicy(kind, declared);
   const cls = ENGINE_POLICY[request.engine];
   if (!cls) return deny('unknown-engine', 'Unknown engine');
-  if (request.engine === 'investigate' && (kind !== 'local' || request.mutatingHttp || request.clearState))
+  const synthetic = isLoopbackKind(kind);
+  if (request.engine === 'investigate' && (!synthetic || request.mutatingHttp || request.clearState))
     return deny('investigation-scope', 'Investigations require a local environment and read-only probes');
-  if (request.engine === 'ws-scenario' && (kind !== 'local' || !policy.allowMutatingHttp))
+  if (request.engine === 'ws-scenario' && (!synthetic || !policy.allowMutatingHttp))
     return deny('websocket-scenario-scope', 'WebSocket scenarios require an approved mutating local environment');
-  if (request.engine === 'android-profile' && (kind !== 'local' || request.clearState))
+  if (request.engine === 'android-profile' && (!synthetic || request.clearState))
     return deny('android-profile-scope', 'Android profiling requires a local granted device');
+  const cell = kind === 'production' ? undefined : LANE_MATRIX[kind]?.[cls];
+  if (kind !== 'production' && cell === undefined) return deny('lane-unknown', `Environment kind ${kind} has no lane policy`);
+  if (cell === 'deny') return deny('lane-engine-blocked', `Engine class ${cls} (${request.engine}) is not permitted in a ${kind} environment`);
+  if (Array.isArray(cell) && !cell.includes(request.engine))
+    return deny('lane-engine-blocked', `Only ${cell.join(', ')} of the ${cls} engines may run in a ${kind} environment`);
+  if (cls === 'model' && maxDataClass(request.dataClass, dataClassOf(kind)) === 1 && !CLASS1_MODEL_ENGINES.includes(request.engine))
+    return deny('class1-model-engine', `A Class 1 (live data) job may run only ${CLASS1_MODEL_ENGINES.join(', ')} among the model engines`);
+  // staging-live device cell: only a scripted canary mobile-flow that keeps the app state (the staging ceiling
+  // also forces allowClearState=false and requireCanaryAccounts=true).
+  if (kind === 'staging' && cls === 'device' && request.clearState)
+    return deny('staging-device-scope', 'A staging mobile-flow must set clearState=false and use canary accounts');
   if (cls === 'destructive') {
     const flag = {'api-fuzz': policy.allowFuzz, 'api-race': policy.allowRace, load: policy.allowLoad, 'fault-injection': policy.allowFaultInjection}[request.engine as string];
     if (!flag) return deny('destructive-engine-blocked', `Engine ${request.engine} is not permitted in a ${kind} environment`);
