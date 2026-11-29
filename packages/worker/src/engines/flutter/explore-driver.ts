@@ -194,12 +194,24 @@ export type RewardObservation = {
   key?: string;
   /** Ranking keys per level that should receive credit. */
   creditKeys?: Partial<Record<RankLevel, string>>;
+  // --- Optional detail (W10 X7 integration, added compatibly; the reward ledger reads them). ---
+  /** Driver clock (ms) of the event; drives the ledger's productive/idle minute accounting. */
+  atMs?: number;
+  /** How the screen was reached; only `tap` earns route rewards. */
+  via?: 'tap' | 'navigate' | 'recipe' | 'relaunch' | 'deep-link';
+  /** Route the event belongs to (screenshot caps per route). */
+  route?: string;
 };
 
 export interface RewardSink {
   observe(event: RewardObservation): number;
   /** Total reward so far in this run. */
   total(): number;
+  /**
+   * The sink forwards credit to the ranker itself (the W10 reward ledger wired to `Ranker.credit`). Loops then pass
+   * `creditKeys` on every event and do not call `ranker.credit` directly. Absent: the loop credits L2 itself.
+   */
+  readonly creditsRanker?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -218,6 +230,11 @@ export interface HumanModel {
   thinkMs(ctx: {labels: number; distancePx?: number; targetPx?: number}): number;
   /** Per-character typing plan (typos with corrections in human mode). Never logs characters. */
   typingPlan(text: string): {chars: string[]; delaysMs: number[]};
+  // --- Optional (W10 X7 integration): L4 behaviour tuning behind the human model. ---
+  /** Ranking key of the behaviour chosen at the last `thinkMs` (credited by the reward ledger at level L4). */
+  readonly lastBehaviourKey?: string;
+  /** What the step that followed the last `thinkMs` achieved (feeds the L4 behaviour optimizer). */
+  afterAct?(outcome: {changed: boolean; newState: boolean; newRoute: boolean; newFindings: number; leftApp?: boolean; elapsedMs?: number}): void;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

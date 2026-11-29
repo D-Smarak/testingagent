@@ -72,8 +72,10 @@ export async function runLeague(opts: LeagueOptions): Promise<League> {
   const statsSeed = opts.statsSeed ?? DEFAULT_STATS_SEED;
   const runs: GymRunMetrics[] = [];
   const t0 = performance.now();
-  for (const shape of shapes) for (const arm of arms) for (const seed of seeds)
-    runs.push(await runGymSlot({shape: cachedShape(shape), arm, seed, slot: {maxSteps, budgetMs: Math.round(minutes * 60_000)}}));
+  for (const shape of shapes) for (const arm of arms) {
+    await arm.prepare?.(cachedShape(shape));
+    for (const seed of seeds) runs.push(await runGymSlot({shape: cachedShape(shape), arm, seed, slot: {maxSteps, budgetMs: Math.round(minutes * 60_000)}}));
+  }
   const wallMs = performance.now() - t0;
   const simulatedSteps = runs.reduce((n, r) => n + r.steps + r.bootstrapSteps, 0);
 

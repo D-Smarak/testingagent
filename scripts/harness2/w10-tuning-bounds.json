@@ -1,0 +1,13 @@
+{
+  "version": "w10-tuning-bounds.v1",
+  "note": "W10 X7.2 locked bounds for the tuning loop v3 (scripts/harness2/tuning-loop-v3.ts). Reward weights are not tunable here: they change only through experiments judged on outside measures. Adopted values are owner cards until P-1 says otherwise.",
+  "params": [
+    {"key": "l2C", "component": "ranker", "min": 0.1, "max": 2.1, "step": 0.2, "default": 0.9, "note": "L2 UCB exploration constant (BackoffActionLearner.c)"},
+    {"key": "l2Prior", "component": "ranker", "min": 0.0, "max": 3.2, "step": 0.4, "default": 1.2, "note": "L2 optimistic prior for unseen action keys"},
+    {"key": "l2Shrink", "component": "ranker", "min": 0.5, "max": 8.5, "step": 0.5, "default": 2, "note": "L2 back-off pseudo-count (route+label -> label -> kind)"},
+    {"key": "l3C", "component": "ranker", "min": 0.2, "max": 2.0, "step": 0.3, "default": 0.8, "note": "L3 input-class bandit exploration constant"},
+    {"key": "l4C", "component": "ranker", "min": 0.1, "max": 1.6, "step": 0.25, "default": 0.6, "note": "L4 behaviour optimizer exploration constant (both objectives)"},
+    {"key": "humanThinkScale", "component": "human", "min": 0.5, "max": 1.5, "step": 0.25, "default": 1, "note": "Human mode: multiplier on the persona's think time"},
+    {"key": "humanMissTapScale", "component": "human", "min": 0, "max": 3, "step": 0.5, "default": 1, "note": "Human mode: multiplier on the persona's miss-tap probability"}
+  ]
+}

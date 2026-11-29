@@ -49,6 +49,11 @@ export type GymRunMetrics = {
   stopReason: LoopResult['stopReason'];
   foundPlantIds: string[];
   routeList?: string[];
+  /** Reward ledger total after `finish()` (0 with the no-op sink) and per simulated device-minute. */
+  reward: number;
+  rewardPerDeviceMinute: number;
+  /** W10 level use (decisions changed), when the arm runs the ledger. */
+  levelUse?: LoopResult['levelUse'];
 };
 
 export async function runGymSlot(opts: {shape: GymShape; arm: GymArm | string; seed: number; slot?: Partial<Slot>; keepRoutes?: boolean}): Promise<GymRunMetrics> {
@@ -59,6 +64,9 @@ export async function runGymSlot(opts: {shape: GymShape; arm: GymArm | string; s
   const plugins = resolvePlugins(arm.profile, gym.driver, arm.plugins?.(ctx) ?? {});
   const slot = {...defaultSlot(shape), ...opts.slot, ...arm.loop?.(ctx)};
   const res = await runExploreLoop(plugins, {...slot, seed: opts.seed, idle: (ms) => gym.driver.idle(ms)});
+  // The W10 ledger closes its minute clock and credits slot (L1) totals at the end of the slot.
+  (plugins.reward as {finish?: () => unknown}).finish?.();
+  const reward = plugins.reward.total();
   await gym.driver.close();
   const oracle = gym.oracle;
   const visited = oracle.visitedRoutes();
@@ -81,5 +89,7 @@ export async function runGymSlot(opts: {shape: GymShape; arm: GymArm | string; s
     findings: res.findings.length, falseFindings: res.findings.length - matched.size, apiOps: res.apiOps.length,
     relaunches: res.relaunches, leftApp: res.leftApp, noChange: res.noChange, stopReason: res.stopReason, foundPlantIds: found,
     ...(opts.keepRoutes ? {routeList: visited} : {}),
+    reward, rewardPerDeviceMinute: simMs > 0 ? reward / (simMs / 60_000) : 0,
+    ...(res.levelUse ? {levelUse: res.levelUse} : {}),
   };
 }

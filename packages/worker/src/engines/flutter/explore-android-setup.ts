@@ -22,6 +22,7 @@ import type {ExploreCreds} from './explore-ai.ts';
 import {createExploreSession, runExploreLoop, type ExploreLoopResult, type ExploreSession} from './explore-core.ts';
 import {resolveExplorerProfile, resolvePlugins} from './explore-driver.ts';
 import {AndroidExploreDriver} from './explore-driver-android.ts';
+import {buildW10Plugins, type W10PluginSet} from './explore-w10.ts';
 import type {ScreenSize} from './explore-graph.ts';
 import {m7ApplyDisplay, m7RestoreDisplay, type M7Display} from './explore-m7.ts';
 import {loadLiveApiCatalog} from './explore-oracles.ts';
@@ -242,8 +243,11 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
 
     await driver.launchAndWait(true);
 
-    // X0.3: the core loop runs on the plug-ins (no-op defaults in `m9-baseline`).
-    const plugins = resolvePlugins(profile, driver);
+    // X0.3: the core loop runs on the plug-ins (no-op defaults in `m9-baseline`). X7: `w10` builds them with the factory.
+    const w10: W10PluginSet | undefined = profile === 'w10'
+      ? await buildW10Plugins({driver, job, target, seed: input.seed, packageName: pkg, buildId: input.buildSha256})
+      : undefined;
+    const plugins = resolvePlugins(profile, driver, w10?.plugins ?? {});
     const s = createExploreSession({
       job, input, cfg, ctx, signal, profile, plugins, dir, deviceProfile, screen, runStartMs, deadline, maxSteps, maxMinutes, goals, creds,
       initialDisplayMode: m7Display.status === 'applied' ? m7Display.variant.replace(/^@/, '') : '1x-light',
@@ -262,6 +266,15 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
       capturedEvidence, m7Display, runStartedAt, runStartMs, deadline, resolvedProfile, deviceProfile, screen, liveOps, apiTarget, creds, effectivePermissions,
       deviceSince, uptime, sinceIso, s, loop};
     const passes = await runExplorePasses(rc);
-    return buildExploreReport(rc, passes);
+    const report = await buildExploreReport(rc, passes);
+    // X7: the run records which explorer profile, ranker levels, human mode and reward it used (scorecard arms).
+    const explorer = w10
+      ? {...w10.info, rewardTotal: s.w10.rewardTotal, reward: s.w10.summary,
+        use: {newCells: s.w10.newCells, checkFindings: s.w10.checkFindings, apiOps: s.w10.apiOps, novelShots: s.w10.novelShots, modelCalls: s.w10.modelCalls,
+          l1Hops: s.w10.l1Hops, l2Overrides: s.w10.l2Overrides, l3Inputs: s.w10.l3Inputs}}
+      : {profile};
+    if (report.details) (report.details as Record<string, unknown>).explorer = explorer;
+    if (w10) report.evidence.push(await logEvidence(dir, 'w10-explorer.json', JSON.stringify(explorer, null, 2)));
+    return report;
   }
 }
