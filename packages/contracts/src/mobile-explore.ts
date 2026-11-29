@@ -15,7 +15,16 @@ export const MOBILE_EXPLORE_PERSONAS = ['default', 'first-time-user', 'unicode-a
 export type MobileExplorePersona = (typeof MOBILE_EXPLORE_PERSONAS)[number];
 export const mobileExplorePersonaSchema = z.enum(MOBILE_EXPLORE_PERSONAS);
 
-export const MOBILE_FAULT_PROFILES = ['none', 'slow-3g', 'http-500', 'timeout'] as const;
+/**
+ * W10 X0.1: explorer profiles. `m9-baseline` (default) is the frozen arm: no world-graph persistence, no reward,
+ * rule order, exact-centre taps. `w10` turns on the plug-ins the W10 tracks register through `explore-driver.ts`.
+ */
+export const EXPLORER_PROFILES = ['m9-baseline', 'w10'] as const;
+export type ExplorerProfile = (typeof EXPLORER_PROFILES)[number];
+export const explorerProfileSchema = z.enum(EXPLORER_PROFILES);
+export const DEFAULT_EXPLORER_PROFILE: ExplorerProfile = 'm9-baseline';
+
+export const MOBILE_FAULT_PROFILES =['none', 'slow-3g', 'http-500', 'timeout'] as const;
 export type MobileFaultProfile = (typeof MOBILE_FAULT_PROFILES)[number];
 export const mobileFaultProfileSchema = z.enum(MOBILE_FAULT_PROFILES);
 
@@ -190,6 +199,8 @@ export const flutterExplorerConfigSchema = z.object({
   monotonicRules: z.array(monotonicStatusRuleSchema).max(16).default([]),
   /** C6: re-rank rule-policy fallback actions with the persistent reward learner (`explore-learn.ts`). Off by default. */
   learning: z.boolean().default(false),
+  /** W10 X0.1: explorer profile (`m9-baseline` when absent). A job's `explorerProfile` input overrides it. */
+  profile: explorerProfileSchema.optional(),
 });
 export type FlutterExplorerConfig = z.infer<typeof flutterExplorerConfigSchema>;
 
@@ -198,6 +209,8 @@ export const mobileExploreInputSchema = z.object({
   buildJobId: z.string().regex(/^[a-f0-9-]{36}$/),
   buildSha256: z.string().regex(/^[a-f0-9]{64}$/),
   strategy: mobileExploreStrategySchema.default('rule'),
+  /** W10 X0.1: per-job explorer profile (A/B arms); falls back to the target's `explorer.profile`, then `m9-baseline`. */
+  explorerProfile: explorerProfileSchema.optional(),
   /** Optional exploration persona brief (inspired by mobile-agent-testers). */
   persona: mobileExplorePersonaSchema.default('default'),
   maxSteps: z.number().int().min(1).max(300).optional(),

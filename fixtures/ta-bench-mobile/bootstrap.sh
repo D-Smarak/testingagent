@@ -12,7 +12,7 @@ cd "$(dirname "$0")"
 APP_ID=internal.testingagent.pilot
 SCHEME=tapilot
 BRIDGE_SRC=../../targets/nepolive/flutter/testingagent_bridge.dart
-BRIDGE_SHA256=57a6705050e8a3acbb4db56f0a12c111601ae8ac45df8dee2df6eae5b0a8bf78
+BRIDGE_SHA256=4116aa75066a660b951a70a5f90629a9d41a5c825fe67fbd520e31cb164e3320
 WITH_BRIDGE=0
 for a in "$@"; do
   case "$a" in

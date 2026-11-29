@@ -74,7 +74,7 @@ iOS simulator: `xcrun simctl openurl booted 'tapilot://open/l/product/3'`.
 ### The TestingAgent bridge
 
 `./bootstrap.sh --with-bridge` verifies the sha256 of `targets/nepolive/flutter/testingagent_bridge.dart` against the
-reviewed pin (`57a67050…`, the same value as `targets/nepolive/flutter/ios-overlays.json`), copies it to
+reviewed pin (`4116aa75…`, the same value as `targets/nepolive/flutter/ios-overlays.json`), copies it to
 `lib/testingagent_bridge.dart` and replaces `lib/ta_hook.dart` with `tool/ta_hook_bridge.dart.txt`, which calls
 `installTestingAgentCompanion()` and wraps the app in `TestingAgentDisplayHost`. The bridge works in debug and
 profile builds only; release builds never include it, which is what family 11 (release parity) compares against.

@@ -31,6 +31,22 @@ export function redactSecretValuesDeep<T>(value: T, depth = 0): T {
   return value;
 }
 
+/** Unix epoch seconds (2017-2033) or milliseconds: `1[5-9]` + 8 or 11 digits, no separators. */
+const EPOCH_LIKE = /^1[5-9]\d{8}(?:\d{3})?$/;
+const TIMESTAMP_WORD = /(?:time|timestamp|epoch|clock|date|since|until|expir|millis|seconds)/i;
+/**
+ * Whether the text right before a number names a timestamp: a `key=`/`key:`/`"key": "` whose key is a time word
+ * (`deviceSince`, `timestampMs`, `created_at`, `ts`), or a bare time word followed by spaces (`since 1763954123`).
+ */
+function inTimestampContext(before: string): boolean {
+  const keyed = before.match(/([A-Za-z_][\w.-]*)["']?\s*[:=]\s*["']?$/);
+  if (keyed) {
+    const key = keyed[1];
+    return TIMESTAMP_WORD.test(key) || /^(?:ts|t|iat|nbf|exp|at)$/i.test(key) || /(?:_at|At|_ts|Ts|Ms|_ms|Sec|_sec)$/.test(key);
+  }
+  return /\b(?:since|until|epoch|timestamp|clock|time)\s+$/i.test(before);
+}
+
 export function redactText(s: string): string {
   return redactSecretValues(s)
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED-JWT]')
@@ -49,6 +65,8 @@ export function redactText(s: string): string {
       const before = full.slice(Math.max(0, offset - 20), offset);
       const after = full.slice(offset + m.length, offset + m.length + 12);
       if (/\d{9,10}\.\d{3}\s+$/.test(before) && /^\s+[VDIWEFA]\s/.test(after)) return m;
+      // W10 X0.2: preserve 10-digit epoch seconds (and 13-digit ms) when a timestamp key or word precedes them.
+      if (EPOCH_LIKE.test(m) && inTimestampContext(full.slice(Math.max(0, offset - 48), offset))) return m;
       return '[REDACTED-PHONE]';
     });
 }
