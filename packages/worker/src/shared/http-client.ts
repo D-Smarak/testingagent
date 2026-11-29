@@ -3,6 +3,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {correlationHeaders} from './correlation.ts';
 import {redactBody, redactUrl} from './redact.ts';
 import type {LeaseGuard} from '../lease.ts';
+import {isLoopbackKind} from '../../../contracts/src/environment.ts';
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 export type Exchange = {method: string; url: string; status: number; ms: number; identity?: string; bodySnippet?: string};
@@ -24,7 +25,7 @@ export class TargetClient {
     private readonly opts: {guard?: LeaseGuard; signal?: AbortSignal} = {},
   ) {
     const env = job.environment ?? {kind: 'local', safety: {}, config: {}};
-    const insecure = env.kind === 'local' && env.config?.tls?.allowSelfSigned === true;
+    const insecure = isLoopbackKind(env.kind) && env.config?.tls?.allowSelfSigned === true;
     this.dispatcher = new Agent({connect: {rejectUnauthorized: !insecure}, connections: 16});
     this.minGapMs = 60000 / Math.max(1, env.safety?.maxRequestsPerMinute ?? 120);
   }

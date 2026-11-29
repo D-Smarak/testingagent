@@ -1,7 +1,33 @@
 import {z} from 'zod';
 
-export const environmentKindSchema = z.enum(['local', 'staging', 'production']);
+/**
+ * Environment kinds (lanes, docs/fleet/CONTRACTS.md §3). `qa` (task C3) is a synthetic clone of staging on a
+ * loopback origin: data class 0 and the `local` engine policy, except that source engines are limited to builds.
+ */
+export const environmentKindSchema = z.enum(['local', 'qa', 'staging', 'production']);
 export type EnvironmentKind = z.infer<typeof environmentKindSchema>;
+
+/** Kinds whose origin must be a loopback host and whose data is synthetic (the `local`-like lanes). */
+export const LOOPBACK_KINDS: readonly EnvironmentKind[] = ['local', 'qa'];
+export const isLoopbackKind = (kind: unknown): boolean => LOOPBACK_KINDS.includes(kind as EnvironmentKind);
+
+/**
+ * Model data classes (CONTRACTS.md §6): 0 = synthetic, 1 = live (real tester data). The class comes from the
+ * environment kind, never from a job's own claim; an environment may declare itself stricter (1), never looser.
+ */
+export const dataClassSchema = z.union([z.literal(0), z.literal(1)]);
+export type DataClass = z.infer<typeof dataClassSchema>;
+export const KIND_DATA_CLASS: Readonly<Record<EnvironmentKind, DataClass>> = {local: 0, qa: 0, staging: 1, production: 1};
+/** The class of an environment kind (unknown kinds fail closed to 1), raised by a stricter declaration. */
+export function dataClassOf(kind: unknown, declared?: unknown): DataClass {
+  const base: DataClass = (KIND_DATA_CLASS as Record<string, DataClass>)[String(kind)] ?? 1;
+  return declared === 1 ? 1 : base;
+}
+/**
+ * The stricter of several classes (inheritance: a job built from Class 1 evidence is Class 1). `undefined`/`null`
+ * mean "no evidence"; any other value that is not exactly 0 fails closed to 1.
+ */
+export const maxDataClass = (...classes: unknown[]): DataClass => (classes.some(c => c !== 0 && c !== undefined && c !== null) ? 1 : 0);
 
 /** OpenBao reference; the value is resolved by the coordinator only for an authorized job. */
 export const credentialRefSchema = z.string().regex(/^bao:testingagent\/targets\/[a-z0-9][a-z0-9/_-]{0,200}$/);
@@ -56,6 +82,8 @@ export const environmentSchema = z
     name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
     kind: environmentKindSchema,
     origin: z.url(),
+    /** Optional stricter data class (CONTRACTS.md §6). `staging` and `production` are always 1 and cannot declare 0. */
+    dataClass: dataClassSchema.optional(),
     tls: z.object({allowSelfSigned: z.boolean().default(false), pinnedSha256: z.string().regex(/^[a-f0-9]{64}$/).optional()}).default({allowSelfSigned: false}),
     correlation: z
       .object({header: z.literal('X-TestingAgent-Run').default('X-TestingAgent-Run'), traceparent: z.boolean().default(true), canaryHeader: z.boolean().default(false)})
@@ -93,6 +121,10 @@ export const environmentSchema = z
     if (!['http:', 'https:'].includes(url.protocol)) ctx.addIssue({code: 'custom', message: 'Environment origin must be http or https', path: ['origin']});
     if (env.kind === 'local' && !isLoopbackHost(url.hostname))
       ctx.addIssue({code: 'custom', message: 'A local environment origin must be a loopback host', path: ['origin']});
+    if (env.kind === 'qa' && !isLoopbackHost(url.hostname))
+      ctx.addIssue({code: 'custom', message: 'A qa environment origin must be a loopback host', path: ['origin']});
+    if (env.dataClass !== undefined && env.dataClass < KIND_DATA_CLASS[env.kind])
+      ctx.addIssue({code: 'custom', message: `A ${env.kind} environment is data class ${KIND_DATA_CLASS[env.kind]}; it cannot declare a lower class`, path: ['dataClass']});
     if (env.kind !== 'local' && env.tls.allowSelfSigned && !env.tls.pinnedSha256)
       ctx.addIssue({code: 'custom', message: 'Self-signed TLS outside local requires a pinned certificate', path: ['tls']});
     if (env.kind === 'production') {

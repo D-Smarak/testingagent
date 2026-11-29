@@ -3,7 +3,7 @@ import type pg from 'pg';
 import {ENGINE_POLICY, knowledgePromptBlock, investigationInputSchema, investigationPlan, jobSchema, laneOf, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
 import {audit} from './audit.ts';
 import {assertDevicePackage, isDeviceEngine, jobPackage} from './devices.ts';
-import {decideJob, resolveEnvironment} from './policy.ts';
+import {decideJob, jobDataClass, resolveEnvironment} from './policy.ts';
 
 /** C1: the developer token that starts a job (recorded in the policy snapshot; restricts it to observe-class). */
 export type DeveloperActor = {tokenId: string; name: string};
@@ -18,10 +18,12 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
   const project = (await db.query('SELECT * FROM projects WHERE id=$1', [job.projectId])).rows[0];
   if (!project) throw Object.assign(Error('Unknown project'), {statusCode: 400});
   const env = await resolveEnvironment(db, project, job.environment);
+  // Data class (CONTRACTS.md §6): from the environment and the evidence the job references, never from the job's claim.
+  const dataClass = await jobDataClass(db, env, project.id, job.input as Record<string, unknown>, extra.parentJobId);
   const developer = extra.developer;
-  const decision = await decideJob(db, env, job.engine, project, job.input, {observeOnly: Boolean(developer)});
+  const decision = await decideJob(db, env, job.engine, project, job.input, dataClass, {observeOnly: Boolean(developer)});
   if (!decision.allowed) {
-    await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, environment: env.name, kind: env.kind, code: decision.code});
+    await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, environment: env.name, kind: env.kind, dataClass, code: decision.code});
     return {denied: {error: decision.reason, code: decision.code}};
   }
   // C1: a developer token never attaches (or re-attaches) session/project secrets.
@@ -70,14 +72,14 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
     const block = knowledgePromptBlock(items);
     if (block) job.input = {...(job.input as any), teamKnowledge: block};
   }
-  const snapshot = {environment: env.name, kind: env.kind, engineClass: ENGINE_POLICY[job.engine], packageName, decidedAt: new Date().toISOString(), actor,
+  const snapshot = {environment: env.name, kind: env.kind, dataClass, engineClass: ENGINE_POLICY[job.engine], packageName, decidedAt: new Date().toISOString(), actor,
     ...(developer ? {observeOnly: true, startedBy: {role: 'developer', tokenId: developer.tokenId, name: developer.name}} : {})};
   const id = crypto.randomUUID();
   const inserted = await db.query(
-    `INSERT INTO jobs(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+    `INSERT INTO jobs(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id,data_class)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
      ON CONFLICT (project_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING *`,
-    [id, job.projectId, job.engine, job.input, job.deviceId || null, job.maxAttempts, env.id, job.targetId ?? null, job.scenarioId ?? null, job.idempotencyKey ?? null, snapshot, laneOf(job.engine), extra.scheduleRunId ?? null, extra.parentJobId ?? null],
+    [id, job.projectId, job.engine, job.input, job.deviceId || null, job.maxAttempts, env.id, job.targetId ?? null, job.scenarioId ?? null, job.idempotencyKey ?? null, snapshot, laneOf(job.engine), extra.scheduleRunId ?? null, extra.parentJobId ?? null, dataClass],
   );
   if (inserted.rowCount) {
     if (!(await bindSecrets(db, id, attached.bind))) {

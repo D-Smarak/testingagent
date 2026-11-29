@@ -21,7 +21,7 @@ import {runPi} from './pi.ts';
 import {UNTRUSTED_RULE, untrustedSnippet} from '../shared/untrusted.ts';
 import {guardDiff} from './diff-guard.ts';
 import {captureCorrelatedLogs} from '../shared/logs.ts';
-import {codexIndependentReview} from './codex-review.ts';
+import {codexIndependentReview, jobModelAccess, type ModelAccess} from './codex-review.ts';
 
 export {allowedFile} from './paths.ts';
 export {independentChecks} from './checks.ts';
@@ -150,7 +150,7 @@ export async function repair(job: any, signal?: AbortSignal, ctx: EngineContext 
     }
   }
 
-  const verdict = await independentReview(dir, items, scoped.token, roles.verification, requirement, diff.stdout, after.stdout);
+  const verdict = await independentReview(dir, items, scoped.token, roles.verification, requirement, diff.stdout, after.stdout, jobModelAccess(job));
   if (verdict.accept !== true) return {status: 'blocked', summary: 'Independent reviewer rejected the candidate patch', evidence: items, details: {branch, worktree: tree, review: verdict}};
 
   await run('git', ['add', '--', ...changed], {cwd: tree});
@@ -215,10 +215,10 @@ const REVIEW_SYSTEM = 'Independently review the source patch against the registe
 const reviewInput = (requirement: string, patch: string, checkOutput: string) =>
   `Requirement: ${requirement}\nPatch:\n${untrustedSnippet(patch, 'candidate-patch', 60000)}\nVerified check output:\n${untrustedSnippet(checkOutput, 'check-output', 8000)}`;
 
-async function independentReview(dir: string, items: any[], token: string, model: string, requirement: string, patch: string, checkOutput: string) {
+async function independentReview(dir: string, items: any[], token: string, model: string, requirement: string, patch: string, checkOutput: string, access: ModelAccess) {
   if (isSubscriptionModel(model)) {
     // Owner-approved Codex subscription reviewer, isolated in bubblewrap (repair/codex-review.ts).
-    const r = await codexIndependentReview(model, REVIEW_SYSTEM, reviewInput(requirement, patch, checkOutput));
+    const r = await codexIndependentReview(model, REVIEW_SYSTEM, reviewInput(requirement, patch, checkOutput), access);
     items.push(await logEvidence(dir, 'independent-review.json', JSON.stringify({reviewer: r.model, ms: r.ms, tokens: r.tokens, verdict: r.value})));
     if (typeof r.value.accept !== 'boolean' || typeof r.value.reason !== 'string') throw Error('Independent reviewer did not return a valid verdict');
     return r.value as {accept: boolean; reason: string};

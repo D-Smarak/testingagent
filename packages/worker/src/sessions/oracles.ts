@@ -5,6 +5,7 @@ import {Mailpit} from '../shared/mailpit.ts';
 import {resolveAccounts} from '../shared/credentials.ts';
 import {redactJson} from '../shared/redact.ts';
 import {untrustedLabel} from '../shared/untrusted.ts';
+import {isLoopbackKind} from '../../../contracts/src/environment.ts';
 
 /**
  * M9 independent full-stack oracles for the developer MCP (`ta_assert_oracle`). They read the backend API, Mailpit and
@@ -50,7 +51,7 @@ export type OracleKind = keyof typeof oracleSpecs;
 export type OracleResult = {kind: OracleKind; holds: boolean; summary: string; details: Record<string, unknown>};
 
 async function call(client: TargetClient, job: any, src: z.infer<typeof httpSource>) {
-  if (src.headers && job.environment?.kind !== 'local') throw Error('Custom oracle headers are only allowed in local environments');
+  if (src.headers && !isLoopbackKind(job.environment?.kind)) throw Error('Custom oracle headers are only allowed in local environments');
   let token: string | undefined;
   if (src.auth) {
     const {found, missing} = await resolveAccounts(job, [src.auth.role]);

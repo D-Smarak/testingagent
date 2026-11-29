@@ -5,6 +5,7 @@ import {evidence, logEvidence, run} from '../../runtime.ts';
 import {redactText} from '../../shared/redact.ts';
 import type {EngineContext} from '../types.ts';
 import {apiSetup, finish, liveOperations, tokens} from './common.ts';
+import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
 
 const OPENAPI_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
 
@@ -72,7 +73,7 @@ export async function apiFuzz(job: any, signal?: AbortSignal, ctx: EngineContext
   if (env.config.accounts?.userA && (!t.userA || t.userA.startsWith('identity:')))
     return blockedReport('The configured synthetic bearer account could not sign in');
   const config = path.join(dir, 'schemathesis.toml');
-  const insecure = env.kind === 'local' && env.config.tls?.allowSelfSigned === true;
+  const insecure = isLoopbackKind(env.kind) && env.config.tls?.allowSelfSigned === true;
   fs.writeFileSync(config, [`tls-verify = ${insecure ? 'false' : 'true'}`, t.userA ? 'headers = { Authorization = "Bearer ${TA_FUZZ_TOKEN}", X-TestingAgent-Run = "' + job.id + '" }' : `headers = { X-TestingAgent-Run = "${job.id}" }`].join('\n') + '\n');
   const junit = path.join(dir, 'schemathesis-junit.xml');
   const schemaFile = path.join(dir, 'scoped-fuzz-schema.json');

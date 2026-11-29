@@ -43,8 +43,12 @@ export function adminOrDeveloper(req: any) {
 export const actorOf = (req: any, adminActor: string) => (isDeveloper(req) ? `developer:${req.identity.name}` : adminActor);
 export const developerActor = (req: any) => (isDeveloper(req) ? {tokenId: req.identity.tokenId as string, name: req.identity.name as string} : undefined);
 
-/** Keys a developer response never carries, at any depth (job fences, tokens, secret values, raw credentials). */
-const STRIPPED = /^(fence|token|token_hash|tokenHash|adminToken|secret|secrets|value|password|apiKey|api_key|bao_path|baoPath|credentials)$/i;
+/**
+ * Keys a developer response never carries, at any depth: job fences, tokens, secret values, raw credentials, and the
+ * C3 lease-only model settings (`modelAccess` with the Class 1 subscription list, `modelRoles`). The job's data class
+ * (`data_class`, `policy_snapshot.dataClass`) stays visible: it is a label the developer needs, not a secret.
+ */
+const STRIPPED = /^(fence|token|token_hash|tokenHash|adminToken|secret|secrets|value|password|apiKey|api_key|bao_path|baoPath|credentials|modelAccess|modelRoles|class1Subscription)$/i;
 
 /** Deep copy without the stripped keys. Used on every allowlisted developer read. */
 export function developerView<T>(value: T): T {

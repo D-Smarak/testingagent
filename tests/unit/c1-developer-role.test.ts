@@ -33,6 +33,7 @@ class FakeDb {
     {id: crypto.randomUUID(), name: 'gone', token_hash: digest(REVOKED), expires_at: null, revoked_at: new Date(), created_by: 'admin', created_at: new Date()},
   ];
   safety: Row = {allowMutatingHttp: true, allowClearState: true, allowFuzz: true};
+  envKind = 'local';
   jobs: Row[] = [];
   audits: Row[] = [];
   /** SQL that is not an auth lookup: a route handler ran. */
@@ -59,10 +60,10 @@ class FakeDb {
     if (s.startsWith('SELECT value FROM settings')) return out([]);
     if (/^SELECT (\*|id|id, config|id, project_id.*) FROM projects WHERE (id|name)=\$1/.test(s) || s.startsWith('SELECT * FROM projects WHERE id=$1'))
       return out([{id: PROJECT_ID, name: 'demo', schema_version: 2, config: {schemaVersion: 2, targets: [{id: 'web-1', kind: 'web', environment: 'qa', routeSeeds: ['/']}, {id: 'api-1', kind: 'api', environment: 'qa'}]}}]);
-    if (s.startsWith('SELECT * FROM environments WHERE project_id')) return out([{id: ENV_ID, name: 'qa', kind: 'local', config: {safety: this.safety}}]);
+    if (s.startsWith('SELECT * FROM environments WHERE project_id')) return out([{id: ENV_ID, name: 'qa', kind: this.envKind, config: {safety: this.safety}}]);
     if (s.startsWith('SELECT category,term')) return out([]);
     if (s.startsWith('INSERT INTO jobs')) {
-      const row = {id: p[0], project_id: p[1], engine: p[2], input: p[3], status: 'queued', fence: null, policy_snapshot: p[10], lane: p[11]};
+      const row = {id: p[0], project_id: p[1], engine: p[2], input: p[3], status: 'queued', fence: null, policy_snapshot: p[10], lane: p[11], data_class: p[14]};
       this.jobs.push(row);
       return out([row]);
     }
@@ -161,6 +162,9 @@ test('developer may read the allowlisted routes; fences and other stripped keys 
   const adminJob = await call(runtime.adminToken, 'GET', `/api/v1/jobs/${JOB_ID}`);
   assert.equal(adminJob.body.fence, FENCE);
   assert.deepEqual(developerView({a: {token: 't', b: [{fence: 'f', c: 1}]}, value: 's'}), {a: {b: [{c: 1}]}});
+  // C3 fields: the data class label stays, the lease-only model settings never reach a developer.
+  assert.deepEqual(developerView({data_class: 1, policy_snapshot: {dataClass: 1}, modelAccess: {dataClass: 1, class1Subscription: ['claude:x']}, modelRoles: {triage: 'm'}}),
+    {data_class: 1, policy_snapshot: {dataClass: 1}});
 });
 
 test('developer may start an observe-class check (recorded as started by the token) and is refused a mutating one before any row', async () => {
@@ -226,7 +230,7 @@ test('admin creates (shown once, stored hashed), lists and revokes developer tok
 test('decideObserveOnly reuses ENGINE_POLICY: only observe-class engines that decide() allows', () => {
   const permissive = safetyPolicySchema.parse({allowMutatingHttp: true, allowFuzz: true, allowRace: true, allowLoad: true, allowFaultInjection: true, allowClearState: true});
   for (const engine of ENGINES) {
-    for (const kind of ['local', 'staging', 'production'] as const) {
+    for (const kind of ['local', 'qa', 'staging', 'production'] as const) {
       const req = {engine};
       const base = decide(kind, permissive, req, {productionEnabled: false});
       const dev = decideObserveOnly(kind, permissive, req, {productionEnabled: false});
@@ -238,11 +242,11 @@ test('decideObserveOnly reuses ENGINE_POLICY: only observe-class engines that de
 });
 
 test('lease-time re-check keeps a developer job observe-only (decideJob observeOnly flag)', async () => {
-  const env = {id: ENV_ID, name: 'qa', kind: 'local' as const, safety: safetyPolicySchema.parse({allowMutatingHttp: true}), config: {}};
+  const env = {id: ENV_ID, name: 'qa', kind: 'local' as const, safety: safetyPolicySchema.parse({allowMutatingHttp: true}), config: {}, dataClass: 0 as const};
   const q: any = {query: async () => ({rows: [], rowCount: 0})};
-  assert.equal((await decideJob(q, env, 'api-authz', {config: {}}, {})).allowed, true, 'admin path unchanged');
-  assert.equal((await decideJob(q, env, 'api-authz', {config: {}}, {}, {observeOnly: true})).allowed, false);
-  assert.equal((await decideJob(q, env, 'web', {config: {}}, {}, {observeOnly: true})).allowed, true);
+  assert.equal((await decideJob(q, env, 'api-authz', {config: {}}, {}, undefined)).allowed, true, 'admin path unchanged');
+  assert.equal((await decideJob(q, env, 'api-authz', {config: {}}, {}, undefined, {observeOnly: true})).allowed, false);
+  assert.equal((await decideJob(q, env, 'web', {config: {}}, {}, undefined, {observeOnly: true})).allowed, true);
 });
 
 /** Static (top-level, non-dynamic) import graph from a file, resolved to repo-relative paths. */
@@ -320,4 +324,50 @@ test('standalone client: server URL rules, Bearer developer token, and the local
   // Every developer tool's coordinator route is on the developer allowlist (verify-change, open-bugs, reproduce, jobs, incidents, coverage).
   for (const r of ['POST /api/v1/projects/:name/verify-change', 'GET /api/v1/projects/:name/open-bugs', 'POST /api/v1/incidents/:id/reproduce', 'GET /api/v1/jobs/:id', 'GET /api/v1/incidents/:id', 'GET /api/v1/projects/:name/coverage'])
     assert.ok(DEVELOPER_ROUTES.includes(r), r);
+});
+
+test('C1 on top of C3: staging gets the C3 matrix first and the developer observe-only limit second; qa allows observe only', async () => {
+  const start = (engine: string, input: Row = {}) => call(DEV, 'POST', '/api/v1/jobs', {projectId: PROJECT_ID, engine, environment: 'qa', input, ...(engine === 'mobile-flow' ? {deviceId: 'R5'} : {})});
+  const saved = {kind: db.envKind, safety: db.safety};
+  try {
+    db.envKind = 'staging';
+    db.safety = {allowMutatingHttp: true, allowClearState: true, allowFuzz: true};
+    const web = await start('web', {routes: ['/']});
+    assert.equal(web.status, 200, web.raw);
+    const row = db.jobs.find(j => j.id === web.body.id)!;
+    assert.equal(row.data_class, 1, 'staging jobs are Class 1 (C3)');
+    assert.equal(row.policy_snapshot.dataClass, 1);
+    assert.equal(row.policy_snapshot.observeOnly, true);
+    assert.equal(web.body.data_class, 1, 'the data class label is visible to the developer');
+    const before = db.jobs.length;
+    // C3 refuses these first (matrix / staging ceiling), whatever the token.
+    for (const [engine, input, code] of [['api-authz', {}, 'lane-engine-blocked'], ['api-fuzz', {}, 'lane-engine-blocked'], ['web', {routes: ['/'], mutatingHttp: true}, 'mutating-http-blocked'],
+      ['ux-review', {}, 'lane-engine-blocked']] as const) {
+      const r = await start(engine, input);
+      assert.equal(r.status, 403, engine);
+      assert.equal(r.body.code, code, `${engine}: C3 decides first`);
+    }
+    // C3 allows these on staging (mobile-flow canary, diagnose as Class 1); the developer limit refuses them.
+    for (const engine of ['mobile-flow', 'diagnose']) {
+      const r = await start(engine, engine === 'mobile-flow' ? {clearState: false} : {});
+      assert.equal(r.status, 403, engine);
+      assert.equal(r.body.code, 'developer-observe-only', `${engine}: developer limit applies second`);
+    }
+    assert.equal(db.jobs.length, before);
+
+    db.envKind = 'qa';
+    const qaWeb = await start('web', {routes: ['/']});
+    assert.equal(qaWeb.status, 200, qaWeb.raw);
+    assert.equal(db.jobs.find(j => j.id === qaWeb.body.id)!.data_class, 0, 'qa is Class 0 (C3)');
+    for (const engine of ['api-authz', 'flutter-build', 'ux-review', 'mobile-flow']) {
+      const r = await start(engine);
+      assert.equal(r.status, 403, engine);
+      assert.equal(r.body.code, 'developer-observe-only', `${engine} on qa: C3 allows, the developer limit refuses`);
+    }
+    // Admin on qa keeps C3 behaviour: a mutating check is admitted.
+    assert.equal((await call(runtime.adminToken, 'POST', '/api/v1/jobs', {projectId: PROJECT_ID, engine: 'api-authz', environment: 'qa', input: {}})).status, 200);
+  } finally {
+    db.envKind = saved.kind;
+    db.safety = saved.safety;
+  }
 });

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
 import type {Readable} from 'node:stream';
-import {artifactSchema, ENGINE_POLICY, jobSchema} from '../../../../packages/contracts/src/index.ts';
+import {artifactSchema, ENGINE_POLICY, isLoopbackKind, jobSchema} from '../../../../packages/contracts/src/index.ts';
 import {config, redact} from '../config.ts';
 import {admin, ownsJob, transaction} from '../auth/guards.ts';
 import {actorOf, adminOrDeveloper, developerActor, developerView, isDeveloper} from '../auth/developer.ts';
@@ -57,7 +57,7 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
     const job = (await db.query(`SELECT j.*, e.name AS env_name, e.kind AS env_kind
       FROM jobs j JOIN environments e ON e.id=j.environment_id WHERE j.id=$1`, [req.params.id])).rows[0];
     if (!job) return reply.code(404).send({error: 'Job has no recorded environment'});
-    if (job.env_kind !== 'local' || job.device_id || job.input?.mutatingHttp === true || job.input?.clearState === true ||
+    if (!isLoopbackKind(job.env_kind) || job.device_id || job.input?.mutatingHttp === true || job.input?.clearState === true ||
         ENGINE_POLICY[job.engine as keyof typeof ENGINE_POLICY] !== 'observe')
       return reply.code(403).send({error: 'Reproduction requires a completed read-only job in a local environment'});
     if (!['passed', 'failed', 'blocked'].includes(job.status))

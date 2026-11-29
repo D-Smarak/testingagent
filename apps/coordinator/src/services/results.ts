@@ -10,6 +10,7 @@ import {
   infrastructureBlocked,
   investigationReportSchema,
   liveApiInventorySchema,
+  maxDataClass,
   ownerDecisionCardSchema,
   quarantinedTestPayloadSchema,
 } from '../../../../packages/contracts/src/index.ts';
@@ -335,8 +336,9 @@ async function maybeQueueAutoUxReview(c: pg.PoolClient, job: any, clean: any) {
   }
   const uxJobId = crypto.randomUUID();
   await c.query(
-    "INSERT INTO jobs(id,project_id,engine,input,device_id,environment_id) VALUES($1,$2,'ux-review',$3,NULL,$4)",
-    [uxJobId, job.project_id, {sourceJobIds: [job.id], sourceEngines: ['mobile-explore'], maxImages: 8, automatic: true}, job.environment_id],
+    "INSERT INTO jobs(id,project_id,engine,input,device_id,environment_id,data_class) VALUES($1,$2,'ux-review',$3,NULL,$4,$5)",
+    // A follow-up built from this job's evidence inherits its data class (CONTRACTS.md §6).
+    [uxJobId, job.project_id, {sourceJobIds: [job.id], sourceEngines: ['mobile-explore'], maxImages: 8, automatic: true}, job.environment_id, maxDataClass(job.data_class)],
   );
   await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'auto_ux_review_queued',$2)", [job.id, {uxJobId, capturedScreens: captured.length}]);
 }
@@ -348,7 +350,7 @@ async function maybeQueueAutoRepair(c: pg.PoolClient, job: any) {
   if (!incident) return;
   const count = Number((await c.query('SELECT count(*) FROM repair_attempts WHERE incident_id=$1', [incident.id])).rows[0].count);
   if (count < 2)
-    await c.query("INSERT INTO jobs(id,project_id,engine,input,device_id,environment_id) VALUES($1,$2,'repair',$3,$4,$5)", [crypto.randomUUID(), job.project_id, {incidentId: incident.id, automatic: true}, job.device_id, job.environment_id]);
+    await c.query("INSERT INTO jobs(id,project_id,engine,input,device_id,environment_id,data_class) VALUES($1,$2,'repair',$3,$4,$5,$6)", [crypto.randomUUID(), job.project_id, {incidentId: incident.id, automatic: true}, job.device_id, job.environment_id, maxDataClass(job.data_class)]);
 }
 
 async function recordRepair(c: pg.PoolClient, job: any, clean: any) {

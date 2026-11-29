@@ -7,6 +7,7 @@ import {latestAndroidFrame} from '../../android/diagnostics.ts';
 import {jobPackage} from '../../android/policy.ts';
 import {evidenceDir, logEvidence} from '../../runtime.ts';
 import type {EngineContext} from '../types.ts';
+import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
 
 const inputSchema = z.strictObject({
   seconds: z.number().int().min(1).max(30).default(5),
@@ -191,7 +192,7 @@ export async function resolveProfileTarget(broker: DeviceBroker): Promise<Profil
 /** Bounded package-scoped profiling on a TestingAgent `ta-*` AVD or authorized physical Android device. */
 export async function androidProfile(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const {seconds, operation, perfetto} = inputSchema.parse(job.input ?? {});
-  if (job.environment?.kind !== 'local' || !job.device_id)
+  if (!isLoopbackKind(job.environment?.kind) || !job.device_id)
     return {status: 'blocked' as const, summary: 'Profiling requires a local granted Android device or TestingAgent AVD', evidence: []};
   const pkg = jobPackage(job);
   const broker = new DeviceBroker(job.device_id, pkg, ctx.guard, signal);

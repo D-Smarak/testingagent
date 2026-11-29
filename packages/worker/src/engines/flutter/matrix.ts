@@ -6,11 +6,12 @@ import {workerConfig} from '../../config.ts';
 import {evidence, evidenceDir, logEvidence, root, run, under} from '../../runtime.ts';
 import {resolveRepo} from '../api/repos.ts';
 import type {EngineContext} from '../types.ts';
+import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
 
 type FlutterTarget = Extract<TargetConfig, {kind: 'flutter'}>;
 
 export function flutterTarget(job: any): FlutterTarget {
-  if (job.environment?.kind !== 'local') throw Error('Flutter jobs require a local environment');
+  if (!isLoopbackKind(job.environment?.kind)) throw Error('Flutter jobs require a local environment');
   const target = (job.project.targets as TargetConfig[] | undefined)?.find((item): item is FlutterTarget =>
     item.kind === 'flutter' && item.environment === job.environment.name && (!job.target_id || item.id === job.target_id));
   if (!target) throw Error('No Flutter target for this job environment');
