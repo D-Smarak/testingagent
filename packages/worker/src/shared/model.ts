@@ -1,4 +1,5 @@
-import {api, credentials} from '../runtime.ts';
+import {fetch as undiciFetch} from 'undici';
+import {api, coordinatorAgent, credentials} from '../runtime.ts';
 import {redactText} from './redact.ts';
 
 /**
@@ -22,11 +23,14 @@ export type ChatResult =
 export type GatewayFetch = (url: string, init: {method: string; headers: Record<string, string>; body: string; signal: AbortSignal}) => Promise<Response>;
 export type GatewayCallOptions = {timeoutMs?: number; signal?: AbortSignal; /** Test seam only: replaces the transport. */ fetch?: GatewayFetch};
 
+/** The gateway is on the coordinator: reuse the worker's keep-alive pool (runtime.ts) instead of a handshake per call. */
+export const gatewayFetch: GatewayFetch = (url, init) => undiciFetch(url, {...init, dispatcher: coordinatorAgent}) as unknown as Promise<Response>;
+
 /** One gateway call. Rate limits, quota and "no candidate" answers are `unavailable` (inconclusive), never a verdict. */
 export async function chat(session: ModelSession, body: any, opts: GatewayCallOptions = {}): Promise<ChatResult> {
   const signals = [AbortSignal.timeout(opts.timeoutMs ?? 180_000), ...(opts.signal ? [opts.signal] : [])];
   try {
-    const r = await (opts.fetch ?? fetch)(session.baseUrl + '/chat/completions', {
+    const r = await (opts.fetch ?? gatewayFetch)(session.baseUrl + '/chat/completions', {
       method: 'POST', headers: {authorization: 'Bearer ' + session.token, 'content-type': 'application/json'}, body: JSON.stringify(body), signal: AbortSignal.any(signals),
     });
     const json: any = await r.json().catch(() => ({}));
@@ -59,7 +63,7 @@ export async function decide(
 ): Promise<DecisionResult> {
   const signals = [AbortSignal.timeout(opts.timeoutMs ?? 60_000), ...(opts.signal ? [opts.signal] : [])];
   try {
-    const r = await (opts.fetch ?? fetch)(session.baseUrl + '/systemone', {
+    const r = await (opts.fetch ?? gatewayFetch)(session.baseUrl + '/systemone', {
       method: 'POST',
       headers: {authorization: 'Bearer ' + session.token, 'content-type': 'application/json'},
       body: JSON.stringify(body),

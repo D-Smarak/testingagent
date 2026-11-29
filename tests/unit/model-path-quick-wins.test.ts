@@ -1,7 +1,9 @@
+import http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chat, modelSession} from '../../packages/worker/src/shared/model.ts';
+import {chat, decide, modelSession} from '../../packages/worker/src/shared/model.ts';
 import {gateway, modelRequest} from '../../apps/coordinator/src/models.ts';
+import {coordinatorAgent} from '../../packages/worker/src/runtime.ts';
 
 const job = {id: '00000000-0000-4000-8000-000000000001', fence: 1};
 
@@ -54,4 +56,27 @@ test('gateway: the concurrency limit answers 429 (like /v1/systemone), and the w
   assert.equal(r.ok, false);
   assert.equal(!r.ok && r.unavailable, true);
   assert.equal(!r.ok && r.status, 429);
+});
+
+test('chat() and decide() go through the worker keep-alive coordinator pool', async () => {
+  const seen: string[] = [];
+  const server = http.createServer((req, res) => {
+    seen.push(String(req.url));
+    res.setHeader('content-type', 'application/json');
+    res.end(req.url?.endsWith('/systemone') ? JSON.stringify({answers: {q: {type: 'noul', noul: 0.9}}}) : JSON.stringify({choices: [{message: {content: 'ok'}}]}));
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  const origin = `http://127.0.0.1:${(server.address() as any).port}`;
+  try {
+    const session = {token: 't', baseUrl: origin + '/model/v1'};
+    const c = await chat(session, {model: 'tier:light', messages: []});
+    assert.equal(c.ok, true);
+    const d = await decide(session, {state: 'x', questions: {q: {type: 'noul'}}});
+    assert.equal(d.ok, true);
+    assert.deepEqual(seen, ['/model/v1/chat/completions', '/model/v1/systemone']);
+    assert.ok(origin in (coordinatorAgent as any).stats, 'the calls were dispatched by coordinatorAgent');
+  } finally {
+    server.closeAllConnections();
+    await new Promise(r => server.close(r));
+  }
 });
