@@ -4,7 +4,7 @@ import {
 import {api} from '../runtime.ts';
 import {candidateStateHash} from './anti-flake.ts';
 import type {LocatorCacheClient} from './locator-cache.ts';
-import {chat, modelSession, toolArgs} from './model.ts';
+import {chat, jobModelSession, toolArgs} from './model.ts';
 import {UNTRUSTED_RULE, untrustedLabel, untrustedSnippet} from './untrusted.ts';
 
 /**
@@ -62,7 +62,7 @@ export async function runAiAction(opts: {
   const sequence: BranchConditionEntry['actionSequence'] = [];
   let modelCalls = 0, claimedDone = false, viewport = first.viewport, live = first;
   const ask = opts.nextAction ?? (async (goal: string, candidates: LiveCandidate[], hist: string[]) => {
-    const session = await modelSession(opts.job);
+    const session = await jobModelSession(opts.job);
     const lines = candidates.slice(0, 60).map(c => `[${c.index}] ${untrustedLabel(c.role, 20)} "${untrustedLabel(c.text || c.label, 80)}"${c.editable ? ' editable' : ''}${c.enabled === false ? ' disabled' : ''}`).join('\n');
     const r = await chat(session, {model: opts.model ?? 'tier:light', temperature: 0, messages: [
       {role: 'system', content: 'You operate one app screen toward a goal, one action at a time. ' + UNTRUSTED_RULE + ' Set done=true (action kind none) when the goal is reached or impossible. Never type credentials.'},

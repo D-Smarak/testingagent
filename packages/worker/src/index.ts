@@ -11,7 +11,7 @@ import {ENGINE_POLICY, HEARTBEAT_MAX_JOBS, LANES, laneCapacity, type EngineResul
 import {appBuildCorrelation, captureCorrelatedLogs} from './shared/logs.ts';
 import {redactJson, redactSecretValuesDeep} from './shared/redact.ts';
 import {TargetClient} from './shared/http-client.ts';
-import {workerCapabilities} from './capabilities.ts';
+import {withCurrentProbeStatus, workerCapabilities} from './capabilities.ts';
 import {availableMemoryBytes} from './platform/memory.ts';
 import {exceptionOutcome} from './shared/error-class.ts';
 import {runLane} from './lane-runner.ts';
@@ -58,7 +58,7 @@ async function heartbeat() {
   let r: any;
   try {
     lastHeartbeat = Date.now();
-    r = await api('/api/v1/worker/heartbeat', {capabilities, devices, jobs: current.map(c => ({jobId: c.job.id, fence: c.job.fence}))});
+    r = await api('/api/v1/worker/heartbeat', {capabilities: withCurrentProbeStatus(capabilities), devices, jobs: current.map(c => ({jobId: c.job.id, fence: c.job.fence}))});
   } catch (e) {
     log('failed (' + safeText(String((e as any)?.cause ?? e)).slice(0, 120) + ')');
     throw e;

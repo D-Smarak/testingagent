@@ -3,7 +3,7 @@ import {
   resolveFromCache, stepIntentHash, structuralRescue, type CacheResolution, type CausalSignalWeights, type CachedLocator, type LiveCandidate, type LocatorResolveOutput, type LocatorSurface,
 } from '../../../contracts/src/index.ts';
 import {api} from '../runtime.ts';
-import {chat, modelSession, toolArgs, type ModelSession} from './model.ts';
+import {chat, jobModelSession, toolArgs, type ModelSession} from './model.ts';
 import {UNTRUSTED_RULE, untrustedLabel, untrustedSnippet} from './untrusted.ts';
 
 /**
@@ -117,7 +117,7 @@ export async function resolveIntent(opts: {
   // Smart Settle Wait, then one re-score (a late-rendering list is the most common "miss").
   if (opts.mode === 'model-only') {
     const out = opts.modelResolver ? await opts.modelResolver(opts.intent, observed.candidates).catch(() => undefined)
-      : opts.job ? await modelResolveLocator(await modelSession(opts.job), opts.intent, observed.candidates, {signal: opts.signal, model: opts.model}).catch(() => undefined) : undefined;
+      : opts.job ? await modelResolveLocator(await jobModelSession(opts.job), opts.intent, observed.candidates, {signal: opts.signal, model: opts.model}).catch(() => undefined) : undefined;
     const ok = !!out && out.selectedIndex >= 0 && out.confidence >= 0.5;
     return done({index: ok ? out!.selectedIndex : null, source: ok ? 'model' : 'none', cacheHit: false, healed: false, modelCalls: 1, settledMs: 0, reason: ok ? 'model-only arm' : 'model-only arm: unresolved'});
   }
@@ -157,7 +157,7 @@ export async function resolveIntent(opts: {
     return r;
   }
   if (opts.allowModel !== false && (opts.modelResolver || opts.job)) {
-    const resolver = opts.modelResolver ?? (async (intent: string, c: LiveCandidate[]) => modelResolveLocator(await modelSession(opts.job), intent, c, {signal: opts.signal, model: opts.model}));
+    const resolver = opts.modelResolver ?? (async (intent: string, c: LiveCandidate[]) => modelResolveLocator(await jobModelSession(opts.job), intent, c, {signal: opts.signal, model: opts.model}));
     const out = await resolver(opts.intent, observed.candidates).catch(() => undefined);
     if (out && out.selectedIndex >= 0 && out.confidence >= 0.5) {
       const r = done({index: out.selectedIndex, source: 'model', cacheHit: false, healed: !!entry, modelCalls: 1, settledMs, resolution, reason: `model: ${out.reasoning.slice(0, 160)}`});
