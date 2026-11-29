@@ -421,7 +421,7 @@ async function P2(c: Ctx) {
     ? {status: 'PASS', reason: 'wired', detail: c.caps!.w10Plugins.nonDefault.join(', ')}
     : BLOCK('w10-not-wired', 'merge the w10 plug-in wiring (resolvePlugins("w10") returns only the no-op defaults at this commit); pass --force to run the arms anyway', 'w10 ≡ m9-baseline here except the real status-bar band'));
   if (o.dryRun) {
-    run.add({id: 'p2.fixture', title: `fixture routes, ${o.seeds} seeds × 2 arms × ${o.slotMinutes} min`, bars: ['R1'], ...PLAN('direct harness on device 1')});
+    run.add({id: 'p2.fixture', title: `fixture routes, ${o.seeds} seeds × 3 arms (m9-baseline, w10, w10+L2L3) × ${o.slotMinutes} min`, bars: ['R1'], ...PLAN('direct harness on device 1')});
     await nepoliveLaneCheck(c, 'p2.nepolive', 'R2');
     return;
   }
@@ -429,7 +429,7 @@ async function P2(c: Ctx) {
   if (!c.caps!.w10Plugins.wired && !o.force) {
     run.add({id: 'p2.fixture', title: 'fixture routes, w10 vs m9-baseline', bars: ['R1'], ...BLOCK('w10-not-wired', 'see p2.w10-wired')});
   } else {
-    const res = await armsRun(c, build, [{name: 'm9-baseline', over: {profile: 'm9-baseline'}}, {name: 'w10', over: {profile: 'w10'}}], o.slotMinutes);
+    const res = await armsRun(c, build, [{name: 'm9-baseline', over: {profile: 'm9-baseline'}}, {name: 'w10', over: {profile: 'w10'}}, {name: 'w10+L2L3', over: {profile: 'w10', rankLevels: ['L2', 'L3']}}], o.slotMinutes);
     await run.check('p2.fixture', 'fixture routes, w10 vs m9-baseline (reported, R1-style)', ['R1'], async () => {
       const {ratioOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
       const ok = (arm: string) => res[arm].filter(r => Number.isFinite(r.routes));
@@ -440,6 +440,16 @@ async function P2(c: Ctx) {
       const stats = {w10: {median: median(w.map(x => x.value)), shareOfRoutes: (median(w.map(x => x.value)) ?? 0) / total}, baseline: {median: median(b.map(x => x.value))}, ratio: ci, w10UnionRoutes: union.size, total};
       run.write('p2-stats.json', stats);
       return {status: 'PASS', reason: 'measured', data: stats, detail: `${w.length}+${b.length} completed slots; median routes w10 ${stats.w10.median} vs baseline ${stats.baseline.median} of ${total}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]; w10 union ${union.size}. A ${o.slotMinutes}-minute slot is not the R1 bar (90% within 60 device-minutes).`};
+    });
+    // Pre-registered third arm (W10_SCORECARD.md, checkpoint 1): w10 with the opt-in levels L2 + L3, against w10.
+    await run.check('p2.fixture-l2l3', 'fixture routes, w10+L2L3 vs w10 (pre-registered opt-in arm; I2 fixture half)', ['I2'], async () => {
+      const {ratioOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
+      const ok = (arm: string) => res[arm].filter(r => Number.isFinite(r.routes)).map(r => ({seed: r.seed, value: r.routes}));
+      const l = ok('w10+L2L3'), w = ok('w10');
+      if (!l.length || !w.length) return {status: 'FAIL', reason: 'no-completed-slots', detail: 'w10+L2L3 or w10 has no completed slot'};
+      const ci = ratioOfMediansCI(l, w);
+      run.write('p2-l2l3-stats.json', {l2l3: median(l.map(x => x.value)), w10: median(w.map(x => x.value)), ratio: ci});
+      return {status: 'PASS', reason: 'measured', data: ci, detail: `median routes w10+L2L3 ${median(l.map(x => x.value))} vs w10 ${median(w.map(x => x.value))}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]. Reported whatever it shows; L2/L3 stay opt-in unless the interval excludes 1.`};
     });
     // Frozen Suite C matcher over the arms' findings. The build is clean, so every scored finding is a false alarm (B2-style).
     await run.check('p2.clean-findings', 'clean build: no finding at E2 or above (frozen Suite C matcher, per arm)', ['B2'], async () => {

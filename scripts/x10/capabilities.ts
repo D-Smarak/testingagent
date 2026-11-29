@@ -46,7 +46,9 @@ export async function detectCapabilities(opts: {fullRegistry: boolean}): Promise
   const drv = await import('../../packages/worker/src/engines/flutter/explore-driver.ts');
   const {FakeExploreDriver} = await import('../../packages/worker/src/engines/flutter/explore-driver-fake.ts');
   const fake = new FakeExploreDriver({start: '/a', screens: {'/a': {controls: []}}});
-  const p = drv.resolvePlugins('w10', fake as any);
+  // The w10 profile is built by `buildW10PluginSet` (explore-w10.ts); `resolvePlugins('w10')` alone keeps no-op defaults.
+  const w10 = await import('../../packages/worker/src/engines/flutter/explore-w10.ts').catch(() => null);
+  const p = w10 ? w10.buildW10PluginSet({driverKind: fake.kind, seed: 1}).plugins : drv.resolvePlugins('w10', fake as any);
   const nonDefault = [
     ...(p.ranker !== drv.ruleOrderRanker ? ['ranker'] : []),
     ...(!(p.reward instanceof drv.NullRewardSink) ? ['reward'] : []),

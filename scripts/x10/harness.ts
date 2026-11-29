@@ -124,6 +124,8 @@ export type ExploreOptions = {
   maxSteps: number;
   maxMinutes: number;
   learning: boolean;
+  /** W10 ranking levels to switch on (opt-in; I2 on the gym rejected all five as defaults). */
+  rankLevels?: ('L0' | 'L1' | 'L2' | 'L3' | 'L4')[];
   /** Names the learner store (`.state/learn/<targetId>-android.json`). */
   targetId: string;
   creds: {email?: string; password?: string};
@@ -174,7 +176,7 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
   fs.mkdirSync(o.outDir, {recursive: true});
   const cfg = contracts.flutterExplorerConfigSchema.parse({
     enabled: true, maxSteps: o.maxSteps, maxMinutes: o.maxMinutes, denyActionPattern: DENY, authRole: 'userA',
-    authSteps: FIXTURE_AUTH_STEPS, learning: o.learning, profile: o.profile, routeCatalogCount: 57, authRoutePrefixes: FIXTURE_AUTH_PREFIXES,
+    authSteps: FIXTURE_AUTH_STEPS, learning: o.learning, profile: o.profile, rankLevels: o.rankLevels, routeCatalogCount: 57, authRoutePrefixes: FIXTURE_AUTH_PREFIXES,
     sampleInputs: ['TA bench', '42'],
   });
   const rawInput = {
