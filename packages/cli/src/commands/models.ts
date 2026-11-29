@@ -121,6 +121,16 @@ export function register(program: Command) {
         const {tiers, cooldownSeconds, probeMaxAgeDays, minBenchmarkScore} = current;
         show(await adminApi('/settings/model-tiers', {tiers: {...tiers, [tier]: pool}, cooldownSeconds, probeMaxAgeDays, minBenchmarkScore}, 'PUT'));
       });
+  models
+    .command('class1')
+    .description('Show or replace the subscription CLI models the owner approved for Class 1 (live data) jobs (D-30)')
+    .argument('[ids...]', 'Exact <cli>:<model> ids; omit to show the current list')
+    .option('--clear', 'Approve none (the default: Class 1 refuses every subscription CLI)')
+    .action(async (ids: string[], opts) => {
+      const roles = await adminApi('/settings/models');
+      if (!opts.clear && !ids.length) return show(roles.class1Subscription ?? []);
+      show((await adminApi('/settings/models', {...roles, class1Subscription: opts.clear ? [] : ids}, 'PUT')).class1Subscription);
+    });
   models.command('set').argument('<role>').argument('<model>').action(async (role, model) => {
     const roles = await adminApi('/settings/models');
     roles[role] = model;

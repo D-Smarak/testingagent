@@ -1,6 +1,7 @@
 import {Agent, WebSocket} from 'undici';
 import type {EngineContext} from '../types.ts';
 import {apiSetup, finish} from './common.ts';
+import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
 
 /** Open a socket and report whether the server keeps the session open for `holdMs`. */
 function holds(url: string, dispatcher: Agent, holdMs = 2500): Promise<{opened: boolean; closeCode?: number}> {
@@ -30,7 +31,7 @@ function holds(url: string, dispatcher: Agent, holdMs = 2500): Promise<{opened: 
 export async function wsAuth(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const {env, target, client, dir, assertions, pass, fail} = apiSetup(job, signal, ctx);
   const endpoints = target.wsAuthEndpoints ?? [];
-  const insecure = env.kind === 'local' && env.config.tls?.allowSelfSigned === true;
+  const insecure = isLoopbackKind(env.kind) && env.config.tls?.allowSelfSigned === true;
   const dispatcher = new Agent({connect: {rejectUnauthorized: !insecure}});
   const base = env.config.origin.replace(/^http/, 'ws');
   const report: any[] = [];

@@ -2,6 +2,7 @@ import type {FastifyInstance} from 'fastify';
 import {z} from 'zod';
 import {DEVICE_ENGINES, ENGINE_POLICY, type FeatureMapEntry} from '../../../../packages/contracts/src/index.ts';
 import {admin} from '../auth/guards.ts';
+import {actorOf, adminOrDeveloper, developerActor} from '../auth/developer.ts';
 import {createJob} from '../services/job-create.ts';
 import type {Deps} from './types.ts';
 
@@ -39,7 +40,9 @@ const verifySchema = z.object({
  */
 export async function devVerifyRoutes(app: FastifyInstance, {db}: Deps) {
   app.post('/api/v1/projects/:name/verify-change', async (req: any, reply) => {
-    admin(req);
+    adminOrDeveloper(req);
+    // C1: for a developer every queued check goes through decideObserveOnly; a refused one is listed as denied.
+    const actor = actorOf(req, 'dev-mcp'), developer = developerActor(req);
     const b = verifySchema.parse(req.body ?? {});
     const project = (await db.query('SELECT id, config FROM projects WHERE name=$1', [req.params.name])).rows[0];
     if (!project) return reply.code(404).send({error: 'Unknown project'});
@@ -50,7 +53,7 @@ export async function devVerifyRoutes(app: FastifyInstance, {db}: Deps) {
     const targets = (project.config?.targets ?? []).filter((t: any) => t.environment === b.environment);
     const jobs: {id?: string; engine: string; targetId?: string; purpose: string; denied?: unknown}[] = [];
     const queue = async (engine: string, targetId: string | undefined, input: Record<string, unknown>, purpose: string, extra: Record<string, unknown> = {}) => {
-      const r: any = await createJob(db, {projectId: project.id, engine, environment: b.environment, maxAttempts: 1, ...(targetId ? {targetId} : {}), input, ...extra}, 'dev-mcp');
+      const r: any = await createJob(db, {projectId: project.id, engine, environment: b.environment, maxAttempts: 1, ...(targetId ? {targetId} : {}), input, ...extra}, actor, {developer});
       jobs.push(r.denied ? {engine, targetId, purpose, denied: r.denied} : {id: r.job.id, engine, targetId, purpose});
     };
     const web = targets.find((t: any) => t.kind === 'web');
@@ -74,7 +77,7 @@ export async function devVerifyRoutes(app: FastifyInstance, {db}: Deps) {
 
   /** Open confirmed incidents + open Decision Cards, prioritized (severity, then recency). */
   app.get('/api/v1/projects/:name/open-bugs', async (req: any, reply) => {
-    admin(req);
+    adminOrDeveloper(req);
     const project = (await db.query('SELECT id FROM projects WHERE name=$1', [req.params.name])).rows[0];
     if (!project) return reply.code(404).send({error: 'Unknown project'});
     const limit = Math.max(1, Math.min(100, Number(req.query?.limit) || 20));
@@ -96,7 +99,7 @@ export async function devVerifyRoutes(app: FastifyInstance, {db}: Deps) {
    * auto-closure when the probe passes.
    */
   app.post('/api/v1/incidents/:id/reproduce', async (req: any, reply) => {
-    admin(req);
+    adminOrDeveloper(req);
     const inc = (await db.query('SELECT id, project_id, last_job_id, job_id, status FROM incidents WHERE id=$1', [req.params.id])).rows[0];
     if (!inc) return reply.code(404).send({error: 'Unknown incident'});
     const src = (await db.query(`SELECT j.*, e.name AS env_name FROM jobs j LEFT JOIN environments e ON e.id=j.environment_id WHERE j.id=$1`, [inc.last_job_id ?? inc.job_id])).rows[0];
@@ -106,7 +109,7 @@ export async function devVerifyRoutes(app: FastifyInstance, {db}: Deps) {
     const r: any = await createJob(db, {projectId: src.project_id, engine: src.engine, input: src.input, environment: src.env_name, maxAttempts: 1,
       ...(src.target_id ? {targetId: src.target_id} : {}), ...(src.scenario_id ? {scenarioId: src.scenario_id} : {}),
       ...((DEVICE_ENGINES as string[]).includes(src.engine) && src.device_id ? {deviceId: src.device_id, packageName: src.policy_snapshot?.packageName} : {})},
-      'dev-mcp-reproduce', {parentJobId: src.id});
+      actorOf(req, 'dev-mcp-reproduce'), {parentJobId: src.id, developer: developerActor(req)});
     if (r.denied) return reply.code(403).send(r.denied);
     return {incidentId: inc.id, jobId: r.job.id, engine: src.engine, sourceJobId: src.id};
   });

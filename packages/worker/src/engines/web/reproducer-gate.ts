@@ -2,6 +2,7 @@ import {gateVerdict, signalReproduced, type GateVerdict, type ReproCandidate, ty
 import {TargetClient} from '../../shared/http-client.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
 import {runStep, WebDriver} from '../../sessions/manager.ts';
+import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
 
 /**
  * M9 Clean-Room Reproducer Gate — web and API candidates (Harness²-locked). Each attempt: fixture reset (declared
@@ -12,7 +13,7 @@ import {runStep, WebDriver} from '../../sessions/manager.ts';
 async function resetFixture(job: any, signal?: AbortSignal) {
   const reset = job.environment?.config?.fixtures?.resetHttp;
   if (!reset) return false;
-  if (job.environment?.kind !== 'local') throw Error('Fixture reset is only allowed in local environments');
+  if (!isLoopbackKind(job.environment?.kind)) throw Error('Fixture reset is only allowed in local environments');
   const r = await new TargetClient(job.environment.config.origin, job, {signal}).request(reset.method, reset.path, {auth: true, timeoutMs: 15_000});
   if (r.status >= 400) throw Error(`Fixture reset answered HTTP ${r.status}`);
   return true;
