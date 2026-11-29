@@ -20,6 +20,7 @@ export * from './temporal-invariants.ts';
 export * from './golden.ts';
 export * from './ios-build.ts';
 export * from './experiments.ts';
+export * from './experiment-stats.ts';
 export * from './session.ts';
 export * from './locator-cache.ts';
 export * from './flow-v2.ts';
