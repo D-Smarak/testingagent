@@ -4,63 +4,43 @@ import path from 'node:path';
 import tls from 'node:tls';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
-  ADB_TEXT,
-  PERMISSION_GROUPS,
   catalogCoverageItemSchema,
   evaluateTemporalInvariants,
-  formatFeatureContext,
   mobileExploreInputSchema,
   quarantinedTestPayloadSchema,
   type Assertion,
-  type CapturedScreen,
   type CatalogCoverageItem,
   type FlutterExplorerConfig,
-  type MobileBootstrapStep,
   type QuarantinedTestPayload,
   summarizeLatencies,
 } from '../../../../contracts/src/index.ts';
-import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {resolveDeviceProfile} from '../../android/device-profile.ts';
-import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, keyboardState, latestAndroidFrame, parseStatusBarPx, safeShotCropFilter, type Bounds} from '../../android/diagnostics.ts';
+import {flutterErrorCounts, flutterFrameStats, frameStats, latestAndroidFrame} from '../../android/diagnostics.ts';
 import {routesFromLog} from '../../android/flow-outcomes.ts';
-import {FlutterBridge, imeFromSnapshot, type BridgeSnapshot, type BridgeStepSnapshot, type BridgeUiHealth} from '../../android/flutter-bridge.ts';
 import {jobPackage} from '../../android/policy.ts';
 import {availableMemoryBytes} from '../../platform/memory.ts';
-import {evidence, evidenceDir, hashFile, logEvidence, run, state, stepEvent, under} from '../../runtime.ts';
+import {evidenceDir, hashFile, logEvidence, state, under} from '../../runtime.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
 import {apkPackage} from '../install.ts';
 import type {EngineContext} from '../types.ts';
 import {flutterEngineAbis} from './build-artifact.ts';
 import {loadSessionSecrets, type SessionSecretSet} from '../../shared/session-secrets.ts';
 import {redactSecretValuesDeep} from '../../shared/redact.ts';
-import {MobileAiPlanner, buildSetOfMarkImage, resolvePlaceholders, shouldConsultAi, shouldUseSetOfMark, type AiPlannedStep} from './explore-ai.ts';
-import {captureTargetMemorySnapshot, distillExplorationLessons, persistTargetMemoryReflection, sliceTargetMemory} from './memory-reflect.ts';
-import {M7Explore, computeFalsePasses, m7ApplyDisplay, m7RestoreDisplay, parseM7Input, systemOnePlan} from './explore-m7.ts';
-import {runFastCheckWalk, shrinkFailingSteps, type WalkerSnapshot} from './explore-fastcheck.ts';
+import {distillExplorationLessons, persistTargetMemoryReflection} from './memory-reflect.ts';
+import {computeFalsePasses, m7ApplyDisplay, m7RestoreDisplay} from './explore-m7.ts';
+import {shrinkFailingSteps} from './explore-fastcheck.ts';
 import {
-  ScreenGraph,
-  abstractStateHash,
   classifyCatalogRoute,
   compileReplayYaml,
   extractBridgeActions,
-  extractPlatformActions,
   materializeRoutePattern,
   minimizeTrace,
   normalizeRoute,
-  pullToRefreshCoords,
   routePatternMatches,
-  type DoubledLabelFinding,
-  type ExploreAction,
-  type ExploreStepAction,
   type ExploreStepRecord,
-  type PlatformNode,
-  type ScreenSize,
-  type SmallTouchTargetFinding,
-  type UnlabeledInteractiveFinding,
 } from './explore-graph.ts';
 import {
-  DecisionCardCollector,
   attributeFlutterExceptions,
   collectCorrelatedApiTraffic,
   detectSilentApiFailures,
@@ -69,22 +49,17 @@ import {
   loadLiveApiCatalog,
   oracleFindingsToAssertions,
   runDeclarativeOracles,
-  type StepTimingRecord,
-  type UiHealthSnapshotEntry,
-  type VisitedRouteSnapshot,
 } from './explore-oracles.ts';
 import {flutterTarget} from './matrix.ts';
 import {runMobileMissions, type EntryRecipe, type MissionOutcome} from './explore-missions.ts';
 import {runFaultUxPass, type FaultUxReport} from './fault-ux.ts';
 import {compileFlutterIntegrationTest} from './promotion.ts';
-import {abstractActionKey, ActionValueLearner, LearnStore, stepReward} from './explore-learn.ts';
-import {classifyCrash, isAppCrashKind} from './crash-classifier.ts';
-import {exploreRunStatus, shotRoute, stepsToScreen} from './explore-report.ts';
+import {exploreRunStatus, stepsToScreen} from './explore-report.ts';
 import {adaptabilityCandidateRoutes} from './explore-passes.ts';
+import {resolveExplorerProfile, resolvePlugins} from './explore-driver.ts';
+import {AndroidExploreDriver} from './explore-driver-android.ts';
+import {createExploreSession, runExploreLoop} from './explore-core.ts';
 
-const decodeXml = (text: string) => text.replace(/&(amp|quot|apos|lt|gt);/g, (_, name) =>
-  ({amp: '&', quot: '"', apos: "'", lt: '<', gt: '>'})[name as 'amp']);
-const intersects = (a: Bounds, b: Bounds) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const slug = (s: string) => s.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'root';
 
 function loopbackCertificate(origin: URL) {
@@ -124,61 +99,6 @@ async function resolveVerifiedApk(job: any, target: ReturnType<typeof flutterTar
     throw Error('Local APK identity or HTTPS certificate changed');
   }
   return {apk, url, identity};
-}
-
-/** Display size for action geometry, plus the real status bar height (X0.2) for the physical-device screenshot crop. */
-async function readDisplaySize(broker: DeviceBroker): Promise<{screen: ScreenSize; statusBarPx?: number}> {
-  const r = await broker.adb(['shell', 'dumpsys', 'window', 'displays'], {timeout: 5000}).catch(() => undefined);
-  const out = r?.stdout ?? '';
-  const m = /\bcur=(\d+)x(\d+)\b/.exec(out) ?? /\binit=(\d+)x(\d+)\b/.exec(out);
-  const width = m ? Number(m[1]) : 720;
-  const height = m ? Number(m[2]) : 1280;
-  return {screen: {width: width > 100 ? width : 720, height: height > 100 ? height : 1280}, statusBarPx: parseStatusBarPx(out)};
-}
-
-async function readPlatformNodes(broker: DeviceBroker, signal?: AbortSignal, attempts = 3): Promise<PlatformNode[]> {
-  let xml = '';
-  for (let i = 0; i < attempts; i++) {
-    const dump = await broker.adb(['shell', '-tt', 'uiautomator', 'dump', '/dev/tty'], {timeout: 12000}).catch(() => undefined);
-    if (dump?.code === 0 && dump.stdout.includes('</hierarchy>')) { xml = dump.stdout; break; }
-    if (i + 1 < attempts) await delay(500 * (i + 1), undefined, {signal});
-  }
-  if (!xml) return [];
-  return [...xml.matchAll(/<node\s+([^>]+)>/g)].flatMap(([, source]) => {
-    const attrs = Object.fromEntries([...source.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decodeXml(value)]));
-    const box = bounds(attrs.bounds ?? '');
-    return box && attrs.package === broker.pkg ? [{
-      box,
-      labels: [attrs.text, attrs['content-desc'], attrs.hint].filter(Boolean),
-      id: attrs['resource-id'],
-      className: attrs.class,
-      focused: attrs.focused === 'true',
-    }] : [];
-  });
-}
-
-/**
- * Capture screenshot safely: directly on TestingAgent-owned emulators; on physical devices crop the top status bar
- * (its real height when the display reports it, else a fail-safe 8%) so owner notifications are never persisted.
- */
-async function captureSafeShot(broker: DeviceBroker, dir: string, name: string, isEmulator: boolean, crop: {screen: ScreenSize; statusBarPx?: number}, signal?: AbortSignal) {
-  const safeName = name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
-  if (isEmulator) return androidCapture(broker, dir, safeName).catch(() => undefined);
-  const rawName = 'raw-' + safeName;
-  const raw = await androidCapture(broker, dir, rawName).catch(() => undefined);
-  if (!raw?.path) return undefined;
-  const cropped = path.join(dir, safeName);
-  try {
-    const r = await run('ffmpeg', ['-y', '-i', raw.path, '-vf', safeShotCropFilter(crop.screen, crop.statusBarPx), cropped], {timeout: 10_000, signal});
-    fs.rmSync(raw.path, {force: true});
-    if (r.code === 0 && fs.existsSync(cropped)) return await evidence(cropped, 'image/png');
-    fs.rmSync(cropped, {force: true});
-    return undefined;
-  } catch {
-    fs.rmSync(raw.path, {force: true});
-    fs.rmSync(cropped, {force: true});
-    return undefined;
-  }
 }
 
 function defaultExplorerConfig(): FlutterExplorerConfig {
@@ -248,31 +168,24 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
   }
 
   const broker = new DeviceBroker(job.device_id, pkg, ctx.guard, signal, input.adbTransport ? {transport: input.adbTransport} : {});
-  /** M9 observation latency + RPC accounting (A/B: batched stepSnapshot vs legacy serial calls). */
-  const observeStats = {samples: [] as number[], rpc: 0, batched: 0, imeFromBridge: 0};
-  /** Keyboard state from the latest observation (bridge-sourced when available), reused by post-action checks. */
-  let lastIme: {shown: boolean; frame?: Bounds} | undefined;
-  await deviceReady(broker);
+  // X0.3: every device command goes through the Android ExploreDriver (DeviceBroker + FlutterBridge).
+  const driver = new AndroidExploreDriver(broker, {pkg, observeMode: input.observeMode, isEmulator, denyRegex, deepLinks: target.deepLinks, signal});
+  // X0.1: `m9-baseline` (default) keeps the frozen behaviour; `w10` enables the registered plug-ins.
+  const profile = resolveExplorerProfile(input, cfg);
+  await driver.ready();
 
   const port = Number(verified.url.port || 443);
   const portSpec = 'tcp:' + port;
-  const mappings = await broker.adb(['reverse', '--list']);
+  const mappings = await driver.reverseList();
   if (mappings.code) throw Error('Could not inspect Android reverse mappings');
   const existingReverse = mappings.stdout.trim().split('\n').map(l => l.trim().split(/\s+/)).find(p => p.at(-2) === portSpec);
   if (existingReverse && existingReverse.at(-1) !== portSpec) throw Error('Android loopback port is already mapped');
-  if (!existingReverse && (await broker.adb(['reverse', '--no-rebind', portSpec, portSpec])).code) {
+  if (!existingReverse && (await driver.reverseAdd(portSpec)).code) {
     throw Error('Could not forward the local target HTTPS port');
   }
 
-  let bridge: FlutterBridge | undefined;
   const capturedEvidence: Awaited<ReturnType<typeof logEvidence>>[] = [];
   const memStartMiB = Math.round(availableMemoryBytes() / 1024 / 1024);
-  let memMinMiB = memStartMiB;
-  const sampleMem = () => {
-    const cur = Math.round(availableMemoryBytes() / 1024 / 1024);
-    if (Number.isFinite(cur) && cur > 0 && cur < memMinMiB) memMinMiB = cur;
-    return cur;
-  };
 
   // M7: persona × AVD-only display matrix (hard-blocked on physical phones by DeviceBroker; the persona still runs).
   let m7Display = await m7ApplyDisplay(broker, job.id, job.input, input.persona);
@@ -282,7 +195,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     // M7: restore display overrides before reporting, so the run record carries the restore readback.
     m7Display = await m7RestoreDisplay(broker, m7Display);
     if (result.details) (result.details as any).displayOverrides = m7Display;
-    if (result.status !== 'passed' && await deviceGone(broker)) {
+    if (result.status !== 'passed' && await driver.gone()) {
       return {
         status: 'blocked' as const,
         summary: 'Android device disconnected during mobile exploration; no app outcome recorded',
@@ -294,8 +207,8 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
   } finally {
     m7Display = await m7RestoreDisplay(broker, m7Display);
     const mayCleanUp = !signal?.aborted && (!ctx.guard || ctx.guard.valid());
-    await bridge?.close({removeForward: mayCleanUp});
-    if (mayCleanUp && !existingReverse) await broker.adb(['reverse', '--remove', portSpec]).catch(() => undefined);
+    await driver.close({removeForward: mayCleanUp});
+    if (mayCleanUp && !existingReverse) await driver.reverseRemove(portSpec).catch(() => undefined);
   }
 
   async function executeExploration() {
@@ -306,7 +219,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     // Install verified APK (ARM64 translation flag on x86_64 emulators; plain install on physical phones).
     const engineAbis = flutterEngineAbis(verified.apk);
     const forceArm = isEmulator && engineAbis.includes('arm64-v8a') && !engineAbis.includes('x86_64');
-    const install = await broker.adb(['install', '-r', ...(forceArm ? ['--abi', 'arm64-v8a'] : []), verified.apk], {timeout: 180_000});
+    const install = await driver.install(verified.apk, forceArm);
     if (install.code) {
       const reason = (install.stdout + install.stderr).match(/\bINSTALL_[A-Z0-9_]+\b/)?.[0];
       throw Error('Could not install verified local APK' + (reason ? ` (${reason})` : ''));
@@ -315,8 +228,10 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     const resolvedProfile = await resolveDeviceProfile(broker);
     // M7: display-override runs get their own incident bucket (Tier 1 `profile@scale` convention), never merging with normal runs.
     const deviceProfile = resolvedProfile.id + (m7Display.status === 'applied' ? m7Display.variant : '');
-    const display = await readDisplaySize(broker);
-    const screen = display.screen;
+    const display = await driver.readDisplay();
+    // X0.1: only the `w10` profile lets the real status bar bound tap targets; `m9-baseline` keeps the fixed 3% band.
+    if (profile === 'w10' && display.statusBarPx) driver.screen = {...display.screen, statusBarPx: display.statusBarPx};
+    const screen = driver.screen;
 
     // Load live OpenAPI catalog read-only once so correlated API coverage uses exact operation templates.
     const {ops: liveOps, apiTarget} = await loadLiveApiCatalog(job, input.apiTargetId, signal);
@@ -333,877 +248,39 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
 
     // Clean state + runtime permissions + initial launch.
     if (input.clearState) {
-      if ((await broker.adb(['shell', 'pm', 'clear', pkg])).code) throw Error('Could not clear the granted package');
+      if ((await driver.clearPackage()).code) throw Error('Could not clear the granted package');
     }
     const effectivePermissions = {...(cfg.permissions ?? {}), ...(input.permissions ?? {})};
-    if (Object.keys(effectivePermissions).length) {
-      for (const [group, permState] of Object.entries(effectivePermissions)) {
-        for (const name of PERMISSION_GROUPS[group] ?? []) {
-          await broker.setPermission('android.permission.' + name, permState === 'allow');
-        }
-      }
-    }
+    if (Object.keys(effectivePermissions).length) await driver.applyPermissions(effectivePermissions);
 
-    const deviceSince = Number((await broker.adb(['shell', 'date', '+%s'])).stdout.trim()) || Math.floor(Date.now() / 1000);
-    const uptime = await broker.adb(['shell', 'dumpsys', 'gfxinfo', pkg, 'framestats']).catch(() => ({stdout: ''}));
+    const deviceSince = (await driver.deviceEpochSec({tolerant: false})) || Math.floor(Date.now() / 1000);
+    const uptime = await driver.gfxFramestats();
     const sinceIso = new Date(Date.now() - 2000).toISOString();
 
-    const pids = new Set<string>();
-    let currentPid: string | undefined;
-    const refreshPids = async () => {
-      const res = await broker.adb(['shell', 'pidof', pkg], {timeout: 5000}).catch(() => undefined);
-      const list = (res?.stdout ?? '').trim().split(/\s+/).filter(p => /^\d+$/.test(p));
-      for (const p of list) pids.add(p);
-      currentPid = list.at(-1);
-      return currentPid;
-    };
+    await driver.launchAndWait(true);
 
-    const waitForForeground = async (ms = 10_000) => {
-      const end = Date.now() + ms;
-      for (;;) {
-        try { await broker.assertForeground(); return true; }
-        catch (err: any) {
-          if (!err?.policyBlocked || Date.now() >= end) return false;
-          await delay(300, undefined, {signal});
-        }
-      }
-    };
-
-    const ensureBridge = async (timeoutMs = 15_000): Promise<FlutterBridge | undefined> => {
-      const pid = await refreshPids();
-      if (!pid) return undefined;
-      if (bridge) {
-        // M9 batched mode: an open VM-service socket is enough; a failing stepSnapshot reconnects below.
-        if (input.observeMode === 'batched' && bridge.connected()) return bridge;
-        try {
-          await bridge.route();
-          return bridge;
-        } catch {
-          await bridge.close().catch(() => undefined);
-          bridge = undefined;
-        }
-      }
-      const end = Date.now() + timeoutMs;
-      while (Date.now() < end) {
-        const log = await broker.adb(['logcat', '--pid=' + pid, '-d', '-s', 'flutter:V'], {timeout: 6000}).catch(() => undefined);
-        const candidate = new FlutterBridge(broker, signal);
-        if (input.observeMode === 'legacy') candidate.observeForegroundTtlMs = 0;
-        try {
-          bridge = await candidate.connect(log?.stdout ?? '', 8000);
-          return bridge;
-        } catch {
-          await candidate.close().catch(() => undefined);
-          await delay(900, undefined, {signal});
-        }
-      }
-      return undefined;
-    };
-
-    const launchAndWait = async (forceRestart = false) => {
-      await bridge?.close().catch(() => undefined);
-      bridge = undefined;
-      if (forceRestart) {
-        await broker.adb(['shell', 'am', 'force-stop', pkg]).catch(() => undefined);
-        await delay(400, undefined, {signal});
-      }
-      await broker.launch({clearTask: forceRestart});
-      const fg = await waitForForeground(16_000);
-      if (!fg) throw Error('Granted app did not reach foreground after launch');
-      await delay(1500, undefined, {signal});
-      await refreshPids();
-      await ensureBridge(16_000);
-    };
-
-    await launchAndWait(true);
-    let stopExploration = false;
-
-    const graph = new ScreenGraph();
-    // C6 reward learner (opt-in): shared with the iOS companion explorer; persisted per target and platform.
-    const learnStore = cfg.learning ? new LearnStore(path.join(state, 'learn', `${String(target.id ?? 'target').replace(/[^A-Za-z0-9_-]/g, '_')}-android.json`)) : undefined;
-    const learner = learnStore ? new ActionValueLearner(learnStore) : undefined;
-    const trace: ExploreStepRecord[] = [];
-    const visitedRoutes = new Map<string, VisitedRouteSnapshot>();
-    const decisionCards = new DecisionCardCollector();
-    const stepAssertions: Assertion[] = [];
-    const stepDefectKeys = new Set<string>();
-    const triedLinks = new Set<string>();
-    const shots: Awaited<ReturnType<typeof androidCapture>>[] = [];
-    const capturedScreens: CapturedScreen[] = [];
-    const uiHealthSnapshots: UiHealthSnapshotEntry[] = [];
-    const uiHealthAuditedStates = new Set<string>();
-    const stepTimings: StepTimingRecord[] = [];
-    let activeDisplayMode = m7Display.status === 'applied' ? m7Display.variant.replace(/^@/, '') : '1x-light';
-    let shotsTaken = 0;
-    const maxShots = 14;
-    /** X0.2: the route on display at the last observation (screenshots without route metadata pair with it). */
-    let lastObservedScreenRoute: string | undefined;
-    /** X0.2: routes the app entered with a go_router `extra` argument object (never jumped to by a plain `go`). */
-    const routesWithArgs = new Set<string>();
-    let bridgeSnapshots = 0;
-    let platformFallbacks = 0;
-    let smallTouchTargetsSeen = 0;
-    let unlabeledInteractiveMax = 0;
-    let doubledLabelsSeen = 0;
-    let occludedByImeSkipped = 0;
-    let foregroundRecoveries = 0;
-    let appCrashes = 0;
-
-    type RouteAccessibilityBucket = {
-      route: string;
-      smallTouchTargets: Map<string, SmallTouchTargetFinding>;
-      unlabeledButtons: Map<string, UnlabeledInteractiveFinding>;
-      doubledLabels: Map<string, DoubledLabelFinding>;
-    };
-    const accessibilityByRoute = new Map<string, RouteAccessibilityBucket>();
-    const recordAccessibility = (
-      route: string,
-      extracted: {
-        smallTouchTargets: SmallTouchTargetFinding[];
-        unlabeledButtons: UnlabeledInteractiveFinding[];
-        doubledLabels: DoubledLabelFinding[];
-      },
-    ) => {
-      const norm = normalizeRoute(route);
-      let bucket = accessibilityByRoute.get(norm);
-      if (!bucket) {
-        bucket = {route: norm, smallTouchTargets: new Map(), unlabeledButtons: new Map(), doubledLabels: new Map()};
-        accessibilityByRoute.set(norm, bucket);
-      }
-      for (const s of extracted.smallTouchTargets) {
-        bucket.smallTouchTargets.set(`${s.label}|${s.widthDp}x${s.heightDp}`, s);
-      }
-      for (const u of extracted.unlabeledButtons) {
-        bucket.unlabeledButtons.set(`${u.kind}|${Math.round(u.center[0] / 8)}|${Math.round(u.center[1] / 8)}`, u);
-      }
-      for (const d of extracted.doubledLabels) {
-        bucket.doubledLabels.set(d.label.toLowerCase(), d);
-      }
-      doubledLabelsSeen = Math.max(doubledLabelsSeen, extracted.doubledLabels.length);
-    };
-
-    const addStepDefect = (defectClass: string, severity: 'P0' | 'P1' | 'P2' | 'P3', route: string, signature: string, title: string, shotName?: string) => {
-      const key = `${defectClass}|${route}|${signature}`;
-      if (stepDefectKeys.has(key)) return;
-      stepDefectKeys.add(key);
-      stepAssertions.push({
-        probe: {surface: 'android', location: route, deviceProfile, defectClass},
-        status: 'failed',
-        severity,
-        signature,
-        title: title.slice(0, 240),
-        ...(shotName ? {evidenceRefs: [shotName]} : {}),
-      });
-    };
-
-    const maybeSnap = async (
-      label: string,
-      force = false,
-      meta?: {route?: string; stateId?: string; imeShown?: boolean; displayMode?: string},
-    ): Promise<string | undefined> => {
-      if (!force && shotsTaken >= maxShots) return undefined;
-      if (shotsTaken >= maxShots + 10) return undefined;
-      const name = `shot-${deviceProfile}-${slug(label)}-${shotsTaken + 1}.png`;
-      const shot = await captureSafeShot(broker, dir, name, isEmulator, display, signal);
-      if (!shot) return undefined;
-      shots.push(shot);
-      shotsTaken++;
-      capturedScreens.push({
-        artifactName: shot.name,
-        route: shotRoute(label, meta?.route, lastObservedScreenRoute),
-        ...(meta?.stateId ? {stateId: meta.stateId} : {}),
-        deviceProfile,
-        imeShown: Boolean(meta?.imeShown),
-        displayMode: meta?.displayMode ?? activeDisplayMode,
-      });
-      return shot.name;
-    };
-
-    const observe = async (): Promise<WalkerSnapshot & {rawLabels: string[]}> => {
-      sampleMem();
-      // Recover foreground if a previous action left the app (never interact with non-granted packages).
-      const inFg = await waitForForeground(2500);
-      if (!inFg) {
-        foregroundRecoveries++;
-        await launchAndWait(true);
-      }
-      // M9: in batched mode the keyboard state comes from the app's own stepSnapshot (viewInsets); `dumpsys input_method`
-      // (measured 4.4 s / 670 KB per call on Android 15) is only the fallback for APKs that do not report it.
-      const b = await ensureBridge(4000);
-      let prefetched: BridgeStepSnapshot | undefined;
-      if (b && input.observeMode === 'batched') prefetched = await b.stepSnapshot({uiHealth: true}).catch(() => undefined);
-      const ime: {shown: boolean; frame?: Bounds} = imeFromSnapshot(prefetched) ?? await keyboardState(broker).catch(() => ({shown: false, frame: undefined}));
-      if (prefetched?.ime) observeStats.imeFromBridge++;
-      lastIme = ime;
-      const imeFrame = ime.shown ? ime.frame : undefined;
-      let route = '/unknown';
-      let actions: ExploreAction[] = [];
-      let rawLabels: string[] = [];
-
-      let batchedHealth: BridgeUiHealth | undefined;
-      if (b) {
-        try {
-          const observeStartedAt = performance.now();
-          let snap: BridgeSnapshot;
-          if (input.observeMode === 'batched') {
-            const step = prefetched ?? await b.stepSnapshot({uiHealth: true});
-            snap = step;
-            batchedHealth = step.uiHealth;
-            observeStats.batched += step.via === 'batched' ? 1 : 0;
-            observeStats.rpc += step.rpcCount;
-          } else {
-            snap = await b.semantics();
-            observeStats.rpc += 1;
-          }
-          observeStats.samples.push(Math.round(performance.now() - observeStartedAt));
-          bridgeSnapshots++;
-          route = normalizeRoute(snap.route);
-          if (snap.routeHasExtra === true) routesWithArgs.add(route);
-          const extracted = extractBridgeActions(snap, screen, denyRegex, imeFrame);
-          actions = extracted.actions;
-          smallTouchTargetsSeen = Math.max(smallTouchTargetsSeen, extracted.smallTouchTargets.length);
-          unlabeledInteractiveMax = Math.max(unlabeledInteractiveMax, extracted.unlabeledInteractive);
-          occludedByImeSkipped += extracted.occludedByImeCount;
-          recordAccessibility(route, extracted);
-          rawLabels = (snap.nodes ?? []).flatMap(n => [n.label, n.hint, n.obscured ? '' : (n.value ?? '')]).filter(Boolean);
-        } catch {
-          await b.close().catch(() => undefined);
-          bridge = undefined;
-        }
-      }
-      if (!actions.length) {
-        const pNodes = await readPlatformNodes(broker, signal, 2);
-        if (pNodes.length) {
-          platformFallbacks++;
-          actions = extractPlatformActions(pNodes, screen, denyRegex, imeFrame);
-          rawLabels = pNodes.flatMap(n => n.labels).filter(Boolean);
-        }
-        if (route === '/unknown' && currentPid) {
-          const log = await broker.adb(['logcat', '--pid=' + currentPid, '-d', '-s', 'flutter:V'], {timeout: 5000}).catch(() => undefined);
-          const logged = routesFromLog(log?.stdout ?? '');
-          if (logged.length) route = normalizeRoute(logged.at(-1));
-        }
-      }
-
-      const {stateId} = abstractStateHash(route, actions, ime.shown, screen.height);
-      lastObservedScreenRoute = route;
-      const {isNewRoute, node} = graph.observe(route, stateId, actions, ime.shown, trace.length);
-      if (isNewRoute && !node.screenshotRef) {
-        node.screenshotRef = await maybeSnap(route, false, {route, stateId, imeShown: ime.shown, displayMode: activeDisplayMode});
-      }
-      // M6: Capture deterministic in-app render-tree health on each new (route, stateId, displayMode)
-      // and re-check after >=5s whenever active spinners are detected.
-      const healthKey = `${route}|${stateId}|${activeDisplayMode}`;
-      if (b && !uiHealthAuditedStates.has(healthKey)) {
-        uiHealthAuditedStates.add(healthKey);
-        const health = batchedHealth ?? await b.uiHealth().catch(() => undefined);
-        if (health) {
-          const firstAtMs = Date.now();
-          const shotRef = node.screenshotRef ?? (health.rawErrorTexts.count > 0 || health.brokenImages.count > 0 || health.errorScreen
-            ? await maybeSnap(`health-${route}`, true, {route, stateId, imeShown: ime.shown, displayMode: activeDisplayMode})
-            : undefined);
-          uiHealthSnapshots.push({route, stateId, atMs: firstAtMs, displayMode: activeDisplayMode, health, screenshotRef: shotRef});
-          if (health.activeSpinners.count > 0 && Date.now() + 5500 < deadline) {
-            await delay(5100, undefined, {signal}).catch(() => undefined);
-            const secondHealth = await b.uiHealth().catch(() => undefined);
-            if (secondHealth) {
-              const stuckShot = secondHealth.activeSpinners.count > 0
-                ? (shotRef ?? await maybeSnap(`stuck-loader-${route}`, true, {route, stateId, imeShown: ime.shown, displayMode: activeDisplayMode}))
-                : shotRef;
-              uiHealthSnapshots.push({route, stateId, atMs: Date.now(), displayMode: activeDisplayMode, health: secondHealth, screenshotRef: stuckShot});
-            }
-          }
-        }
-      }
-      if (!visitedRoutes.has(route) || rawLabels.length > (visitedRoutes.get(route)?.labels.length ?? 0)) {
-        visitedRoutes.set(route, {
-          route,
-          stateId,
-          labels: [...new Set(rawLabels)].slice(0, 200),
-          screenshotRef: node.screenshotRef,
-          stepIndex: Math.max(0, trace.length - 1),
-        });
-      }
-      return {route, stateId, imeShown: ime.shown, actions, rawLabels};
-    };
-
-    const performAction = async (
-      action: ExploreStepAction,
-      source: ExploreStepRecord['source'],
-      reason: string,
-      before: WalkerSnapshot & {rawLabels?: string[]},
-    ): Promise<{after: WalkerSnapshot & {rawLabels: string[]}; changed: boolean; defects: string[]; stop?: boolean}> => {
-      const stepStartedAtMs = Date.now();
-      const defects: string[] = [];
-      let inputVia: 'adb' | 'bridge' | undefined;
-      let inputAccepted: boolean | undefined;
-      let foregroundLost = false;
-      const pidBefore = await refreshPids();
-
-      const safeSwipe = async (direction: 'DOWN' | 'UP') => {
-        // Swipe geometry only needs the current IME band; the bridge reports it in one RPC (dumpsys is the fallback).
-        const fresh = input.observeMode === 'batched' && bridge?.connected() ? imeFromSnapshot(await bridge.stepSnapshot({uiHealth: false}).catch(() => undefined)) : undefined;
-        const ime = fresh ?? await keyboardState(broker).catch(() => ({shown: false, frame: undefined}));
-        const top = Math.round(screen.height * 0.25);
-        const bottomLimit = ime.frame ? Math.min(screen.height * 0.76, ime.frame.top - 24) : Math.round(screen.height * 0.76);
-        const bottom = Math.max(top + 80, Math.round(bottomLimit));
-        const x = Math.round(screen.width / 2);
-        const [y1, y2] = direction === 'UP' ? [top, bottom] : [bottom, top];
-        await broker.adb(['shell', 'input', 'swipe', ...[x, y1, x, y2].map(String), '350']);
-      };
-
-      const checkKeyboardOcclusion = async (route: string) => {
-        const ime = await keyboardState(broker).catch(() => ({shown: false, frame: undefined}));
-        if (!ime.shown || !ime.frame) return ime.shown;
-        await delay(450, undefined, {signal});
-        const pNodes = await readPlatformNodes(broker, signal, 2);
-        const focused = pNodes.find(n => n.focused && n.className === 'android.widget.EditText');
-        const settledIme = await keyboardState(broker).catch(() => ime);
-        if (focused && settledIme.shown && settledIme.frame && intersects(focused.box, settledIme.frame)) {
-          const shot = await maybeSnap(`occlusion-${route}`, true, {route, imeShown: true});
-          defects.push('keyboard-occlusion');
-          addStepDefect('keyboard-occlusion', 'P2', route, `focused-field-occluded:${route}`, `Focused text field is occluded by keyboard on ${route}`, shot);
-        }
-        return settledIme.shown;
-      };
-
-      let kbShown: boolean | undefined;
-      try {
-        if (action.kind === 'tap') {
-          await broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
-          await delay(750, undefined, {signal});
-          const targetNode = before.actions.find(a => a.id === action.actionId);
-          if (targetNode?.kind === 'textField') kbShown = await checkKeyboardOcclusion(before.route);
-        } else if (action.kind === 'double-tap') {
-          await broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
-          await delay(120, undefined, {signal});
-          await broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]).catch(() => undefined);
-          await delay(800, undefined, {signal});
-        } else if (action.kind === 'long-press') {
-          const [cx, cy] = action.center;
-          await broker.adb(['shell', 'input', 'swipe', String(cx), String(cy), String(cx), String(cy), '750']);
-          await delay(800, undefined, {signal});
-        } else if (action.kind === 'type') {
-          await broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
-          await delay(500, undefined, {signal});
-          kbShown = await checkKeyboardOcclusion(before.route);
-          if (ADB_TEXT.test(action.text)) {
-            await broker.inputText(action.text);
-            inputVia = 'adb';
-            inputAccepted = true;
-          } else {
-            const b = await ensureBridge(6000);
-            if (b) {
-              const entered = await b.enterText(action.text);
-              inputVia = 'bridge';
-              inputAccepted = entered.entered ? entered.accepted : false;
-              // Record an Owner Decision Card when Nepali Devanagari digits are rejected by a field formatter.
-              if (/[\u0966-\u096f]/.test(action.text) && entered.entered && entered.accepted === false) {
-                const shot = await maybeSnap(`nepali-digits-${before.route}`, true, {route: before.route, stateId: before.stateId});
-                defects.push('nepali-numeral-rejected');
-                addStepDefect(
-                  'nepali-numeral-rejected', 'P2', before.route,
-                  `nepali-digits-rejected:${action.label}`,
-                  `Field "${action.label}" on ${before.route} rejected Nepali Devanagari numerals (${action.text})`,
-                  shot,
-                );
-              }
-            }
-          }
-          await delay(550, undefined, {signal});
-        } else if (action.kind === 'scroll') {
-          await safeSwipe(action.direction);
-          await delay(650, undefined, {signal});
-        } else if (action.kind === 'swipe') {
-          const y = Math.round(screen.height * 0.52);
-          const leftX = Math.round(screen.width * 0.16);
-          const rightX = Math.round(screen.width * 0.84);
-          const [x1, x2] = action.direction === 'LEFT' ? [rightX, leftX] : [leftX, rightX];
-          await broker.adb(['shell', 'input', 'swipe', String(x1), String(y), String(x2), String(y), '350']);
-          await delay(650, undefined, {signal});
-        } else if (action.kind === 'pull-to-refresh') {
-          const ptr = pullToRefreshCoords(screen);
-          await broker.adb(['shell', 'input', 'swipe', String(ptr.x), String(ptr.y1), String(ptr.x), String(ptr.y2), ptr.durationMs]);
-          await delay(1100, undefined, {signal});
-        } else if (action.kind === 'ime-submit') {
-          const keycode = action.key === 'SEARCH' ? 'KEYCODE_SEARCH' : 'KEYCODE_ENTER';
-          await broker.adb(['shell', 'input', 'keyevent', keycode]).catch(() => undefined);
-          await delay(750, undefined, {signal});
-        } else if (action.kind === 'back') {
-          const count = Math.min(2, Math.max(1, action.count ?? 1));
-          for (let i = 0; i < count; i++) {
-            await broker.adb(['shell', 'input', 'keyevent', 'KEYCODE_BACK']).catch(() => undefined);
-            if (i + 1 < count) await delay(180, undefined, {signal});
-          }
-          await delay(700, undefined, {signal});
-        } else if (action.kind === 'hide-keyboard') {
-          const ime = await keyboardState(broker).catch(() => ({shown: false}));
-          if (ime.shown) {
-            await broker.adb(['shell', 'input', 'keyevent', 'KEYCODE_BACK']).catch(() => undefined);
-            await delay(500, undefined, {signal});
-          }
-        } else if (action.kind === 'open-link') {
-          const parsedUrl = new URL(action.url);
-          const scheme = parsedUrl.protocol.slice(0, -1);
-          if (target.deepLinks.schemes.includes(scheme) && (!parsedUrl.hostname || target.deepLinks.hosts.includes(parsedUrl.hostname))) {
-            await broker.adb(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', action.url, '-p', pkg]);
-            await delay(1400, undefined, {signal});
-          }
-        } else if (action.kind === 'relaunch') {
-          await launchAndWait();
-        }
-      } catch (err: any) {
-        if (err?.policyBlocked) {
-          foregroundLost = true;
-        } else if (await deviceGone(broker)) {
-          throw err;
-        }
-      }
-
-      // Check whether the app crashed (PID vanished) or lost foreground.
-      const pidAfter = await refreshPids();
-      if (pidBefore && (!pidAfter || pidAfter !== pidBefore) && action.kind !== 'relaunch') {
-        // No `-s` tag filter: native crashes log under `libc`/`DEBUG` (crash buffer, included in the default
-        // main,system,crash buffers). Bounded by pid scope, a tail count and the timeout.
-        const crashLog = await broker.adb(['logcat', '--pid=' + pidBefore, '-d', '-t', '2000'], {timeout: 5000}).catch(() => undefined);
-        // Only call an unexplained death a defect when the device answered the log read (not an adb hiccup).
-        const crash = classifyCrash({logcat: crashLog?.stdout ?? '', packageName: pkg, pid: pidBefore, processDied: crashLog?.code === 0});
-        const crashSignature = `${action.kind}-${'label' in action ? action.label : before.route}`;
-        if (isAppCrashKind(crash.kind)) {
-          appCrashes++;
-          defects.push('app-crash');
-          addStepDefect('app-crash', 'P1', before.route, `crash-after-${crashSignature}`, `App crashed after ${action.kind} on ${before.route}: ${crash.reason}`);
-        } else if (crash.kind === 'anr') {
-          defects.push('app-anr');
-          addStepDefect('app-anr', 'P1', before.route, `anr-after-${crashSignature}`, `App not responding after ${action.kind} on ${before.route}: ${crash.reason}`);
-        } else if (crash.kind === 'process-death-unknown') {
-          defects.push('app-process-death');
-          addStepDefect('app-process-death', 'P2', before.route, `process-death-after-${crashSignature}`, `App process died after ${action.kind} on ${before.route} with no crash or ANR in logcat`);
-        }
-      }
-
-      if (!(await waitForForeground(1500))) {
-        foregroundLost = true;
-        foregroundRecoveries++;
-        let recovered = false;
-        for (let attempt = 0; attempt < 2 && !recovered; attempt++) {
-          try {
-            await launchAndWait(true);
-            recovered = true;
-          } catch (err) {
-            if (await deviceGone(broker)) throw err;
-            if (attempt === 0) await delay(1500, undefined, {signal});
-          }
-        }
-        if (!recovered) {
-          stopExploration = true;
-          return {after: {...before, rawLabels: []}, changed: false, defects, stop: true};
-        }
-      }
-
-      const after = await observe();
-      const changed = after.route !== before.route || after.stateId !== before.stateId || after.imeShown !== before.imeShown;
-      const actionKey = 'actionId' in action
-        ? (before.actions.find(a => a.id === action.actionId)?.controlKey ?? `${action.kind}:${action.label}`)
-        : action.kind === 'scroll' ? `scroll:${action.direction}` : action.kind;
-      const label = 'label' in action ? action.label : action.kind === 'open-link' ? action.url : action.kind;
-
-      const stepEndedAtMs = Date.now();
-      const actionLabel = 'label' in action ? action.label : action.kind === 'open-link' ? action.url : action.kind;
-      stepTimings.push({
-        stepIndex: trace.length + 1,
-        route: before.route,
-        stateId: before.stateId,
-        actionKind: action.kind,
-        actionLabel,
-        startedAtMs: stepStartedAtMs,
-        endedAtMs: stepEndedAtMs,
-        changed,
-        beforeLabels: before.rawLabels ?? [],
-        afterLabels: after.rawLabels ?? [],
-        screenshotRef: graph.states.get(before.stateId)?.screenshotRef,
-      });
-
-      graph.recordTransition(before.stateId, after.stateId, before.route, actionKey, label, action.kind, changed, trace.length);
-      trace.push({
-        step: trace.length + 1,
-        at: new Date().toISOString(),
-        source,
-        fromRoute: before.route,
-        fromState: before.stateId,
-        action: action.kind === 'type' && action.isSecret
-          ? {...action, text: '[REDACTED]', redactedText: '[REDACTED]'}
-          : action,
-        toRoute: after.route,
-        toState: after.stateId,
-        changed,
-        reason: reason.slice(0, 220),
-        inputVia,
-        inputAccepted,
-        keyboardShown: kbShown ?? after.imeShown,
-        foregroundLost: foregroundLost || undefined,
-        defects: defects.length ? defects : undefined,
-      });
-      // M9: live per-step progress over SSE (fire-and-forget; never blocks or fails the step).
-      stepEvent(job, {index: trace.length - 1, phase: 'explore', route: after.route, source: String(source).slice(0, 40),
-        action: `${action.kind}${'label' in action && action.label ? ' ' + String(action.label).slice(0, 120) : ''}`,
-        latencyMs: Date.now() - stepStartedAtMs, ...(defects.length ? {defects: defects.slice(0, 5)} : {})});
-
-      return {after, changed, defects};
-    };
-
-    // Optional declarative auth / onboarding bootstrap (identical across all 3 pilot arms when authenticate=true).
-    const runBootstrap = async (steps: MobileBootstrapStep[]) => {
-      let cur = await observe();
-      for (const bstep of steps) {
-        if (Date.now() >= deadline) break;
-        signal?.throwIfAborted();
-        if (bstep.kind === 'waitRoute') {
-          const end = Date.now() + bstep.timeoutMs;
-          while (cur.route !== bstep.route && !cur.route.startsWith(bstep.route) && Date.now() < end) {
-            await delay(600, undefined, {signal});
-            cur = await observe();
-          }
-          continue;
-        }
-        if (bstep.kind === 'scroll') {
-          cur = (await performAction({kind: 'scroll', direction: bstep.direction}, 'bootstrap', 'Auth bootstrap scroll', cur)).after;
-          if (bstep.waitMs) await delay(bstep.waitMs, undefined, {signal});
-          continue;
-        }
-        if (bstep.kind === 'hideKeyboard') {
-          cur = (await performAction({kind: 'hide-keyboard'}, 'bootstrap', 'Auth bootstrap hide keyboard', cur)).after;
-          if (bstep.waitMs) await delay(bstep.waitMs, undefined, {signal});
-          continue;
-        }
-        if (bstep.kind === 'pressBack') {
-          cur = (await performAction({kind: 'back', count: 1}, 'bootstrap', 'Auth bootstrap back', cur)).after;
-          if (bstep.waitMs) await delay(bstep.waitMs, undefined, {signal});
-          continue;
-        }
-        if (bstep.kind === 'tap') {
-          const findBtn = (snap: WalkerSnapshot) => snap.actions.find(a =>
-            a.label.toLowerCase() === bstep.text.toLowerCase() || a.label.toLowerCase().includes(bstep.text.toLowerCase()));
-          let match = findBtn(cur);
-          if (!match) {
-            // Try waiting briefly or scrolling down once for below-the-fold buttons (e.g. small phones).
-            await delay(1000, undefined, {signal});
-            cur = await observe();
-            match = findBtn(cur);
-          }
-          if (!match && !bstep.optional) {
-            cur = (await performAction({kind: 'scroll', direction: 'DOWN'}, 'bootstrap', `Scroll to locate "${bstep.text}"`, cur)).after;
-            match = findBtn(cur);
-          }
-          if (!match) {
-            if (bstep.optional) continue;
-            break;
-          }
-          cur = (await performAction({kind: 'tap', actionId: match.id, label: match.label, center: match.center, selector: match.selector}, 'bootstrap', `Auth bootstrap tap "${bstep.text}"`, cur)).after;
-          if (bstep.waitMs) await delay(bstep.waitMs, undefined, {signal});
-          continue;
-        }
-        if (bstep.kind === 'type') {
-          const resolved = resolvePlaceholders(bstep.text, creds);
-          const fields = cur.actions.filter(a => a.kind === 'textField');
-          let match = bstep.field
-            ? fields.find(a => `${a.label} ${a.hint}`.toLowerCase().includes(bstep.field!.toLowerCase()))
-            : fields[0];
-          if (!match && bstep.field) {
-            match = cur.actions.find(a => `${a.label} ${a.hint}`.toLowerCase().includes(bstep.field!.toLowerCase()));
-          }
-          if (!match) break;
-          cur = (await performAction(
-            {kind: 'type', actionId: match.id, label: match.label, center: match.center, text: resolved.text, isSecret: resolved.isSecret, selector: match.selector},
-            'bootstrap',
-            `Auth bootstrap type into "${bstep.field ?? match.label}"`,
-            cur,
-          )).after;
-          if (bstep.waitMs) await delay(bstep.waitMs, undefined, {signal});
-        }
-      }
-      return cur;
-    };
-
-    // Optional bounded unauthenticated pre-pass BEFORE authSteps so onboarding/sign-up/phone/age/OTP/Mailpit are exercised.
-    let unauthPrePassExecuted = 0;
-    if (input.unauthPrePassSteps > 0) {
-      const prePassDeadline = Math.min(deadline, runStartMs + Math.round(maxMinutes * 60_000 * 0.4));
-      let preCur = await observe();
-      while (unauthPrePassExecuted < input.unauthPrePassSteps && !stopExploration && !signal?.aborted && Date.now() < prePassDeadline) {
-        signal?.throwIfAborted();
-        ctx.guard?.assertValid();
-        const pick = graph.pickRuleAction({
-          stateId: preCur.stateId,
-          route: preCur.route,
-          actions: preCur.actions,
-          screenHeight: screen.height,
-          imeShown: preCur.imeShown,
-          step: trace.length,
-          creds: {email: creds.email, phone: creds.phone},
-          sampleInputs: cfg.sampleInputs,
-          seedLinks: cfg.seedLinks,
-          triedLinks,
-        });
-        const res = await performAction(pick.action, 'rule', `[unauth-prepass] ${pick.reason}`, preCur);
-        preCur = res.after;
-        unauthPrePassExecuted++;
-      }
-      if (input.authenticate && cfg.authSteps.length && !stopExploration && Date.now() < deadline) {
+    // X0.3: the core loop runs on the plug-ins (no-op defaults in `m9-baseline`).
+    const plugins = resolvePlugins(profile, driver);
+    const s = createExploreSession({
+      job, input, cfg, ctx, signal, profile, plugins, dir, deviceProfile, screen, runStartMs, deadline, maxSteps, maxMinutes, goals, creds,
+      initialDisplayMode: m7Display.status === 'applied' ? m7Display.variant.replace(/^@/, '') : '1x-light',
+      targetId: target.id,
+      memStartMiB,
+      resetForAuth: async () => {
         if (input.clearState) {
-          await broker.adb(['shell', 'pm', 'clear', pkg]).catch(() => undefined);
-          if (Object.keys(effectivePermissions).length) {
-            for (const [group, permState] of Object.entries(effectivePermissions)) {
-              for (const name of PERMISSION_GROUPS[group] ?? []) {
-                await broker.setPermission('android.permission.' + name, permState === 'allow').catch(() => undefined);
-              }
-            }
-          }
+          await driver.clearPackage().catch(() => undefined);
+          if (Object.keys(effectivePermissions).length) await driver.applyPermissions(effectivePermissions, {tolerant: true});
         }
-        await launchAndWait(true);
-      }
-    }
-
-    const bootstrapStartStep = trace.length;
-    let bootstrapStepsExecuted = 0;
-    let bootstrapEndStep = trace.length;
-    let bootstrapSucceeded = false;
-    const authPrefixes = cfg.authRoutePrefixes?.length ? cfg.authRoutePrefixes : ['/welcome', '/sign-', '/login', '/signin', '/auth'];
-    const isAuthRoute = (r: string) => r === '/unknown' || authPrefixes.some(p => r === p || r.startsWith(p));
-    if (input.authenticate && cfg.authSteps.length && !stopExploration && Date.now() < deadline) {
-      const postBoot = await runBootstrap(cfg.authSteps);
-      bootstrapEndStep = trace.length;
-      bootstrapStepsExecuted = bootstrapEndStep - bootstrapStartStep;
-      bootstrapSucceeded = !isAuthRoute(postBoot.route);
-    }
-
-    // Main exploration loop per arm (`rule`, `fast-check`, or `ai`).
-    // Hermes frozen-snapshot pattern: capture target MEMORY.md once before the loop so prompt prefixes stay cacheable.
-    const targetMemorySnapshot = captureTargetMemorySnapshot(cfg.memoryFile);
-    const explorerModel = input.model || job.modelRoles?.explorer || 'tier:standard';
-    const aiPlanner = input.strategy === 'ai' ? new MobileAiPlanner(job, explorerModel, signal) : undefined;
-    const m7Input = parseM7Input(job.input);
-    const m7 = new M7Explore(job, m7Input, {memoryFile: cfg.memoryFile, persona: input.persona});
-    let fastCheckSummary: {seed: number; commandsExecuted: number; commandLog: string[]; defectsFound: string[]} | undefined;
-    const exploreStartStep = trace.length;
-    const shouldStop = () => stopExploration || Boolean(signal?.aborted) || Date.now() >= deadline || (trace.length - exploreStartStep) >= maxSteps;
-
-    if (input.strategy === 'fast-check') {
-      let currentSnap = await observe();
-      fastCheckSummary = await runFastCheckWalk({
-        seed: input.seed,
-        maxSteps,
-        persona: input.persona,
-        sampleInputs: cfg.sampleInputs,
-        edgeInputs: cfg.edgeInputs,
-        monotonicRules: cfg.monotonicRules,
-        initialSnapshot: currentSnap,
-        real: {
-          graph,
-          shouldStop,
-          observe: async () => {
-            currentSnap = await observe();
-            return currentSnap;
-          },
-          execute: async (action, reason) => {
-            const res = await performAction(action, 'fast-check', reason, currentSnap);
-            currentSnap = res.after;
-            return {changed: res.changed, defects: res.defects, stop: shouldStop(), after: res.after};
-          },
-        },
-      });
-    } else {
-      let cur = await observe();
-      const aiQueue: {step: AiPlannedStep; trigger: string; expectedRoute: string}[] = [];
-
-      const resolveQueuedStep = (queued: AiPlannedStep, liveActions: ExploreAction[]): ExploreStepAction | undefined => {
-        const a = queued.action;
-        if (a.kind === 'scroll' || a.kind === 'swipe' || a.kind === 'pull-to-refresh' || a.kind === 'ime-submit' || a.kind === 'back' || a.kind === 'hide-keyboard' || a.kind === 'open-link' || a.kind === 'relaunch') {
-          return a;
-        }
-        const refreshed = liveActions.find(x => x.id === a.actionId)
-          ?? liveActions.find(x => x.label === a.label && ((a.kind === 'type' && x.kind === 'textField') || (a.kind !== 'type' && x.kind !== 'textField')));
-        if (!refreshed) return undefined;
-        return {...a, actionId: refreshed.id, center: refreshed.center, selector: refreshed.selector};
-      };
-
-      while (!shouldStop()) {
-        signal?.throwIfAborted();
-        ctx.guard?.assertValid();
-
-        let chosen: {action: ExploreStepAction; reason: string; source: ExploreStepRecord['source']} | undefined;
-        let learnKey: string | undefined;
-
-        if (input.strategy === 'ai' && aiPlanner) {
-          // Consume validated follow-up actions from an active multi-step mini-plan before making another model call.
-          while (aiQueue.length && !chosen) {
-            const nextQueued = aiQueue.shift()!;
-            if (cur.route !== nextQueued.expectedRoute) {
-              aiQueue.length = 0;
-              break;
-            }
-            const resolvedAction = resolveQueuedStep(nextQueued.step, cur.actions);
-            if (!resolvedAction) {
-              aiQueue.length = 0;
-              break;
-            }
-            chosen = {
-              action: resolvedAction,
-              reason: `[AI ${nextQueued.trigger} queued] ${nextQueued.step.reason ?? ''}`.trim(),
-              source: 'ai',
-            };
-          }
-
-          if (!chosen) {
-            const gate = shouldConsultAi({
-              calls: aiPlanner.stats.calls,
-              maxModelCalls: input.maxModelCalls,
-              isNewRoute: graph.stepsSinceNewRoute === 0,
-              aiEveryNewRoute: input.aiEveryNewRoute,
-              stepsSinceNewState: graph.stepsSinceNewState,
-              aiStallThreshold: input.aiStallThreshold,
-              actions: cur.actions,
-              step: trace.length - exploreStartStep,
-            });
-            if (gate.consult) {
-              const node = graph.states.get(cur.stateId);
-              // SkillTree selective context compaction: only inject BRD rules & memory sections relevant to the current route.
-              const relevantBrdRules = cfg.oracles.flatMap(o => {
-                if ((o.kind === 'ui-route-check' || o.kind === 'mailpit-check') && routePatternMatches(o.routePattern, cur.route)) {
-                  const summary = o.kind === 'ui-route-check' ? o.title : (o.brdCitation ?? o.routePattern);
-                  return [`${o.id}: ${summary}`];
-                }
-                return [];
-              });
-              const targetMemory = sliceTargetMemory(targetMemorySnapshot, cur.route);
-              // M7: compacted candidates + stall-only route skills (avoids +13.9% overhead on routine steps); System One pick in act mode.
-              const m7Actions = m7.compact(cur.actions, cur.stateId, trace, screen.height, screen.width);
-              const m7Tried = node?.triedActionKeys ?? new Set<string>();
-              // M6: Set-of-Mark visual stall recovery annotated against the exact compacted `m7Actions` sent to the planner.
-              let somImageDataUrl: string | undefined;
-              if (shouldUseSetOfMark(gate.trigger, m7Actions)) {
-                const refName = node?.screenshotRef ?? await maybeSnap(`som-${cur.route}`, false, {route: cur.route, stateId: cur.stateId, imeShown: cur.imeShown, displayMode: activeDisplayMode});
-                if (refName) {
-                  somImageDataUrl = await buildSetOfMarkImage({
-                    screenshotPath: path.join(dir, refName),
-                    actions: m7Actions,
-                    screen,
-                    dir,
-                    signal,
-                  });
-                }
-              }
-              const s1PickId = await m7.pick({step: trace.length, trigger: gate.trigger, route: cur.route, stateId: cur.stateId, goals, actions: m7Actions, tried: m7Tried, formEntry: gate.trigger === 'form-entry', signal});
-              const s1Target = s1PickId ? cur.actions.find(a => a.id === s1PickId) : undefined;
-              const plan = s1Target ? systemOnePlan(s1Target) : await aiPlanner.choose({
-                route: cur.route,
-                stateId: cur.stateId,
-                imeShown: cur.imeShown,
-                trigger: gate.trigger,
-                goals,
-                sampleInputs: cfg.sampleInputs,
-                seedLinks: cfg.seedLinks,
-                actions: m7Actions,
-                targetSkills: m7.skills(cur.route, gate.trigger),
-                guidanceOverride: m7Input.guidanceOverride,
-                featureContext: formatFeatureContext(job.project?.config?.featureMap, cur.route),
-                teamKnowledge: input.teamKnowledge,
-                triedOnState: node?.triedActionKeys ?? new Set(),
-                graph,
-                recentTrace: trace,
-                creds,
-                multiStep: input.aiMultiStep,
-                persona: input.persona,
-                targetMemory,
-                relevantBrdRules,
-                somImageDataUrl,
-              });
-              if (plan.ambiguity) {
-                const shot = node?.screenshotRef ?? await maybeSnap(`decision-${cur.route}`, false, {route: cur.route, stateId: cur.stateId, imeShown: cur.imeShown});
-                decisionCards.add({
-                  title: plan.ambiguity.title,
-                  screen: {route: cur.route, stateId: cur.stateId},
-                  summary: plan.ambiguity.summary,
-                  minimalSteps: stepsToScreen(trace, {route: cur.route, stateId: cur.stateId}),
-                  screenshotRef: shot,
-                  brdCitation: plan.ambiguity.brdNote,
-                  choices: [
-                    {id: 'file-bug', label: 'Confirm as a product defect', effect: 'file-bug'},
-                    {id: 'accept-rule', label: 'Accept as intended behavior (save permanent rule)', effect: 'accept-rule'},
-                    {id: 'defer', label: 'Needs product team review later', effect: 'defer'},
-                  ],
-                });
-              }
-              const plannedSteps = plan.actions?.length ? plan.actions : (plan.action ? [{action: plan.action, reason: plan.reason}] : []);
-              const m7First = plannedSteps[0]?.action;
-              if (!s1Target) m7.notePlannerPick(m7First && 'actionId' in m7First ? m7First.actionId : undefined);
-              m7.beginDecision({step: trace.length, trigger: gate.trigger, route: cur.route, stateHash: cur.stateId.slice(-16), actions: m7Actions, full: cur.actions.length, tried: m7Tried,
-                chosen: m7First ? {source: s1Target ? 'system-one' : 'ai', actionId: 'actionId' in m7First ? m7First.actionId : undefined, kind: m7First.kind} : undefined});
-              if (plannedSteps.length) {
-                chosen = {
-                  action: plannedSteps[0].action,
-                  reason: `[AI ${gate.trigger}] ${plannedSteps[0].reason ?? plan.reason ?? ''}`.trim(),
-                  source: 'ai',
-                };
-                if (input.aiMultiStep && plannedSteps.length > 1) {
-                  for (const follow of plannedSteps.slice(1, 3)) {
-                    aiQueue.push({step: follow, trigger: gate.trigger, expectedRoute: cur.route});
-                  }
-                }
-              } else {
-                aiPlanner.stats.fallbackChoices++;
-              }
-            }
-          }
-        }
-
-        if (!chosen) {
-          const rulePick = graph.pickRuleAction({
-            stateId: cur.stateId,
-            route: cur.route,
-            actions: cur.actions,
-            screenHeight: screen.height,
-            imeShown: cur.imeShown,
-            step: trace.length,
-            creds,
-            sampleInputs: cfg.sampleInputs,
-            seedLinks: cfg.seedLinks,
-            triedLinks,
-          });
-          chosen = {action: rulePick.action, reason: rulePick.reason, source: 'rule'};
-          if (learner) {
-            // Candidates: the rule pick plus every untried, enabled, non-text control on this screen.
-            const node = graph.states.get(cur.stateId);
-            const options: {action: ExploreStepAction; reason: string; control?: ExploreAction}[] = [{action: rulePick.action, reason: rulePick.reason,
-              control: 'actionId' in rulePick.action ? cur.actions.find(a => a.id === (rulePick.action as {actionId: string}).actionId) : undefined}];
-            for (const a of cur.actions) {
-              if (!a.enabled || a.kind === 'textField' || node?.triedActionKeys.has(a.controlKey)) continue;
-              if ('actionId' in rulePick.action && rulePick.action.actionId === a.id) continue;
-              options.push({action: {kind: 'tap', actionId: a.id, label: a.label, center: a.center, selector: a.selector}, reason: `Learned: tap "${a.label}"`, control: a});
-            }
-            const ranked = learner.rank(options, o => abstractActionKey(cur.route, o.action, o.control));
-            if (ranked.best && ranked.best !== options[0]) chosen = {action: ranked.best.action, reason: ranked.best.reason, source: 'rule'};
-            learnKey = abstractActionKey(cur.route, chosen.action, ranked.best?.control);
-          }
-        }
-
-        const prevRoute = cur.route;
-        const res = await performAction(chosen.action, chosen.source, chosen.reason, cur);
-        if (learner && learnKey) {
-          learner.observe(learnKey, stepReward({newState: graph.stepsSinceNewState === 0, newRoute: graph.stepsSinceNewRoute === 0, changed: res.changed, newFindings: res.defects.length}));
-          learnStore?.save();
-        }
-        m7.endDecision(trace.at(-1), {newState: graph.stepsSinceNewState === 0, newRoute: graph.stepsSinceNewRoute === 0});
-        if (res.defects.length > 0 || res.after.route !== prevRoute || res.stop) {
-          aiQueue.length = 0;
-        }
-        cur = res.after;
-      }
-    }
-
+        await driver.launchAndWait(true);
+      },
+    });
+    const {graph, trace, visitedRoutes, decisionCards, stepAssertions, stepDefectKeys, triedLinks, shots, capturedScreens, uiHealthSnapshots, stepTimings,
+      accessibilityByRoute, routesWithArgs, observe, performAction, maybeSnap, addStepDefect, recordAccessibility} = s;
+    const {unauthPrePassExecuted, bootstrapStepsExecuted, bootstrapEndStep, bootstrapSucceeded, exploreStartStep, fastCheckSummary, aiPlanner, m7} = await runExploreLoop(s);
     // M6 Phase 6B: Optional Goal-Driven Mission Explorer with 3-way UI <-> Backend API <-> Persistence verification.
     let missionOutcomes: MissionOutcome[] = [];
     let missionEntryRecipes: EntryRecipe[] = [];
-    if (input.missionIds?.length && cfg.missions.length && !stopExploration && !signal?.aborted && Date.now() < deadline) {
+    if (input.missionIds?.length && cfg.missions.length && !s.stopExploration && !signal?.aborted && Date.now() < deadline) {
       const selectedMissions = cfg.missions.filter(m => input.missionIds!.includes(m.id));
       if (selectedMissions.length) {
         const missionRes = await runMobileMissions({
@@ -1227,8 +304,8 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
           triedLinks,
           observe,
           performAction,
-          ensureBridge,
-          launchAndWait,
+          ensureBridge: (timeoutMs?: number) => driver.ensureBridge(timeoutMs),
+          launchAndWait: (forceRestart?: boolean) => driver.launchAndWait(forceRestart),
           maybeSnap,
           signal,
         });
@@ -1246,8 +323,8 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
       routesChecked: 0,
       modes: [],
     };
-    if (input.adaptabilityPass && !stopExploration && !signal?.aborted && Date.now() < deadline) {
-      const bAdapt = await ensureBridge(6000);
+    if (input.adaptabilityPass && !s.stopExploration && !signal?.aborted && Date.now() < deadline) {
+      const bAdapt = await driver.ensureBridge(6000);
       if (bAdapt) {
         const candidateRoutes = adaptabilityCandidateRoutes(visitedRoutes.keys(), routesWithArgs);
         const modes: {label: string; textScale: number; brightness: 'light' | 'dark'}[] = [
@@ -1259,7 +336,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
             if (signal?.aborted || Date.now() >= deadline) break;
             const applied = await bAdapt.setDisplayOverrides({textScale: mode.textScale, brightness: mode.brightness});
             if (!applied?.applied) break;
-            activeDisplayMode = mode.label;
+            s.activeDisplayMode = mode.label;
             adaptabilitySummary.modes.push(mode.label);
             const targetRoutes = candidateRoutes.length ? candidateRoutes : [trace.at(-1)?.toRoute ?? '/unknown'];
             for (const route of targetRoutes) {
@@ -1279,7 +356,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
             }
           }
         } finally {
-          activeDisplayMode = '1x-light';
+          s.activeDisplayMode = '1x-light';
           await bAdapt.setDisplayOverrides({textScale: null, brightness: null}).catch(() => undefined);
         }
       }
@@ -1287,7 +364,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
 
     // M6 Phase 6C: Opt-in Loopback Toxiproxy Degraded-Network UX Pass (always removes toxics in finally).
     let faultUxReport: FaultUxReport | undefined;
-    if (input.faultProfile && input.faultProfile !== 'none' && !stopExploration && !signal?.aborted && Date.now() < deadline) {
+    if (input.faultProfile && input.faultProfile !== 'none' && !s.stopExploration && !signal?.aborted && Date.now() < deadline) {
       const faultRes = await runFaultUxPass({
         profile: input.faultProfile,
         deviceProfile,
@@ -1295,7 +372,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         deadline,
         observe,
         performAction,
-        ensureBridge,
+        ensureBridge: (timeoutMs?: number) => driver.ensureBridge(timeoutMs),
         maybeSnap,
         signal,
       });
@@ -1322,22 +399,21 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     let liveRegisteredRoutesCount: number | null = null;
     let sweepStartSec: number | undefined;
     let sweepStartMs: number | undefined;
-    if (input.sweepAllRoutes && !stopExploration && !signal?.aborted) {
+    if (input.sweepAllRoutes && !s.stopExploration && !signal?.aborted) {
       const mergedParamSeeds: Record<string, string> = {...(cfg.routeParamSeeds ?? {}), ...(input.routeParamSeeds ?? {})};
       const sweepDeadline = Math.max(deadline, Date.now() + 8 * 60_000);
-      const b0 = await ensureBridge(8000);
+      const b0 = await driver.ensureBridge(8000);
       if (b0) {
         sweepStartMs = Date.now();
-        const sweepClock = await broker.adb(['shell', 'date', '+%s'], {timeout: 5000}).catch(() => undefined);
-        sweepStartSec = Number(sweepClock?.stdout?.trim() ?? '0') || undefined;
+        sweepStartSec = await driver.deviceEpochSec({timeout: 5000});
         const catalogRes = await b0.routes().catch(() => ({count: 0, routes: [] as string[]}));
         const catalogList = [...new Set(catalogRes.routes.filter(r => r.startsWith('/')))].sort();
         liveRegisteredRoutesCount = catalogList.length;
 
         const readCurrentPidLog = async () => {
-          const pid = await refreshPids();
+          const pid = await driver.refreshPids();
           if (!pid) return '';
-          const r = await broker.adb(['logcat', '--pid=' + pid, '-d', '-v', 'epoch', '-s', 'flutter:V', 'AndroidRuntime:E'], {timeout: 6000}).catch(() => undefined);
+          const r = await driver.epochAppLog(pid, 6000).catch(() => undefined);
           return r?.stdout ?? '';
         };
         const maxEpochInLog = (text: string, floor: number) => {
@@ -1350,7 +426,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         };
 
         let lastLogTs = maxEpochInLog(await readCurrentPidLog(), sweepStartSec ?? deviceSince);
-        let lastPid = currentPid;
+        let lastPid = driver.currentPid;
 
         const alreadyVisited = (pattern: string) =>
           [...graph.routes].some(visited => routePatternMatches(pattern, visited));
@@ -1377,10 +453,10 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
 
           const stepStart = Date.now();
           const {concretePath, substitutedParams} = materializeRoutePattern(pattern, mergedParamSeeds);
-          let b = await ensureBridge(6000);
+          let b = await driver.ensureBridge(6000);
           if (!b) {
-            await launchAndWait(true).catch(() => undefined);
-            b = await ensureBridge(8000);
+            await driver.launchAndWait(true).catch(() => undefined);
+            b = await driver.ensureBridge(8000);
           }
           if (!b) {
             catalogSweepEntries.push({
@@ -1406,14 +482,14 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
           }));
           await delay(650, undefined, {signal});
 
-          const inFg = await waitForForeground(2000);
-          const pidNow = await refreshPids();
+          const inFg = await driver.waitForForeground(2000);
+          const pidNow = await driver.refreshPids();
           let landedRoute = normalizeRoute(nav.route);
           let sweepLabels: string[] = [];
           let sweepExtracted: ReturnType<typeof extractBridgeActions> | undefined;
 
           if (inFg && pidNow) {
-            const liveBridge = await ensureBridge(3000);
+            const liveBridge = await driver.ensureBridge(3000);
             if (liveBridge) {
               const snap = await liveBridge.semantics().catch(() => undefined);
               if (snap) {
@@ -1423,8 +499,8 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
               }
             }
           } else {
-            foregroundRecoveries++;
-            await launchAndWait(true).catch(() => undefined);
+            driver.stats.foregroundRecoveries++;
+            await driver.launchAndWait(true).catch(() => undefined);
           }
 
           const curLog = await readCurrentPidLog();
@@ -1456,8 +532,8 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
           });
 
           if (classified.status === 'clean' && sweepExtracted) {
-            smallTouchTargetsSeen = Math.max(smallTouchTargetsSeen, sweepExtracted.smallTouchTargets.length);
-            unlabeledInteractiveMax = Math.max(unlabeledInteractiveMax, sweepExtracted.unlabeledInteractive);
+            s.counters.smallTouchTargetsSeen = Math.max(s.counters.smallTouchTargetsSeen, sweepExtracted.smallTouchTargets.length);
+            s.counters.unlabeledInteractiveMax = Math.max(s.counters.unlabeledInteractiveMax, sweepExtracted.unlabeledInteractive);
             recordAccessibility(landedRoute !== '/unknown' ? landedRoute : pattern, sweepExtracted);
           }
 
@@ -1504,9 +580,9 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     }
 
     // Independent Flutter logcat & frame diagnostics (pid-scoped).
-    await refreshPids();
-    const logDumps = await Promise.all([...pids].map(pid =>
-      broker.adb(['logcat', '--pid=' + pid, '-d', '-v', 'epoch', '-s', 'flutter:V', 'AndroidRuntime:E'], {timeout: 10_000}).catch(() => ({code: 1, stdout: '', stderr: ''}))));
+    await driver.refreshPids();
+    const logDumps = await Promise.all([...driver.pids].map(pid =>
+      driver.epochAppLog(pid, 10_000).catch(() => ({code: 1, stdout: '', stderr: ''}))));
     const appLog = logDumps.map(d => d.stdout).join('\n');
     const flutterErrors = flutterErrorCounts(appLog, deviceSince);
     const totalFlutterErrors = Object.values(flutterErrors).reduce((sum, n) => sum + n, 0);
@@ -1539,7 +615,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
       addStepDefect('off-target-egress', 'P1', loggedRoutes.at(-1) ?? '/unknown', 'blocked-off-target-request', `App attempted ${egressBlocks} off-target external request(s) blocked by local transport`);
     }
 
-    const framesRaw = await broker.adb(['shell', 'dumpsys', 'gfxinfo', pkg, 'framestats'], {timeout: 5000}).catch(() => ({stdout: ''}));
+    const framesRaw = await driver.gfxFramestats(5000);
     const gfx = frameStats(framesRaw.stdout, latestAndroidFrame(uptime.stdout) + 1);
     const fltFrames = flutterFrameStats(appLog, deviceSince);
     const timing = fltFrames.frames ? fltFrames : gfx;
@@ -2114,7 +1190,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
     const durationSeconds = Number(((Date.now() - runStartMs) / 1000).toFixed(2));
     const actionsExecuted = trace.length - exploreStartStep;
     const actionsPerMinute = durationSeconds > 0 ? Number(((actionsExecuted / durationSeconds) * 60).toFixed(2)) : 0;
-    const memEndMiB = sampleMem();
+    const memEndMiB = s.sampleMem();
     const cards = decisionCards.list();
     // Hermes post-run reflection (0 LLM tokens): distill verified quirks and optionally merge into target MEMORY.md.
     const reflection = distillExplorationLessons({
@@ -2195,14 +1271,14 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         backendLogs: traffic.backendLogs,
       },
       observation: {
-        bridgeSnapshots,
-        platformFallbacks,
-        foregroundRecoveries,
-        appCrashes,
-        smallTouchTargetsSeen,
-        unlabeledInteractiveMax,
-        doubledLabelsSeen,
-        occludedByImeSkipped,
+        bridgeSnapshots: driver.stats.bridgeSnapshots,
+        platformFallbacks: driver.stats.platformFallbacks,
+        foregroundRecoveries: driver.stats.foregroundRecoveries,
+        appCrashes: driver.stats.appCrashes,
+        smallTouchTargetsSeen: s.counters.smallTouchTargetsSeen,
+        unlabeledInteractiveMax: s.counters.unlabeledInteractiveMax,
+        doubledLabelsSeen: s.counters.doubledLabelsSeen,
+        occludedByImeSkipped: s.counters.occludedByImeSkipped,
         accessibilityTotals: accessibilityAudit.totals,
       },
       flutterErrors,
@@ -2228,7 +1304,7 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
       decisionCards: cards,
       exportedReplays,
       quarantinedTestsCount: quarantinedTests.length,
-      hostMemoryMiB: {start: memStartMiB, min: memMinMiB, end: memEndMiB},
+      hostMemoryMiB: {start: s.memory.startMiB, min: s.memory.minMiB, end: memEndMiB},
       memoryReflection: {lessonsCount: reflection.lessons.length, ...memoryPersist},
       m7: m7.details(aiPlanner?.stats.promptChars),
       displayOverrides: m7Display,
@@ -2277,8 +1353,8 @@ async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: 
         strategy: input.strategy,
         persona: input.persona,
         seed: input.seed,
-        observe: {mode: input.observeMode, transport: broker.transport, ...summarizeLatencies(observeStats.samples), rpcCalls: observeStats.rpc,
-          batchedSnapshots: observeStats.batched, broker: {...broker.stats}},
+        observe: {mode: input.observeMode, transport: broker.transport, ...summarizeLatencies(driver.observeStats.samples), rpcCalls: driver.observeStats.rpc,
+          batchedSnapshots: driver.observeStats.batched, broker: {...broker.stats}},
         deviceProfile,
         durationSeconds,
         unauthPrePassExecuted,

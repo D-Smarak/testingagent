@@ -10,12 +10,19 @@
  * independent observations (route log, backend traffic, deterministic checks, clean-room replay); nothing here
  * lets a model decide that a finding is real.
  */
+import {DEFAULT_EXPLORER_PROFILE, EXPLORER_PROFILES, type ExplorerProfile} from '../../../../contracts/src/index.ts';
 import type {Bounds} from '../../android/diagnostics.ts';
-import type {ExploreAction, ExploreStepAction, ScreenSize} from './explore-graph.ts';
+import type {BridgeUiHealth} from '../../android/flutter-bridge.ts';
+import type {DoubledLabelFinding, ExploreAction, ExploreStepAction, ScreenSize, SmallTouchTargetFinding, UnlabeledInteractiveFinding} from './explore-graph.ts';
 
-/** Explorer profiles. `m9-baseline` keeps today's behaviour runnable: map, learning and realism off. */
-export const EXPLORER_PROFILES = ['m9-baseline', 'w10'] as const;
-export type ExplorerProfile = typeof EXPLORER_PROFILES[number];
+/** Explorer profiles. `m9-baseline` keeps today's behaviour runnable: map, learning and realism off. Defined in the job contract (X0.1). */
+export {EXPLORER_PROFILES};
+export type {ExplorerProfile};
+
+/** X0.1: the profile a job runs: job input `explorerProfile`, else target `explorer.profile`, else `m9-baseline`. */
+export function resolveExplorerProfile(jobInput?: {explorerProfile?: ExplorerProfile}, targetConfig?: {profile?: ExplorerProfile}): ExplorerProfile {
+  return jobInput?.explorerProfile ?? targetConfig?.profile ?? DEFAULT_EXPLORER_PROFILE;
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // 1. Driver: how the loop observes and acts on one device (Android bridge+adb, iOS/headless companion, black box,
@@ -44,7 +51,29 @@ export type DriverObservation = {
   screen: ScreenSize;
   /** Monotonic driver clock in ms (simulated time in the gym). */
   atMs: number;
+  // --- Optional detail (X0.3, added compatibly). Drivers that cannot produce it leave it out. ---
+  /** Accessibility findings extracted with the actions, and the route they were extracted on. */
+  accessibility?: {route: string; smallTouchTargets: SmallTouchTargetFinding[]; unlabeledButtons: UnlabeledInteractiveFinding[];
+    doubledLabels: DoubledLabelFinding[]; unlabeledInteractive: number; occludedByImeCount: number};
+  /** Full render-tree health snapshot taken with this observation (batched bridges), when available. */
+  healthSnapshot?: BridgeUiHealth;
+  /** The driver can answer `uiHealth()` for this screen. */
+  healthProbe?: boolean;
+  /** The app entered this route with an argument object a plain `navigate(route)` cannot rebuild. */
+  routeHasExtra?: boolean;
 };
+
+/** A deterministic, driver-observed defect raised while acting (crash, ANR, keyboard occlusion...). */
+export type DriverDefect = {defectClass: string; severity: 'P0' | 'P1' | 'P2' | 'P3'; route: string; signature: string; title: string; evidenceRef?: string};
+
+/** Screen the loop believed was showing when it asked the driver to act. */
+export type DriverActContext = {route: string; stateId: string};
+
+/** Called by a driver to capture an evidence screenshot mid-action; returns the artifact name. */
+export type EvidenceShooter = (label: string, meta: {route?: string; stateId?: string; imeShown?: boolean}) => Promise<string | undefined>;
+
+/** A persisted screenshot artifact (same shape as the worker's `evidence()` record). */
+export type SavedScreenshot = {name: string; path: string; mime: string; sha256: string; size: number};
 
 /** What happened as a direct result of one action, as the driver saw it. */
 export type DriverActResult = {
@@ -59,6 +88,17 @@ export type DriverActResult = {
   leftApp?: boolean;
   /** Wall-clock (or simulated) time the action took including settle. */
   elapsedMs: number;
+  // --- Optional detail (X0.3, added compatibly). ---
+  /** Driver-observed defects, in the order they were seen. */
+  defects?: DriverDefect[];
+  /** Text entry: whether the field accepted the typed value. */
+  inputAccepted?: boolean;
+  /** Keyboard state measured during the action (e.g. after focusing a field). */
+  keyboardShown?: boolean;
+  /** The app lost the foreground during the action (recovered by the driver). */
+  foregroundLost?: boolean;
+  /** The driver could not bring the app back; the loop must stop. */
+  stop?: boolean;
 };
 
 export type DriverScreenshot = {ok: boolean; png?: Buffer; route?: string | null; width?: number; height?: number; reason?: string};
@@ -68,8 +108,14 @@ export interface ExploreDriver {
   /** Device/instance id (serial, simulator udid, gym seed id). */
   readonly deviceId: string;
   observe(signal?: AbortSignal): Promise<DriverObservation>;
-  act(step: ExploreStepAction, target: ExploreAction | undefined, signal?: AbortSignal): Promise<DriverActResult>;
+  act(step: ExploreStepAction, target: ExploreAction | undefined, signal?: AbortSignal, ctx?: DriverActContext): Promise<DriverActResult>;
   screenshot(signal?: AbortSignal): Promise<DriverScreenshot>;
+  /** Persist a privacy-safe screenshot into `dir` (e.g. status bar cropped on physical phones). Absent: the loop writes `screenshot()`. */
+  saveScreenshot?(dir: string, name: string, signal?: AbortSignal): Promise<SavedScreenshot | undefined>;
+  /** Render-tree health for the last observed screen (`DriverObservation.healthProbe`). */
+  uiHealth?(signal?: AbortSignal): Promise<BridgeUiHealth | undefined>;
+  /** Set by the loop: lets the driver take an evidence screenshot mid-action (counted in the loop's shot budget). */
+  evidenceShooter?: EvidenceShooter;
   /** Jump straight to a route (pays nothing in the reward ledger; used by return-by-recipe fallbacks and passes). */
   navigate?(route: string, signal?: AbortSignal): Promise<{navigated: boolean; route: string | null; error?: string}>;
   /** Relaunch the app under test (own package only). */
