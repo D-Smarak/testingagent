@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
 import type {Readable} from 'node:stream';
-import {artifactSchema, ENGINE_POLICY, jobSchema} from '../../../../packages/contracts/src/index.ts';
+import {artifactSchema, ENGINE_POLICY, isLoopbackKind, jobSchema} from '../../../../packages/contracts/src/index.ts';
 import {config, redact} from '../config.ts';
 import {admin, ownsJob, transaction} from '../auth/guards.ts';
+import {actorOf, adminOrDeveloper, developerActor, developerView, isDeveloper} from '../auth/developer.ts';
 import {audit} from '../services/audit.ts';
 import {createJob} from '../services/job-create.ts';
 import {explainQueuedJob} from '../services/routing.ts';
@@ -15,14 +16,15 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
   const {db} = deps;
 
   app.post('/api/v1/jobs', async (req: any, reply) => {
-    admin(req);
-    const r = await createJob(db, req.body, 'admin');
+    adminOrDeveloper(req);
+    // C1: a developer job must be observe-class (decideObserveOnly) and is refused before any row exists.
+    const r = await createJob(db, req.body, actorOf(req, 'admin'), {developer: developerActor(req)});
     if (r.denied) return reply.code(403).send(r.denied);
-    return r.job;
+    return isDeveloper(req) ? developerView(r.job) : r.job;
   });
 
   app.get('/api/v1/jobs/:id', async (req: any, reply) => {
-    admin(req);
+    adminOrDeveloper(req);
     const id = req.params.id;
     const [job, events, artifacts, assertions, incidents] = await Promise.all([
       db.query('SELECT * FROM jobs WHERE id=$1', [id]),
@@ -38,14 +40,15 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
     if (!job.rows[0]) return reply.code(404).send({error: 'Unknown job'});
     // C2: a queued job says which worker it is waiting for, instead of sitting in a silent queue.
     const routing = job.rows[0].status === 'queued' ? await explainQueuedJob(db, id) : undefined;
-    return {
+    const view = isDeveloper(req) ? developerView : <T>(v: T) => v;
+    return view({
       ...job.rows[0],
       ...(routing ? {routing} : {}),
       events: events.rows,
       artifacts: artifacts.rows,
       assertions: assertions.rows,
       incidents: incidents.rows.map(r => ({...r, title: redact(String(r.title ?? ''))})),
-    };
+    });
   });
 
   // A new job preserves the original evidence and rechecks today's policy against the same saved inputs.
@@ -54,7 +57,7 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
     const job = (await db.query(`SELECT j.*, e.name AS env_name, e.kind AS env_kind
       FROM jobs j JOIN environments e ON e.id=j.environment_id WHERE j.id=$1`, [req.params.id])).rows[0];
     if (!job) return reply.code(404).send({error: 'Job has no recorded environment'});
-    if (job.env_kind !== 'local' || job.device_id || job.input?.mutatingHttp === true || job.input?.clearState === true ||
+    if (!isLoopbackKind(job.env_kind) || job.device_id || job.input?.mutatingHttp === true || job.input?.clearState === true ||
         ENGINE_POLICY[job.engine as keyof typeof ENGINE_POLICY] !== 'observe')
       return reply.code(403).send({error: 'Reproduction requires a completed read-only job in a local environment'});
     if (!['passed', 'failed', 'blocked'].includes(job.status))
@@ -95,7 +98,8 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get('/api/v1/incidents/:id', async (req: any) => {
-    admin(req);
+    adminOrDeveloper(req);
+    const view = isDeveloper(req) ? developerView : <T>(v: T) => v;
     const incident = (await db.query('SELECT * FROM incidents WHERE id=$1', [req.params.id])).rows[0];
     if (!incident) throw Error('Unknown incident');
     const sourceJobId = incident.last_job_id ?? incident.job_id;
@@ -135,7 +139,7 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
       routeImages[0] ??
       null;
 
-    return {
+    return view({
       ...incident,
       title: redact(String(incident.title ?? '')),
       attempts: attempts.rows,
@@ -164,7 +168,7 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
       primaryScreenshot: chosen
         ? {id: chosen.id, name: chosen.name, url: `/api/v1/artifacts/${chosen.id}`}
         : null,
-    };
+    });
   });
 
   // Operator triage: dismiss a false positive or accepted risk. Recurrences stay suppressed but are still counted.

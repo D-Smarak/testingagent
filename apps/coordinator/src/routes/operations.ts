@@ -1,5 +1,6 @@
 import type {FastifyInstance} from 'fastify';
 import {admin} from '../auth/guards.ts';
+import {adminOrDeveloper} from '../auth/developer.ts';
 import {audit} from '../services/audit.ts';
 import {tick} from '../services/scheduler.ts';
 import {retentionPlan, retentionRun} from '../services/retention.ts';
@@ -83,7 +84,7 @@ export async function operationsRoutes(app: FastifyInstance, {db, s3, bucket}: D
       cells: cells.map(c => ({...c, screenshotId: byKey.get(c.job_id + '/' + shotName(c.profile, c.location)) ?? null}))};
   });
   app.get('/api/v1/projects/:name/coverage', async (req: any) => {
-    admin(req);
+    adminOrDeveloper(req);
     const id = await projectId(req.params.name);
     return (await db.query(`SELECT surface, location, count(DISTINCT device_profile)::int AS profiles, sum(visit_count)::int AS visits, max(last_visited_at) AS last_visited, bool_or(discovered_by='explorer') AS explorer
       FROM screen_coverage WHERE project_id=$1 GROUP BY surface, location ORDER BY surface, max(last_visited_at)`, [id])).rows;

@@ -38,7 +38,9 @@ test('gateway: the concurrency limit answers 429 (like /v1/systemone), and the w
   const client = {query: async (sql: string) => /COUNT\(\*\)/i.test(sql) ? {rows: [{n: 1}]} : /SUM/.test(sql) ? {rows: [{total: 0}]} : {rows: []}, release: () => {}};
   const pool = {
     connect: async () => client,
-    query: async (sql: string, params?: any[]) => /FROM settings/i.test(sql) ? {rows: settings[params?.[0]] ? [{value: settings[params![0]]}] : []} : {rows: []},
+    query: async (sql: string, params?: any[]) => /FROM settings/i.test(sql) ? {rows: settings[params?.[0]] ? [{value: settings[params![0]]}] : []}
+      // C3 gatewayDataClass: a synthetic (Class 0) job without an environment.
+      : /FROM jobs j/i.test(sql) ? {rows: [{data_class: 0, kind: null, declared: null}]} : {rows: []},
   } as any;
   const orig = {catalog: gateway.catalog, key: gateway.key, send: gateway.send};
   let sent = 0;
@@ -197,15 +199,25 @@ test('aiAction reuses the job model session across its steps', async () => {
 
 test('repair: an unprobed subscription reviewer blocks before the Pi run; the review call gets the abort signal', async () => {
   // Pure precheck: only a subscription model that is not admitted is refused; gateway models are never prechecked here.
-  assert.match(String(reviewerUnavailable('claude:claude-sonnet-5-5', () => false)), /claude:claude-sonnet-5-5 has no passing live probe in the last 14 days.*repair not attempted/);
-  assert.equal(reviewerUnavailable('claude:claude-sonnet-5-5', () => true), undefined);
-  assert.equal(reviewerUnavailable('codex:gpt-6-luna'), undefined, 'Codex is owner-approved without a probe');
-  assert.equal(reviewerUnavailable('openrouter/some-model:free', () => false), undefined);
-  assert.equal(reviewerUnavailable(undefined, () => false), undefined);
+  const c0 = {dataClass: 0 as const, class1Subscription: []}, c1 = {dataClass: 1 as const, class1Subscription: []};
+  assert.match(String(reviewerUnavailable('claude:claude-sonnet-5-5', c0, () => false)?.reason), /claude:claude-sonnet-5-5 has no passing live probe in the last 14 days.*repair not attempted/);
+  assert.equal(reviewerUnavailable('claude:claude-sonnet-5-5', c0, () => false)?.code, undefined, 'a missing probe is not a policy refusal');
+  assert.equal(reviewerUnavailable('claude:claude-sonnet-5-5', c0, () => true), undefined);
+  assert.equal(reviewerUnavailable('codex:gpt-6-luna', c0), undefined, 'Codex is owner-approved without a probe');
+  assert.equal(reviewerUnavailable('openrouter/some-model:free', c1, () => false), undefined);
+  assert.equal(reviewerUnavailable(undefined, c1, () => false), undefined);
+  // C3: a Class 1 job refuses a subscription reviewer before the probe is even considered (policy refusal, with its code).
+  const refused = reviewerUnavailable('codex:gpt-6-luna', c1, () => true);
+  assert.equal(refused?.code, 'class1-subscription-cli-refused');
+  assert.match(String(refused?.reason), /refused for this job.*repair not attempted/);
+  assert.equal(reviewerUnavailable('claude:claude-sonnet-5-5', c1, () => false)?.code, 'class1-subscription-not-approved', 'Class 1 is checked before the probe');
+  const approved = {dataClass: 1 as const, class1Subscription: ['claude:claude-sonnet-5-5']};
+  assert.match(String(reviewerUnavailable('claude:claude-sonnet-5-5', approved, () => false)?.reason), /no passing live probe/);
+  assert.equal(reviewerUnavailable('claude:claude-sonnet-5-5', approved, () => true), undefined);
   // Ordering: the precheck returns `blocked` before runPi is ever called.
   const src = fs.readFileSync(path.join(import.meta.dirname, '../../packages/worker/src/repair/index.ts'), 'utf8');
   const body = src.slice(src.indexOf('export async function repair('));
-  const pre = body.indexOf('reviewerUnavailable(roles.verification)'), pi = body.indexOf('await runPi(');
+  const pre = body.indexOf('reviewerUnavailable(roles.verification, access)'), pi = body.indexOf('await runPi(');
   assert.ok(pre > 0 && pi > 0 && pre < pi, 'reviewer precheck precedes the Pi run');
   assert.match(body.slice(pre, pi), /status: 'blocked'/);
 
@@ -213,14 +225,16 @@ test('repair: an unprobed subscription reviewer blocks before the Pi run; the re
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-review-'));
   try {
     const controller = new AbortController();
-    let got: AbortSignal | undefined;
-    const verdict = await independentReview(dir, [], 'tok', 'codex:gpt-6-luna', 'req', 'patch', 'ok', controller.signal, {
-      codexReview: (async (_m: string, _s: string, _u: string, signal?: AbortSignal) => {
+    let got: AbortSignal | undefined, gotAccess: unknown;
+    const verdict = await independentReview(dir, [], 'tok', 'codex:gpt-6-luna', 'req', 'patch', 'ok', c0, controller.signal, {
+      codexReview: (async (_m: string, _s: string, _u: string, access: unknown, signal?: AbortSignal) => {
         got = signal;
+        gotAccess = access;
         return {model: 'codex:gpt-6-luna', ms: 1, tokens: 0, value: {accept: true, reason: 'fine'}};
       }) as any,
     });
     assert.equal(got, controller.signal);
+    assert.equal(gotAccess, c0, 'the C3 access still reaches the review');
     assert.deepEqual(verdict, {accept: true, reason: 'fine'});
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});

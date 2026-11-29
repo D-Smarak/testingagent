@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
-import {ENGINE_POLICY, LANES, jobEligibleForWorker, laneOf, routableWorker, type Lane} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, LANES, class1SubscriptionList, effectivePolicy, jobEligibleForWorker, laneOf, maxDataClass, routableWorker, type Lane} from '../../../../packages/contracts/src/index.ts';
 import {digest, redact} from '../config.ts';
 import {admin, ownsJob, transaction} from '../auth/guards.ts';
 import {setting, executionSettings} from '../db/settings.ts';
 import {audit} from '../services/audit.ts';
 import {hasGrant, isDeviceEngine} from '../services/devices.ts';
-import {decideJob, resolveEnvironment} from '../services/policy.ts';
+import {decideJob, evidenceDataClass, inputEvidenceRefs, resolveEnvironment} from '../services/policy.ts';
 import {cleanupJobSecrets} from '../services/session-secrets.ts';
 import {completeJob, finalizeEvidence, REQUIRED_REPAIR_EVIDENCE} from '../services/results.ts';
 import {diagnoseInputs, incidentHistory, investigationHistory, investigationProfiles, investigationSocketHistory, uxInputs} from '../services/analysis.ts';
@@ -169,7 +169,18 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
       // Jobs created through the API always carry a known engine; Phase 1 probes inserted directly with
       // synthetic engines (scripts/queue-checks.ts) and no environment keep their historical lease behavior.
       const known = job.engine in ENGINE_POLICY;
-      const decision = known || job.environment_id ? await decideJob(c, env, job.engine, {config: job.project}, job.input || {}) : ({allowed: true} as const);
+      // A4 model engines read only what the coordinator resolves here (read-only queries). The data class is the
+      // stricter of the stored class, the environment's class and the class of every piece of evidence the job will
+      // actually receive (CONTRACTS.md §6 inheritance), and the policy is re-decided with it.
+      const diagnose = job.engine === 'diagnose' ? await diagnoseInputs(c, job) : undefined;
+      const ux = job.engine === 'ux-review' ? await uxInputs(c, job) : undefined;
+      const refs = inputEvidenceRefs(job.input, job.parent_job_id);
+      const dataClass = maxDataClass(job.data_class, env.dataClass, await evidenceDataClass(c, job.project_id, {
+        jobIds: [...refs.jobIds, ...(diagnose?.incidents.map(i => i.lastJobId) ?? []), ...(ux?.images.map((i: any) => i.sourceJobId) ?? [])],
+        incidentIds: [...refs.incidentIds, ...(diagnose?.incidents.map(i => i.id) ?? [])],
+      }));
+      if (dataClass !== job.data_class) await c.query('UPDATE jobs SET data_class=$2 WHERE id=$1 AND data_class<$2', [job.id, dataClass]);
+      const decision = known || job.environment_id ? await decideJob(c, env, job.engine, {config: job.project}, job.input || {}, dataClass, {observeOnly: job.policy_snapshot?.observeOnly === true}) : ({allowed: true} as const);
       const pkg = job.policy_snapshot?.packageName ?? job.project?.packageName;
       const grantOk = !isDeviceEngine(job.engine) || (job.device_id && pkg && (await hasGrant(c, job.device_id, pkg)));
       if (!decision.allowed || !grantOk) {
@@ -207,15 +218,14 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
       }
       await c.query(`UPDATE jobs SET status='running',worker_id=$2,fence=$3,lease_until=now()+${LEASE},attempts=attempts+1,updated_at=now() WHERE id=$1`, [job.id, workerId, fence]);
       await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'leased',$2)", [job.id, {workerId, fence}]);
-      // A4 model engines read only what the coordinator resolved here; the event is the authorization record.
-      const diagnose = job.engine === 'diagnose' ? await diagnoseInputs(c, job) : undefined;
+      // A4 model engines read only what the coordinator resolved above; the event is the authorization record.
       const history = job.engine === 'investigate' ? await investigationHistory(c, job.project_id, env.id!) : undefined;
       const profiles = job.engine === 'investigate' ? await investigationProfiles(c, job.project_id, env.id!) : undefined;
       const socketHistory = job.engine === 'investigate' ? await investigationSocketHistory(c, job.project_id, env.id!) : undefined;
       if (diagnose) await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'diagnose_inputs',$2)", [job.id, {incidentIds: diagnose.incidents.map(i => i.id), artifactIds: diagnose.incidents.map(i => i.correlatedLogsArtifactId).filter(Boolean)}]);
-      const ux = job.engine === 'ux-review' ? await uxInputs(c, job) : undefined;
       if (ux) await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'ux_inputs',$2)", [job.id, {artifactIds: ux.images.map(i => i.artifactId), sha256: ux.images.map(i => i.sha256), sources: ux.sources}]);
       await c.query('COMMIT');
+      const modelRoles = await setting('models', db);
       return {
         job: {
           ...job,
@@ -223,9 +233,13 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
           fence,
           leaseSeconds: LEASE_SECONDS,
           packageName: pkg,
-          environment: {name: env.name, kind: env.kind, safety: env.safety, config: env.config},
+          data_class: dataClass,
+          // The effective policy (production and staging ceilings applied), so worker-side limits match decide().
+          environment: {name: env.name, kind: env.kind, safety: effectivePolicy(env.kind, env.safety), config: env.config, dataClass: env.dataClass},
           execution: await executionSettings(db),
-          modelRoles: await setting('models', db),
+          modelRoles,
+          // The worker's own Class 1 check for subscription CLIs it runs outside the gateway (CONTRACTS.md §6, D-30).
+          modelAccess: {dataClass, class1Subscription: class1SubscriptionList(modelRoles)},
           ...(job.engine === 'repair' && job.input?.incidentId ? {incidentHistory: await incidentHistory(db, job.project_id, job.input.incidentId)} : {}),
           ...(diagnose ? {diagnose} : {}),
           ...(history ? {investigationHistory: history} : {}),
