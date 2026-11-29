@@ -7,6 +7,7 @@ import {recordTargetHealth} from './scheduler.ts';
 import {
   ENGINE_POLICY,
   catalogCoverageItemSchema,
+  infrastructureBlocked,
   investigationReportSchema,
   liveApiInventorySchema,
   ownerDecisionCardSchema,
@@ -69,7 +70,10 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   // A worker-side precheck that found the target down is infrastructure, not a product defect: breaker, no incident.
   const targetDown = clean.details?.targetDown === true;
   if (job.environment_id && (targetDown || clean.details?.targetChecked === true)) await recordTargetHealth(c, job.environment_id, targetDown, clean.summary);
-  if (clean.status !== 'passed' && job.engine !== 'repair' && !modelEngine && !targetDown && !assertions.length) {
+  // Likewise a blocked result the worker attributed to a known infrastructure class (details.errorClass): no verdict was
+  // produced, so it opens no incident (and, being blocked, never reaches maybeQueueAutoRepair below).
+  const infraBlocked = infrastructureBlocked(clean);
+  if (clean.status !== 'passed' && job.engine !== 'repair' && !modelEngine && !targetDown && !infraBlocked && !assertions.length) {
     const fingerprint = digest(job.project_id + ':' + job.engine + ':' + String(job.input.case || clean.summary).slice(0, 200) + (job.environment_id ? ':' + job.environment_id : ''));
     await c.query(
       "INSERT INTO incidents(id,project_id,job_id,fingerprint,title,status,kanban_stage,details,environment_id,last_job_id) VALUES($1,$2,$3,$4,$5,$6,'triage',$7,$8,$3) ON CONFLICT(fingerprint) DO UPDATE SET job_id=excluded.job_id,last_job_id=excluded.last_job_id,details=excluded.details,occurrence_count=incidents.occurrence_count+1,last_seen_at=now(),status=CASE WHEN incidents.status='resolved' THEN 'detected' ELSE incidents.status END,kanban_stage=CASE WHEN incidents.status='resolved' THEN 'triage' ELSE incidents.kanban_stage END,updated_at=now()",

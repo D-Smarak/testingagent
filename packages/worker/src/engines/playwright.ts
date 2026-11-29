@@ -32,6 +32,8 @@ export async function browser(job: any, signal?: AbortSignal, ctx: EngineContext
   const r = await runNodeChild(child, [specPath], {jobDir: dir, timeoutMs: 120000, signal});
   const outcomeFile = path.join(dir, 'outcome.json');
   const outcome = fs.existsSync(outcomeFile) ? JSON.parse(fs.readFileSync(outcomeFile, 'utf8')) : {failure: `Browser runner exited with code ${r.code}: ${r.stderr.slice(-800)}`, consoleLog: []};
+  // The child died while starting Chromium, before it navigated to the target: no check ran, so this is no verdict.
+  const toolCrash = !fs.existsSync(outcomeFile) && !signal?.aborted && browserStartupFailed(r.stderr);
 
   const items: any[] = [];
   if (outcome.screenshot) items.push(await evidence(path.join(dir, 'screen.png')));
@@ -43,9 +45,20 @@ export async function browser(job: any, signal?: AbortSignal, ctx: EngineContext
   if (r.stderr.trim()) items.push(await logEvidence(dir, 'runner.log', r.stderr));
   if (outcome.failure) items.push(await logEvidence(dir, 'failure.txt', String(outcome.failure)));
   return {
-    status: outcome.failure ? 'failed' : 'passed',
-    summary: outcome.failure ? 'Browser acceptance failed: ' + String(outcome.failure).slice(0, 250) : project.browserTest ? 'Browser acceptance passed' : 'Browser navigation smoke passed; no custom assertions configured',
+    status: toolCrash ? 'blocked' : outcome.failure ? 'failed' : 'passed',
+    summary: toolCrash ? 'Browser runner could not start Chromium; no check ran: ' + String(outcome.failure).slice(0, 250)
+      : outcome.failure ? 'Browser acceptance failed: ' + String(outcome.failure).slice(0, 250) : project.browserTest ? 'Browser acceptance passed' : 'Browser navigation smoke passed; no custom assertions configured',
     evidence: tag(items),
-    details: {baseUrl, engine: 'playwright', runner: 'isolated-process', coverage: project.browserTest ? 'registered-assertions' : 'navigation-smoke', checkedAt: new Date().toISOString()},
+    details: {baseUrl, engine: 'playwright', runner: 'isolated-process', coverage: project.browserTest ? 'registered-assertions' : 'navigation-smoke', checkedAt: new Date().toISOString(),
+      ...(toolCrash ? {errorClass: 'tool-crash' as const} : {})},
   };
+}
+
+/**
+ * Did the browser child die in its pre-navigation setup (runners/playwright-child.mjs launches Chromium, creates the
+ * context and page, all before `page.goto`)? Playwright prefixes those API errors with the method name. Only called
+ * when the child wrote no outcome.json, i.e. the error escaped before the guarded check block.
+ */
+export function browserStartupFailed(stderr: string) {
+  return /(?:^|\s)(?:browserType\.launch|browser\.newContext|browserContext\.newPage):/m.test(stderr);
 }

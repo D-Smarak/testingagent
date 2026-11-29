@@ -17,3 +17,25 @@ export const engineResultV2Extension = z.object({
   executionStatus: z.enum(['completed', 'interrupted', 'infrastructure-error', 'policy-blocked', 'cancelled']).optional(),
   testOutcome: z.enum(['passed', 'failed', 'unknown']).optional(),
 });
+
+/**
+ * Closed list of infrastructure error classes (`details.errorClass` on a `blocked` result). A result carrying one produced
+ * no product verdict: the coordinator opens no incident and queues no repair for it. Worker side: shared/error-class.ts.
+ */
+export const ERROR_CLASSES = [
+  /** A JavaScript runtime fault (TypeError/ReferenceError) inside TestingAgent's own engine code. */
+  'engine-exception',
+  /** A runner or tool could not be started (spawn ENOENT/EACCES), or the browser child died before navigating. */
+  'tool-crash',
+  /** The target answered 502/503 or refused the connection on an engine's first request, before any check ran. */
+  'upstream-unavailable',
+  /** The TestingAgent coordinator API rejected or did not answer a worker request (marked by worker `runtime.api`). */
+  'coordinator-error',
+] as const;
+export type ErrorClass = (typeof ERROR_CLASSES)[number];
+const KNOWN_ERROR_CLASSES = new Set<string>(ERROR_CLASSES);
+export const isErrorClass = (value: unknown): value is ErrorClass => typeof value === 'string' && KNOWN_ERROR_CLASSES.has(value);
+
+/** A blocked result the worker attributed to a known infrastructure class (never a product verdict). */
+export const infrastructureBlocked = (result: {status?: unknown; details?: {errorClass?: unknown} | null} | null | undefined) =>
+  result?.status === 'blocked' && isErrorClass(result.details?.errorClass);

@@ -7,6 +7,7 @@ import {Agent, fetch as undiciFetch} from 'undici';
 import {resolveJavaHome, toolDirectories} from './platform/tools.ts';
 import {root, state, workerConfig} from './config.ts';
 import {redactSecretValuesDeep, redactText} from './shared/redact.ts';
+import {markErrorClass} from './shared/error-class.ts';
 
 export {root, state} from './config.ts';
 export const toolBin = path.join(root, '.tools/bin');
@@ -185,10 +186,16 @@ export async function api(url: string, body?: unknown, job?: any, method?: strin
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (job) headers['x-job-fence'] = job.fence;
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? 20000);
-  const r = await undiciFetch(c.server + url, {method: method || (body === undefined ? 'GET' : 'POST'), headers, body: body === undefined ? undefined : JSON.stringify(body),
-    signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout, dispatcher: coordinatorAgent});
-  const result: any = await r.json();
-  if (!r.ok) throw Error(result.error || 'Worker API ' + r.status);
+  // Every failure here is the coordinator's, never the product's: marked so a job that dies on it is reported blocked.
+  let r: Awaited<ReturnType<typeof undiciFetch>>, result: any;
+  try {
+    r = await undiciFetch(c.server + url, {method: method || (body === undefined ? 'GET' : 'POST'), headers, body: body === undefined ? undefined : JSON.stringify(body),
+      signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout, dispatcher: coordinatorAgent});
+    result = await r.json();
+  } catch (e) {
+    throw markErrorClass(e, 'coordinator-error');
+  }
+  if (!r.ok) throw markErrorClass(Error(result.error || 'Worker API ' + r.status), 'coordinator-error');
   return result;
 }
 

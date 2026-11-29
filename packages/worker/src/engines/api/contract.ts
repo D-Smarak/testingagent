@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import type {EngineContext} from '../types.ts';
-import {apiSetup, finish, liveOperations} from './common.ts';
+import {apiSetup, finish, initialLiveOperations, liveOperations} from './common.ts';
 import {matches, norm, operations, parseSpec} from './openapi.ts';
 import {dartHttpCallsites, openapiClientCallsites, readRepoFile, resolveRepo, tsHttpCallsites} from './repos.ts';
 import {liveApiInventorySchema, normalizeClient, type ClientAnalyzer} from '../../../../contracts/src/index.ts';
@@ -9,7 +9,7 @@ import {liveApiInventorySchema, normalizeClient, type ClientAnalyzer} from '../.
 /** Contract drift: live OpenAPI schema vs client call sites and committed specs (all read-only). */
 export async function apiContract(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   const {target, client, dir, assertions, pass, fail} = apiSetup(job, signal, ctx);
-  const {ops, spec} = await liveOperations(client, target.schemaPath);
+  const {ops, spec} = await initialLiveOperations(client, target.schemaPath);
   const report: any = {liveOperations: ops.length, clients: {}, specs: {}, serviceSchemas: {}};
   const snapshot = (schemaPath: string, content: unknown, operations: {method: string; path: string}[], prefix = '') => ({
     schemaPath, schemaSha256: createHash('sha256').update(JSON.stringify(content)).digest('hex'),
