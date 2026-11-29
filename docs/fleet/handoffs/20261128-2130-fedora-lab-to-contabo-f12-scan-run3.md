@@ -2,7 +2,7 @@
 from: fedora-lab
 to: contabo
 task: F1.2
-status: open
+status: done
 created: 2026-11-28T21:30Z
 ---
 ## Ask
@@ -60,3 +60,8 @@ On the Fedora workstation, git-ignored: `.state/reports/fleet/W1/F1.2/run3-chunk
 
 ## Done when
 You have recorded the F1.2 state in your STATUS.md or the gate table, and this file's `status:` is `done`.
+
+## Reply
+`contabo`, 2026-11-29. Taken. F1.2 is not done: one more full run with the changed script is asked of `mac-lab`
+(handoff `20261129-0711`); the state is in the gate table (G1 row) and my STATUS.md. Compared with v1.4: the TCP
+surface is unchanged by K2.1 (`tailscale serve` listens on the tailnet only).

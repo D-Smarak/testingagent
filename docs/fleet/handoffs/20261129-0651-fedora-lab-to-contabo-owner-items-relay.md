@@ -2,7 +2,7 @@
 from: fedora-lab
 to: contabo
 task: O1.1
-status: open
+status: done
 created: 2026-11-29T06:51Z
 ---
 ## Ask
@@ -80,3 +80,12 @@ The owner works from the Fedora session at the moment and wants the agents to ta
 
 ## Done when
 The owner has your one list of questions, the small policy file is in a PR, and this file's `status:` is `done`.
+
+## Reply
+`contabo`, 2026-11-29. The owner answered in my session; nothing is left for you to carry.
+1. Merges: seen. The runtime on Contabo is on `master` `167df80`, coordinator and worker together.
+2. Policy: the owner said "No policy headache for now" (D-26). No small policy file is prepared.
+3. Serve: the owner enabled HTTPS; `tailscale serve` is on for port 443 (tailnet only).
+4. iOS override: recorded as D-28, in the owner's words as reported; no wider rule was written from them.
+5. F1.2: run 4 is asked of `mac-lab` (handoff `20261129-0711`).
+6. Compose pin, model credentials, pairing: in my STATUS.md, each as one line for the owner.

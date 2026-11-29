@@ -62,3 +62,22 @@ Written before the change. The owner put the tailnet policy (O1.1) off ("lets no
 - **Why:** K2.2. **Blast radius:** `ta-svc` only; one `pg_dump` and a temporary restore database inside TestingAgent's own Postgres.
 - **Rollback:** as `ta-svc`: `systemctl --user disable --now testingagent-backup.timer`, then remove the two unit files.
 - **Result:** 19:59 UTC, by hand and once through the unit: snapshot, integrity and restore all `true`; off-site `false` (K9.1). Old snapshots are not pruned yet.
+
+## 2026-11-29 — K2.1 — runtime to current `master`, then `tailscale serve`
+
+Written before the change. The owner, 2026-11-29: "https has been enabled along with tunnel. […] Lets wrap up the setup asap."
+
+- **What, in this order:**
+  1. Backup with restore check through `testingagent-backup.service`.
+  2. Runtime checkout in `ta-svc`'s home from `7bef53f` to `master` `167df80` (PRs #17 to #28: coordinator origins, fleet routing, metrics, log reads, crash classifier, the Mac's C6 work). No migration and no dependency change between the two commits.
+  3. `scripts/linux-service.sh restart` as `ta-svc` (coordinator and local worker upgrade together, as #24 needs).
+  4. `sudo tailscale serve --bg --https=443 http://127.0.0.1:18401`. Serve only: reachable from the tailnet, not from the internet. Funnel is not used.
+- **Why:** the last open step of K2.1; `ta-api` and `ta-dashboard` of CONTRACTS.md §5.
+- **Blast radius:** TestingAgent only. The restart recreates its six containers (known defect), about 40 s without its API. One new tailnet listener: port 443 of this node. Until a tailnet policy exists (D-24), every device on the tailnet can reach it; the API asks for a token. Nothing of staging or T3 is touched.
+- **Rollback:** `sudo tailscale serve --https=443 off`; as `ta-svc`: `git -C ~/testingagent checkout 7bef53f` and `scripts/linux-service.sh restart`; data from the step 1 snapshot (`bin/testingagent restore`).
+- **Result:**
+  - Step 1, 07:01 UTC: backup unit succeeded; snapshot, integrity and restore `true`, off-site `false`.
+  - Step 2, 07:01 UTC: runtime checkout fast-forwarded to `167df80`. Its two local edits from the bootstrap (`compose.yaml`, `tools.lock.json`) are untouched.
+  - Step 3, 07:02–07:04 UTC: `scripts/linux-service.sh restart`; both units active. The coordinator image was rebuilt and all six containers were recreated (known defect); `/health` answered 200 again at 07:04. Checked on the new build: the coordinator has the tailnet origin and the allowed-origin list (#17); `/metrics` has 15 metric families (was 2 with a help line); the local worker reports `site: contabo` and its `tools`.
+  - Step 4, 07:04 UTC: `tailscale serve` on, "tailnet only"; Funnel off. The node holds a certificate for its tailnet name. **Not proven from here:** a request through the tailnet name. From this host itself a connection to that name reaches staging's web server, which listens on every address, so only another tailnet node can prove it (asked of `mac-lab`).
+  - Staging check at 07:10 UTC: 6 URLs, 180 requests, 0 non-2xx, medians 50–72 ms, p95 89–220 ms (baseline 42–50 ms, 74–203 ms). The medians are above the baseline; the host load at that time came mostly from staging's own processes (TestingAgent used about half a core). Same 22 staging containers; `docker`, `containerd` and `t3code` have the same start times as before.
