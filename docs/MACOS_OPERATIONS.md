@@ -122,6 +122,27 @@ node_modules/.bin/tsx scripts/ios-build-verify.ts "$build_dir"
 
 The builder uses a snapshot of committed Flutter files, a synthetic bundle ID dotenv, and the locked pub cache. The Xcode flavor scheme must already produce the approved identifier. The default is a simulator app. `--physical-unsigned` produces a device-targeted app without signing. The producer-neutral M7 manifest records `producer: local-mac`, the source commit, SHA-256 and byte count. The builder checks the packaged Info.plist for the expected bundle ID and platform before it publishes the artifact. The standalone verifier checks the manifest, file integrity and configured allowlist. Use `worker configure --clear-ios-bundle-ids` to disable builds again.
 
+Since C6 the builder also takes `--physical-signed` (automatic signing with the Xcode project team), `--build-mode debug|profile|release` (iOS opens only profile/release builds from the home screen), `--firebase-config synthetic|committed`, `--overlay <name>` and `--dart-define KEY=VALUE`. Overlays come from `targets/nepolive/flutter/ios-overlays.json`. Every patch and file there is SHA-256 pinned, and only the overlay's listed dart-define keys are accepted. Simulator builds are arm64-only: they pass `FLUTTER_XCODE_ARCHS=arm64` because Xcode 27's `lipo -verify_arch` takes one architecture per call.
+
+## iOS companion and explorer (C6)
+
+The in-app companion (`ext.testingagent.*` in `targets/nepolive/flutter/testingagent_bridge.dart`) gives the host the same control on iOS as on Android: semantics snapshot, tap, swipe, back, text entry, PNG screenshot, log ring and frame-timing ring. The app prints `TA_VM_SERVICE <uri>` at start. A simulator shares the Mac's loopback. A physical iPhone is reached through a loopback listener that `usbmuxd` tunnels over USB (`packages/worker/src/ios/usbmux.ts`), so the phone needs a cable, not Wi-Fi. The design note is `docs/fleet/sites/mac-lab/C6_COMPANION.md`.
+
+```sh
+# Build with the companion (staging-live lane: the app keeps its own backend).
+node_modules/.bin/tsx scripts/ios-local-build.ts --source "$APP_CHECKOUT" --flavor prod_phase1 \
+  --bundle-id com.nepolive.nepoLive --entrypoint lib/main_prod_phase1.dart --flutter "$FLUTTER_3_41_8" \
+  --firebase-config committed --overlay companion-staging --dart-define TA_RUN_ID=<run-id> \
+  [--physical-signed --build-mode profile]
+# Grant one bundle on one device (exact allowlist + per-device grant, like Android).
+node_modules/.bin/tsx scripts/ios-device.ts grant <udid> --bundle-id com.nepolive.nepoLive --kind simulator|physical
+# Explore (evidence under .state/reports/fleet/W4/C6/; learning under .state/learn/).
+node_modules/.bin/tsx scripts/ios-explore.ts --udid <udid> --bundle-id com.nepolive.nepoLive \
+  --kind simulator|physical --lane staging-live --steps 40 --minutes 6
+```
+
+TestingAgent simulators are named `ta-*` (`ensureTaSimulator`). Only one virtual device, an AVD or a simulator, runs at a time. Shut a simulator down with `xcrun simctl shutdown <udid>` and delete it with `xcrun simctl delete <udid>`. `ios-device.ts revoke` removes a grant.
+
 ## Fleet handoff after the owner enables remote execution
 
 The current Linux and Mac worker registrations report OS, architecture, lanes, workspaces, site and device platforms. Integrate [worker-routing.ts](../packages/contracts/src/worker-routing.ts) into the M9 lease transaction before assigning jobs across the fleet. In the queued-job query, filter on the coordinator-resolved host or device platform, named workspace and site. Keep the device owner, connection freshness and resource lock predicates inside the same transaction. Apply the shared matcher before claiming the selected job, and preserve the existing policy and package grant recheck. An ineligible job stays queued for a matching worker.
