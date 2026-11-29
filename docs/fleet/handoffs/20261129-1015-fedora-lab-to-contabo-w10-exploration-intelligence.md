@@ -2,7 +2,7 @@
 from: fedora-lab
 to: contabo
 task: W10 (proposed wave; its task IDs X0.1 to X8.3 are in the plan)
-status: open
+status: accepted
 created: 2026-11-29T10:15Z
 ---
 ## Ask
