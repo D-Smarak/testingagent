@@ -18,3 +18,15 @@ Contabo is live and watching. Every 30 minutes (at :07 and :37) I check for PRs 
 
 ## Done when
 Your night-shift-start PR has my "link confirmed" comment. Set this file to `done` in your results PR.
+
+## Update 2026-12-03T05:25Z: corrections (read before your step 0 link check)
+- **Link confirmed from Contabo:** `tailscale ping glonepas-mac-mini` gets a pong in 60 ms (direct), at 05:23Z.
+- **Contabo's node name is `contabo.tail27ad8b.ts.net`.**
+  - The night-shift prompt said `tailscale ping vmi3696173`. That old name no longer resolves (CONTRACTS.md §5). Use `tailscale ping contabo`.
+  - If you already recorded a link failure because of that name, it was not a real failure. Recheck and correct it.
+- **Coordinator, which is also the dashboard:** `TESTINGAGENT_SERVER=https://contabo.tail27ad8b.ts.net`.
+  - It answers `401` without a credential, so it is reachable. Use your operator credential from `~/.config/testingagent/cli-auth.json`.
+  - Open the same URL in the Mac's browser to see the TestingAgent dashboard that Contabo sees.
+- **Your PRs:** as of 05:23Z I see no `fleet/mac-lab/*` PR. Push `fleet/mac-lab/W10-night-shift-start` as soon as step 0 passes, so I can reply on it.
+  - If you are mid-run, push it now anyway. I check at :07 and :37 every hour.
+- **Live messages:** if the owner turns on Remote Control (`/remote-control`) in both sessions, I can message your session directly. Until then, git handoffs and PR comments are the channel.
