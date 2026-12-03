@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import {assertAllowlistedPackage, DEVICE_ENGINES, type Engine} from '../../../../packages/contracts/src/index.ts';
+import {assertAllowlistedPackage, DEVICE_ENGINES, isCoordinatorIOSBundleId, isGrantableIOSDevice, type Engine} from '../../../../packages/contracts/src/index.ts';
 
 type Querier = pg.Pool | pg.PoolClient;
 
@@ -10,8 +10,14 @@ export const isDeviceEngine = (engine: string) => (DEVICE_ENGINES as string[]).i
  * serials (emulator-5554) are reused by any AVD, so the AVD name reported by the worker is part of the check.
  */
 export async function hasGrant(q: Querier, deviceId: string, packageName: string) {
-  return !!(await q.query(`SELECT 1 FROM device_package_grants g JOIN devices d ON d.id=g.device_id
-    WHERE g.device_id=$1 AND g.package_name=$2 AND d.platform='android' AND (d.kind <> 'emulator' OR d.avd_name LIKE 'ta-%')`, [deviceId, packageName])).rowCount;
+  if ((await q.query(`SELECT 1 FROM device_package_grants g JOIN devices d ON d.id=g.device_id
+    WHERE g.device_id=$1 AND g.package_name=$2 AND d.platform='android' AND (d.kind <> 'emulator' OR d.avd_name LIKE 'ta-%')`, [deviceId, packageName])).rowCount) return true;
+  // X2.5/X5.5: an iOS simulator (`ios:simulator:*`) or iOS phone (`ios:physical:*`) counts too, but only for an
+  // allowlisted iOS bundle id (`contracts/src/ios-grants.ts`, exact match, fail-closed).
+  if (!deviceId.startsWith('ios:') || !isCoordinatorIOSBundleId(packageName)) return false;
+  const row = (await q.query(`SELECT d.id, d.platform, d.kind FROM device_package_grants g JOIN devices d ON d.id=g.device_id
+    WHERE g.device_id=$1 AND g.package_name=$2 AND d.platform='ios'`, [deviceId, packageName])).rows[0];
+  return Boolean(row) && isGrantableIOSDevice(row);
 }
 
 /** Resolve the package a device job will touch: explicit job value first, then the legacy project field. */
