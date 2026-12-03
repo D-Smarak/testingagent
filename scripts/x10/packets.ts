@@ -15,7 +15,7 @@ import {
   adbDevices, availableMemory, deviceGrants, freeDiskBytes, gitDirty, gitSha, loopbackTls, modelSignIn, portFree, repoRoot, siteMarker, toolVersions, which, workerProcesses,
 } from './host.ts';
 import {
-  FIXTURE_ACCOUNTS, FIXTURE_PACKAGE, FIXTURE_PORT, FIXTURE_SCENARIO_ACCOUNTS, FIXTURE_WRONG_PASSWORD, MIN_FREE_DISK_BYTES, MIN_FREE_RAM_BYTES, NEPOLIVE_PACKAGES, bridgePins,
+  FIXTURE_ACCOUNTS, FIXTURE_PACKAGE, FIXTURE_PORT, FIXTURE_SCENARIO_ACCOUNTS, FIXTURE_WRONG_PASSWORD, MIN_FREE_DISK_BYTES, MIN_FREE_RAM_BYTES, NEPOLIVE_PACKAGES, ramGuard, bridgePins,
   diagnosticLabel, diagnosticPlants, fixtureRoutes, hasDeviceGrant, laneRefusal, openPlants, packageRefusal, realismOnlyPlants, routeMatchesPattern, selectDevices, shaMatches,
   type AdbDevice, type DeviceGrantRow,
 } from './policy.ts';
@@ -79,7 +79,6 @@ function targetPackages(o: PacketOptions): string[] {
 }
 
 /** Uses a virtual device (an AVD among the chosen devices, or the iOS simulator)? */
-const usesVirtualDevice = (c: Ctx) => c.o.ios || c.devices.some(d => d.kind === 'emulator');
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Shared preflight (every packet starts with it). Refusals come first and stop the packet before anything else.
@@ -154,7 +153,10 @@ export async function preflight(c: Ctx): Promise<{ok: boolean}> {
   });
   await run.check('host.ram', `≥ ${GiB(MIN_FREE_RAM_BYTES)} available before an AVD or simulator boot`, undefined, async () => {
     const avail = await availableMemory();
-    if (!usesVirtualDevice(c)) return {status: 'PASS', reason: 'no-virtual-device', detail: GiB(avail) + ' available (physical phones only)'};
+    const guard = ramGuard(c.devices, !!c.o.ios);
+    if (guard === 'too-many-avds') return BLOCK('avd-count', 'at most one ta-* AVD may run (AGENTS.md); stop the others', GiB(avail) + ' available');
+    if (guard === 'none') return {status: 'PASS', reason: 'no-virtual-device', detail: GiB(avail) + ' available (physical phones only)'};
+    if (guard === 'running') return {status: 'PASS', reason: 'avd-already-running', detail: GiB(avail) + ' available with the AVD already booted (the 6 GiB floor guards a boot; no boot here)'};
     return avail >= MIN_FREE_RAM_BYTES ? {status: 'PASS', reason: 'ok', detail: GiB(avail) + ' available'} : BLOCK('ram-low', 'close apps until ≥ 6 GiB is available, or use physical phones only', GiB(avail) + ' available');
   });
 

@@ -3,7 +3,8 @@
 // - Android packages: exact match against the TestingAgent allowlist, plus an explicit per-device grant.
 // - Lanes: exploration, scenario and learning packets run on synthetic lanes only (D-31, CONTRACTS §4). The fixture
 //   backend on the Mac's loopback, reached by `adb reverse`, is the `local` lane.
-// - Host floors: ≥ 6 GiB available memory before an AVD or simulator boots, ≥ 40 GB free on the SSD (mac-lab AGENT §4).
+// - Host floors: ≥ 6 GiB available memory before an AVD or simulator boots (not re-measured for an AVD adb already
+//   lists as running; at most one AVD), ≥ 40 GB free on the SSD (mac-lab AGENT §4).
 import fs from 'node:fs';
 import path from 'node:path';
 import {ANDROID_PACKAGE_ALLOWLIST} from '../../packages/contracts/src/android.ts';
@@ -18,6 +19,20 @@ export const REFUSED_LANES = ['staging-live', 'staging', 'production'] as const;
 
 export const MIN_FREE_RAM_BYTES = 6 * 1024 ** 3;
 export const MIN_FREE_DISK_BYTES = 40 * 1000 ** 3;
+
+/**
+ * The 6 GiB floor is a boot guard (AGENTS.md: "6 GiB available host RAM boot guard"). Packets never boot a device:
+ * an Android emulator that adb already lists as `device` has booted, so its memory is already in use and measuring
+ * the floor with it running double-counts it. The floor applies when a virtual device may still boot: an iOS
+ * simulator (the packet cannot tell whether it is booted) or an emulator adb does not list as `device`.
+ * The one-AVD rule is separate and always applies.
+ */
+export function ramGuard(devices: readonly {kind: string; state: string}[], ios: boolean): 'boot' | 'running' | 'none' | 'too-many-avds' {
+  const emulators = devices.filter(d => d.kind === 'emulator');
+  if (emulators.length > 1) return 'too-many-avds';
+  if (ios || emulators.some(d => d.state !== 'device')) return 'boot';
+  return emulators.length ? 'running' : 'none';
+}
 
 export const FIXTURE_PORT = 18490;
 

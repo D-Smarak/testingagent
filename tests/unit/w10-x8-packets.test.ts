@@ -240,3 +240,13 @@ test('X8.1: the direct harness runs the real core loop, passes and report (fake 
   assert.equal(failed.status, 'blocked', failed.summary);
   assert.equal(failed.bootstrapSucceeded, false);
 });
+
+test('host.ram: the 6 GiB floor guards a boot, not an AVD that is already running; at most one AVD', async () => {
+  const {ramGuard} = await import('../../scripts/x10/policy.ts');
+  const phone = {kind: 'physical', state: 'device'}, avd = {kind: 'emulator', state: 'device'};
+  assert.equal(ramGuard([phone], false), 'none');
+  assert.equal(ramGuard([avd, phone], false), 'running', 'a booted AVD is not re-measured against the boot floor');
+  assert.equal(ramGuard([{kind: 'emulator', state: 'offline'}], false), 'boot', 'an AVD that is not up yet keeps the floor');
+  assert.equal(ramGuard([phone], true), 'boot', 'iOS simulators keep the floor');
+  assert.equal(ramGuard([avd, {kind: 'emulator', state: 'device'}], false), 'too-many-avds');
+});
