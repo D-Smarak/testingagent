@@ -204,6 +204,8 @@ export const isSyntheticScenarioLane = (lane: string): lane is ScenarioLane => (
  * `local` environments (CONTRACTS §3); a `staging`/`production` kind, or an environment named `staging-live`, is never one.
  */
 export function scenarioLaneOf(env: {name: string; kind: string}): ScenarioLane | null {
+  // Task C3: `qa-clone` now has its own synthetic Class 0 kind `qa` (CONTRACTS §3); a `qa` environment is the qa-clone lane.
+  if (env.kind === 'qa') return /^staging/i.test(env.name) || /prod/i.test(env.name) ? null : 'qa-clone';
   if (env.kind !== 'local') return null;
   if (/^staging/i.test(env.name) || /prod/i.test(env.name)) return null;
   return env.name === 'qa-clone' ? 'qa-clone' : 'local';

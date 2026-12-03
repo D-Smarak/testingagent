@@ -4,7 +4,8 @@ import path from 'node:path';
 import type pg from 'pg';
 import {db, setting} from './db.ts';
 import {config, secretDir, digest, redact} from './config.ts';
-import {AISTUDIO_PAID_ONLY, FAILOVER_STATUSES, MODEL_PROVIDERS, ROUTER_MODEL, TIER_REQUIREMENTS, modelProvidersSchema, paidProvidersSchema, modelTierSchema, modelTiersSchema, providerModelName, providerOf, tierOf, type ModelProbe, type ModelProvider, type ModelProviders, type ModelTier, type ModelTiers} from '../../../packages/contracts/src/models.ts';
+import {dataClassOf, maxDataClass, type DataClass} from '../../../packages/contracts/src/environment.ts';
+import {AISTUDIO_PAID_ONLY, CLASS1_GATEWAY_PROVIDERS, FAILOVER_STATUSES, MODEL_PROVIDERS, ROUTER_MODEL, TIER_REQUIREMENTS, modelProvidersSchema, paidProvidersSchema, modelTierSchema, modelTiersSchema, providerModelName, providerOf, tierOf, type ModelProbe, type ModelProvider, type ModelProviders, type ModelTier, type ModelTiers} from '../../../packages/contracts/src/models.ts';
 
 let catalog: {data: any[]} | undefined;
 export async function modelsCatalog(refresh = false) {
@@ -31,6 +32,19 @@ export async function providerKey(provider: ModelProvider = 'openrouter') {
   }
   throw Error(`${PROVIDER_LABEL[provider]} key must be imported into OpenBao first`);
 }
+
+/**
+ * The data class of the job behind a job-scoped model token (CONTRACTS.md §6): the stored class (environment plus
+ * inherited evidence, set at creation and raised at lease) and the environment kind's class, whichever is stricter.
+ * The job's own input is never consulted. An unknown job fails closed to Class 1.
+ */
+export async function gatewayDataClass(pool: {query: (...a: any[]) => Promise<any>}, jobId: string): Promise<DataClass> {
+  const row = (await pool.query("SELECT j.data_class, e.kind, e.config->'dataClass' AS declared FROM jobs j LEFT JOIN environments e ON e.id=j.environment_id WHERE j.id=$1", [jobId])).rows[0];
+  if (!row) return 1;
+  return maxDataClass(row.data_class, row.kind ? dataClassOf(row.kind, row.declared) : 0);
+}
+const class1Refusal = (what: string) =>
+  Object.assign(Error(`Class 1 (live data) job: ${what} is refused; only ${CLASS1_GATEWAY_PROVIDERS.join(', ')} may serve Class 1 through the gateway`), {statusCode: 403, code: 'class1-model-refused'});
 
 export async function scopedToken(jobId: string, pool: {query: (...a: any[]) => Promise<any>} = db) {
   const token = crypto.randomBytes(32).toString('hex');
@@ -534,7 +548,14 @@ export async function modelRequest(jobId: string, body: any, deps: {pool?: pg.Po
     primary = requested;
     tier = tierOf(roles, tiers.tiers, requested);
   }
-  const candidates = [...(primary ? [primary] : []), ...(tier ? tiers.tiers[tier].filter(m => m !== primary) : [])];
+  const ordered = [...(primary ? [primary] : []), ...(tier ? tiers.tiers[tier].filter(m => m !== primary) : [])];
+  // Class 1 (CONTRACTS.md §6, D-13): every free pool (OpenRouter, AI Studio, Experiential Labs) is refused before any
+  // catalog lookup or provider call; only the Class 1 providers stay candidates (DeepSeek, still disabled until C11).
+  const dataClass = await gatewayDataClass(pool, jobId);
+  const class1Ok = (id: string) => CLASS1_GATEWAY_PROVIDERS.includes(providerOf(id));
+  if (dataClass === 1 && primary && !class1Ok(primary)) throw class1Refusal(`model ${primary} (${providerOf(primary)})`);
+  const candidates = dataClass === 1 ? ordered.filter(class1Ok) : ordered;
+  if (dataClass === 1 && !candidates.length) throw class1Refusal(`every candidate of tier ${tier ?? 'none'}`);
   const images = body.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content : [])).filter((p: any) => p.type === 'image_url');
   const forced = forcedTool(body);
   const maxTokens = Math.min(Number(body.max_tokens || body.max_completion_tokens || budget.maxOutputTokens), budget.maxOutputTokens);
@@ -680,6 +701,8 @@ export async function decisionRequest(
     throw Object.assign(Error('System One payload too large (max 500 KB)'), {statusCode: 413});
   }
 
+  // System One runs on a free pool (Experiential Labs): never for a Class 1 job (CONTRACTS.md §6).
+  if (jobId && (await gatewayDataClass(pool, jobId)) === 1) throw class1Refusal(`System One decision model ${requested}`);
   const settings = (await providerSettings(pool)).explabs;
   const name = providerModelName(requested);
   if (!settings.enabled) throw Object.assign(Error('Experiential Labs provider is disabled'), {statusCode: 400});

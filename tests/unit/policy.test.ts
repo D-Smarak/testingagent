@@ -30,7 +30,11 @@ test('local and staging follow the declared policy', () => {
   const strict = safetyPolicySchema.parse({});
   assert.equal(decide('local', strict, {engine: 'api-fuzz'}, off).allowed, false);
   assert.equal(decide('local', permissive, {engine: 'api-fuzz'}, off).allowed, true);
-  assert.equal(decide('staging', permissive, {engine: 'api-race'}, off).allowed, true);
+  // C3 (CONTRACTS.md §4): destructive engines are "never" on staging-live whatever its flags say. The declared flag
+  // still decides on the synthetic lanes (local, qa).
+  assert.equal(decide('staging', permissive, {engine: 'api-race'}, off).allowed, false);
+  assert.equal(decide('qa', permissive, {engine: 'api-race'}, off).allowed, true);
+  assert.equal(decide('qa', strict, {engine: 'api-race'}, off).allowed, false);
   assert.equal(decide('local', strict, {engine: 'maestro', clearState: true}, off).allowed, false);
 });
 
