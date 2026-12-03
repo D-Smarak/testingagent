@@ -98,7 +98,7 @@ device. P0–P3, P5 and P8 use the first chosen device, P6 uses all of them, and
 | 5 | `P3 --expect-sha $SHA` | learner off/on, 5 seeds per arm, 6-minute slots | ≈ 1 h 10 min |
 | 6 | `P5 --expect-sha $SHA` | realism gate per device; realism-only plants, case on (planted) vs the clean build, 5 paired seeds | 1–2 h |
 | 7 | `P4 --expect-sha $SHA` | scenario checks, then 4 fixture scenarios × 3 clean restores on 2 phones | 40–60 min |
-| 8 | `P7 --expect-sha $SHA` | B3/I4 prerequisites (blocked today) | 1 min |
+| 8 | `P7 --expect-sha $SHA` | B3 prerequisites; I4 on the fixture: m9-baseline, w10 (full stack) and the plain agent, 5 seeds each, equal budget (BLOCKED until the model is admitted, see below) | 1 min blocked; ≈ 2 h 40 min when it runs |
 | 9 | `P6 --expect-sha $SHA` | 2 h unattended soak on every granted phone | 2 h 10 min |
 | 10 | `bundle` | tar every run, print the sha256 | 1 min |
 
@@ -107,6 +107,7 @@ refusal. Useful options:
 - `--seeds`, `--slot-minutes`, `--soak-minutes`;
 - `--rebuild` (build the fixture again);
 - `--force` (run the P2 arms even when `w10` is not wired);
+- `--model <cli:model>` (P7: the plain agent's model; default `claude:claude-haiku-5-5`, the `explorer` role of D-29);
 - `--nepolive-package com.nepolive.nepo_live.stg` (the NepoLive halves);
 - `--ios` (also build the iOS simulator app);
 - `--dry-run` (plan and static checks only).
@@ -128,8 +129,30 @@ the full compiler output in `logs/fixture-<step>.log`. Send the summary line and
 | P4 | scenario documents validate; the Android scenario driver is registered at worker start; 4 fixture scenarios (`fixtures/ta-bench-mobile/scenarios/`: message delivery/order/read, follow counts, gift/wallet split, last-item race) run on 2 granted phones, 3 clean restores each (M2-style), backend expectations through the reviewed fixture probes; no cross-device finding on those clean runs by the frozen Suite D matcher (M1 clean half) | iOS roles: cross-worker only (a companion session job), needs a fixture iOS grant and the project registered on Contabo; NepoLive scenarios need the qa-clone forward; the same scenarios as coordinator jobs end `blocked` (backend expectations not evaluated) until a worker has a probe client for the project, and need the fixture accounts (with a synthetic phone) in OpenBao |
 | P5 | the realism gate per device (OD-12: in-app lifecycle signal on phones, never Home or app-switch); case-on detection of the realism-only open plants and no realism-caused finding on the clean build (H2 on-arm, H3); the case failures matched to plants by the frozen Suite C matcher (`p5.matcher-on`, E0/E1) | the case-off arm: realism is not invoked from the explore loop. H2 also counts held-out plants, which are scored only at G10-code |
 | P6 | 2 h unattended on every granted phone: slot outcome classes, memory growth, recovery events, reverse mappings released (A3) | the coordinator half of "no orphaned lease" (direct mode takes no lease) |
-| P7 | the B3 bug list exists | a synthetic NepoLive lane, a NepoLive package and grant, a model sign-in, and the plain-agent arm (not implemented) |
+| P7 | the B3 bug list exists; the plain-agent arm exists (`p7.plain-agent`); with an admitted model, I4 on the fixture (`p7.i4-fixture`): the planted build, 3 arms × `--seeds` at an equal budget (same slot minutes and steps, the plain agent at most one model call per step, its think time on the device clock), every arm's findings scored by the frozen Suite C matcher, confirmed (E2+) and candidate (E0+) defects per device-hour with paired 95% intervals and the precision difference | `p7.model` and `p7.i4-fixture`: the model is not admitted on this host; `missing:` names the exact D-29 steps (the owner's `claude setup-token` for `ta-svc`, the AppArmor profile for `bwrap`, then the admission probe). A gateway model (`tier:*`) is refused in direct mode (no job token). B3 (`p7.run`): a synthetic NepoLive lane, a NepoLive package and grant, coordinator jobs |
 | P8 | bridge extensions on a device with the new pin; no false crash on a clean run; one learning on/off pair; the crash classifier on a real uncaught Dart error (`p8.crash-real`, diagnostics-only plant X01 in a separate diagnostic build); the hang classifier on a 12 s UI freeze (`p8.hang`, X02) | `p8.hang` reports BLOCKED `no-system-anr` when the build's Flutter engine keeps Dart off the Android main thread (no ANR can exist; the classifier must then say none); the NepoLive crash repro needs a synthetic lane |
+
+## The plain-agent arm (bar I4, X7.4)
+
+The comparison the owner's colleagues asked for: how is the W10 stack better than a plain agent that controls the app?
+The plain agent (`packages/worker/src/engines/flutter/plain-agent.ts`) is a model that sees the screen (visible text and
+the accessibility tree of controls) and picks one action per step from a fixed, versioned prompt (`plain-agent/v1`,
+its sha256 is in every result): tap, type, scroll, swipe, back, hide the keyboard. It gets no route log, no screen graph,
+no map, no ranker, no reward and no passes. Its answers are parsed and validated against the controls on screen and the
+driver's allowed actions; malformed, invalid and refused answers are counted, and three in a row stop the run. Its
+budget is the other arms' budget: the same steps and device minutes, at most one model call per step, and the model's
+think time is device time. Its observations go through the same check registry as `w10`, and the agent may report a
+bug from the matcher's family list; everything is scored by the same frozen matcher. It refuses every lane but `local`
+and `fixture`, and refuses to start when the model is not admitted, before the device is touched.
+
+- **Model:** the `explorer` role (`--model`, default `claude:claude-haiku-5-5`, D-29), through the sandboxed
+  subscription CLI (`subscriptionStructured`). Class 0 only. A `tier:*` gateway model needs a coordinator job.
+- **Before P7 can run I4 on a host** (owner steps, D-29; `p7.model` names the missing ones): `claude setup-token` for
+  `ta-svc`, saved to `~/.config/testingagent/claude-oauth-token` (0600); the AppArmor profile for `/usr/bin/bwrap`
+  (Linux); then the agent runs `node_modules/.bin/tsx scripts/phase-a/subscription-probe.ts claude:claude-haiku-5-5`.
+- **Gym (Tier S):** `npx tsx scripts/ta-bench/w10-i4.ts` runs `full-stack` vs `plain-agent` with a *scripted* model
+  (no network). It proves the pipeline (paired seeds, `experiment-stats` intervals, the I4 decision rule); it is not a
+  measurement of a real model and never counts for I4.
 
 ## What to send back
 

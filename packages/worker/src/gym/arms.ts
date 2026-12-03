@@ -8,7 +8,7 @@
 import {deriveSeed, mulberry32} from '../../../contracts/src/experiment-stats.ts';
 import type {ExplorePlugins, ExplorerProfile, Ranker} from '../engines/flutter/explore-driver.ts';
 import {gymDefaultChecks} from './gym-checks.ts';
-import type {LoopOptions} from './gym-explore.ts';
+import type {LoopOptions, LoopResult} from './gym-explore.ts';
 import type {GymShape} from './shape-model.ts';
 
 export type ArmContext = {shape: GymShape; seed: number};
@@ -27,6 +27,12 @@ export type GymArm = {
   reference?: boolean;
   /** Called once per shape before its seeds run (e.g. a warm-start pool learned on disjoint training seeds). */
   prepare?: (shape: GymShape) => Promise<void>;
+  /**
+   * Replaces the rule loop (`runExploreLoop`) for arms that are a different explorer, not a different plug-in set
+   * (X7.4: the plain agent). It gets the same driver, checks, slot budget and sign-in recipe, and returns the same
+   * result shape, so the run is scored by the same oracle matcher.
+   */
+  runLoop?: (plugins: ExplorePlugins, opts: LoopOptions, ctx: ArmContext) => Promise<LoopResult>;
 };
 
 const registry = new Map<string, GymArm>();

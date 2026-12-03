@@ -25,7 +25,7 @@ export type Capabilities = {
   realismInLoop: boolean;
   /** A frozen finding matcher for Suite C/D (fixture) ground truth exists. */
   suiteCMatcher: boolean;
-  /** A plain-agent arm exists (bar I4). */
+  /** The plain-agent arm exists (bar I4, X7.4): a gym arm with its own loop and the device runner `plainAgentOnce`. */
   plainAgentArm: boolean;
   /** Fixture scenario documents whose UI routes all exist in the fixture app. */
   fixtureScenarios: {file: string; id: string; valid: boolean; routesInFixture: boolean; unknownRoutes: string[]}[];
@@ -73,7 +73,15 @@ export async function detectCapabilities(opts: {fullRegistry: boolean}): Promise
   const pin = manifest?.suites?.C?.matcher;
   const suiteCMatcher = (/ta-bench-mobile\/ground-truth\.json/.test(bench) && /function match/.test(bench))
     || (!!pin?.file && fs.existsSync(path.join(repoRoot, pin.file)) && sha256(path.join(repoRoot, pin.file)) === pin.sha256 && manifest.suites.D?.matcher?.sha256 === pin.sha256);
-  const plainAgentArm = /plain[- ]agent|plainAgent/i.test(read('packages/worker/src/gym/arms.ts'));
+  // X7.4: the arm is registered with its own loop (gym), and the device runner exists (packet P7). Detected by import.
+  const plainAgentArm = await (async () => {
+    if (!fs.existsSync(path.join(repoRoot, 'packages/worker/src/gym/plain-agent-arm.ts'))) return false;
+    const {getArm} = await import('../../packages/worker/src/gym/arms.ts');
+    await import('../../packages/worker/src/gym/plain-agent-arm.ts');
+    const arm = (() => { try { return getArm('plain-agent'); } catch { return undefined; } })();
+    const harness = read('scripts/x10/harness.ts');
+    return !!arm?.runLoop && /export async function plainAgentOnce/.test(harness);
+  })();
   // 7. Fixture scenarios: every `goto` route must exist in the fixture route table.
   const contracts = await import('../../packages/contracts/src/index.ts');
   const patterns = fixtureRoutes(repoRoot).map(r => r.pattern);
