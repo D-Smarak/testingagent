@@ -3,7 +3,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {Command} from 'commander';
 import {auditKnowledgeText} from '../../../contracts/src/index.ts';
-import {root} from '../../../../apps/coordinator/src/config.ts';
+import {root} from '../../../worker/src/config.ts';
 import {createDevMcp, serveStdio} from '../../../integrations/src/dev-mcp.ts';
 import {adminApi} from '../api.ts';
 
@@ -31,8 +31,17 @@ export function register(program: Command) {
     .description('Outbound developer MCP (stdio JSON-RPC) for coding agents: warm sessions, preview steps, independent oracles, verify-change, bug repro')
     .option('--project <name>', 'Default project for tools that take one')
     .option('--environment <name>', 'Environment (local only; production is refused)', 'local')
+    .option('--server <url>', 'C1 standalone client: remote coordinator URL (use with --token-file; offers only developer tools)')
+    .option('--token-file <path>', 'C1 standalone client: developer token file (mode 0600)')
     .action(async opts => {
       if (opts.environment === 'production') throw Error('testingagent mcp refuses production environments');
+      if (opts.tokenFile && !opts.server) throw Error('--token-file needs --server');
+      if (opts.server) {
+        // Normally dispatched by index.ts before this module graph loads; kept here so both entry paths agree.
+        if (!opts.tokenFile) throw Error('--server needs --token-file');
+        const {runClientMcp} = await import('../mcp-client.ts');
+        return runClientMcp({server: opts.server, tokenFile: opts.tokenFile, project: opts.project, environment: opts.environment});
+      }
       // The MCP gets only this loopback client; it never sees the admin token or reads secrets itself.
       const server = createDevMcp({call: (method, p, body, timeoutMs) => adminApi(p, body, method, timeoutMs ?? 120_000), root, defaultProject: opts.project, environment: opts.environment});
       await serveStdio(server);

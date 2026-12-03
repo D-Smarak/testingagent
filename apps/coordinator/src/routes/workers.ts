@@ -183,7 +183,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
         incidentIds: [...refs.incidentIds, ...(diagnose?.incidents.map(i => i.id) ?? [])],
       }));
       if (dataClass !== job.data_class) await c.query('UPDATE jobs SET data_class=$2 WHERE id=$1 AND data_class<$2', [job.id, dataClass]);
-      const decision = known || job.environment_id ? await decideJob(c, env, job.engine, {config: job.project}, job.input || {}, dataClass) : ({allowed: true} as const);
+      const decision = known || job.environment_id ? await decideJob(c, env, job.engine, {config: job.project}, job.input || {}, dataClass, {observeOnly: job.policy_snapshot?.observeOnly === true}) : ({allowed: true} as const);
       const pkg = job.policy_snapshot?.packageName ?? job.project?.packageName;
       // W10 X5.2: a mobile-scenario job leases every device it drives (anchor included); each needs its own grant.
       let deviceIds: string[] = job.device_id ? [job.device_id] : [];

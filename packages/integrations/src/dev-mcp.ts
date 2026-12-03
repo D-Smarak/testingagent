@@ -18,7 +18,14 @@ import {
  * came from the system under test is wrapped as untrusted evidence.
  */
 export type CoordinatorCall = (method: string, path: string, body?: unknown, timeoutMs?: number) => Promise<any>;
-export type DevMcpOptions = {call: CoordinatorCall; root: string; defaultProject?: string; environment?: string; sleep?: (ms: number) => Promise<void>};
+export type DevMcpOptions = {call: CoordinatorCall; root: string; defaultProject?: string; environment?: string; sleep?: (ms: number) => Promise<void>;
+  /** C1: 'developer' = the standalone client over a developer token; offers only DEVELOPER_TOOLS. Default 'local'. */
+  toolset?: 'local' | 'developer'};
+
+/** C1: the only tools the standalone developer client offers (each maps onto a developer-allowlisted coordinator route). */
+export const DEVELOPER_TOOLS = ['ta_verify_change', 'ta_get_open_bugs', 'ta_reproduce_incident', 'ta_get_job', 'ta_get_coverage'] as const;
+/** Read-only tools that exist only in the developer toolset (the local MCP's tool list is unchanged). */
+const DEVELOPER_ONLY_TOOLS = new Set(['ta_get_job', 'ta_get_coverage']);
 
 const INVISIBLE = /[­᠎​-‏‪-‮⁠-⁤⁦-⁯﻿\u{E0000}-\u{E007F}]|[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/gu;
 export const redact = (s: string) => String(s)
@@ -91,7 +98,7 @@ export function createDevMcp(opts: DevMcpOptions) {
       failedAssertions: (done[j].assertions ?? []).filter((a: any) => a.status === 'failed').map((a: any) => a.probe_key).slice(0, 20)} : {id: j, status: 'still-running'});
   }
 
-  const TOOLS: {name: string; description: string; inputSchema: object; schema: z.ZodTypeAny; run: (a: any) => Promise<any>}[] = [
+  const ALL_TOOLS: {name: string; description: string; inputSchema: object; schema: z.ZodTypeAny; run: (a: any) => Promise<any>}[] = [
     {name: 'ta_session_start', description: 'Start a warm, lease-guarded local preview session (web Playwright context or Flutter/Android device + bridge). Production is always refused.',
       inputSchema: {type: 'object', additionalProperties: false, required: ['surface'], properties: {project: {type: 'string'}, environment: {type: 'string'}, surface: {enum: ['web', 'mobile']},
         deviceId: {type: 'string'}, targetId: {type: 'string'}, baseUrl: {type: 'string'}, resetFixtures: {type: 'boolean'}, packageName: {type: 'string'}}},
@@ -195,7 +202,21 @@ export function createDevMcp(opts: DevMcpOptions) {
         const incident = await call('GET', '/incidents/' + a.incidentId);
         return {...started, result, incidentStatus: incident.status, fixed: incident.status === 'resolved'};
       }},
+    {name: 'ta_get_job', description: 'Read one job result: status, summary, failed assertions and linked incidents.',
+      inputSchema: {type: 'object', additionalProperties: false, required: ['jobId'], properties: {jobId: {type: 'string'}}},
+      schema: z.object({jobId: id}).strict(),
+      run: async a => {
+        const j = await call('GET', '/jobs/' + a.jobId);
+        return {id: j.id, engine: j.engine, status: j.status, summary: j.result?.summary ?? null, createdAt: j.created_at, updatedAt: j.updated_at,
+          failedAssertions: (j.assertions ?? []).filter((x: any) => x.status === 'failed').map((x: any) => x.probe_key).slice(0, 50), incidents: j.incidents ?? []};
+      }},
+    {name: 'ta_get_coverage', description: 'Screen coverage per surface and location (visits, device profiles, last visit).',
+      inputSchema: {type: 'object', additionalProperties: false, properties: {project: {type: 'string'}}},
+      schema: z.object({project: z.string().optional()}).strict(),
+      run: a => call('GET', `/projects/${project(a.project)}/coverage`)},
   ];
+  const developer = opts.toolset === 'developer';
+  const TOOLS = developer ? ALL_TOOLS.filter(t => (DEVELOPER_TOOLS as readonly string[]).includes(t.name)) : ALL_TOOLS.filter(t => !DEVELOPER_ONLY_TOOLS.has(t.name));
 
   async function handle(line: string): Promise<string | undefined> {
     let req: any;
@@ -206,7 +227,7 @@ export function createDevMcp(opts: DevMcpOptions) {
     }
     if (req?.id === undefined) return undefined;
     const reply = (payload: object) => JSON.stringify({jsonrpc: '2.0', id: req.id, ...payload});
-    if (req.method === 'initialize') return reply({result: {protocolVersion: '2024-11-05', capabilities: {tools: {}}, serverInfo: {name: 'testingagent-dev', version: '0.9.0'}}});
+    if (req.method === 'initialize') return reply({result: {protocolVersion: '2024-11-05', capabilities: {tools: {}}, serverInfo: {name: developer ? 'testingagent-developer' : 'testingagent-dev', version: '0.9.0'}}});
     if (req.method === 'ping') return reply({result: {}});
     if (req.method === 'tools/list') return reply({result: {tools: TOOLS.map(({name, description, inputSchema}) => ({name, description, inputSchema}))}});
     if (req.method !== 'tools/call') return reply({error: {code: -32601, message: 'Unsupported method'}});
