@@ -9,7 +9,7 @@ import type {Deps} from './types.ts';
 /**
  * W10 X2.1 world-graph routes. Worker routes follow `routes/workers.ts`: the caller must hold the job with the
  * current fence (`ownsJob`), the job must still be running, and the job's environment must be a synthetic lane
- * (kind `local`: the local stack or qa-clone). The map key's project always comes from the job, never from the body.
+ * (kind `local`: the local stack; kind `qa`: qa-clone). The map key's project always comes from the job, never from the body.
  */
 const snapshotSchema = z.object({platform: worldPlatformSchema, buildFamily: buildFamilySchema, frontierLimit: z.number().int().min(1).max(500).optional()}).strict();
 
@@ -18,7 +18,7 @@ async function runningSyntheticJob(db: Deps['db'], req: any, jobId: unknown, fen
   const job = await ownsJob(db, req, jobId, fence);
   if (job.status !== 'running') throw Object.assign(Error('Job no longer running'), {statusCode: 409});
   const env = job.environment_id ? (await db.query('SELECT kind FROM environments WHERE id=$1', [job.environment_id])).rows[0] : undefined;
-  // Both the live environment row and the policy snapshot taken at job creation must say "local".
+  // Both the live environment row and the policy snapshot taken at job creation must name a synthetic kind (local or qa).
   assertWorldLane(env?.kind);
   assertWorldLane(job.policy_snapshot?.kind ?? env?.kind);
   return job;

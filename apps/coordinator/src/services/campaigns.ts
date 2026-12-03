@@ -5,6 +5,7 @@ import {
   gateLeases, isTerminalJob, nightlyDue, partitionFrontier, partitionIndexFor, planSlots, rankClusters, slotLeases, slotStatusFromJob,
   type CampaignSpec, type CampaignStage, type CampaignTrigger, type SlotFinding,
 } from '../../../../packages/contracts/src/campaigns.ts';
+import {isLoopbackKind} from '../../../../packages/contracts/src/environment.ts';
 import {reproCandidateSchema, type ReproCandidate} from '../../../../packages/contracts/src/reproducer.ts';
 import {buildFamilyOf} from '../../../../packages/contracts/src/world-graph.ts';
 import {setting} from '../db/settings.ts';
@@ -42,7 +43,7 @@ const uuid = () => crypto.randomUUID();
 async function environmentOf(db: Q, projectId: string, name: string) {
   const env = (await db.query('SELECT e.id, e.name, e.kind, e.config, p.name AS project_name FROM environments e JOIN projects p ON p.id=e.project_id WHERE e.project_id=$1 AND e.name=$2', [projectId, name])).rows[0];
   if (!env) throw new CampaignError(`Unknown environment ${name}`);
-  if (env.kind !== 'local') throw new CampaignError(`Campaigns run on synthetic lanes only (environment kind local); ${name} is ${env.kind}`, 403);
+  if (!isLoopbackKind(env.kind)) throw new CampaignError(`Campaigns run on synthetic lanes only (environment kind local or qa); ${name} is ${env.kind}`, 403);
   return env as {id: string; name: string; kind: string; config: any; project_name: string};
 }
 

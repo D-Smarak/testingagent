@@ -303,3 +303,39 @@ test('C3 inheritance: the job class is raised by referenced Class 1 jobs and inc
   assert.equal(seen[0].params[0], 'p');
   assert.deepEqual(inputEvidenceRefs({sourceJobId: 'a', sourceJobIds: ['b'], incidentId: 'c', incidentIds: ['d'], dataClass: 0}, 'e'), {jobIds: ['a', ['b'], 'e'], incidentIds: ['c', ['d']]});
 });
+
+// ---------------------------------------------------------------- C3 × W10: kind qa is a synthetic lane, staging never
+test('C3 × W10: kind qa (qa-clone) is a synthetic lane for the world graph, scenarios and campaigns; staging and production stay refused', async () => {
+  const {worldGraphLaneAllowed} = await import('../../packages/contracts/src/world-graph.ts');
+  const {scenarioLaneOf, scenarioLaneDecision} = await import('../../packages/contracts/src/scenario.ts');
+  const {assertWorldLane} = await import('../../apps/coordinator/src/services/world-graph.ts');
+  const {createCampaign} = await import('../../apps/coordinator/src/services/campaigns.ts');
+  // World graph: local and qa write the map; staging, production and unknown kinds never do.
+  assert.equal(worldGraphLaneAllowed('qa'), true);
+  assert.equal(worldGraphLaneAllowed('local'), true);
+  for (const kind of ['staging', 'production', 'qa-clone', '', undefined, null]) assert.equal(worldGraphLaneAllowed(kind as any), false, String(kind));
+  assert.doesNotThrow(() => assertWorldLane('qa'));
+  assert.throws(() => assertWorldLane('staging'), (e: any) => e.statusCode === 403);
+  // Scenarios: a kind-qa environment is the qa-clone lane; a staging/prod name is never synthetic, whatever its kind.
+  assert.equal(scenarioLaneOf({name: 'qa-clone', kind: 'qa'}), 'qa-clone');
+  assert.equal(scenarioLaneOf({name: 'staging-live', kind: 'qa'}), null);
+  assert.equal(scenarioLaneOf({name: 'prod-copy', kind: 'qa'}), null);
+  assert.equal(scenarioLaneOf({name: 'staging-live', kind: 'staging'}), null);
+  assert.deepEqual(scenarioLaneDecision({lanes: ['local', 'qa-clone']}, {name: 'qa-clone', kind: 'qa'}), {allowed: true, lane: 'qa-clone'});
+  assert.equal(scenarioLaneDecision({lanes: ['local']}, {name: 'qa-clone', kind: 'qa'}).allowed, false, 'a lane the scenario does not list');
+  assert.equal(scenarioLaneDecision({lanes: ['local', 'qa-clone']}, {name: 'staging-live', kind: 'staging'}).allowed, false);
+  // The lane matrix already lets a qa environment run the device engine a scenario needs; staging refuses it.
+  assert.equal(code(decide('qa', permissive, {engine: 'mobile-scenario' as Engine}, off)), 'allowed');
+  assert.equal(code(decide('staging', permissive, {engine: 'mobile-scenario' as Engine}, off)), 'lane-engine-blocked');
+  // Campaigns: the environment gate accepts kind qa (the next query is reached) and refuses staging/production with 403.
+  const reached = Error('past the lane gate');
+  const fakeDb = (kind: string) => {
+    let calls = 0;
+    return {query: async () => { if (calls++ === 0) return {rows: [{id: 'e', name: 'x', kind, config: {}, project_name: 'p'}], rowCount: 1}; throw reached; }};
+  };
+  const req = (environment: string) => ({projectId: '00000000-0000-4000-8000-000000000001', trigger: 'manual' as const, triggerKey: 'k',
+    spec: {environment, packageName: 'internal.testingagent.pilot', budgetDeviceMinutes: 360}});
+  await assert.rejects(() => createCampaign(fakeDb('qa') as any, req('qa-clone'), 'admin'), (e: any) => e === reached);
+  for (const kind of ['staging', 'production'])
+    await assert.rejects(() => createCampaign(fakeDb(kind) as any, req('staging-live'), 'admin'), (e: any) => e.statusCode === 403 && /synthetic lanes/.test(e.message));
+});
