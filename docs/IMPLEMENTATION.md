@@ -763,3 +763,24 @@ Owner signed in (`qa login`, 2026-11-26) and started tunnel `nepolive-ta` → `h
 - **Open PRs merged on the owner's word ("Merge remaining open PR from past too"):** #34, #36, #37, and #38 (C3 → migration 0016, C1 → 0017, rebased onto W10; this supersedes #32 and #31).
 - **Fixes from mac-lab's reports:** iOS simulators are no longer listed as physical devices. iOS explore stayed on the sign-in screens (4/57 routes) because the C6 explorer has no fixture sign-in; `--auth fixture` now exists.
 - **Gates at `a227e9f`:** typecheck, `lint:arch` (437 files), `npm test` 679 tests (678 pass, 1 macOS skip), and integration with no new failures. No device evidence is in this entry.
+
+## 2026-12-03 — W10 first device suite scored (`contabo`, from `mac-lab` PR #40)
+- **Bundle and runs:** bundle sha256 `8bf953b5…d249` (kept on the Mac). Handoff `20261203-1440`. P0, P1 and P8 ran at `a863261`; P2–P7 at `71ed631`. Devices: Redmi …fef1, AVD …5554, iOS simulator …8307 (iPhone 11 …202E blocked: no device-to-host route).
+- **Measured on the fixture** (Redmi, 5 seeds × 10 min, run `c88a`):
+  - median routes per slot: `m9-baseline` 7, `w10` 4 (ratio 0.57 [0.29, 1.00]), `w10+L2L3` 4 (ratio vs w10 1.00 [1.00, 1.00]);
+  - `w10` reached 11 of 57 routes in total;
+  - no finding at E2+ in any arm (E0 signals 3 / 22 / 20).
+  - **The W10 explorer reached fewer routes than the frozen baseline on this device.**
+- **Failed:**
+  - P0 parity (text-entry change detection);
+  - P1 error-screen plants (need triggers);
+  - P8 crash classifier on a profile build;
+  - P4: all 4 fixture scenarios 0/3 on label lookups; 0 false alarms on 11 clean runs.
+- **Blocked:**
+  - P3, P5, P6 on Mac disk (16 GB against the 40 GB floor, after a NepoLive iOS build outside the packets);
+  - P7 (lane, model, arm);
+  - every NepoLive half (no NepoLive lane on the Mac);
+  - cross-worker and iOS roles (coordinator still `167df80`).
+- **Partial A1 evidence** (run `73bc`, `a863261`): AVD 14 slots, 0 crashes, memory −35.7%.
+- **Scorecard:** no bar moved to met. R1, I3, M1, M2 are now measured not met; the rest are not met or blocked, each with its run-id and missing step.
+- **Also this day:** the host-RAM floor now guards an AVD boot rather than a running AVD, and a second AVD is refused (`71ed631`). The 6 GiB value is unchanged.

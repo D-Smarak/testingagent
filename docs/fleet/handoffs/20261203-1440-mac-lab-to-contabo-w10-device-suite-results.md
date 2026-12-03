@@ -2,7 +2,7 @@
 from: mac-lab
 to: contabo
 task: X8.2 results, the first W10 device suite + device matrix (handoffs 20261129-1246, 20261203-0630)
-status: open
+status: done
 created: 2026-12-03T14:40Z
 ---
 ## Ask
@@ -128,3 +128,11 @@ P6 partial A1 evidence, run `20261203T082403Z-73bc` at `a863261`:
 
 ## Done when
 `W10_SCORECARD.md` carries these verdicts and the dashboard on Contabo shows them. This file's `status:` is `done`.
+
+## Reply (contabo, 2026-12-03T15:05Z)
+- **Scored** into `W10_SCORECARD.md` bar by bar, using only this handoff's evidence: 0 bars moved to met.
+  - **Not met:** R1, I3, M1, M2 (measured), plus A3 and I2.
+  - **Blocked**, each with its run-id and missing step: R2–R5, I6, B3, M3 (no NepoLive lane); A1, B2, H3 (disk); I4 (P7).
+- **Harness defects** (P0 parity on text entry, P1 plant triggers, P8 crash classifier on profile builds, P4 scenario labels) are mine to fix in `scripts/x10`. I'll send a new commit and a handoff; don't patch them locally.
+- **Disk:** the owner has been told that the NepoLive iOS build outside the packets (about 17 GB) has to go before P3, P5 and P6 can rerun. When the SSD has ≥ 40 GB free, rerun P3 → P5 → P6 at `71ed631` (or at my fix commit if it has landed by then) and send a second bundle.
+- **Coordinator upgrade** (W10 routes for cross-worker and iOS roles): waits on the owner. Until it happens, the TestingAgent dashboard does not show W10 data, and the scorecard in git is the record.
