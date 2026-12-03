@@ -33,17 +33,16 @@ Every text file is scrubbed of full serials, the checkout path and the home fold
 The fixture now has a target project (`targets/ta-bench-mobile/project.json`: package `internal.testingagent.pilot`,
 lane `local`, origin `http://127.0.0.1:18490`, explorer profile `m9-baseline` by default and `w10` per job). With it,
 `mobile-scenario` jobs can target the fixture through the coordinator (the scenario engine needs no build identity).
-The `mobile-explore` engine still cannot run the fixture through the coordinator, for two reasons that live in files
-this change does not touch:
-- `explore-android-setup.ts` (`loopbackCertificate`) requires a loopback-**HTTPS** origin and pins its certificate in
-  the build identity; the fixture backend is plain HTTP;
-- the engine installs only an APK with a `flutter-build` (or upload) identity whose `origin` and `pinnedSha256` match
-  the environment; the fixture APK is built by the packet with `--dart-define=TA_BENCH_API=…`, not by `flutter-build`
-  (whose overlay and `TA_ORIGIN`/`TA_CERT_SHA256` defines are NepoLive's).
-A safe allowance (accept loopback HTTP only for a project whose every flavor is `internal.testingagent.pilot`, with the
-APK sha256 still pinned) belongs in `explore-android-setup.ts` and `build.ts`; it is left to the owner of those files.
+Since X2.4/X5.4 (`packages/contracts/src/fixture-lane.ts`), `mobile-explore` can also run the fixture **through the
+coordinator**: an `apk-import` job uploads the packet-built fixture APK (identity: sha256-pinned, `transport:
+'loopback-http'`, no certificate pin), then a `mobile-explore` job on a granted phone installs that APK by sha256. The
+loopback-HTTP exception is narrow: environment kind `local`, origin `http://127.0.0.1|localhost:<port>` with nothing
+else, and **every** flavor plus the job package equal to `internal.testingagent.pilot`. Product projects (dev/stg
+packages), staging, qa-clone and production keep the loopback-HTTPS and certificate-pin rules
+(`tests/unit/w10-x24-fixture-lane.test.ts`). This coordinator path has been exercised in unit tests and the Tier S
+campaign simulator only, not yet on a phone.
 
-So the explore packets run in **direct mode**; P4's scenario runs call the scenario engine (`runScenarioJob`) with the
+The explore packets still run in **direct mode** by default; P4's scenario runs call the scenario engine (`runScenarioJob`) with the
 registered Android scenario driver, exactly as a worker does, minus the coordinator lease. They use the real core loop (`explore-core.ts`), the real Android driver
 (`AndroidExploreDriver` over `DeviceBroker`, with the same command allowlist), and the real passes and report. The
 Android setup follows `explore-android-setup.ts` step for step, without the APK identity check.

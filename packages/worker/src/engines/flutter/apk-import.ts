@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import tls from 'node:tls';
-import {EXPLICITLY_FORBIDDEN_PACKAGES, isAllowlistedPackage, type EngineResult} from '../../../../contracts/src/index.ts';
+import {EXPLICITLY_FORBIDDEN_PACKAGES, fixtureHttpLaneDecision, fixtureIdentityTransport, isAllowlistedPackage, type EngineResult} from '../../../../contracts/src/index.ts';
 import {downloadBuildUpload, evidenceDir, hashFile, logEvidence, root, run} from '../../runtime.ts';
 import {apkBadging} from '../install.ts';
 import type {EngineContext} from '../types.ts';
@@ -86,9 +86,13 @@ export async function apkImport(job: any, signal?: AbortSignal, ctx: EngineConte
   let target;
   try { target = flutterTarget(job); } catch (e: any) { return blocked(String(e.message ?? e)); }
   let origin: URL;
+  // W10: the fixture's loopback-HTTP lane (local environment, every flavor internal.testingagent.pilot). Every other
+  // project keeps the loopback-HTTPS origin and certificate pin below, unchanged.
+  const flavorPackages = Object.values(target.flavors).map(f => f!.packageName);
+  const fixtureLane = fixtureHttpLaneDecision({environmentKind: job.environment?.kind, origin: job.environment?.config?.origin, flavorPackages, packageName: flavorPackages[0]});
   try {
     origin = new URL(job.environment.config.origin);
-    if (origin.protocol !== 'https:' || !['localhost', '127.0.0.1'].includes(origin.hostname) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) throw Error();
+    if (!fixtureLane.allowed && (origin.protocol !== 'https:' || !['localhost', '127.0.0.1'].includes(origin.hostname) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash)) throw Error();
   } catch { return blocked('This environment has no loopback HTTPS origin, so a build cannot be checked against it.'); }
 
   const dir = evidenceDir(job.id);
@@ -109,17 +113,20 @@ export async function apkImport(job: any, signal?: AbortSignal, ctx: EngineConte
   const pkgDecision = decideImportPackage(pkg, flavors.map(f => f.packageName));
   if (!pkgDecision.ok) return blocked(pkgDecision.reason, [], {sha256, packageName: pkg});
 
-  let pinnedSha256: string;
-  try { pinnedSha256 = await loopbackCertificate(origin); } catch { return blocked(`The local test stack (${origin.origin}) is not reachable, so the build cannot be pinned to it. Start the stack and upload again.`, [], {sha256, packageName: pkg}); }
+  let pinnedSha256: string | null = null;
+  if (!fixtureLane.allowed) {
+    try { pinnedSha256 = await loopbackCertificate(origin); } catch { return blocked(`The local test stack (${origin.origin}) is not reachable, so the build cannot be pinned to it. Start the stack and upload again.`, [], {sha256, packageName: pkg}); }
+  }
   const hosts: string[] = (job.environment?.config?.forbiddenExternalHosts ?? []).filter((h: unknown) => typeof h === 'string');
-  const scan = await scanApkEnvironment(apk, {origin: origin.origin, hosts, pin: pinnedSha256}, signal);
+  const scan = await scanApkEnvironment(apk, {origin: origin.origin, hosts, ...(pinnedSha256 ? {pin: pinnedSha256} : {})}, signal);
   const envDecision = environmentDecision(scan, origin.origin);
   const scanLog = await logEvidence(dir, 'apk-import-scan.json', JSON.stringify({sha256, packageName: pkg, origin: origin.origin, ...scan}, null, 2));
   if (!envDecision.ok) return blocked(envDecision.reason, [scanLog], {sha256, packageName: pkg});
 
   const abis = flutterEngineAbis(apk);
   const {versionName, versionCode} = parseBadging(badging);
-  const identity = importIdentity({sha256, bytes: size, packageName: pkg!, flavor: flavors.find(f => f.packageName === pkg)?.name, origin: origin.origin, pinnedSha256, fileName, abis, versionName, versionCode, uploadId});
+  const identity = {...importIdentity({sha256, bytes: size, packageName: pkg!, flavor: flavors.find(f => f.packageName === pkg)?.name, origin: origin.origin, pinnedSha256: pinnedSha256 ?? '', fileName, abis, versionName, versionCode, uploadId}),
+    ...(fixtureLane.allowed ? fixtureIdentityTransport() : {})};
   const identityEvidence = await logEvidence(dir, 'build-identity.json', JSON.stringify(identity));
   return {
     status: 'passed', summary: `Imported ${fileName} (${pkg}${versionName ? ' v' + versionName : ''}); it points at the local test stack`,

@@ -35,3 +35,4 @@ export * from './finding-rank.ts';
 export * from './reward.ts';
 export * from './scenario.ts';
 export * from './scenario-checks.ts';
+export * from './fixture-lane.ts';
