@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
 import {
-  CAMPAIGN_STAGES, STAGE_KIND, campaignEventAction, campaignSpecSchema, campaignStatusFromSlots, campaignTriggerKey, clusterFindings, dispatchAllowed, gateEngineFor,
+  CAMPAIGN_STAGES, STAGE_KIND, campaignEventAction, authRoutePrefixesOf, catalogFrontier, explorableFrontier, featureMapRoutes, partitionStartRoute, routeInRegion, stickyPartIndex, campaignSpecSchema, campaignStatusFromSlots, campaignTriggerKey, clusterFindings, dispatchAllowed, gateEngineFor,
   gateLeases, isTerminalJob, nightlyDue, partitionFrontier, partitionIndexFor, planSlots, rankClusters, slotLeases, slotStatusFromJob,
   type CampaignSpec, type CampaignStage, type CampaignTrigger, type SlotFinding,
 } from '../../../../packages/contracts/src/campaigns.ts';
@@ -96,7 +96,7 @@ export async function createCampaign(db: Q, req: CreateCampaign, actor: string, 
 
 /** Start the next planned slot on every device that has none running (unless a restoring gate is draining slots). */
 export async function dispatchCampaign(db: Q, campaignId: string, events?: EventBus) {
-  const c = (await db.query("SELECT c.*, e.name AS env_name, p.name AS project_name FROM campaigns c JOIN environments e ON e.id=c.environment_id JOIN projects p ON p.id=c.project_id WHERE c.id=$1", [campaignId])).rows[0];
+  const c = (await db.query("SELECT c.*, e.name AS env_name, p.name AS project_name, p.config AS project_config FROM campaigns c JOIN environments e ON e.id=c.environment_id JOIN projects p ON p.id=c.project_id WHERE c.id=$1", [campaignId])).rows[0];
   if (!c || !['planned', 'running'].includes(c.status)) return {dispatched: 0};
   const stages = (await db.query("SELECT stage, status, COALESCE((output->>'restores')::boolean,false) AS restores FROM campaign_stages WHERE campaign_id=$1", [campaignId])).rows;
   if (!dispatchAllowed(stages)) return {dispatched: 0, waiting: 'restoring gate'};
@@ -104,18 +104,29 @@ export async function dispatchCampaign(db: Q, campaignId: string, events?: Event
   const slots = (await db.query('SELECT * FROM campaign_slots WHERE campaign_id=$1 ORDER BY ordinal', [campaignId])).rows;
   const busy = new Set(slots.filter(s => s.status === 'enqueued').map(s => s.device_id));
   const devices = [...new Set(slots.map(s => s.device_id))];
-  const frontier = await worldFrontier(db, {projectId: c.project_id, platform: c.platform, buildFamily: c.build_family}, 400);
+  const auth = authRoutePrefixesOf(c.project_config);
+  const known = explorableFrontier(await worldFrontier(db, {projectId: c.project_id, platform: c.platform, buildFamily: c.build_family}, 400), auth);
+  // A family the map does not know yet (first wave on a new app): seed the frontier from the project's Feature Map, so
+  // the first wave's devices do not all start on the same home screen.
+  const frontier = known.length ? known : explorableFrontier(catalogFrontier(featureMapRoutes(c.project_config)), auth);
   const parts = partitionFrontier(frontier, devices.length);
   let dispatched = 0;
   for (const device of devices) {
     if (busy.has(device)) continue;
     const slot = slots.find(s => s.device_id === device && s.status === 'planned');
     if (!slot) continue;
-    const part = parts[partitionIndexFor({deviceIndex: slot.partition.deviceIndex ?? 0, wave: slot.partition.wave ?? 0}, parts.length)];
-    const partition = {...slot.partition, regions: part.regions, routes: part.routes.slice(0, 60), stateIds: part.stateIds.slice(0, 200)};
+    const rotation = partitionIndexFor({deviceIndex: slot.partition.deviceIndex ?? 0, wave: slot.partition.wave ?? 0}, parts.length);
+    // X5.4 sticky assignment: continue the regions of this device's previous slot of the campaign.
+    const previous = slots.filter(s => s.device_id === device && s.ordinal < slot.ordinal && s.status !== 'planned').sort((a, b) => b.ordinal - a.ordinal)[0];
+    const part = parts[spec.assignment === 'sticky' ? stickyPartIndex(parts, previous?.partition, rotation) : rotation];
+    // Sticky: keep the device's previous start route while it still lies in the chosen part.
+    const prevStart: string | null = previous?.partition?.startRoute ?? null;
+    const startRoute = spec.assignment === 'sticky' && prevStart && part.regions.some(r => routeInRegion(prevStart, r)) ? prevStart : partitionStartRoute(part) ?? null;
+    const partition = {...slot.partition, regions: part.regions, routes: part.routes.slice(0, 60), stateIds: part.stateIds.slice(0, 200), startRoute};
     const input = {
       ...spec.input, buildJobId: c.build_job_id, buildSha256: c.build_sha256, maxMinutes: slot.minutes, seed: slot.partition.seed ?? spec.seed + slot.ordinal,
-      campaign: {campaignId, slotId: slot.id, ordinal: slot.ordinal, arm: c.arm, buildFamily: c.build_family, frontier: {regions: partition.regions, routes: partition.routes, stateIds: partition.stateIds}},
+      campaign: {campaignId, slotId: slot.id, ordinal: slot.ordinal, arm: c.arm, buildFamily: c.build_family,
+        frontier: {regions: partition.regions, routes: partition.routes, stateIds: partition.stateIds, startRoute: partition.startRoute, seeded: !known.length}},
       resourceLeases: slotLeases(c.project_name, c.env_name),
     };
     try {

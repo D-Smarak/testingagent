@@ -37,6 +37,12 @@ export const campaignSpecSchema = z.object({
   /** Extra engine input for every slot (strategy, persona...); the planner owns duration, seed, build and leases. */
   input: z.record(z.string(), z.unknown()).default({}),
   diagnose: z.boolean().default(true),
+  /**
+   * X5.4: how a device's next slot picks its frontier part. `sticky` (default): the part that continues the regions
+   * of the device's previous slot, so explorers keep to their own parts of the map (bar M5); `rotate`: devices rotate
+   * over the parts wave by wave (more device diversity per region, more duplicate visits).
+   */
+  assignment: z.enum(['sticky', 'rotate']).default('sticky'),
 }).strict();
 export type CampaignSpec = z.infer<typeof campaignSpecSchema>;
 
@@ -100,7 +106,7 @@ export function partitionFrontier(cells: FrontierCellLite[], k: number, featureO
     groups.set(key, g);
   }
   let list = [...groups.values()];
-  const split = (g: Group): Group[] => {
+  const split = (g: Group, allowHalves = true): Group[] => {
     const sub = new Map<string, Group>();
     for (const c of g.cells) {
       const seg = (c.route ?? '').split('?')[0].split('/').filter(Boolean)[1] ?? '';
@@ -111,7 +117,7 @@ export function partitionFrontier(cells: FrontierCellLite[], k: number, featureO
       sub.set(key, s);
     }
     if (sub.size > 1) return [...sub.values()];
-    if (g.cells.length < 2) return [g];
+    if (!allowHalves || g.cells.length < 2) return [g];
     const sorted = [...g.cells].sort((a, b) => weightOf(b) - weightOf(a) || a.stateId.localeCompare(b.stateId));
     const halves: Group[] = [{key: `${g.key}#a`, cells: [], weight: 0}, {key: `${g.key}#b`, cells: [], weight: 0}];
     for (const c of sorted) { const h = halves[0].weight <= halves[1].weight ? halves[0] : halves[1]; h.cells.push(c); h.weight += weightOf(c); }
@@ -123,6 +129,18 @@ export function partitionFrontier(cells: FrontierCellLite[], k: number, featureO
     if (pieces.length === 1) break;
     list = [...pieces, ...list.slice(1)];
   }
+  // Balance: a region heavier than one device's fair share is split by its second path segment (never into cell
+  // halves, so every part stays a set of whole regions a device can be fenced to).
+  const fair = list.reduce((n, g) => n + g.weight, 0) / parts.length;
+  const unsplittable = new Set<string>();
+  for (let guard = 0; guard < 64; guard++) {
+    list.sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key));
+    const heavy = list.find(g => g.weight > fair && !unsplittable.has(g.key) && !g.key.includes('/') && !g.key.includes('#'));
+    if (!heavy) break;
+    const pieces = split(heavy, false);
+    if (pieces.length === 1) { unsplittable.add(heavy.key); continue; }
+    list = [...pieces, ...list.filter(g => g !== heavy)];
+  }
   list.sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key));
   for (const g of list) {
     const target = parts.reduce((m, p) => (p.weight < m.weight ? p : m), parts[0]);
@@ -133,6 +151,80 @@ export function partitionFrontier(cells: FrontierCellLite[], k: number, featureO
   }
   for (const p of parts) p.routes = [...new Set(p.routes)];
   return parts;
+}
+
+/**
+ * Seed frontier for a family the world graph does not know yet (a campaign's first wave on a new app): one pseudo-cell
+ * per concrete route of the project's Feature Map (`/inbox`, `/me/wallet`; wildcard and argument routes skipped,
+ * `/inbox/*` contributes `/inbox`). Without it every device of the first wave starts on the same home screen.
+ */
+export function catalogFrontier(routes: readonly string[]): FrontierCellLite[] {
+  const out = new Map<string, FrontierCellLite>();
+  for (const raw of routes) {
+    const route = raw.replace(/\/\*$/, '');
+    if (!route.startsWith('/') || route.includes('*') || route.includes(':') || route.length > 200) continue;
+    out.set(route, {stateId: `catalog:${route}`, route, untriedActions: 1, stale: false});
+  }
+  return [...out.values()].sort((a, b) => a.route!.localeCompare(b.route!));
+}
+
+/** Routes of a project's Feature Map (`project.featureMap[].routes`), for `catalogFrontier`. */
+export function featureMapRoutes(projectConfig: any): string[] {
+  const map = Array.isArray(projectConfig?.featureMap) ? projectConfig.featureMap : [];
+  return map.flatMap((f: any) => (Array.isArray(f?.routes) ? f.routes.filter((r: unknown): r is string => typeof r === 'string') : []));
+}
+
+/**
+ * Does `route` lie in a partition region? `feed` matches `/feed` and everything under it, `feed/post` everything
+ * under `/feed/post`, `feed/` (the split-off root of a region) only `/feed` itself, and a cell split `feed#a` matches
+ * like `feed`.
+ */
+export function routeInRegion(route: string | null, region: string): boolean {
+  if (!route) return false;
+  const segs = route.split('?')[0].split('/').filter(Boolean);
+  const key = region.split('#')[0];
+  const want = key.split('/').filter(Boolean);
+  if (!want.length) return segs.length === 0;
+  if (key.endsWith('/')) return segs.length === want.length && want.every((w, i) => segs[i] === w);
+  return want.every((w, i) => segs[i] === w);
+}
+
+/** Sign-in and onboarding route prefixes the project declares (`targets[].explorer.authRoutePrefixes`). */
+export function authRoutePrefixesOf(projectConfig: any): string[] {
+  const targets = Array.isArray(projectConfig?.targets) ? projectConfig.targets : [];
+  return [...new Set<string>(targets.flatMap((t: any) => (Array.isArray(t?.explorer?.authRoutePrefixes) ? t.explorer.authRoutePrefixes : []))
+    .filter((p: unknown): p is string => typeof p === 'string' && p.startsWith('/')))];
+}
+
+/** Frontier cells worth a slot: not on a sign-in or onboarding screen (every device passes those anyway). */
+export function explorableFrontier<T extends {route: string | null}>(cells: T[], authPrefixes: readonly string[]): T[] {
+  return cells.filter(c => !c.route || !authPrefixes.some(p => c.route === p || c.route!.startsWith(p.endsWith('/') ? p : p + '/')));
+}
+
+/** The route a slot starts on: the shortest concrete (argument-free) route of its part, if any. */
+export function partitionStartRoute(part: Pick<FrontierPartition, 'routes'>): string | undefined {
+  return [...part.routes].filter(r => !r.includes(':') && !r.includes('*')).sort((a, b) => a.length - b.length || a.localeCompare(b))[0];
+}
+
+/**
+ * Sticky part choice: the part that shares the most regions (equal, or one inside the other) with the device's
+ * previous slot; ties and no overlap fall back to `fallbackIndex` (the rotation). Empty parts are never chosen while
+ * a non-empty one exists.
+ */
+export function stickyPartIndex(parts: Pick<FrontierPartition, 'regions' | 'stateIds' | 'routes'>[], previous: {regions?: readonly string[]; startRoute?: string | null} | undefined, fallbackIndex: number): number {
+  const base = (r: string) => r.split('#')[0].replace(/\/$/, '');
+  const related = (a: string, b: string) => { const x = base(a), y = base(b); return x === y || x.startsWith(y + '/') || y.startsWith(x + '/'); };
+  const fallback = parts[fallbackIndex]?.stateIds.length || !parts.some(p => p.stateIds.length) ? fallbackIndex : parts.findIndex(p => p.stateIds.length);
+  const prev = previous?.regions ?? [];
+  if (!prev.length) return fallback;
+  let best = -1, bestScore = 0;
+  parts.forEach((p, i) => {
+    // The region the device started in weighs most: that is where its explorer actually worked.
+    const home = previous?.startRoute ? p.regions.some(r => routeInRegion(previous.startRoute!, r)) : false;
+    const score = (home ? 100 : 0) + p.regions.filter(r => prev.some(q => related(r, q))).length;
+    if (score > bestScore) { best = i; bestScore = score; }
+  });
+  return best >= 0 ? best : fallback;
 }
 
 /** The partition a slot starts from: devices rotate over the parts wave by wave, so each sees a different region. */
