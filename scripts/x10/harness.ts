@@ -19,7 +19,9 @@ import {FIXTURE_PORT, type AdbDevice} from './policy.ts';
 
 export const FIXTURE_DEEP_LINKS = {schemes: ['tapilot'], hosts: ['open']};
 export const FIXTURE_AUTH_PREFIXES = ['/splash', '/onboarding', '/sign-in', '/sign-up', '/forgot-password'];
-const DENY = 'delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|block';
+/** The fixture's deny list (destructive or outward-facing controls are never offered), shared with the iOS harness. */
+export const FIXTURE_DENY = 'delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|block';
+const DENY = FIXTURE_DENY;
 
 /** Sign-in for the fixture (labels from `lib/screens/auth.dart`); placeholders are resolved from the run's synthetic creds. */
 export const FIXTURE_AUTH_STEPS = [
@@ -126,6 +128,10 @@ export type ExploreOptions = {
   learning: boolean;
   /** W10 ranking levels to switch on (opt-in; I2 on the gym rejected all five as defaults). */
   rankLevels?: ('L0' | 'L1' | 'L2' | 'L3' | 'L4')[];
+  /** `w10` only: human input model (default fast mode, persona careful). */
+  human?: {mode: 'fast' | 'human'; persona?: string};
+  /** `w10` only: X7.2 tunables inside the locked bounds (P9 tuning cycles). */
+  tuning?: Record<string, number>;
   /** Names the learner store (`.state/learn/<targetId>-android.json`). */
   targetId: string;
   creds: {email?: string; password?: string};
@@ -187,6 +193,9 @@ export type ExploreOutcome = {
   findings: LevelledFinding[];
   /** W10 X4.2: level histogram, cards (one per cluster at E2+, 3-of-3 flag), replay budget and per-cluster replays. */
   evidence: {histogram: Record<string, number>; cards: unknown[]; searchable: number; budget?: unknown; clusters: unknown[]; replay: 'run' | 'off' | 'error'; error?: string};
+  /** `w10`: the reward ledger v2 summary of the run (total and per kind) and the plug-ins it used. */
+  reward?: {total: number; byKind: Record<string, {events: number; paid: number}>};
+  w10Info?: Record<string, unknown>;
 };
 
 const actionText = (a: any) => a?.kind + (a?.label ? ':' + a.label : a?.direction ? ':' + a.direction : '');
@@ -249,7 +258,10 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
   // The `w10` profile runs on its plug-ins (ranker, reward ledger, human model, the twelve check families), built by the
   // same factory the engine uses (`explore-android-setup.ts`); `m9-baseline` keeps the no-op defaults.
   const {buildW10Plugins} = await import('../../packages/worker/src/engines/flutter/explore-w10.ts');
-  const w10 = o.profile === 'w10' ? await buildW10Plugins({driver: proxy, job, target, seed: o.seed, packageName: h.pkg, buildId: rawInput.buildSha256}) : undefined;
+  const w10 = o.profile === 'w10'
+    ? await buildW10Plugins({driver: proxy, job, target, seed: o.seed, packageName: h.pkg, buildId: rawInput.buildSha256,
+      config: {...(o.rankLevels ? {levels: o.rankLevels} : {}), ...(o.human ? {human: o.human} : {}), ...(o.tuning ? {tuning: o.tuning} : {})}})
+    : undefined;
   const plugins = resolvePlugins(o.profile, proxy, {...(w10?.plugins ?? {}), checks: recorder.wrapChecks(w10?.plugins.checks ?? new CheckRegistry())});
   if (w10) fs.writeFileSync(path.join(o.outDir, 'w10-plugins.json'), JSON.stringify(w10.info, null, 2)); // proof the arm ran the W10 stack
   // X6.4: realism context, only when the run's config turns realism on. Phones get the bridge's in-app lifecycle
@@ -350,6 +362,8 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
     reportError,
     details: report?.details ? pickDetails(report.details) : undefined,
     realism: s.realismSummary(),
+    ...(s.w10.summary ? {reward: {total: s.w10.summary.total, byKind: s.w10.summary.byKind as Record<string, {events: number; paid: number}>}} : {}),
+    ...(w10 ? {w10Info: w10.info as unknown as Record<string, unknown>} : {}),
     findings: levelled,
     evidence: {histogram: ev.levelHistogram(ladder), cards: board.cards, searchable: board.searchable.length, budget, clusters, replay, ...(replayError ? {error: replayError} : {})},
   };

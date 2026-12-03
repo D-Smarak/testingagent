@@ -240,3 +240,21 @@ test('X8.1: the direct harness runs the real core loop, passes and report (fake 
   assert.equal(failed.status, 'blocked', failed.summary);
   assert.equal(failed.bootstrapSucceeded, false);
 });
+
+test('X7.5: the direct harness builds the w10 plug-ins for profile w10 (ledger v2, levels, tuning values), not the baseline no-ops', async () => {
+  const {exploreOnce} = await import('../../scripts/x10/harness.ts');
+  const apk = path.join(tmp, 'fake-w10.apk');
+  fs.writeFileSync(apk, 'not an apk');
+  const base = {apk, strategy: 'rule' as const, seed: 3, maxSteps: 12, maxMinutes: 1, learning: false, targetId: 'x10-unit',
+    creds: {email: 'usera@bench.test', password: 'bench-usera-1'}, authenticate: true};
+  const w = await exploreOnce(fakeHandle(true) as any, {...base, profile: 'w10' as const, rankLevels: ['L2', 'L3'], human: {mode: 'fast' as const}, tuning: {l2C: 1.2}, outDir: path.join(tmp, 'h-w10')});
+  // The X4 check families run in w10 and may report on the fake app (status failed); the run itself is not blocked.
+  assert.notEqual(w.status, 'blocked', w.summary);
+  assert.equal(w.bootstrapSucceeded, true);
+  assert.ok(w.reward && w.reward.total > 0 && (w.reward.byKind['new-cell']?.events ?? 0) > 0, `the w10 run pays the ledger: ${JSON.stringify(w.reward)}`);
+  assert.deepEqual((w.w10Info as any)?.levels, ['L2', 'L3']);
+  assert.equal((w.w10Info as any)?.tuning?.l2C, 1.2, 'the tuning values reach the plug-ins');
+  const b = await exploreOnce(fakeHandle(true) as any, {...base, profile: 'm9-baseline' as const, outDir: path.join(tmp, 'h-m9')});
+  assert.equal(b.reward, undefined, 'm9-baseline keeps the frozen no-op plug-ins');
+  assert.equal(b.w10Info, undefined);
+});
