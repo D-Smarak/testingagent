@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
-import {mobileExploreInputSchema, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
+import {checkBuildIdentity, fixtureHttpLaneDecision, mobileExploreInputSchema, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {resolveDeviceProfile, type ResolvedDeviceProfile} from '../../android/device-profile.ts';
 import {jobPackage} from '../../android/policy.ts';
@@ -99,10 +99,12 @@ async function resolveVerifiedApk(job: any, target: ReturnType<typeof flutterTar
   if (!apk || await apkPackage(apk, signal) !== pkg) throw Error('Local build identity or package does not match the job');
   const identity = JSON.parse(fs.readFileSync(under(buildRoot, path.join(path.dirname(apk), 'build-identity.json')), 'utf8'));
   const url = new URL(job.environment.config.origin);
-  if (identity.syntheticEnvironmentVerified !== true || identity.sha256 !== buildSha256 || identity.packageName !== pkg ||
-      identity.origin !== url.origin || await loopbackCertificate(url) !== identity.pinnedSha256) {
-    throw Error('Local APK identity or HTTPS certificate changed');
-  }
+  // W10: the fixture's loopback-HTTP lane (local environment, every flavor internal.testingagent.pilot, APK sha256
+  // still pinned); every other project keeps the loopback-HTTPS certificate pin unchanged.
+  const fixture = fixtureHttpLaneDecision({environmentKind: job.environment?.kind, origin: job.environment?.config?.origin, flavorPackages, packageName: pkg});
+  const check = checkBuildIdentity(identity, {buildSha256, packageName: pkg, origin: url.origin, fixtureLane: fixture.allowed,
+    liveCertificateSha256: fixture.allowed ? undefined : await loopbackCertificate(url)});
+  if (!check.ok) throw Error(fixture.allowed ? check.reason : 'Local APK identity or HTTPS certificate changed');
   return {apk, url, identity};
 }
 
