@@ -32,6 +32,8 @@ export function physicalIOSDevices(report: any): IOSDevice[] {
     const connection = item?.connectionProperties;
     const udid = hardware?.udid ?? item?.identifier;
     if (hardware?.platform !== 'iOS' || !identifier(udid) || connection?.pairingState !== 'paired') continue;
+    // Newer Xcode also lists simulators in devicectl; they are reported once, by simctl, as `simulator`.
+    if (hardware?.reality === 'virtual' || /simulator/i.test(String(hardware?.deviceType ?? ''))) continue;
     devices.push({id: 'ios:physical:' + udid, platform: 'ios', kind: 'physical',
       info: {status: connection.tunnelState === 'connected' ? 'connected' : 'disconnected',
         ...(typeof hardware.marketingName === 'string' ? {model: hardware.marketingName.slice(0, 80)} : {})}});
@@ -62,7 +64,9 @@ async function scan(): Promise<IOSDevice[]> {
       run('/usr/bin/xcrun', ['devicectl', 'list', 'devices', '--json-output', report], {timeout: 4500})
         .then(result => result.code === 0 ? physicalIOSDevices(JSON.parse(fs.readFileSync(report, 'utf8'))) : []).catch(() => []),
     ]);
-    return [...simulators, ...physical];
+    // A device both tools list is a simulator (simctl knows only simulators): never report it as physical.
+    const simulatorIds = new Set(simulators.map(device => device.id.slice('ios:simulator:'.length)));
+    return [...simulators, ...physical.filter(device => !simulatorIds.has(device.id.slice('ios:physical:'.length)))];
   } finally {
     fs.rmSync(scratch, {recursive: true, force: true});
   }
