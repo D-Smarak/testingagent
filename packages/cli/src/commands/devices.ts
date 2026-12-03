@@ -1,6 +1,6 @@
 import type {Command} from 'commander';
 import {privateJson} from '../paths.ts';
-import {ANDROID_PACKAGE_ALLOWLIST, assertAllowlistedPackage} from '../../../contracts/src/index.ts';
+import {ANDROID_PACKAGE_ALLOWLIST, COORDINATOR_IOS_BUNDLE_IDS, deviceGrantRequest} from '../../../contracts/src/index.ts';
 import {run, adb} from '../../../worker/src/runtime.ts';
 import {adminApi, show} from '../api.ts';
 
@@ -20,8 +20,9 @@ export function register(program: Command) {
   device
     .command('grant')
     .argument('<deviceId>')
-    .requiredOption('--package <name>', `One of: ${ANDROID_PACKAGE_ALLOWLIST.join(', ')}`)
-    .action(async (deviceId, opts) => show(await adminApi(`/devices/${encodeURIComponent(deviceId)}/grants`, {packageName: assertAllowlistedPackage(opts.package)})));
+    .option('--package <name>', `Android device: one of ${ANDROID_PACKAGE_ALLOWLIST.join(', ')}`)
+    .option('--bundle-id <id>', `ios:* device: one of ${COORDINATOR_IOS_BUNDLE_IDS.join(', ')}`)
+    .action(async (deviceId, opts) => show(await adminApi(`/devices/${encodeURIComponent(deviceId)}/grants`, deviceGrantRequest(deviceId, opts))));
   const avd = device.command('avd').description('TestingAgent-owned emulators (ta-* AVDs; one runs at a time)');
   avd.command('list').action(async () => {
     const {avdList, AVD_PROFILES} = await import('../../../worker/src/android/avd.ts');

@@ -7,8 +7,11 @@ import pg from 'pg';
 import {parseScenario} from '../../packages/contracts/src/index.ts';
 import {leaseGrantable} from '../../apps/coordinator/src/services/leases.ts';
 import {EventBus, type BusEvent} from '../../apps/coordinator/src/services/event-bus.ts';
+import {hasGrant} from '../../apps/coordinator/src/services/devices.ts';
 import {createJob} from '../../apps/coordinator/src/services/job-create.ts';
+import {deviceRoutes} from '../../apps/coordinator/src/routes/devices.ts';
 import {scenarioRoutes} from '../../apps/coordinator/src/routes/scenario.ts';
+import {deviceGrantRequest} from '../../packages/contracts/src/index.ts';
 import {root} from '../../packages/worker/src/config.ts';
 import {SimCoordinatorDb} from '../../scripts/ta-bench/campaign-sim/coordinator-db.ts';
 
@@ -17,12 +20,13 @@ import {SimCoordinatorDb} from '../../scripts/ta-bench/campaign-sim/coordinator-
  * open). The orchestrator `mobile-scenario` job is created through the real job-creation path (policy, grants,
  * exclusive account leases), leased by worker A; the real `routes/scenario.ts` creates the remote role's
  * `session-mobile` child job on the companion's device (worker C), fences every call to the orchestrator's lease, and
- * relays session commands that the fake companion answers. An iOS role is refused today: device grants are
- * Android-only on the coordinator (`services/devices.ts` `hasGrant`, `routes/devices.ts`).
+ * relays session commands that the fake companion answers. X2.5/X5.5: an iOS role is refused without a coordinator
+ * grant and allowed with an exact one (`contracts/src/ios-grants.ts`: allowlisted iOS bundle id on an
+ * `ios:simulator:*` / `ios:physical:*` device, granted through the real admin route).
  */
 const PKG = 'internal.testingagent.pilot';
 const WORKER_A = '00000000-0000-4000-8000-00000000000a', WORKER_C = '00000000-0000-4000-8000-00000000000c';
-const IOS_SIM = 'A1B2C3D4-0000-4000-8000-0000000000I5';
+const IOS_SIM = 'ios:simulator:A1B2C3D4-0000-4000-8000-0000000000E5';
 const fixtureScenario = () => JSON.parse(fs.readFileSync(path.join(root, 'fixtures/ta-bench-mobile/scenarios/tbm-message-delivery.json'), 'utf8'));
 
 async function setup() {
@@ -31,12 +35,13 @@ async function setup() {
   const {projectId} = db.addProject(JSON.parse(fs.readFileSync(path.join(root, 'targets/ta-bench-mobile/project.json'), 'utf8')));
   db.addDevice({id: 'R1-orchestrator', workerId: WORKER_A, grants: [PKG]});
   db.addDevice({id: 'R2-companion', workerId: WORKER_C, grants: [PKG]});
-  // Even with a grant row, a non-Android device never passes the coordinator grant check.
-  db.addDevice({id: IOS_SIM, workerId: WORKER_C, platform: 'ios', kind: 'simulator', grants: [PKG]});
+  // The iOS simulator as the mac worker reports it; no grant yet.
+  db.addDevice({id: IOS_SIM, workerId: WORKER_C, platform: 'ios', kind: 'simulator'});
   db.setSetting('execution', {productionEnabled: false});
   const app = Fastify();
   app.addHook('onRequest', async (req: any) => { req.identity = JSON.parse(String(req.headers['x-test-identity'] ?? '{}')); });
   await scenarioRoutes(app, {db: db as unknown as pg.Pool, events: bus} as any);
+  await deviceRoutes(app, {db: db as unknown as pg.Pool, events: bus} as any);
   // The fake companion (worker C): answers every command queued on a session job it leased, a moment later.
   const companion = {leased: new Set<string>(), seen: [] as any[]};
   bus.on('event', (e: BusEvent) => {
@@ -51,7 +56,9 @@ async function setup() {
   });
   const call = (url: string, identity: object, payload: object) =>
     app.inject({method: 'POST', url, headers: {'x-test-identity': JSON.stringify(identity)}, payload});
-  return {bus, db, app, projectId, companion, call};
+  /** `testingagent device grant <id> …`: the CLI's request body through the real admin route. */
+  const grant = (deviceId: string, body: {packageName: string}) => call(`/api/v1/devices/${encodeURIComponent(deviceId)}/grants`, {role: 'admin'}, body);
+  return {bus, db, app, projectId, companion, call, grant};
 }
 
 async function orchestrator(env: Awaited<ReturnType<typeof setup>>, scenario: any, remote: any[]) {
@@ -111,17 +118,21 @@ test('cross-worker: an Android remote role becomes a fenced session-mobile child
   assert.equal((await call('/api/v1/worker/scenario/children/status', asA, {jobId: job.id, fence: job.fence})).statusCode, 409);
 });
 
-test('cross-worker: an iOS role is refused (coordinator grants are Android-only) and creation is all or nothing', async () => {
+const iosScenario = () => {
+  const base = fixtureScenario();
+  return {...base, roles: [...base.roles, {id: 'carol', platform: 'ios', account: 'userA', device: 'any'}],
+    steps: {...base.steps, carol: [{kind: 'barrier', name: 'ready', timeoutMs: 120000}, {kind: 'ui', step: {action: 'wait', ms: 100}}, {kind: 'barrier', name: 'done', timeoutMs: 120000}]}};
+};
+const iosRemote = [
+  {role: 'bob', surface: 'mobile', deviceId: 'R2-companion', packageName: PKG},
+  {role: 'carol', surface: 'mobile', deviceId: IOS_SIM, packageName: PKG},
+];
+
+test('cross-worker: an iOS role without a coordinator grant is refused, and creation is all or nothing', async () => {
   const env = await setup();
   const {db, call} = env;
-  const base = fixtureScenario();
-  const scenario = {...base, roles: [...base.roles, {id: 'carol', platform: 'ios', account: 'userA', device: 'any'}],
-    steps: {...base.steps, carol: [{kind: 'barrier', name: 'ready', timeoutMs: 120000}, {kind: 'ui', step: {action: 'wait', ms: 100}}, {kind: 'barrier', name: 'done', timeoutMs: 120000}]}};
-  parseScenario(scenario);
-  const job = await orchestrator(env, scenario, [
-    {role: 'bob', surface: 'mobile', deviceId: 'R2-companion', packageName: PKG},
-    {role: 'carol', surface: 'mobile', deviceId: IOS_SIM, packageName: PKG},
-  ]);
+  parseScenario(iosScenario());
+  const job = await orchestrator(env, iosScenario(), iosRemote);
   const r = await call('/api/v1/worker/scenario/children', {role: 'worker', workerId: WORKER_A}, {jobId: job.id, fence: job.fence});
   assert.equal(r.statusCode, 403, r.body);
   assert.equal(r.json().role, 'carol');
@@ -131,4 +142,55 @@ test('cross-worker: an iOS role is refused (coordinator grants are Android-only)
   assert.deepEqual(kids.map(k => [k.input.scenarioRole, k.status]), [['bob', 'cancelled']]);
   assert.ok(db.t.audit_events.some(a => a.action === 'scenario.children-denied' && a.data.role === 'carol'));
   assert.ok(db.t.audit_events.some(a => a.action === 'policy.denied' && a.data.code === 'device-grant-missing'));
+});
+
+test('X2.5 iOS grants: only an exact allowlisted bundle id on a well-formed iOS device; then the iOS role runs', async () => {
+  const env = await setup();
+  const {db, call, grant} = env;
+  // The CLI builds the request for `ios:*` ids from --bundle-id, exact match, fail-closed.
+  assert.deepEqual(deviceGrantRequest(IOS_SIM, {bundleId: PKG}), {packageName: PKG});
+  assert.throws(() => deviceGrantRequest(IOS_SIM, {bundleId: 'com.nepolive.nepoLive'}), /allowlisted TestingAgent iOS bundle/);
+  assert.throws(() => deviceGrantRequest(IOS_SIM, {bundleId: 'com.nepolive.nepoLive.dev'}), /allowlisted TestingAgent iOS bundle/);
+  assert.throws(() => deviceGrantRequest(IOS_SIM, {bundleId: 'Internal.testingagent.pilot'}), /allowlisted TestingAgent iOS bundle/);
+  assert.throws(() => deviceGrantRequest(IOS_SIM, {bundleId: ' internal.testingagent.pilot'}), /allowlisted TestingAgent iOS bundle/);
+  assert.throws(() => deviceGrantRequest(IOS_SIM, {bundleId: PKG, package: 'com.nepolive.nepo_live.dev'}), /once/);
+  assert.throws(() => deviceGrantRequest('R2-companion', {bundleId: PKG}), /only for ios/);
+  assert.deepEqual(deviceGrantRequest('R2-companion', {package: PKG}), {packageName: PKG});
+
+  // The admin route: production and unknown ids are refused before anything else; Android-only ids, malformed iOS
+  // devices and an id/kind mismatch are refused for iOS; nothing is stored.
+  assert.equal((await grant(IOS_SIM, {packageName: 'com.nepolive.nepoLive'})).statusCode, 400);
+  assert.equal((await grant(IOS_SIM, {packageName: 'com.nepolive.nepo_live'})).statusCode, 400);
+  assert.equal((await grant(IOS_SIM, {packageName: 'com.nepolive.nepoLive.dev'})).statusCode, 400, 'dev/stg iOS ids need the CHECK migration first');
+  assert.equal((await grant(IOS_SIM, {packageName: 'com.nepolive.nepo_live.dev'})).statusCode, 403, 'an Android-only package is not an iOS grant');
+  db.addDevice({id: 'A1B2C3D4-0000-4000-8000-0000000000E6', workerId: WORKER_C, platform: 'ios', kind: 'simulator'});
+  assert.equal((await grant('A1B2C3D4-0000-4000-8000-0000000000E6', {packageName: PKG})).statusCode, 403, 'not an ios:* id');
+  db.addDevice({id: 'ios:physical:A1B2C3D4-0000-4000-8000-0000000000E7', workerId: WORKER_C, platform: 'ios', kind: 'simulator'});
+  assert.equal((await grant('ios:physical:A1B2C3D4-0000-4000-8000-0000000000E7', {packageName: PKG})).statusCode, 403, 'id and kind disagree');
+  assert.equal((await grant('ios:simulator:unknown-0001', {packageName: PKG})).statusCode, 404);
+  assert.equal(db.t.device_package_grants.filter(g => g.device_id.startsWith('ios:') || g.device_id.startsWith('A1B2')).length, 0);
+  // The table's CHECK still holds only the Android allowlist (a bundle id outside it cannot be stored at all).
+  await assert.rejects(db.query("INSERT INTO device_package_grants(device_id,package_name,granted_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [IOS_SIM, 'com.nepolive.nepoLive.dev', 'sql']), /check constraint/);
+  // A grant row on a malformed iOS device never counts (fail-closed in hasGrant as well as in the route).
+  db.addDevice({id: 'A1B2C3D4-0000-4000-8000-0000000000E8', workerId: WORKER_C, platform: 'ios', kind: 'simulator', grants: [PKG]});
+  await assert.rejects(createJob(db as unknown as pg.Pool, {projectId: env.projectId, engine: 'session-mobile', environment: 'local', deviceId: 'A1B2C3D4-0000-4000-8000-0000000000E8', packageName: PKG, input: {}}, 'test'),
+    (e: any) => e.code === 'device-grant-missing');
+
+  // The exact grant, then the same scenario: both remote roles get their session child; carol's is on the simulator.
+  const ok = await grant(IOS_SIM, {packageName: PKG});
+  assert.equal(ok.statusCode, 200, ok.body);
+  assert.ok(db.t.audit_events.some(a => a.action === 'device.grant' && a.subject === IOS_SIM && a.data.packageName === PKG));
+  const job = await orchestrator(env, iosScenario(), iosRemote);
+  const r = await call('/api/v1/worker/scenario/children', {role: 'worker', workerId: WORKER_A}, {jobId: job.id, fence: job.fence});
+  assert.equal(r.statusCode, 200, r.body);
+  const kids = db.t.jobs.filter(j => j.parent_job_id === job.id);
+  assert.deepEqual(kids.map(k => [k.input.scenarioRole, k.engine, k.device_id, k.status]).sort(),
+    [['bob', 'session-mobile', 'R2-companion', 'queued'], ['carol', 'session-mobile', IOS_SIM, 'queued']]);
+  // hasGrant: the exact grant counts; an Android-only package never counts on an iOS device, even if a row for it
+  // reached the table some other way (raw SQL); a well-formed Android grant is unchanged.
+  assert.equal(await hasGrant(db as unknown as pg.Pool, IOS_SIM, PKG), true);
+  await db.query('INSERT INTO device_package_grants(device_id,package_name,granted_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [IOS_SIM, 'com.nepolive.nepo_live.dev', 'sql']);
+  assert.equal(await hasGrant(db as unknown as pg.Pool, IOS_SIM, 'com.nepolive.nepo_live.dev'), false);
+  assert.equal(await hasGrant(db as unknown as pg.Pool, 'R2-companion', PKG), true);
+  assert.equal(await hasGrant(db as unknown as pg.Pool, 'R2-companion', 'com.nepolive.nepo_live.dev'), false);
 });

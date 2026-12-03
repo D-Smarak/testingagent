@@ -16,7 +16,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
-import {campaignPolicySchema, clusterFindings, duplicateVisitShare, rankClusters, type SlotFinding} from '../../../packages/contracts/src/campaigns.ts';
+import {campaignPolicySchema, clusterFindings, duplicateVisitShare, frontierExploreOptions, rankClusters, type SlotFinding} from '../../../packages/contracts/src/campaigns.ts';
+import {mobileExploreInputSchema} from '../../../packages/contracts/src/mobile-explore.ts';
 import {fixtureIdentityTransport} from '../../../packages/contracts/src/fixture-lane.ts';
 import {reproCandidateSchema, type ReproCandidate, type ReproSignal} from '../../../packages/contracts/src/reproducer.ts';
 import {worldMergeBatchSchema} from '../../../packages/contracts/src/world-graph.ts';
@@ -136,9 +137,13 @@ export async function runCampaignE2E(o: SimOptions) {
       const gym = createGym(o.shape, seed);
       const world = new SlotWorld();
       const plugins = resolvePlugins('w10', gym.driver, {checks: gymDefaultChecks(), world});
-      const frontier = input.campaign?.frontier ?? {};
-      const startRoute: string | undefined = arm === 'unpartitioned' ? undefined : (frontier.startRoute ?? undefined);
-      const fence: string[] | undefined = arm === 'partitioned' && startRoute ? frontier.regions : undefined;
+      // The worker's own reading of the slot input: the real job schema (fails on a malformed frontier) and the same
+      // start/fence decision the device explorer makes (`frontierExploreOptions`).
+      const parsed = mobileExploreInputSchema.parse(input);
+      const frontier = parsed.campaign?.frontier ?? {regions: [] as string[], seeded: false};
+      const device = frontierExploreOptions(parsed.campaign?.frontier);
+      const startRoute: string | undefined = arm === 'unpartitioned' ? undefined : device.startRoute;
+      const fence: string[] | undefined = arm === 'partitioned' ? device.fence?.regions : undefined;
       const res = await runExploreLoop(plugins, {...defaultSlot(o.shape, {minutes: Number(input.maxMinutes)}), seed, startRoute, fence, keepCells: true, keepFindingPaths: true,
         idle: ms => gym.driver.idle(ms)});
       await gym.driver.close();

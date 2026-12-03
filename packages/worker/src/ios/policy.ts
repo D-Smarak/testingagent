@@ -1,7 +1,9 @@
 import {IOS_ALLOWED_BUNDLE_IDS} from '../../../contracts/src/ios-build.ts';
+import {IOS_BUNDLE_ID_PATTERN} from '../../../contracts/src/ios-grants.ts';
 import {workerConfig} from '../config.ts';
 
-export const IOS_BUNDLE_ID = /^(?=.{1,160}$)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){1,8}$/;
+/** Shared with the coordinator's iOS grant rule (`contracts/src/ios-grants.ts`). */
+export const IOS_BUNDLE_ID = IOS_BUNDLE_ID_PATTERN;
 export const localIOSBundleIds: readonly string[] = Object.freeze(workerConfig.iosAllowedBundleIds.length
   ? [...workerConfig.iosAllowedBundleIds] : [...IOS_ALLOWED_BUNDLE_IDS]);
 

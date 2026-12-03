@@ -15,6 +15,7 @@
  * the services rely on (`ON CONFLICT ... DO NOTHING`), single-threaded by construction.
  */
 import crypto from 'node:crypto';
+import {ANDROID_PACKAGE_ALLOWLIST} from '../../../packages/contracts/src/android.ts';
 
 type Row = Record<string, any>;
 type Result = {rows: Row[]; rowCount: number};
@@ -78,7 +79,12 @@ export class SimCoordinatorDb {
   addDevice(d: {id: string; workerId: string; platform?: 'android' | 'ios'; kind?: 'physical' | 'emulator' | 'simulator'; avdName?: string | null; grants?: string[]}) {
     this.t.devices.push({id: d.id, worker_id: d.workerId, platform: d.platform ?? 'android', kind: d.kind ?? 'physical', avd_name: d.avdName ?? null,
       info: {status: 'connected'}, last_seen: now()});
-    for (const p of d.grants ?? []) this.t.device_package_grants.push({device_id: d.id, package_name: p});
+    for (const p of d.grants ?? []) this.insertGrant(d.id, p);
+  }
+  /** `device_package_grants` with the 0002 CHECK (the Android package allowlist) and its primary key. */
+  private insertGrant(deviceId: string, pkg: string) {
+    if (!(ANDROID_PACKAGE_ALLOWLIST as readonly string[]).includes(pkg)) throw Error('SimDb: new row violates check constraint "device_package_grants_package_name_check"');
+    if (!this.t.device_package_grants.some(g => g.device_id === deviceId && g.package_name === pkg)) this.t.device_package_grants.push({device_id: deviceId, package_name: pkg});
   }
   setSetting(key: string, value: unknown) { this.t.settings = this.t.settings.filter(s => s.key !== key).concat([{key, value: clone(value)}]); }
 
@@ -130,6 +136,13 @@ export class SimCoordinatorDb {
     [/^SELECT pg_advisory_xact_lock\(hashtext\(\$1\)\)$/, () => ok([{}])],
     [/^SELECT pg_try_advisory_lock\(\$1\) AS ok$/, () => ok([{ok: true}])],
     [/^SELECT pg_advisory_unlock\(\$1\)$/, () => ok([{}])],
+    // routes/devices.ts (admin grant route).
+    [/^SELECT id,kind,avd_name,platform FROM devices WHERE id=\$1$/, ([id]) =>
+      ok(this.t.devices.filter(d => d.id === id).map(d => ({id: d.id, kind: d.kind, avd_name: d.avd_name, platform: d.platform})))],
+    [/^INSERT INTO device_package_grants\(device_id,package_name,granted_by\) VALUES\(\$1,\$2,\$3\) ON CONFLICT DO NOTHING$/, ([id, pkg]) => {
+      this.insertGrant(id, pkg);
+      return ok([]);
+    }],
     [/^INSERT INTO audit_events\(actor,action,subject,data\) VALUES\(\$1,\$2,\$3,\$4\)$/, ([actor, action, subject, data]) => {
       this.t.audit_events.push({actor, action, subject, data, created_at: now()});
       return ok([], 1);
@@ -150,6 +163,11 @@ export class SimCoordinatorDb {
       const d = this.t.devices.find(x => x.id === id);
       const hit = d && d.platform === 'android' && (d.kind !== 'emulator' || String(d.avd_name ?? '').startsWith('ta-')) && this.t.device_package_grants.some(g => g.device_id === id && g.package_name === pkg);
       return ok(hit ? [{'?column?': 1}] : []);
+    }],
+    [/^SELECT d\.id, d\.platform, d\.kind FROM device_package_grants g JOIN devices d ON d\.id=g\.device_id WHERE g\.device_id=\$1 AND g\.package_name=\$2 AND d\.platform='ios'$/, ([id, pkg]) => {
+      const d = this.t.devices.find(x => x.id === id);
+      const hit = d && d.platform === 'ios' && this.t.device_package_grants.some(g => g.device_id === id && g.package_name === pkg);
+      return ok(hit ? [{id: d.id, platform: d.platform, kind: d.kind}] : []);
     }],
     [/^SELECT id FROM devices WHERE id=\$1 AND kind='emulator' AND COALESCE\(avd_name, ''\) NOT LIKE 'ta-%'$/, ([id]) =>
       ok(this.t.devices.filter(d => d.id === id && d.kind === 'emulator' && !String(d.avd_name ?? '').startsWith('ta-')).map(d => ({id: d.id})))],

@@ -19,6 +19,7 @@ export * from './statechart.ts';
 export * from './temporal-invariants.ts';
 export * from './golden.ts';
 export * from './ios-build.ts';
+export * from './ios-grants.ts';
 export * from './experiments.ts';
 export * from './experiment-stats.ts';
 export * from './session.ts';
