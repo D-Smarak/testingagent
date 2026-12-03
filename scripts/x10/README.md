@@ -94,7 +94,7 @@ device. P0–P3, P5 and P8 use the first chosen device, P6 uses all of them, and
 | 1 | `P0 --expect-sha $SHA` | first fixture build (shared by later packets of the same commit), then two m9-baseline runs with the same seed | 20–30 min |
 | 2 | `P1 --expect-sha $SHA` | status-bar crop, error screen (planted vs clean), sign-in failure → `blocked`, no argument-route jumps, screenshot/route pairing | 25–40 min |
 | 3 | `P8 --expect-sha $SHA` | bridge extensions with the new pin, crash classifier on a clean run and on the diagnostic build (crash, freeze), one learning on/off pair | 25–35 min |
-| 4 | `P2 --expect-sha $SHA` | m9-baseline, w10 and w10+L2L3, 5 seeds per arm, 10-minute slots | ≈ 3 h |
+| 4 | `P2 --expect-sha $SHA` | m9-baseline, w10 and w10+L2L3, 5 seeds per arm, 10-minute slots, then the clean-room replays of each slot's E1 findings | ≈ 3 h (+ ≤ 6 min of replay per slot that has E1 findings) |
 | 5 | `P3 --expect-sha $SHA` | learner off/on, 5 seeds per arm, 6-minute slots | ≈ 1 h 10 min |
 | 6 | `P5 --expect-sha $SHA` | realism gate per device; realism-only plants, case on (planted) vs the clean build, 5 paired seeds | 1–2 h |
 | 7 | `P4 --expect-sha $SHA` | scenario checks, then 4 fixture scenarios × 3 clean restores on 2 phones | 40–60 min |
@@ -123,13 +123,39 @@ the full compiler output in `logs/fixture-<step>.log`. Send the summary line and
 | preflight | host floors, commit, tools, grants, bench pins (Suite C/D sha256), bridge pin | worker running, a missing grant or tool |
 | P0 | m9-baseline determinism on a real phone (S1 support) | the pre-split comparison is optional (`--baseline-trace`) |
 | P1 | the X0.2 fixes on a phone: crop, error screen, sign-in failure → `blocked`, no argument-route jumps, screenshot pairing | ffmpeg missing (crop); emulators are not cropped (SKIP) |
-| P2 | fixture route counts per arm, ratio of medians with a 95% interval (R1-style; a 10-minute slot is not R1); each arm's findings scored by the frozen Suite C matcher (`p2.clean-findings`: no E2+ finding on the clean build, B2-style) | the w10 plug-ins are wired at this commit; `p2.fixture-l2l3` reports the pre-registered opt-in arm; the NepoLive half (R2) needs the qa-clone forward or a local stack, a NepoLive build job and grants. The NepoLive runs are coordinator jobs created from Contabo |
+| P2 | fixture route counts per arm, ratio of medians with a 95% interval (R1-style; a 10-minute slot is not R1); each arm's findings levelled (E0–E2, see "Evidence levels" below) and scored by the frozen Suite C matcher (`p2.clean-findings`: no E2+ finding on the clean build, B2-style, with the level histogram per arm); `p2.cards`: one card per cluster at E2+, each replaying 3 of 3 (B4) | the w10 plug-ins are wired at this commit (the harness builds them with the engine's factory); `p2.fixture-l2l3` reports the pre-registered opt-in arm; the NepoLive half (R2) needs the qa-clone forward or a local stack, a NepoLive build job and grants. The NepoLive runs are coordinator jobs created from Contabo |
 | P3 | learner on/off on the fixture, with the interval, whatever it shows | the NepoLive half (I6), as for P2 |
 | P4 | scenario documents validate; the Android scenario driver is registered at worker start; 4 fixture scenarios (`fixtures/ta-bench-mobile/scenarios/`: message delivery/order/read, follow counts, gift/wallet split, last-item race) run on 2 granted phones, 3 clean restores each (M2-style), backend expectations through the reviewed fixture probes; no cross-device finding on those clean runs by the frozen Suite D matcher (M1 clean half) | iOS roles: cross-worker only (a companion session job), needs a fixture iOS grant and the project registered on Contabo; NepoLive scenarios need the qa-clone forward; the same scenarios as coordinator jobs end `blocked` (backend expectations not evaluated) until a worker has a probe client for the project, and need the fixture accounts (with a synthetic phone) in OpenBao |
-| P5 | the realism gate per device (OD-12: in-app lifecycle signal on phones, never Home or app-switch); case-on detection of the realism-only open plants and no realism-caused finding on the clean build (H2 on-arm, H3); the case failures matched to plants by the frozen Suite C matcher (`p5.matcher-on`, E0/E1) | the case-off arm: realism is not invoked from the explore loop. H2 also counts held-out plants, which are scored only at G10-code |
+| P5 | the realism gate per device (OD-12: in-app lifecycle signal on phones, never Home or app-switch); case-on detection of the realism-only open plants and no realism-caused finding on the clean build (H2 on-arm, H3; `p5.h3-clean` reports the levels, B2); the case failures matched to plants by the frozen Suite C matcher (`p5.matcher-on`, E0/E1: a realism case run is not a clean-room replay, so P5 findings never reach E2) | the case-off arm: realism is not invoked from the explore loop. H2 also counts held-out plants, which are scored only at G10-code |
 | P6 | 2 h unattended on every granted phone: slot outcome classes, memory growth, recovery events, reverse mappings released (A3) | the coordinator half of "no orphaned lease" (direct mode takes no lease) |
 | P7 | the B3 bug list exists | a synthetic NepoLive lane, a NepoLive package and grant, a model sign-in, and the plain-agent arm (not implemented) |
 | P8 | bridge extensions on a device with the new pin; no false crash on a clean run; one learning on/off pair; the crash classifier on a real uncaught Dart error (`p8.crash-real`, diagnostics-only plant X01 in a separate diagnostic build); the hang classifier on a 12 s UI freeze (`p8.hang`, X02) | `p8.hang` reports BLOCKED `no-system-anr` when the build's Flutter engine keeps Dart off the Android main thread (no ANR can exist; the classifier must then say none); the NepoLive crash repro needs a synthetic lane |
+
+## Evidence levels (W10 X4.2)
+
+Every finding an explore slot emits carries an evidence level (`level` in `outcome.json`; the frozen matcher reads it):
+
+| Level | Meaning here | Source |
+|---|---|---|
+| E0 | one signal: a check family fired, or the driver reported a defect | `check`, `driver` |
+| E1 | a second, independent source: an evidence screenshot taken while the finding's screen was still shown, or a log (the crash classifier attributed a logcat line: `app-crash`, `app-anr`) | `screenshot`, `crash-log` |
+| E2 | the finding's recipe (every step since the slot's clean start, secrets resolved at replay time) replayed on a clean restore — the granted package cleared, cold launch — reproduced it 3 of 3, with zero model calls | `reproducer` (fresh checks + the driver's defect reports) |
+
+E3 and above (second device or path, shrunk reproduction, verified root cause, developer) are not produced by the
+packets. Findings that only the passes and the report raise (no recorded recipe) stop at E1.
+
+Replay budget per slot (`HARNESS_EVIDENCE_CONFIG` in `harness.ts`): 3 replays per cluster, at most 4 clusters (highest
+severity first), recipes up to 80 steps, 6 minutes of replay in all; a cluster stops at its first failed replay. Each
+replayed cluster leaves its recipe, secrets redacted, in `<slot>/replays/replay-<cluster>.json` (quarantined).
+
+Final scoring, by script only (`contabo` runs it on the bundle; open ground truth only):
+```
+node_modules/.bin/tsx scripts/x10/score.ts --findings .state/reports/fleet/W10/packets/P2/<run-id> [--suite C|D|CD] [--min-level E2]
+```
+It prints the level histogram, the cards (and how many replay 3 of 3) and the open-set score at E2 with decoys counted as
+false alarms. Its held-out mode (`--score-heldout <path>`) is for the lead at G10-code only: it reads that file only when
+the flag is given, refuses a file whose sha256 is not the pre-recorded pin, refuses a second scoring (lock file) and
+prints counts only (found, precision, false alarms, B1 verdict). **Never run it on `mac-lab`.**
 
 ## What to send back
 
@@ -155,5 +181,6 @@ the full compiler output in `logs/fixture-<step>.log`. Send the summary line and
 - Never boot an AVD or a simulator with less than 6 GiB of available memory. Never boot more than one virtual device.
 - Never put full serials, grant files, tester data or raw logs into git or a handoff.
 - Never open the held-out ground truth or the held-out branch. The packets read only `ground-truth.json`. The held-out
-  set is scored once, at G10-code, by `scripts/ta-bench/suite-cd.ts --heldout <path>` (pin-checked, lock-protected).
+  set is scored once, at G10-code, by the lead: `scripts/x10/score.ts --score-heldout <path>` (counts only) or
+  `scripts/ta-bench/suite-cd.ts --heldout <path>` (both pin-checked and lock-protected by the same lock file).
 - Never install the diagnostic build (`pilot-diagnostic.apk`, diagnostics-only plants) for anything but P8.

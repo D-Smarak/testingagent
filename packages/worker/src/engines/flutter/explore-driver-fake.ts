@@ -4,6 +4,7 @@
  * returns to the start screen. Screens are rendered as bridge semantics snapshots and go through the real
  * `extractBridgeActions`, so actions, control keys and state ids are the ones the Android path would produce.
  */
+import {mulberry32} from '../../../../contracts/src/experiment-stats.ts';
 import type {BridgeNode, BridgeUiHealth} from '../../android/flutter-bridge.ts';
 import type {DriverActContext, DriverActResult, DriverObservation, DriverScreenshot, EvidenceShooter, ExploreDriver} from './explore-driver.ts';
 import {abstractStateHash, extractBridgeActions, normalizeRoute, type ExploreAction, type ExploreStepAction, type ScreenSize} from './explore-graph.ts';
@@ -15,6 +16,8 @@ export type FakeControl = {
   to?: string;
   /** Tapping this control "crashes" the app: it leaves the foreground and the driver reports an app-crash defect. */
   crash?: boolean;
+  /** Flaky crash (X4.2 tests): each tap crashes with this probability, drawn from the driver's seeded PRNG (`opts.seed`). */
+  crashP?: number;
 };
 export type FakeScreen = {controls: FakeControl[]; text?: string[]; errorScreen?: boolean; routeHasExtra?: boolean};
 export type FakeApp = {start: string; screens: Record<string, FakeScreen>};
@@ -34,8 +37,11 @@ export class FakeExploreDriver implements ExploreDriver {
   observations = 0;
   closed = false;
 
-  constructor(readonly app: FakeApp, readonly deviceId = 'fake-1', private readonly opts: {screenshots?: boolean; denyRegex?: RegExp} = {}) {
+  private readonly rng: () => number;
+
+  constructor(readonly app: FakeApp, readonly deviceId = 'fake-1', private readonly opts: {screenshots?: boolean; denyRegex?: RegExp; seed?: number} = {}) {
     this.stack = [app.start];
+    this.rng = mulberry32(opts.seed ?? 1);
   }
 
   get route() { return this.stack.at(-1) ?? this.app.start; }
@@ -103,7 +109,7 @@ export class FakeExploreDriver implements ExploreDriver {
     this.acted.push({kind: step.kind, label: 'label' in step ? step.label : undefined, route, ...('center' in step ? {center: step.center} : {})});
     if (step.kind === 'tap' || step.kind === 'double-tap' || step.kind === 'long-press') {
       const c = this.control(route, target, step.center);
-      if (c?.crash) {
+      if (c?.crash || (c?.crashP !== undefined && this.rng() < c.crashP)) {
         this.stack = [this.app.start];
         return {performed: true, inputVia: 'sim', leftApp: true, foregroundLost: true, elapsedMs: 400,
           defects: [{defectClass: 'app-crash', severity: 'P1', route: ctx?.route ?? route, signature: `crash-after-${step.kind}-${step.label}`, title: `App crashed after ${step.kind} on ${route}`}]};

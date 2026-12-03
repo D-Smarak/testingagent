@@ -133,6 +133,20 @@ export type ExploreOptions = {
   adaptabilityPass?: boolean;
   outDir: string;
   signal?: AbortSignal;
+  /**
+   * W10 X4.2 evidence ladder: the clean-room replay budget (default `HARNESS_EVIDENCE_CONFIG`), or `false` to skip the
+   * replay (findings then stop at E1). The replay clears the granted package and cold-launches before each run.
+   */
+  evidence?: false | import('../../packages/worker/src/engines/flutter/finding-evidence.ts').EvidenceConfig;
+};
+
+/** Packet default: 3 replays per cluster, at most 4 clusters, recipes up to 80 steps, 6 minutes of replay per run. */
+export const HARNESS_EVIDENCE_CONFIG = {replaysPerCluster: 3, maxClusters: 4, maxRecipeSteps: 80, maxEvidenceShots: 12, maxReplayMs: 6 * 60_000} as const;
+
+/** One explorer finding with its evidence level (W10 X4.2): the input of the frozen Suite C/D matcher. */
+export type LevelledFinding = {
+  probe: {surface: string; location: string; defectClass: string}; signature: string; title: string; severity: string; status: 'failed';
+  level: string; evidenceLevel: string; origin: string; clusterKey: string; recipeSteps: number | null; replay?: {runs: number; reproduced: number; modelCalls: 0; cleanRoom: string};
 };
 
 export type ExploreOutcome = {
@@ -156,8 +170,13 @@ export type ExploreOutcome = {
   ms: number;
   reportError?: string;
   details?: Record<string, unknown>;
-  /** Failed assertions of the report (probe, signature, title, severity): the input of the frozen Suite C/D matcher. */
-  findings: {probe: {surface: string; location: string; defectClass: string}; signature: string; title: string; severity: string; status: 'failed'}[];
+  /**
+   * Failed assertions of the report (probe, signature, title, severity) with their evidence level (W10 X4.2): the input
+   * of the frozen Suite C/D matcher, which reads `level`.
+   */
+  findings: LevelledFinding[];
+  /** W10 X4.2: level histogram, cards (one per cluster at E2+, 3-of-3 flag), replay budget and per-cluster replays. */
+  evidence: {histogram: Record<string, number>; cards: unknown[]; searchable: number; budget?: unknown; clusters: unknown[]; replay: 'run' | 'off' | 'error'; error?: string};
 };
 
 const actionText = (a: any) => a?.kind + (a?.label ? ':' + a.label : a?.direction ? ':' + a.direction : '');
@@ -208,12 +227,19 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
   const sinceIso = new Date(Date.now() - 2000).toISOString();
   await driver.launchAndWait(true);
 
-  const {proxy, rec} = recordingProxy(driver);
-  // The w10 arms must run the real W10 plug-ins (world graph, reward ledger v2, human model, check families, rank
-  // levels), built exactly as the engine does (explore-android-setup.ts). Without this, `w10` ran the no-op defaults.
+  // W10 X4.2: the recorder keeps each finding's recipe (steps since this clean start) and its evidence screenshot.
+  const ev = await import('../../packages/worker/src/engines/flutter/finding-evidence.ts');
+  const {CheckRegistry} = await import('../../packages/worker/src/engines/flutter/explore-driver.ts');
+  const {registerDefaultChecks} = await import('../../packages/worker/src/engines/flutter/checks/index.ts');
+  const deviceId = `device-${String(h.serial).slice(-4)}`;
+  const evidenceConfig = o.evidence === false ? undefined : {...HARNESS_EVIDENCE_CONFIG, ...o.evidence};
+  const recorder = new ev.FindingRecorder({deviceId, shotDir: o.outDir, config: evidenceConfig});
+  const {proxy, rec} = recordingProxy(recorder.wrapDriver(driver));
+  // The `w10` profile runs on its plug-ins (ranker, reward ledger, human model, the twelve check families), built by the
+  // same factory the engine uses (`explore-android-setup.ts`); `m9-baseline` keeps the no-op defaults.
   const {buildW10Plugins} = await import('../../packages/worker/src/engines/flutter/explore-w10.ts');
   const w10 = o.profile === 'w10' ? await buildW10Plugins({driver: proxy, job, target, seed: o.seed, packageName: h.pkg, buildId: rawInput.buildSha256}) : undefined;
-  const plugins = resolvePlugins(o.profile, proxy, w10?.plugins ?? {});
+  const plugins = resolvePlugins(o.profile, proxy, {...(w10?.plugins ?? {}), checks: recorder.wrapChecks(w10?.plugins.checks ?? new CheckRegistry())});
   if (w10) fs.writeFileSync(path.join(o.outDir, 'w10-plugins.json'), JSON.stringify(w10.info, null, 2)); // proof the arm ran the W10 stack
   const s = createExploreSession({
     job, input, cfg, ctx: {}, signal: o.signal, profile: o.profile, plugins, dir: o.outDir, deviceProfile: resolvedProfile.id, screen, runStartMs, deadline,
@@ -232,6 +258,50 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
   } catch (e: any) {
     reportError = String(e?.message ?? e).slice(0, 400);
   }
+  // W10 X4.2: level every finding, replay E1 clusters on clean restores (E2 = 3 of 3, no model call), build the cards.
+  await recorder.flush(o.signal).catch(() => undefined);
+  const failedAssertions = (report?.assertions ?? []).filter((a: any) => a?.status === 'failed').slice(0, 200);
+  const ladder = ev.levelReportFindings(failedAssertions, recorder.findings(), deviceId);
+  let replay: ExploreOutcome['evidence']['replay'] = 'off', replayError: string | undefined, budget: unknown, clusters: unknown[] = [];
+  if (o.evidence !== false && !o.signal?.aborted) {
+    try {
+      const r = await ev.promoteByReplay(ladder, {
+        config: evidenceConfig, signal: o.signal, secret: ev.credsSecretResolver(o.creds),
+        checks: () => (o.profile === 'w10' ? registerDefaultChecks(new CheckRegistry()) : new CheckRegistry()),
+        cleanRoom: {
+          name: 'android: clear the granted package, cold launch',
+          restore: async () => {
+            if ((await driver.clearPackage()).code) throw Error('Could not clear the granted package for the replay');
+            await driver.launchAndWait(true);
+            return driver;
+          },
+        },
+      });
+      replay = 'run';
+      budget = r.budget;
+      clusters = r.clusters;
+      ev.writeReplayFiles(ladder, path.join(o.outDir, 'replays'));
+    } catch (e: any) {
+      replay = 'error';
+      replayError = String(e?.message ?? e).slice(0, 300);
+    }
+  }
+  const board = ev.findingCards(ladder);
+  const bySig = new Map(ladder.map(f => [f.signature, f]));
+  const levelled: LevelledFinding[] = [];
+  const emitted = new Set<string>();
+  const out = (probe: LevelledFinding['probe'], signature: string, title: string, severity: string, f: (typeof ladder)[number] | undefined) => {
+    levelled.push({probe, signature, title: title.slice(0, 200), severity, status: 'failed', level: f?.level ?? 'E0', evidenceLevel: f?.level ?? 'E0',
+      origin: f?.origin ?? 'report', clusterKey: f?.clusterKey ?? '', recipeSteps: f?.recipe?.length ?? null,
+      ...(f?.replay ? {replay: {runs: f.replay.runs, reproduced: f.replay.reproduced, modelCalls: 0 as const, cleanRoom: f.replay.cleanRoom}} : {})});
+  };
+  for (const a of failedAssertions) {
+    const sig = String(a.signature ?? '');
+    out({surface: a.probe?.surface, location: a.probe?.location, defectClass: a.probe?.defectClass}, sig, String(a.title ?? ''), a.severity, bySig.get(sig));
+    emitted.add(sig);
+  }
+  for (const f of ladder) if (!emitted.has(f.signature)) out({surface: 'android', location: f.route ?? '/unknown', defectClass: f.family}, f.signature, f.message, f.severity, f);
+
   const trace = s.trace.map((t: any) => ({step: t.step, source: t.source, from: normalize(t.fromRoute), to: normalize(t.toRoute), action: actionText(t.action), changed: !!t.changed}));
   const tapRoutes = [...new Set(trace.filter(t => t.source !== 'bootstrap').flatMap(t => [t.from, t.to]).filter(r => r && r !== '/unknown'))].sort();
   return {
@@ -253,8 +323,8 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
     ms: Date.now() - t0,
     reportError,
     details: report?.details ? pickDetails(report.details) : undefined,
-    findings: (report?.assertions ?? []).filter((a: any) => a?.status === 'failed').slice(0, 200)
-      .map((a: any) => ({probe: {surface: a.probe?.surface, location: a.probe?.location, defectClass: a.probe?.defectClass}, signature: String(a.signature ?? ''), title: String(a.title ?? '').slice(0, 200), severity: a.severity, status: 'failed' as const})),
+    findings: levelled,
+    evidence: {histogram: ev.levelHistogram(ladder), cards: board.cards, searchable: board.searchable.length, budget, clusters, replay, ...(replayError ? {error: replayError} : {})},
   };
 }
 
