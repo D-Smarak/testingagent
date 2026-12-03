@@ -219,6 +219,20 @@ export function checkSourceAst(relFile: string, text: string): ArchViolation[] {
         );
       }
     }
+    // C1: the standalone developer MCP client runs on machines without coordinator config: only the developer MCP,
+    // commander and Node built-ins (no coordinator/worker modules, no CLI config/api modules that know `.secrets`).
+    if (normFile === 'packages/cli/src/mcp-client.ts') {
+      const allowed = resolved === 'packages/integrations/src/dev-mcp.ts' || specifier === 'commander' ||
+        (!resolved && /^(?:node:)?(?:fs|path|url)$/.test(specifier));
+      if (!allowed) {
+        push(
+          node,
+          'mcp-client-boundary',
+          `packages/cli/src/mcp-client.ts may not import "${specifier}" (it must run without coordinator config).`,
+          'Keep the standalone client on dev-mcp.ts + Node built-ins; anything else belongs behind a developer-allowlisted coordinator route.',
+        );
+      }
+    }
     // M9: the ADB smart-socket transport is a second way to reach the device; only DeviceBroker (and adb.ts) may use it.
     // Unit tests may import it to test the wire protocol against an in-process fake ADB server (no device is reachable).
     if (resolved === 'packages/worker/src/android/adb-socket.ts' && !ALLOW_ADB_SOCKET_IMPORT.has(normFile) && layer !== 'unit-test') {

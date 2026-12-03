@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import {dataClassOf, decide, LEGACY_LOCAL_ENVIRONMENT, maxDataClass, safetyPolicySchema, scenarioLaneDecision, validateScenario, type DataClass, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
+import {dataClassOf, decide, decideObserveOnly, LEGACY_LOCAL_ENVIRONMENT, maxDataClass, safetyPolicySchema, scenarioLaneDecision, validateScenario, type DataClass, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
 import {executionSettings} from '../db/settings.ts';
 
 type Querier = pg.Pool | pg.PoolClient;
@@ -51,11 +51,12 @@ export async function jobDataClass(q: Querier, env: ResolvedEnvironment, project
   return maxDataClass(env.dataClass, await evidenceDataClass(q, projectId, inputEvidenceRefs(input, parentJobId)));
 }
 
-export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: Engine, project: any, input: Record<string, unknown>, dataClass?: DataClass): Promise<PolicyDecision> {
+export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: Engine, project: any, input: Record<string, unknown>, dataClass?: DataClass, opts: {observeOnly?: boolean} = {}): Promise<PolicyDecision> {
   // mobile-explore defaults clearState to true when omitted (mobileExploreInputSchema); reflect that here so
   // coordinator admission stays fail-closed on environments with allowClearState=false.
   const clearState = engine === 'mobile-explore' ? input.clearState !== false : input.clearState === true;
-  const decision = decide(
+  // C1: developer-started jobs (and their lease-time re-check) additionally require an observe-class engine.
+  const decision = (opts.observeOnly ? decideObserveOnly : decide)(
     env.kind,
     env.safety,
     {
