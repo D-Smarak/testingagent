@@ -179,10 +179,10 @@ export class SimCoordinatorDb {
     }],
 
     // Jobs (services/job-create.ts, campaigns, scenario routes, auth guard).
-    [/^INSERT INTO jobs\(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id\) VALUES\(\$1,\$2,\$3,\$4,\$5,\$6,\$7,\$8,\$9,\$10,\$11,\$12,\$13,\$14\) ON CONFLICT \(project_id,idempotency_key\) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING \*$/,
-      ([id, project_id, engine, input, device_id, max_attempts, environment_id, target_id, scenario_id, idempotency_key, policy_snapshot, lane, schedule_run_id, parent_job_id]) => {
+    [/^INSERT INTO jobs\(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id,data_class\) VALUES\(\$1,\$2,\$3,\$4,\$5,\$6,\$7,\$8,\$9,\$10,\$11,\$12,\$13,\$14,\$15\) ON CONFLICT \(project_id,idempotency_key\) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING \*$/,
+      ([id, project_id, engine, input, device_id, max_attempts, environment_id, target_id, scenario_id, idempotency_key, policy_snapshot, lane, schedule_run_id, parent_job_id, data_class]) => {
         if (idempotency_key && this.t.jobs.some(j => j.project_id === project_id && j.idempotency_key === idempotency_key)) return ok([], 0);
-        const row = {id, project_id, engine, input, device_id, max_attempts, environment_id, target_id, scenario_id, idempotency_key, policy_snapshot, lane, schedule_run_id, parent_job_id,
+        const row = {id, project_id, engine, input, device_id, max_attempts, environment_id, target_id, scenario_id, idempotency_key, policy_snapshot, lane, schedule_run_id, parent_job_id, data_class,
           status: 'queued', worker_id: null, fence: null, lease_until: null, attempts: 0, result: null, created_at: now(), updated_at: now(), seq: this.seq++};
         this.t.jobs.push(row);
         this.notifyJob(row);
