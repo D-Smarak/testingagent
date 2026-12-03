@@ -15,7 +15,7 @@ Extend handoff `20261129-1246` as follows. Every rule in that handoff still appl
 | Class | How | Packets / tools |
 |---|---|---|
 | Android phones (all connected) | grant `internal.testingagent.pilot` on each | P1, P2, P3, P5, P6, P8; P4 roles |
-| Android emulator, **one** `ta-*` AVD | `sdkmanager` the arm64 system image if missing; create `ta-w10-pixel`; boot only with ≥ 6 GiB free; grant it | add it to `--devices` for P2, P3, P5 and P6; P4 may pair it with a phone ("or one ta-* AVD") |
+| Android emulator, **one** `ta-*` AVD | `sdkmanager` the arm64 system image if missing; create it with `bin/testingagent device avd create ta-small-phone` (allowed profiles only); boot only with ≥ 6 GiB free; grant it | add it to `--devices` for P2, P3, P5 and P6; P4 may pair it with a phone ("or one ta-* AVD") |
 | iOS simulator `ta-iphone` (and a second simulator **only** if ≥ 6 GiB is still free with everything else running) | build the fixture with `--ios` (P0 or P2 with `--ios`); `scripts/ios-device.ts grant <udid> --bundle-id internal.testingagent.pilot --kind simulator` | `scripts/ios-explore.ts --udid <udid> --bundle-id internal.testingagent.pilot --kind simulator --lane local --seed <n>`, 5 seeds × 10 min; report routes/states per seed in the same table format as P2 |
 | iPhone 11 (physical, …202E) | the fixture backend is on Mac loopback, and a physical iPhone cannot reach it without a LAN listener, which is **not allowed** (listeners stay on loopback) | run `ios-explore` only if a loopback route through the usbmux tunnel exists; otherwise report `BLOCKED ios-physical.no-loopback-route` with the exact missing step |
 
