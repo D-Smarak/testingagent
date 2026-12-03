@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PERMISSION_GROUPS} from './android.ts';
+import {campaignSlotInputSchema} from './campaigns.ts';
 import {severitySchema} from './incident.ts';
 import {monotonicStatusRuleSchema} from './temporal-invariants.ts';
 
@@ -276,6 +277,8 @@ export const mobileExploreInputSchema = z.object({
   faultProfile: mobileFaultProfileSchema.default('none'),
   /** Per-session/project secrets attached at job creation: names and kinds only (values resolve on the worker, never reach a model). */
   sessionSecrets: z.array(z.object({id: z.string().uuid(), name: z.string().min(1).max(60), kind: z.enum(['password', 'api-key', 'token', 'otp', 'other'])})).max(10).optional(),
+  /** X2.5/X5.5: a campaign slot's frontier part (start route, region fence, seeded flag); absent outside campaigns. */
+  campaign: campaignSlotInputSchema.optional(),
 });
 export type MobileExploreInput = z.infer<typeof mobileExploreInputSchema>;
 
