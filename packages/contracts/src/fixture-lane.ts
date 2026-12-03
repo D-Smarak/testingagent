@@ -3,14 +3,14 @@
  *
  * Every mobile build and exploration path requires a loopback **HTTPS** origin whose certificate is pinned into the
  * build identity. The W10 bench fixture (`targets/ta-bench-mobile`, `fixtures/ta-bench-social`) is plain HTTP on
- * `127.0.0.1:18490`, reached from a phone through `adb reverse`, and has zero NepoLive code. This module is the one
+ * `127.0.0.1:18490`, reached from a phone through `adb reverse`, and has zero product-app code. This module is the one
  * narrow exception, so that the fixture can run through the coordinator (`apk-import` → `mobile-explore`):
  *
  *  - the environment kind is `local` (never staging, qa-clone or production);
  *  - the origin is `http://127.0.0.1:<port>` or `http://localhost:<port>`, with an explicit port and nothing else
  *    (no credentials, path, query or fragment);
  *  - **every** flavor of the project's Flutter target is the fixture package `internal.testingagent.pilot`, and the job
- *    package is that package too. A NepoLive project (dev/stg packages) never qualifies, even with an HTTP origin;
+ *    package is that package too. A product project (its dev/stg packages) never qualifies, even with an HTTP origin;
  *  - the build identity still pins the APK by sha256 and records `transport: 'loopback-http'` with no certificate pin.
  *
  * Anything else falls back to the unchanged loopback-HTTPS rules.
