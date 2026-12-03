@@ -2,18 +2,18 @@
 
 Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines (PROTOCOL.md §3).
 
-- **Updated:** 2026-11-29 12:50 UTC (eleventh `contabo` session)
+- **Updated:** 2026-12-03 09:10 UTC (night shift; twelfth `contabo` session)
 - **Role:** lead of the fleet (D-23). Subagents allowed (D-25). `fedora-lab` has no fleet role.
 - **Release tag deployed:** none. Runtime checkout: `master` `167df80` (coordinator and worker together).
 - **Now:** the control plane runs on this host and **`ta-api` is served on the tailnet**: `https://contabo.tail27ad8b.ts.net` → loopback port 18401, tailnet only, no Funnel. Not yet proven from another node (asked of `mac-lab`). Podman 4.9.3, user `ta-svc` under the 8 CPU / 20 GiB ceiling, six containers on loopback, C4 units active, local worker paired, daily backup with restore check.
-- **W10 (D-31):** checkpoint 1 built with 11 subagents and merged on the branch: X0 (explore.ts split, adb behind one driver, 8 false-signal fixes), X1 (gym, stats, league, Flutter fixture with 36 sealed plants), X2–X6, X7 at Tier S (all five ranking levels **rejected** as defaults on the gym), X8.1 packets. 568 of 569 unit tests (1 macOS skip), arch guard, build pass. **Nothing has run on the fixture or a device; G10-code not reached.** Scorecard: `docs/fleet/W10_SCORECARD.md`. Device run asked of `mac-lab`: handoff `20261129-1246`.
+- **W10 (D-31):** checkpoints 1 and 2 are on master (`a227e9f`): X0–X8, plus X6.4 realism in the loop, X4.2 evidence levels, X7.4 plain agent, X2.4/X2.5 fixture lane, campaigns and device frontier, X3.4 iOS/black-box drivers, P9. 679 unit tests; integration on Contabo shows no new failures. The `mac-lab` device suite has been running since 08:19Z (Redmi …fef1 + AVD …5554); P2 onward is rerun at `e88ec26`. Scorecard: `docs/fleet/W10_SCORECARD.md`.
 - **Owner decisions this session:** D-31 W10 exploration intelligence adopted, run with subagents in one go; OD-11 to OD-15 (plan P-1 to P-5) open with safe defaults. Earlier today: D-26 to D-30.
 - **Waiting for the owner:**
   1. Merge PR #30 (decisions D-26 to D-29, handoff answers, the Mac's instructions).
   2. For Claude Haiku as `verification` and `explorer` model (D-29), in your own terminal on this host: the AppArmor profile for `bwrap` (the permission check refused it to the agent); the Claude sign-in file for `ta-svc` from `claude setup-token`; the OpenRouter key with `scripts/set-provider-key.py openrouter` (optional: `gemini`, `explabs`). Then tell the agent: it runs the admission probe, replaces the stale default role models and sets the two roles. DeepSeek is skipped (D-29).
   3. Pair the Mac worker (README.md §4) when `mac-lab` has passed M4.1.
   4. Yes or no: a pinned older Compose in `ta-svc`'s home, to stop the container recreation on every restart. Recommended: yes.
-- **Open PRs:** "W10 checkpoint 1" (`fleet/contabo/W10-exploration-intelligence`, left for the owner to merge: large, and its Dart changes have never been compiled); #31, #32 (C1, C3 drafts; their migrations 0012/0013 must be renumbered after W10's 0012–0015); #29 (fedora-lab relay). #30 merged this session.
+- **Open PRs:** none. #34, #36, #37 and #38 merged on 2026-12-03 (C3 → migration 0016, C1 → 0017; #32/#31 closed as superseded). The runtime is still `167df80`; it upgrades to master after the Mac suite (needs D-30 class1 model for staging jobs).
 - **Next for this site:**
   0. W10: score the `mac-lab` packet bundle into the scorecard; register `targets/ta-bench-mobile/project.json` after the runtime moves to the W10 commit; integration suite on a host with an isolated DB (S1); then X7 fixture cycles, realism in the loop, plain-agent arm (I4).
   1. Confirm the Mac's join in `worker status --fleet`; write the tailnet proof here when `mac-lab` reports it.

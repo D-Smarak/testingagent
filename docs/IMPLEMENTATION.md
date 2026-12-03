@@ -747,3 +747,19 @@ Owner signed in (`qa login`, 2026-11-26) and started tunnel `nepolive-ta` → `h
 - **Observe-only (OD-10 unanswered, safe default):** `decideObserveOnly` (`packages/contracts/src/policy.ts`) = `decide()` plus an observe-class `ENGINE_POLICY` engine, no mutating HTTP, no clearState, no repair policy; refused before a job row exists, re-checked at lease via `policy_snapshot.observeOnly`. Developers may not attach secrets. Jobs record `policy_snapshot.actor = developer:<name>` and `startedBy`.
 - **Standalone MCP:** `testingagent mcp --server <url> --token-file <path>` loads only `packages/cli/src/mcp-client.ts` + `dev-mcp.ts` (arch-guard rule `mcp-client-boundary`); token file must be a regular, owner-owned, mode-0600 file; http only to loopback; offers only `DEVELOPER_TOOLS`. `mcp.ts` no longer imports coordinator config; the local mode's tool list is unchanged.
 - **Proof:** `tests/unit/c1-developer-role.test.ts` (fake pg; enumerates every registered Fastify route). **Not proven:** SQL against Postgres; `tests/integration/developer-role.test.ts` was written but not run.
+
+## 2026-12-03 — W10 checkpoint 2 and the night shift (`contabo`, subagents per D-25)
+- **Mac link and pairing:** `mac-lab` joined the coordinator agent-to-agent (D-32: the pair code and device list went as Taildrop files, never printed). The Redmi phone (…fef1) and the `ta-small-phone` AVD (…5554) are granted `internal.testingagent.pilot`. Preflight passed at 08:18Z, and the device suite is running on the Mac (handoff `20261129-1246`, addendum `20261203-0630`).
+- **Bug that would have voided P2:** at `d4a9705`, the packet harness never built the W10 plug-ins, so every `w10` arm ran the no-op defaults. Fixed on the W10 branch (`e88ec26`) and on master. Each w10 run now writes `w10-plugins.json`, and the Mac reruns P2 onward at the fixed commit.
+- **New tracks (#37, #38), all unit-tested; none device-proven yet:**
+  - X6.4: realism cases inside the explore loop (P5 case-on/off).
+  - X4.2: evidence levels E0–E2 with clean-room replay, cards, and held-out scoring by script (not run).
+  - X7.4: plain-agent arm (I4; blocked on a model).
+  - X2.4/X2.5: fixture loopback-HTTP lane through the coordinator; campaign end to end on the gym; frontier on the device path; iOS grants on the coordinator (fixture only).
+  - X5.4: cross-worker scenario test.
+  - X3.4/X7.5: iOS companion and black-box drivers with the ledger, `ios-explore --profile w10 --auth fixture`, P9 fixture tuning, iOS rows in P2/P6.
+- **Measured at Tier S:** M5 not met (49.1% duplicates against ≤ 25%). A2: 0 manual steps on 5 gym shapes.
+- **Integration (S1):** the first run on Contabo, against an isolated throwaway Postgres + SeaweedFS (rootless podman, ports 25432/28333, credentials generated per checkout and never printed), found a world-graph staling bug, now fixed. After the fix there are no failures beyond master's 21, which come from this host's missing services.
+- **Open PRs merged on the owner's word ("Merge remaining open PR from past too"):** #34, #36, #37, and #38 (C3 → migration 0016, C1 → 0017, rebased onto W10; this supersedes #32 and #31).
+- **Fixes from mac-lab's reports:** iOS simulators are no longer listed as physical devices. iOS explore stayed on the sign-in screens (4/57 routes) because the C6 explorer has no fixture sign-in; `--auth fixture` now exists.
+- **Gates at `a227e9f`:** typecheck, `lint:arch` (437 files), `npm test` 679 tests (678 pass, 1 macOS skip), and integration with no new failures. No device evidence is in this entry.
