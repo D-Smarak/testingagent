@@ -97,13 +97,16 @@ type GatewayDeps = {
 };
 
 /** The production model: the explorer role through the sandboxed subscription CLI or the coordinator gateway. */
+/** The plain-agent arm runs on synthetic (Class 0) lanes only (it refuses every other lane before any model call). */
+const PLAIN_AGENT_ACCESS = {dataClass: 0 as const, class1Subscription: [] as readonly string[]};
+
 export function gatewayPlainAgentModel(o: {model: string; job?: any} & GatewayDeps): PlainAgentModel {
   const model = o.model;
   const now = o.now ?? Date.now;
   const subscription = isSubscriptionModel(model);
   const session = o.session ?? (o.job ? () => modelSession(o.job) : undefined);
   const chatFn = o.chat ?? chat;
-  const structuredFn = o.structured ?? ((m: string, p: string, s: any, opts?: {timeoutMs?: number; signal?: AbortSignal}) => subscriptionStructured(m, p, s, opts));
+  const structuredFn = o.structured ?? ((m: string, p: string, s: any, opts?: {timeoutMs?: number; signal?: AbortSignal}) => subscriptionStructured(m, p, s, {access: PLAIN_AGENT_ACCESS, ...opts}));
   let gw: ModelSession | undefined;
   return {
     id: model,

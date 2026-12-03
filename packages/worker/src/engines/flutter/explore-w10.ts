@@ -224,7 +224,7 @@ export function buildW10PluginSet(o: {
 
 /**
  * The `w10` plug-ins for a real run. `coordinator` is the world-graph transport (default: the worker's coordinator
- * API); the remote graph is used only on a synthetic lane (`job.environment.kind` = `local`) and falls back to memory
+ * API); the remote graph is used only on a synthetic lane (`job.environment.kind` = `local` or `qa`) and falls back to memory
  * when the coordinator cannot be reached.
  */
 export async function buildW10Plugins(o: {

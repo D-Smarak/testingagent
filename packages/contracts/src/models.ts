@@ -47,6 +47,39 @@ export const PROBE_REQUIRED_CLIS: readonly SubscriptionCli[] = ['claude'];
 export const SUBSCRIPTION_PROBE_MAX_AGE_DAYS = 14;
 export const isSubscriptionModel = (id: unknown) => typeof id === 'string' && SUBSCRIPTION_MODEL.test(id);
 
+/**
+ * Class 1 (live data, CONTRACTS.md §6). The gateway refuses every free pool for a Class 1 job; only DeepSeek is
+ * eligible there (prepared, disabled until task C11). Subscription CLIs are refused by default. Owner decision D-30
+ * (2026-11-29) lets the owner approve exact subscription model ids of the CLIs listed here for Class 1, through the
+ * admin-only setting `models.class1Subscription` (default empty = refuse). Codex stays refused for Class 1.
+ */
+export const CLASS1_SUBSCRIPTION_CLIS: readonly SubscriptionCli[] = ['claude'];
+export const CLASS1_GATEWAY_PROVIDERS: readonly ModelProvider[] = ['deepseek'];
+export const CLASS1_SUBSCRIPTION_SETTING = 'class1Subscription';
+export const class1SubscriptionSchema = z.array(z.string().regex(SUBSCRIPTION_MODEL, 'Expected an exact <cli>:<model> subscription id'))
+  .max(8)
+  .refine(ids => new Set(ids).size === ids.length, 'Duplicate subscription id')
+  .refine(ids => ids.every(id => CLASS1_SUBSCRIPTION_CLIS.includes(id.split(':')[0] as SubscriptionCli)),
+    `Only these subscription CLIs can be approved for Class 1: ${CLASS1_SUBSCRIPTION_CLIS.join(', ')}`);
+/** The owner-approved Class 1 subscription ids from the `models` setting; anything malformed counts as none. */
+export function class1SubscriptionList(models: unknown): string[] {
+  const raw = models && typeof models === 'object' ? (models as Record<string, unknown>)[CLASS1_SUBSCRIPTION_SETTING] : undefined;
+  const parsed = class1SubscriptionSchema.safeParse(raw ?? []);
+  return parsed.success ? parsed.data : [];
+}
+export type ModelAccessDecision = {allowed: true} | {allowed: false; code: string; reason: string};
+/** May a job of `dataClass` use the subscription CLI model `model`? Class 0: yes. Class 1: only an owner-approved id. */
+export function subscriptionAllowedForClass(model: string, dataClass: 0 | 1, class1Subscription: readonly string[] = []): ModelAccessDecision {
+  if (!isSubscriptionModel(model)) return {allowed: false, code: 'not-a-subscription-model', reason: 'Not a subscription CLI model id'};
+  if (dataClass !== 1) return {allowed: true};
+  const cli = model.split(':')[0] as SubscriptionCli;
+  if (!CLASS1_SUBSCRIPTION_CLIS.includes(cli))
+    return {allowed: false, code: 'class1-subscription-cli-refused', reason: `A Class 1 (live data) job never uses the ${cli} subscription CLI`};
+  if (!class1Subscription.includes(model))
+    return {allowed: false, code: 'class1-subscription-not-approved', reason: `${model} is not owner-approved for Class 1 (settings models.${CLASS1_SUBSCRIPTION_SETTING})`};
+  return {allowed: true};
+}
+
 /** Provider-side routers pick models opaquely; they are never admissible as candidates (Reject list #7). */
 export const ROUTER_MODEL = /^openrouter\/|(^|\/)auto(:|$)/i;
 

@@ -23,7 +23,7 @@ export class WorldLaneError extends Error {
 
 /** Refuse writes from anything but a synthetic lane (staging-live and production never reach the map). */
 export function assertWorldLane(envKind: string | null | undefined) {
-  if (!worldGraphLaneAllowed(envKind)) throw new WorldLaneError(`World graph merges are accepted only from synthetic lanes (environment kind local); got ${envKind ?? 'none'}`);
+  if (!worldGraphLaneAllowed(envKind)) throw new WorldLaneError(`World graph merges are accepted only from synthetic lanes (environment kind local or qa); got ${envKind ?? 'none'}`);
 }
 
 const cellFromRow = (r: any): StoredWorldCell => ({stateId: r.state_id, route: r.route, structureKey: r.structure_key, firstSeenAt: iso(r.first_seen_at)!, lastSeenAt: iso(r.last_seen_at)!,

@@ -185,8 +185,44 @@ export function routeInRegion(route: string | null, region: string): boolean {
   const key = region.split('#')[0];
   const want = key.split('/').filter(Boolean);
   if (!want.length) return segs.length === 0;
+  // `regionOf` names the home route `/` region `root`.
+  if (key === 'root' && segs.length === 0) return true;
   if (key.endsWith('/')) return segs.length === want.length && want.every((w, i) => segs[i] === w);
   return want.every((w, i) => segs[i] === w);
+}
+
+/**
+ * X2.5/X5.5: the frontier part a campaign slot hands to its `mobile-explore` job (`input.campaign.frontier`), as the
+ * device explorer reads it. Validated, fail-closed: a start route is a concrete in-app route (no argument, wildcard,
+ * query or fragment), regions are partition keys (`feed`, `feed/post`, `feed/`, `feed#a`, `root`). Bounds match what
+ * `dispatchCampaign` sends (at most 400 frontier cells, 60 routes, 200 state ids).
+ */
+export const campaignSlotFrontierSchema = z.object({
+  regions: z.array(z.string().min(1).max(120).regex(/^[^\s?\u0000-\u001f]+$/)).max(400).default([]),
+  routes: z.array(z.string().max(300)).max(60).optional(),
+  stateIds: z.array(z.string().max(300)).max(200).optional(),
+  startRoute: z.string().max(200).regex(/^\/[^\s?#*:]*$/).nullable().optional(),
+  /** The frontier came from the Feature Map catalogue (empty world graph), not from cells the map has seen. */
+  seeded: z.boolean().optional(),
+  /** Keep the explorer in `regions` (jump back to `startRoute` when it leaves). Default: on when both are present. */
+  fence: z.boolean().optional(),
+  fenceMaxReturns: z.number().int().min(0).max(1000).optional(),
+});
+export type CampaignSlotFrontier = z.infer<typeof campaignSlotFrontierSchema>;
+/** `input.campaign` on a campaign slot's explore job; other keys (ordinal, arm, build family) are not read on the worker. */
+export const campaignSlotInputSchema = z.object({
+  campaignId: z.string().max(64).optional(),
+  slotId: z.string().max(64).optional(),
+  frontier: campaignSlotFrontierSchema.optional(),
+});
+
+/** What the device explorer does with a slot frontier: the start jump and the region fence (both optional). */
+export function frontierExploreOptions(frontier: CampaignSlotFrontier | undefined): {startRoute?: string; fence?: {regions: string[]; maxReturns?: number}} {
+  const start = frontier?.startRoute ?? undefined;
+  if (!start) return {};
+  const regions = frontier!.regions ?? [];
+  const fenceOn = frontier!.fence !== false && regions.length > 0;
+  return {startRoute: start, ...(fenceOn ? {fence: {regions, ...(frontier!.fenceMaxReturns != null ? {maxReturns: frontier!.fenceMaxReturns} : {})}} : {})};
 }
 
 /** Sign-in and onboarding route prefixes the project declares (`targets[].explorer.authRoutePrefixes`). */

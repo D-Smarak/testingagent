@@ -110,7 +110,7 @@ export function Settings({
         </div>
         <div className="card-body stack">
           <div className="grid-3">
-            {Object.entries(models).map(([role, modelId]) => {
+            {Object.entries(models).filter(([, modelId]) => typeof modelId === 'string').map(([role, modelId]) => {
               const meta = ROLE_DESCRIPTIONS[role] ?? {label: role, desc: 'Configured task role.'};
               const provider = String(modelId).includes(':')
                 ? String(modelId).split(':')[0]

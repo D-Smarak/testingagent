@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
+import {frontierExploreOptions} from '../../../../contracts/src/campaigns.ts';
 import {checkBuildIdentity, fixtureHttpLaneDecision, mobileExploreInputSchema, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {resolveDeviceProfile, type ResolvedDeviceProfile} from '../../android/device-profile.ts';
@@ -272,6 +273,8 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
       targetId: target.id,
       memStartMiB,
       ...(realism ? {realism} : {}),
+      // X2.5/X5.5: a campaign slot's frontier part: start jump and region fence (nothing without `input.campaign`).
+      ...frontierExploreOptions(input.campaign?.frontier),
       resetForAuth: async () => {
         if (input.clearState) {
           await driver.clearPackage().catch(() => undefined);
@@ -294,6 +297,9 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
       : {profile};
     if (report.details) (report.details as Record<string, unknown>).explorer = explorer;
     if (w10) report.evidence.push(await logEvidence(dir, 'w10-explorer.json', JSON.stringify(explorer, null, 2)));
+    if (loop.frontier && report.details) {
+      (report.details as Record<string, unknown>).campaignFrontier = {...loop.frontier, regions: input.campaign?.frontier?.regions.length ?? 0, seeded: input.campaign?.frontier?.seeded ?? null};
+    }
     return report;
   }
 }

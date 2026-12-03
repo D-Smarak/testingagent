@@ -25,6 +25,7 @@ import {workspaceRoutes} from './routes/workspace.ts';
 import {buildRoutes} from './routes/builds.ts';
 import {worldGraphRoutes} from './routes/world-graph.ts';
 import {campaignRoutes} from './routes/campaigns.ts';
+import {developerRoutes} from './routes/developers.ts';
 import {EventBus} from './services/event-bus.ts';
 import type {Deps} from './routes/types.ts';
 
@@ -41,6 +42,12 @@ export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?
     const status = e.statusCode || (e.name === 'ZodError' ? 400 : 400);
     reply.code(status).send({error: redact(e.message || String(e)).slice(0, 800), ...(e.code && typeof e.code === 'string' && !e.code.startsWith('FST_') ? {code: e.code} : {})});
   });
+  // C1: every registered route (method + pattern), so tests can prove the developer allowlist is deny-by-default.
+  const registeredRoutes: {method: string; url: string}[] = [];
+  app.addHook('onRoute', r => {
+    for (const method of [r.method].flat()) registeredRoutes.push({method: String(method), url: r.url});
+  });
+  app.decorate('registeredRoutes', registeredRoutes);
   registerAuth(app, deps.db, deps.allowedOrigins);
   // M9: one LISTEN connection per coordinator. If Postgres is briefly unreachable the bus reconnects in the background;
   // long-polls still re-check on a short timer, so dispatch degrades to polling instead of failing.
@@ -50,7 +57,7 @@ export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?
     const events = deps.events;
     app.addHook('onClose', async () => events.stop());
   }
-  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, sessionSecretRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, scenarioRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes, buildRoutes, worldGraphRoutes, campaignRoutes]) await routes(app, deps);
+  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, sessionSecretRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, scenarioRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes, buildRoutes, worldGraphRoutes, campaignRoutes, developerRoutes]) await routes(app, deps);
 
   const dashboard = path.join(root, 'apps/dashboard/dist');
   if (opts.dashboard !== false && fs.existsSync(dashboard)) {

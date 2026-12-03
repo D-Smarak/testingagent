@@ -23,6 +23,7 @@ import {availableMemoryBytes} from '../../platform/memory.ts';
 import {evidence, state, stepEvent} from '../../runtime.ts';
 import type {EngineContext} from '../types.ts';
 import {MobileAiPlanner, buildSetOfMarkImage, resolvePlaceholders, shouldConsultAi, shouldUseSetOfMark, type AiPlannedStep, type ExploreCreds} from './explore-ai.ts';
+import {routeInRegion} from '../../../../contracts/src/campaigns.ts';
 import {NoveltyIndex, perceptualHash} from '../../../../contracts/src/reward-signals.ts';
 import type {RewardSummary} from '../../../../contracts/src/reward.ts';
 import type {CheckFinding, DriverActResult, DriverObservation, ExploreDriver, ExplorePlugins, RankLevel, RewardObservation, SavedScreenshot} from './explore-driver.ts';
@@ -91,6 +92,14 @@ export type ExploreCoreOptions = {
    * the plant's screen). A `driver.navigate` jump, not an exploration step: it is not in the trace and pays nothing.
    */
   startRoute?: string;
+  /**
+   * W10 X2.5/X5.5 campaign fence (from a slot's `input.campaign.frontier`, same rule as the gym loop): after the
+   * `startRoute` jump, a step that leaves every region (`feed`, `feed/post`, `feed/`, `root`) is followed by a jump
+   * back to `startRoute`, and the control that led out is not offered again while the fence holds. The jump is a
+   * `driver.navigate`, not a trace step. The fence lifts when a jump fails or after `maxReturns` jumps (default 1000).
+   * Main loop only (`rule` and `ai` arms; `fast-check` walks unfenced).
+   */
+  fence?: {regions: readonly string[]; maxReturns?: number};
   /**
    * W10 X6.4: what realism cases may use on this device (`explorer.realism` turns them on; `m9-baseline` never).
    * Without a device context the scheduler stays off (fail-closed), except on the simulated gym.
@@ -526,6 +535,8 @@ export type ExploreLoopResult = {
   fastCheckSummary?: {seed: number; commandsExecuted: number; commandLog: string[]; defectsFound: string[]};
   aiPlanner?: MobileAiPlanner;
   m7: M7Explore;
+  /** X2.5/X5.5: only with a `fence` or a `startRoute` (absent otherwise, so frontier-less reports do not change). */
+  frontier?: {startRoute: string | null; startReached: boolean; fenced: boolean; fenceReturns: number; fenceLifted: 'jump-failed' | 'max-returns' | null; returns: {afterStep: number; fromRoute: string}[]};
 };
 
 /**
@@ -660,9 +671,33 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
     bootstrapStepsExecuted = bootstrapEndStep - bootstrapStartStep;
     bootstrapSucceeded = !isAuthRoute(postBoot.route);
   }
+  let startReached = false;
   if (o.startRoute && s.driver.navigate && !s.stopExploration && Date.now() < deadline) {
-    await s.driver.navigate(o.startRoute, signal).catch(() => undefined);
+    const jump = await s.driver.navigate(o.startRoute, signal).catch(() => undefined);
+    startReached = Boolean(jump?.navigated);
   }
+
+  // X2.5/X5.5 campaign fence (off without `o.fence`; then nothing below changes the run).
+  const fenceRegions = o.fence?.regions ?? [];
+  let fenceOn = Boolean(fenceRegions.length && o.startRoute && s.driver.navigate && startReached);
+  let fenceLifted: 'jump-failed' | 'max-returns' | null = null;
+  const fenceReturnsLog: {afterStep: number; fromRoute: string}[] = [];
+  /** Controls that already led out of the fence (a tab, a menu entry), by control key. */
+  const fenceExits = new Set<string>();
+  const inFence = (route: string) => fenceRegions.some(r => routeInRegion(normalizeRoute(route), r));
+  const fenceView = (snap: ExploreSnapshot): ExploreSnapshot =>
+    fenceOn && fenceExits.size ? {...snap, actions: snap.actions.filter(a => !fenceExits.has(a.controlKey))} : snap;
+  /** After a step: back into the slot's regions if it left them. Returns the snapshot to continue from. */
+  const fenceAfterStep = async (before: ExploreSnapshot, action: ExploreStepAction, after: ExploreSnapshot): Promise<ExploreSnapshot> => {
+    if (!fenceOn || isAuthRoute(after.route) || inFence(after.route) || Date.now() >= deadline || s.stopExploration) return after;
+    if (fenceReturnsLog.length >= (o.fence?.maxReturns ?? 1000)) { fenceOn = false; fenceLifted = 'max-returns'; return after; }
+    const jump = await s.driver.navigate!(o.startRoute!, signal).catch(() => undefined);
+    if (!jump?.navigated) { fenceOn = false; fenceLifted = 'jump-failed'; return after; }
+    fenceReturnsLog.push({afterStep: trace.length - 1, fromRoute: after.route});
+    const control = 'actionId' in action ? before.actions.find(a => a.id === (action as {actionId: string}).actionId) : undefined;
+    if (control) fenceExits.add(control.controlKey);
+    return observe();
+  };
 
   /**
    * W10 levels on the rule pick (identity unless the ranker has the level on): L1 picks which frontier cell to head
@@ -923,6 +958,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
       }
 
       const prevRoute = cur.route;
+      const before = cur;
       const res = await performAction(chosen.action, chosen.source, chosen.reason, cur);
       if (learner && learnKey) {
         learner.observe(learnKey, stepReward({newState: graph.stepsSinceNewState === 0, newRoute: graph.stepsSinceNewRoute === 0, changed: res.changed, newFindings: res.defects.length}));
@@ -933,10 +969,16 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
         aiQueue.length = 0;
       }
       cur = res.after;
+      if (fenceOn) {
+        const back = await fenceAfterStep(before, chosen.action, cur);
+        if (back !== cur) aiQueue.length = 0;
+        cur = fenceView(back);
+      }
     }
   }
 
   await o.plugins.world.flush();
   s.finishReward();
-  return {unauthPrePassExecuted, bootstrapStepsExecuted, bootstrapEndStep, bootstrapSucceeded, exploreStartStep, fastCheckSummary, aiPlanner, m7};
+  return {unauthPrePassExecuted, bootstrapStepsExecuted, bootstrapEndStep, bootstrapSucceeded, exploreStartStep, fastCheckSummary, aiPlanner, m7,
+    ...(o.startRoute || o.fence ? {frontier: {startRoute: o.startRoute ?? null, startReached, fenced: fenceRegions.length > 0, fenceReturns: fenceReturnsLog.length, fenceLifted, returns: fenceReturnsLog.slice(0, 200)}} : {})};
 }

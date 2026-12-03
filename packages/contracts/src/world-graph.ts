@@ -9,8 +9,9 @@ import {sha256Hex} from './locator-cache.ts';
  * comparable (same package / flavour); a new build inside the family makes every cell stale until a run revisits it,
  * so the explorer knows which parts of the map it has not yet confirmed on the build under test.
  *
- * Only synthetic lanes write the map: environments of kind `local` (the `local` stack and `qa-clone`). A job on a
- * staging (`staging-live`) or production environment is refused, so no Class 1 observation enters the map.
+ * Only synthetic lanes write the map: environments of kind `local` (the `local` stack) and `qa` (`qa-clone`, task C3,
+ * CONTRACTS §3). A job on a staging (`staging-live`) or production environment is refused, so no Class 1 observation
+ * enters the map.
  */
 
 export const WORLD_PLATFORMS = ['android', 'ios', 'web', 'headless', 'gym'] as const;
@@ -23,8 +24,8 @@ export const buildIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}
 const stateIdSchema = z.string().min(1).max(220);
 const routeSchema = z.string().max(240).nullable();
 
-/** Environment kinds whose jobs may write the world graph (synthetic data only). */
-export const WORLD_GRAPH_LANE_KINDS = ['local'] as const;
+/** Environment kinds whose jobs may write the world graph (synthetic data only, Class 0: `local` and `qa`). */
+export const WORLD_GRAPH_LANE_KINDS = ['local', 'qa'] as const;
 export function worldGraphLaneAllowed(kind: string | null | undefined): boolean {
   return !!kind && (WORLD_GRAPH_LANE_KINDS as readonly string[]).includes(kind);
 }

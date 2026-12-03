@@ -5,6 +5,7 @@ import {correlationHeaders} from '../../shared/correlation.ts';
 import {logEvidence} from '../../runtime.ts';
 import {apiSetup, tokens} from './common.ts';
 import type {EngineContext} from '../types.ts';
+import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
 
 type Frame = {type: string; at: number; trace?: string; messageId?: string; status?: string; nonce?: string};
 const scalar = (value: unknown) => typeof value === 'string' && value.length <= 80 ? value : Number.isSafeInteger(value) ? String(value) : undefined;
@@ -121,7 +122,7 @@ export async function wsScenario(job: any, signal?: AbortSignal, ctx: EngineCont
   let messageId: string | undefined;
   const assertLease = () => { signal?.throwIfAborted(); ctx.guard?.assertValid(); };
   try {
-    if (env.kind !== 'local' || !client.mutatingAllowed || !isLoopbackHost(origin.hostname) || origin.username || origin.password)
+    if (!isLoopbackKind(env.kind) || !client.mutatingAllowed || !isLoopbackHost(origin.hostname) || origin.username || origin.password)
       throw Error('Scenario requires loopback and local mutation policy');
     const url = new URL(scenario.path, origin);
     if (url.origin !== origin.origin) throw Error('Socket origin is outside the approved target');

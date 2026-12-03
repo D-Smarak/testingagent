@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
 import {z} from 'zod';
 import {campaignPolicySchema, campaignTriggerKey} from '../../../../packages/contracts/src/campaigns.ts';
+import {isLoopbackKind} from '../../../../packages/contracts/src/environment.ts';
 import {admin} from '../auth/guards.ts';
 import {audit} from '../services/audit.ts';
 import {CampaignError, createCampaign} from '../services/campaigns.ts';
@@ -36,7 +37,7 @@ export async function campaignRoutes(app: FastifyInstance, {db, events}: Deps) {
     const policy = campaignPolicySchema.parse(raw);
     const env = (await db.query('SELECT id, kind FROM environments WHERE project_id=$1 AND name=$2', [projectId, policy.spec.environment])).rows[0];
     if (!env) throw Object.assign(Error(`Unknown environment ${policy.spec.environment}`), {statusCode: 400});
-    if (env.kind !== 'local') throw Object.assign(Error('Campaign policies are accepted only for synthetic lanes (environment kind local)'), {statusCode: 403});
+    if (!isLoopbackKind(env.kind)) throw Object.assign(Error('Campaign policies are accepted only for synthetic lanes (environment kind local or qa)'), {statusCode: 403});
     const r = await db.query(
       `INSERT INTO campaign_policies(id,project_id,environment_id,name,enabled,triggers,nightly_hour_utc,spec) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
        ON CONFLICT(project_id,name) DO UPDATE SET environment_id=excluded.environment_id,enabled=excluded.enabled,triggers=excluded.triggers,

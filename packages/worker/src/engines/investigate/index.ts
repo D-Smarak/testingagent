@@ -19,6 +19,7 @@ import {recordObservation, verifyCitation, type Observed} from '../diagnose/grou
 import {JobMcp} from '../diagnose/mcp-client.ts';
 import type {EngineContext} from '../types.ts';
 import {evaluateOffline, metric, percentile, probeHttp, probeWebsocket} from './probes.ts';
+import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
 
 type ProbeResult = {raw: unknown; observations?: InvestigationObservation[]; reason?: string};
 const PERF_CHILD = fileURLToPath(new URL('web-performance-child.ts', import.meta.url));
@@ -99,7 +100,7 @@ export async function investigate(job: any, signal?: AbortSignal, ctx: EngineCon
   if (!recipe) return {status: 'blocked', summary: 'No unambiguous reviewed investigation recipe matches this question', evidence: []};
   const env = job.environment;
   const origin = new URL(env?.config?.origin ?? 'about:blank');
-  if (env?.kind !== 'local' || !isLoopbackHost(origin.hostname) || !['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password)
+  if (!isLoopbackKind(env?.kind) || !isLoopbackHost(origin.hostname) || !['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password)
     return {status: 'blocked', summary: 'Investigation requires a local loopback origin', evidence: []};
   const dir = evidenceDir(job.id);
   const repos: {id: string; root: string}[] = (job.project.repos ?? []).flatMap((r: {id: string}) => {

@@ -6,7 +6,8 @@ import {run, root, state} from '../runtime.ts';
 import {workerConfig} from '../config.ts';
 import {realSandboxPath, seatbeltBinary, seatbeltEnv, seatbeltProfile} from '../platform/sandbox.ts';
 import {redactText} from '../shared/redact.ts';
-import {PROBE_REQUIRED_CLIS, SUBSCRIPTION_MODEL, SUBSCRIPTION_PROBE_MAX_AGE_DAYS, type SubscriptionCli} from '../../../contracts/src/models.ts';
+import {PROBE_REQUIRED_CLIS, SUBSCRIPTION_MODEL, SUBSCRIPTION_PROBE_MAX_AGE_DAYS, class1SubscriptionList, subscriptionAllowedForClass, type SubscriptionCli} from '../../../contracts/src/models.ts';
+import {dataClassOf, maxDataClass, type DataClass} from '../../../contracts/src/environment.ts';
 
 /**
  * Structured answers from the owner's subscription CLIs (role value `<cli>:<model>`): Codex (owner-approved
@@ -250,16 +251,40 @@ async function sandboxed(model: string, prompt: string, schema: CliSchema, opts:
   }
 }
 
+/**
+ * The data class a subscription CLI call runs under (CONTRACTS.md §6). These CLIs run on the worker, outside the
+ * gateway, so the worker applies the Class 1 rule itself from what the coordinator delivered in the lease: the job's
+ * class (`modelAccess.dataClass` / `data_class`) and the environment kind's class, whichever is stricter. The job's
+ * input is never consulted. `class1Subscription` is the owner-approved list from settings (D-30), default empty.
+ */
+export type ModelAccess = {dataClass: DataClass; class1Subscription: readonly string[]};
+export function jobModelAccess(job: any): ModelAccess {
+  const env = job?.environment;
+  const envClass = env ? dataClassOf(env.kind, env.dataClass ?? env.config?.dataClass) : undefined;
+  const dataClass = maxDataClass(job?.modelAccess?.dataClass, job?.data_class, envClass);
+  return {dataClass, class1Subscription: class1SubscriptionList({class1Subscription: job?.modelAccess?.class1Subscription})};
+}
+/** Synthetic (Class 0) access, for owner-run scripts and probes over fixed synthetic prompts only. */
+export const SYNTHETIC_ACCESS: ModelAccess = {dataClass: 0, class1Subscription: []};
+
+/** True when `model` may serve a job with this access: admitted (probe) and allowed for its data class. */
+export function subscriptionUsable(model: string, access: ModelAccess, now = Date.now(), probes = readProbes()) {
+  return subscriptionAdmitted(model, now, probes) && subscriptionAllowedForClass(model, access.dataClass, access.class1Subscription).allowed;
+}
+
 /** One structured, tool-less answer from an admitted subscription CLI inside the sandbox. */
-export async function subscriptionStructured(model: string, prompt: string, schema: CliSchema, opts: {timeoutMs?: number; signal?: AbortSignal} = {}) {
+export async function subscriptionStructured(model: string, prompt: string, schema: CliSchema, opts: {access: ModelAccess; timeoutMs?: number; signal?: AbortSignal}) {
   const id = model.includes(':') ? model : 'codex:' + model;
+  // Class 1 check before anything is staged or launched: the prompt never reaches a refused CLI.
+  const allowed = subscriptionAllowedForClass(id, opts?.access?.dataClass ?? 1, opts?.access?.class1Subscription ?? []);
+  if (!allowed.allowed) throw Object.assign(Error(allowed.reason), {code: allowed.code, policyBlocked: true});
   if (!subscriptionAdmitted(id)) throw Error(`${id} has no passing live probe in the last ${SUBSCRIPTION_PROBE_MAX_AGE_DAYS} days (run scripts/phase-a/subscription-probe.ts ${id})`);
   const r = await sandboxed(id, prompt, schema, opts);
   return r as Exclude<typeof r, {status: unknown}>;
 }
 
 /** Back-compatible Codex entry point (`model` may be `gpt-6-luna` or `codex:gpt-6-luna`). */
-export const codexStructured = (model: string, prompt: string, schema: CliSchema, opts: {timeoutMs?: number; signal?: AbortSignal} = {}) =>
+export const codexStructured = (model: string, prompt: string, schema: CliSchema, opts: {access: ModelAccess; timeoutMs?: number; signal?: AbortSignal}) =>
   subscriptionStructured('codex:' + model.replace(/^codex:/, ''), prompt, schema, opts);
 
 /**
@@ -306,8 +331,8 @@ export async function probeSubscription(model: string, opts: {signal?: AbortSign
 }
 
 /** Independent patch review through a subscription CLI: same contract as the gateway reviewer ({accept, reason}). */
-export async function codexIndependentReview(model: string, system: string, user: string, signal?: AbortSignal) {
+export async function codexIndependentReview(model: string, system: string, user: string, access: ModelAccess, signal?: AbortSignal) {
   const schema: CliSchema = {type: 'object', properties: {accept: {type: 'boolean'}, reason: {type: 'string'}}, required: ['accept', 'reason'], additionalProperties: false};
   const prompt = `${system}\n\nDo not run shell commands or read files: everything you need is below.\n\n${user}`;
-  return subscriptionStructured(model.includes(':') ? model : 'codex:' + model, prompt, schema, {signal});
+  return subscriptionStructured(model.includes(':') ? model : 'codex:' + model, prompt, schema, {access, signal});
 }

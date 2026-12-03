@@ -15,6 +15,7 @@
  * the services rely on (`ON CONFLICT ... DO NOTHING`), single-threaded by construction.
  */
 import crypto from 'node:crypto';
+import {ANDROID_PACKAGE_ALLOWLIST} from '../../../packages/contracts/src/android.ts';
 
 type Row = Record<string, any>;
 type Result = {rows: Row[]; rowCount: number};
@@ -69,6 +70,8 @@ export class SimCoordinatorDb {
     this.t.projects.push({id: projectId, name: config.name, config: clone(config), schema_version: config.schemaVersion ?? 2, created_at: now()});
     const environmentIds: Record<string, string> = {};
     for (const e of config.environments ?? []) {
+      // 0016 environments_kind_check.
+      if (!['local', 'qa', 'staging', 'production'].includes(e.kind)) throw Error('SimDb: new row violates check constraint "environments_kind_check"');
       const id = crypto.randomUUID();
       environmentIds[e.name] = id;
       this.t.environments.push({id, project_id: projectId, name: e.name, kind: e.kind, config: clone(e)});
@@ -78,7 +81,12 @@ export class SimCoordinatorDb {
   addDevice(d: {id: string; workerId: string; platform?: 'android' | 'ios'; kind?: 'physical' | 'emulator' | 'simulator'; avdName?: string | null; grants?: string[]}) {
     this.t.devices.push({id: d.id, worker_id: d.workerId, platform: d.platform ?? 'android', kind: d.kind ?? 'physical', avd_name: d.avdName ?? null,
       info: {status: 'connected'}, last_seen: now()});
-    for (const p of d.grants ?? []) this.t.device_package_grants.push({device_id: d.id, package_name: p});
+    for (const p of d.grants ?? []) this.insertGrant(d.id, p);
+  }
+  /** `device_package_grants` with the 0002 CHECK (the Android package allowlist) and its primary key. */
+  private insertGrant(deviceId: string, pkg: string) {
+    if (!(ANDROID_PACKAGE_ALLOWLIST as readonly string[]).includes(pkg)) throw Error('SimDb: new row violates check constraint "device_package_grants_package_name_check"');
+    if (!this.t.device_package_grants.some(g => g.device_id === deviceId && g.package_name === pkg)) this.t.device_package_grants.push({device_id: deviceId, package_name: pkg});
   }
   setSetting(key: string, value: unknown) { this.t.settings = this.t.settings.filter(s => s.key !== key).concat([{key, value: clone(value)}]); }
 
@@ -105,7 +113,7 @@ export class SimCoordinatorDb {
   recordIncident(i: {jobId: string; projectId: string; fingerprint: string; title: string; details?: Record<string, unknown>}) {
     const existing = this.t.incidents.find(x => x.fingerprint === i.fingerprint);
     if (existing) return existing;
-    const row = {id: crypto.randomUUID(), project_id: i.projectId, job_id: i.jobId, fingerprint: i.fingerprint, title: i.title, status: 'detected', details: clone(i.details ?? {}), created_at: new Date(Date.now() + this.seq++)};
+    const row = {id: crypto.randomUUID(), project_id: i.projectId, job_id: i.jobId, last_job_id: i.jobId, fingerprint: i.fingerprint, title: i.title, status: 'detected', details: clone(i.details ?? {}), created_at: new Date(Date.now() + this.seq++)};
     this.t.incidents.push(row);
     this.bus?.publish('incident.updated', {id: row.id, projectId: row.project_id, status: row.status});
     return row;
@@ -130,6 +138,13 @@ export class SimCoordinatorDb {
     [/^SELECT pg_advisory_xact_lock\(hashtext\(\$1\)\)$/, () => ok([{}])],
     [/^SELECT pg_try_advisory_lock\(\$1\) AS ok$/, () => ok([{ok: true}])],
     [/^SELECT pg_advisory_unlock\(\$1\)$/, () => ok([{}])],
+    // routes/devices.ts (admin grant route).
+    [/^SELECT id,kind,avd_name,platform FROM devices WHERE id=\$1$/, ([id]) =>
+      ok(this.t.devices.filter(d => d.id === id).map(d => ({id: d.id, kind: d.kind, avd_name: d.avd_name, platform: d.platform})))],
+    [/^INSERT INTO device_package_grants\(device_id,package_name,granted_by\) VALUES\(\$1,\$2,\$3\) ON CONFLICT DO NOTHING$/, ([id, pkg]) => {
+      this.insertGrant(id, pkg);
+      return ok([]);
+    }],
     [/^INSERT INTO audit_events\(actor,action,subject,data\) VALUES\(\$1,\$2,\$3,\$4\)$/, ([actor, action, subject, data]) => {
       this.t.audit_events.push({actor, action, subject, data, created_at: now()});
       return ok([], 1);
@@ -151,6 +166,11 @@ export class SimCoordinatorDb {
       const hit = d && d.platform === 'android' && (d.kind !== 'emulator' || String(d.avd_name ?? '').startsWith('ta-')) && this.t.device_package_grants.some(g => g.device_id === id && g.package_name === pkg);
       return ok(hit ? [{'?column?': 1}] : []);
     }],
+    [/^SELECT d\.id, d\.platform, d\.kind FROM device_package_grants g JOIN devices d ON d\.id=g\.device_id WHERE g\.device_id=\$1 AND g\.package_name=\$2 AND d\.platform='ios'$/, ([id, pkg]) => {
+      const d = this.t.devices.find(x => x.id === id);
+      const hit = d && d.platform === 'ios' && this.t.device_package_grants.some(g => g.device_id === id && g.package_name === pkg);
+      return ok(hit ? [{id: d.id, platform: d.platform, kind: d.kind}] : []);
+    }],
     [/^SELECT id FROM devices WHERE id=\$1 AND kind='emulator' AND COALESCE\(avd_name, ''\) NOT LIKE 'ta-%'$/, ([id]) =>
       ok(this.t.devices.filter(d => d.id === id && d.kind === 'emulator' && !String(d.avd_name ?? '').startsWith('ta-')).map(d => ({id: d.id})))],
     [/^SELECT d\.id FROM devices d JOIN device_package_grants g ON g\.device_id=d\.id AND g\.package_name=\$1 WHERE d\.info->>'status'='connected' AND d\.last_seen > now\(\) - interval '60 seconds' AND \(\$2='any' OR d\.kind=\$2\) AND \(d\.kind <> 'emulator' OR d\.avd_name LIKE 'ta-%'\) ORDER BY d\.kind='physical' DESC, d\.id LIMIT \$3$/, ([pkg, kind, n]) => {
@@ -161,15 +181,27 @@ export class SimCoordinatorDb {
     }],
 
     // Jobs (services/job-create.ts, campaigns, scenario routes, auth guard).
-    [/^INSERT INTO jobs\(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id\) VALUES\(\$1,\$2,\$3,\$4,\$5,\$6,\$7,\$8,\$9,\$10,\$11,\$12,\$13,\$14\) ON CONFLICT \(project_id,idempotency_key\) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING \*$/,
-      ([id, project_id, engine, input, device_id, max_attempts, environment_id, target_id, scenario_id, idempotency_key, policy_snapshot, lane, schedule_run_id, parent_job_id]) => {
+    [/^INSERT INTO jobs\(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id,data_class\) VALUES\(\$1,\$2,\$3,\$4,\$5,\$6,\$7,\$8,\$9,\$10,\$11,\$12,\$13,\$14,\$15\) ON CONFLICT \(project_id,idempotency_key\) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING \*$/,
+      ([id, project_id, engine, input, device_id, max_attempts, environment_id, target_id, scenario_id, idempotency_key, policy_snapshot, lane, schedule_run_id, parent_job_id, data_class]) => {
+        // 0016: data_class smallint NOT NULL CHECK (data_class IN (0,1)).
+        if (data_class !== 0 && data_class !== 1) throw Error('SimDb: new row violates check constraint "jobs_data_class_check" (or NOT NULL)');
         if (idempotency_key && this.t.jobs.some(j => j.project_id === project_id && j.idempotency_key === idempotency_key)) return ok([], 0);
-        const row = {id, project_id, engine, input, device_id, max_attempts, environment_id, target_id, scenario_id, idempotency_key, policy_snapshot, lane, schedule_run_id, parent_job_id,
+        const row = {id, project_id, engine, input, device_id, max_attempts, environment_id, target_id, scenario_id, idempotency_key, policy_snapshot, lane, schedule_run_id, parent_job_id, data_class,
           status: 'queued', worker_id: null, fence: null, lease_until: null, attempts: 0, result: null, created_at: now(), updated_at: now(), seq: this.seq++};
         this.t.jobs.push(row);
         this.notifyJob(row);
         return ok([clone(row)]);
       }],
+    // C3 data classes (services/policy.ts `evidenceDataClass`, models.ts `gatewayDataClass`). Columns as Postgres
+    // returns them: `data_class` smallint (number), `kind` text, `declared` = `config->'dataClass'` (parsed jsonb, or
+    // null when absent). LEFT JOIN: a job with no environment yields kind/declared null.
+    [/^SELECT j\.data_class, e\.kind, e\.config->'dataClass' AS declared FROM jobs j LEFT JOIN environments e ON e\.id=j\.environment_id WHERE j\.project_id=\$1 AND \(j\.id=ANY\(\$2::uuid\[\]\) OR j\.id IN \( SELECT unnest\(ARRAY\[i\.job_id, i\.last_job_id\]\) FROM incidents i WHERE i\.project_id=\$1 AND i\.id=ANY\(\$3::uuid\[\]\)\)\)$/,
+      ([pid, jobIds, incidentIds]) => {
+        const viaIncidents = new Set(this.t.incidents.filter(i => i.project_id === pid && incidentIds.includes(i.id)).flatMap(i => [i.job_id, i.last_job_id]).filter(x => x != null));
+        return ok(this.t.jobs.filter(j => j.project_id === pid && (jobIds.includes(j.id) || viaIncidents.has(j.id))).map(j => this.jobClassRow(j)));
+      }],
+    [/^SELECT j\.data_class, e\.kind, e\.config->'dataClass' AS declared FROM jobs j LEFT JOIN environments e ON e\.id=j\.environment_id WHERE j\.id=\$1$/, ([id]) =>
+      ok(this.t.jobs.filter(j => j.id === id).map(j => this.jobClassRow(j)))],
     [/^SELECT \* FROM jobs WHERE project_id=\$1 AND idempotency_key=\$2$/, ([pid, key]) => ok(this.t.jobs.filter(j => j.project_id === pid && j.idempotency_key === key).map(clone))],
     [/^SELECT \* FROM jobs WHERE id=\$1$/, ([id]) => ok(this.t.jobs.filter(j => j.id === id).map(clone))],
     [/^SELECT id, status, result FROM jobs WHERE id=\$1$/, ([id]) => ok(this.t.jobs.filter(j => j.id === id).map(j => ({id: j.id, status: j.status, result: clone(j.result)})))],
@@ -315,6 +347,12 @@ export class SimCoordinatorDb {
       ok(this.t.world_cells.filter(c => c.project_id === pid && c.platform === pl && c.build_family === bf && (c.untried_actions > 0 || c.stale)).map(clone))],
   ];
 
+  /** One row of the C3 data-class join. `data_class` has the 0016 default (0) when a seeded row omits it. */
+  private jobClassRow(j: Row): Row {
+    const e = this.t.environments.find(x => x.id === j.environment_id);
+    const declared = e?.config?.dataClass;
+    return {data_class: j.data_class ?? 0, kind: e ? e.kind : null, declared: e && declared !== undefined ? clone(declared) : null};
+  }
   private projectName(id: string) { return this.t.projects.find(p => p.id === id)?.name; }
   private envName(id: string) { return this.t.environments.find(e => e.id === id)?.name; }
   private update(rows: Row[], where: (r: Row) => boolean, set: Row): Result {
