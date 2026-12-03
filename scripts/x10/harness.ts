@@ -133,6 +133,14 @@ export type ExploreOptions = {
   adaptabilityPass?: boolean;
   outDir: string;
   signal?: AbortSignal;
+  /** X6.4: realism cases in the loop (`explorer.realism`); `m9-baseline` ignores it. */
+  realism?: {cases: 'off' | 'all' | string[]; rate?: number; seed?: number; maxFirings?: number};
+  /** X6.4: what the realism cases may use beyond the bridge (class D shaper on the fixture backend, synthetic sign-in). */
+  realismEnv?: {network?: ReturnType<typeof fixtureNetworkShaper>; inputs?: {signIn?: {identifier: string; secret: string}}};
+  /** X6.4: lane of the run (the realism gate refuses non-synthetic lanes). Default `local`. */
+  lane?: string;
+  /** X6.4: screen to start exploring from after the sign-in bootstrap (a navigate jump, not a step). */
+  startRoute?: string;
 };
 
 export type ExploreOutcome = {
@@ -156,6 +164,8 @@ export type ExploreOutcome = {
   ms: number;
   reportError?: string;
   details?: Record<string, unknown>;
+  /** X6.4: realism cases fired from the loop (schedule, refusals, outcomes; counts and reasons only). */
+  realism?: unknown;
   /** Failed assertions of the report (probe, signature, title, severity): the input of the frozen Suite C/D matcher. */
   findings: {probe: {surface: string; location: string; defectClass: string}; signature: string; title: string; severity: string; status: 'failed'}[];
 };
@@ -178,6 +188,7 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
     enabled: true, maxSteps: o.maxSteps, maxMinutes: o.maxMinutes, denyActionPattern: DENY, authRole: 'userA',
     authSteps: FIXTURE_AUTH_STEPS, learning: o.learning, profile: o.profile, rankLevels: o.rankLevels, routeCatalogCount: 57, authRoutePrefixes: FIXTURE_AUTH_PREFIXES,
     sampleInputs: ['TA bench', '42'],
+    ...(o.realism ? {realism: o.realism} : {}),
   });
   const rawInput = {
     buildJobId: '00000000-0000-4000-8000-000000000010', buildSha256: crypto.createHash('sha256').update(fs.readFileSync(o.apk)).digest('hex'),
@@ -210,10 +221,25 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
 
   const {proxy, rec} = recordingProxy(driver);
   const plugins = resolvePlugins(o.profile, proxy);
+  // X6.4: realism context, only when the run's config turns realism on. Phones get the bridge's in-app lifecycle
+  // signal (OD-12: no Home/app-switch); no OS controls are handed in, so class C cases are refused or skipped.
+  const {resolveRealismConfig} = await import('../../packages/worker/src/engines/flutter/explore-realism.ts');
+  let realism: any;
+  if (resolveRealismConfig(o.profile, cfg.realism, input.seed)) {
+    const {BridgeLifecycle, lifecycleTransportFor} = await import('../../packages/worker/src/engines/flutter/bridge-lifecycle.ts');
+    const bridge = await driver.ensureBridge(10_000).catch(() => undefined);
+    const lc = bridge ? new BridgeLifecycle(lifecycleTransportFor(bridge)) : undefined;
+    realism = {
+      device: {physical: !h.isEmulator, platform: 'android', lane: o.lane ?? 'local'},
+      ...(lc?.available ? {lifecycle: lc.driverHook()} : {}),
+      env: {...(bridge ? {display: {setDisplay: async (x: any) => !!(await bridge.setDisplayOverrides(x))}} : {}), ...(o.realismEnv ?? {})},
+    };
+  }
   const s = createExploreSession({
     job, input, cfg, ctx: {}, signal: o.signal, profile: o.profile, plugins, dir: o.outDir, deviceProfile: resolvedProfile.id, screen, runStartMs, deadline,
     maxSteps: o.maxSteps, maxMinutes: o.maxMinutes, goals: [], creds: o.creds, initialDisplayMode: '1x-light', targetId: o.targetId, memStartMiB,
     resetForAuth: async () => { await driver.clearPackage().catch(() => undefined); await driver.launchAndWait(true); },
+    ...(realism ? {realism} : {}), ...(o.startRoute ? {startRoute: o.startRoute} : {}),
   });
   const loop = await runExploreLoop(s);
   const rc: any = {job, ctx: {}, signal: o.signal, target, pkg: h.pkg, dir: o.outDir, input, cfg, maxSteps: o.maxSteps, maxMinutes: o.maxMinutes, goals: [],
@@ -248,6 +274,7 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
     ms: Date.now() - t0,
     reportError,
     details: report?.details ? pickDetails(report.details) : undefined,
+    realism: s.realismSummary(),
     findings: (report?.assertions ?? []).filter((a: any) => a?.status === 'failed').slice(0, 200)
       .map((a: any) => ({probe: {surface: a.probe?.surface, location: a.probe?.location, defectClass: a.probe?.defectClass}, signature: String(a.signature ?? ''), title: String(a.title ?? '').slice(0, 200), severity: a.severity, status: 'failed' as const})),
   };

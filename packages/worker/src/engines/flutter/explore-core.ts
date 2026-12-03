@@ -25,7 +25,7 @@ import type {EngineContext} from '../types.ts';
 import {MobileAiPlanner, buildSetOfMarkImage, resolvePlaceholders, shouldConsultAi, shouldUseSetOfMark, type AiPlannedStep, type ExploreCreds} from './explore-ai.ts';
 import {NoveltyIndex, perceptualHash} from '../../../../contracts/src/reward-signals.ts';
 import type {RewardSummary} from '../../../../contracts/src/reward.ts';
-import type {CheckFinding, DriverActResult, DriverObservation, ExplorePlugins, RankLevel, RewardObservation, SavedScreenshot} from './explore-driver.ts';
+import type {CheckFinding, DriverActResult, DriverObservation, ExploreDriver, ExplorePlugins, RankLevel, RewardObservation, SavedScreenshot} from './explore-driver.ts';
 import {runFastCheckWalk, type WalkerSnapshot} from './explore-fastcheck.ts';
 import {
   ScreenGraph,
@@ -46,6 +46,8 @@ import {DecisionCardCollector, type StepTimingRecord, type UiHealthSnapshotEntry
 import {shotRoute, stepsToScreen} from './explore-report.ts';
 import {captureTargetMemorySnapshot, sliceTargetMemory} from './memory-reflect.ts';
 import {frontierHop, l1KeyFor, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
+import {RealismScheduler, realismDeviceFor, realismOff, realismSleepFor, resolveRealismConfig, withLifecycle, type RealismLoopSummary} from './explore-realism.ts';
+import type {RealismDevice, RealismEnv} from './realism/index.ts';
 
 const slug = (s: string) => s.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'root';
 export {slug as exploreSlug};
@@ -84,6 +86,23 @@ export type ExploreCoreOptions = {
    * clears the granted package and re-applies its permissions before a cold launch; default: `driver.relaunch()`.
    */
   resetForAuth?: () => Promise<void>;
+  /**
+   * W10 X6.4: screen to jump to after the sign-in bootstrap, before exploring (packet P5's paired realism arms start on
+   * the plant's screen). A `driver.navigate` jump, not an exploration step: it is not in the trace and pays nothing.
+   */
+  startRoute?: string;
+  /**
+   * W10 X6.4: what realism cases may use on this device (`explorer.realism` turns them on; `m9-baseline` never).
+   * Without a device context the scheduler stays off (fail-closed), except on the simulated gym.
+   */
+  realism?: {
+    /** Lane and physical/virtual: the catalogue gate refuses non-synthetic lanes and class C on physical devices. */
+    device: RealismDevice;
+    /** In-app lifecycle signal when the driver has none of its own (Android: the bridge extension). */
+    lifecycle?: ExploreDriver['lifecycle'];
+    /** Optional controls (class D network shaper, display overrides, keyboard, OS controls on emulators only…). */
+    env?: Omit<Partial<RealismEnv>, 'device' | 'driver' | 'human' | 'signal'>;
+  };
 };
 
 type RouteAccessibilityBucket = {
@@ -138,6 +157,10 @@ export function createExploreSession(o: ExploreCoreOptions) {
     stepKeys: {} as Partial<Record<RankLevel, string>>,
     /** The last driver observation (for check-registry `onAct`). */
     lastObservation: undefined as DriverObservation | undefined,
+    /** W10 X6.4: realism cases fired from the loop (absent scheduler: realism off; `m9-baseline` always). */
+    realism: {scheduler: undefined as RealismScheduler | undefined, off: undefined as RealismLoopSummary | undefined},
+    realismTurn: async (_cur: ExploreSnapshot): Promise<ExploreSnapshot | undefined> => undefined,
+    realismSummary: (): RealismLoopSummary => realismOff('not started'),
     sampleMem() {
       const cur = Math.round(availableMemoryBytes() / 1024 / 1024);
       if (Number.isFinite(cur) && cur > 0 && cur < s.memory.minMiB) s.memory.minMiB = cur;
@@ -339,6 +362,59 @@ export function createExploreSession(o: ExploreCoreOptions) {
     if (reward instanceof W10RewardSink) s.w10.summary = reward.finish(s.lastObservation?.atMs);
   }
   Object.assign(s, {setNextKeys, modelCalls, finishReward});
+
+  // W10 X6.4: realism scheduler (off unless the profile is not `m9-baseline` and `explorer.realism` opts in).
+  const realismConfig = resolveRealismConfig(o.profile, o.cfg.realism, o.input.seed);
+  const realismDevice = realismConfig ? realismDeviceFor(driver, o.realism?.device) : undefined;
+  if (realismConfig && realismDevice) {
+    s.realism.scheduler = new RealismScheduler(realismConfig, realismDevice, {osControl: Boolean(o.realism?.env?.os)});
+  } else {
+    s.realism.off = realismOff(o.profile === 'm9-baseline' ? 'm9-baseline: realism off' : !realismConfig ? 'explorer.realism off' : 'no device context (lane, physical): fail-closed', realismConfig);
+  }
+  const realismDriver = s.realism.scheduler ? withLifecycle(driver, o.realism?.lifecycle) : driver;
+
+  /**
+   * Fire at most one realism case on the current screen (the schedule draws on every call). Returns the screen after
+   * the case, or `undefined` when nothing fired. The case's steps are not exploration steps: they stay out of the
+   * trace and the step budget, and pay no reward by themselves; their outcomes are recorded through the seams.
+   */
+  async function realismTurn(cur: ExploreSnapshot): Promise<ExploreSnapshot | undefined> {
+    const scheduler = s.realism.scheduler;
+    const obs = s.lastObservation;
+    if (!scheduler || !obs) return undefined;
+    const env: RealismEnv = {
+      ...o.realism?.env,
+      device: scheduler.device,
+      driver: realismDriver,
+      human,
+      signal,
+      sleep: realismSleepFor(driver, o.realism?.env?.sleep),
+    };
+    const picked = scheduler.pick(obs, cur.route, env.inputs);
+    if (!picked) return undefined;
+    const c = picked.case;
+    const step = s.trace.length;
+    const startedAtMs = Date.now();
+    const r = await scheduler.fire(picked, env, step, cur.route);
+    // Outcomes only, credited to no ranking key (the case was not the explorer's decision).
+    s.rewardStep = step;
+    s.stepKeys = {};
+    for (const op of r.evidence?.apiOps ?? []) {
+      if (emit({kind: 'new-api-op-run', step, source: 'network-tap', key: `${op.method} ${op.pathShape}`, route: cur.route}) > 0) s.w10.apiOps++;
+    }
+    if (r.status === 'failed') {
+      const signature = `realism/${c.id}@${cur.route}`;
+      addStepDefect('realism', 'P2', cur.route, signature, `Realism ${c.id} (${c.name}) broke "${c.mustStayTrue}" on ${cur.route}: ${r.details.join('; ')}`);
+      emit({kind: 'candidate-finding-e0', step, source: 'check', key: `realism|${c.id}|${cur.route}`, route: cur.route});
+    }
+    stepEvent(job, {index: step, phase: 'realism', route: cur.route, source: 'realism', action: `${c.id} ${c.name}`.slice(0, 120),
+      latencyMs: Date.now() - startedAtMs, status: r.status, ...(r.status === 'failed' ? {defects: ['realism']} : {})});
+    return observe();
+  }
+  function realismSummary(): RealismLoopSummary {
+    return s.realism.scheduler?.summary() ?? s.realism.off ?? realismOff('not started');
+  }
+  Object.assign(s, {realismTurn, realismSummary});
 
   async function performAction(action: ExploreStepAction, source: ExploreStepRecord['source'], reason: string, before: WalkerSnapshot & {rawLabels?: string[]}): Promise<PerformActionResult> {
     const stepStartedAtMs = Date.now();
@@ -584,6 +660,9 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
     bootstrapStepsExecuted = bootstrapEndStep - bootstrapStartStep;
     bootstrapSucceeded = !isAuthRoute(postBoot.route);
   }
+  if (o.startRoute && s.driver.navigate && !s.stopExploration && Date.now() < deadline) {
+    await s.driver.navigate(o.startRoute, signal).catch(() => undefined);
+  }
 
   /**
    * W10 levels on the rule pick (identity unless the ranker has the level on): L1 picks which frontier cell to head
@@ -673,6 +752,16 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
     while (!shouldStop()) {
       signal?.throwIfAborted();
       ctx.guard?.assertValid();
+
+      // W10 X6.4: a realism case may fire before the next decision (never in `m9-baseline`; off unless configured).
+      if (s.realism.scheduler) {
+        const afterCase = await s.realismTurn(cur);
+        if (afterCase) {
+          cur = afterCase;
+          aiQueue.length = 0;
+          if (shouldStop()) break;
+        }
+      }
 
       let chosen: {action: ExploreStepAction; reason: string; source: ExploreStepRecord['source']} | undefined;
       let learnKey: string | undefined;

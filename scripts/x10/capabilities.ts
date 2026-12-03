@@ -2,6 +2,7 @@
 // missing piece reports BLOCKED with that piece named instead of pretending.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {repoRoot} from './host.ts';
 import {FIXTURE_PACKAGE, fixtureRoutes, routeMatchesPattern} from './policy.ts';
@@ -21,8 +22,13 @@ export type Capabilities = {
   scenarioDriverProbe: 'full-engine-registry' | 'scenario-module-only';
   /** The worker start (`packages/worker/src/index.ts`) registers its scenario adapters (`registerWorkerScenarioDrivers`). */
   workerRegistersScenarioDrivers: boolean;
-  /** The realism catalogue is invoked from the explore loop or its passes. */
+  /**
+   * The realism catalogue is invoked from the explore loop (X6.4). Detected by running the real core loop against the
+   * fake driver with one case configured and seeing the case run, not by reading the source.
+   */
   realismInLoop: boolean;
+  /** How `realismInLoop` was decided (the probe's outcome or its error). */
+  realismProbe: string;
   /** A frozen finding matcher for Suite C/D (fixture) ground truth exists. */
   suiteCMatcher: boolean;
   /** A plain-agent arm exists (bar I4). */
@@ -63,9 +69,8 @@ export async function detectCapabilities(opts: {fullRegistry: boolean}): Promise
   const workerRegistersScenarioDrivers = /^\s*registerWorkerScenarioDrivers\(\);/m.test(read('packages/worker/src/index.ts'));
   if (workerRegistersScenarioDrivers) (await import('../../packages/worker/src/engines/scenario/android-driver.ts')).registerWorkerScenarioDrivers();
   const scenarioDrivers = scen.scenarioDriverPlatforms();
-  // 5. Realism wired into the loop.
-  const loopSrc = ['explore-core.ts', 'explore-passes.ts', 'explore-android-setup.ts', 'explore-driver.ts'].map(f => read('packages/worker/src/engines/flutter/' + f)).join('\n');
-  const realismInLoop = /from '\.\/realism(?:\/index)?\.ts'|runRealismCase/.test(loopSrc);
+  // 5. Realism wired into the loop: run it, do not grep for it.
+  const {realismInLoop, realismProbe} = await probeRealismInLoop();
   // 6. Suite C/D matcher and the plain agent arm.
   const bench = fs.existsSync(path.join(repoRoot, 'scripts/ta-bench')) ? fs.readdirSync(path.join(repoRoot, 'scripts/ta-bench')).filter(f => f.endsWith('.ts')).map(f => read('scripts/ta-bench/' + f)).join('\n') : '';
   // The frozen Suite C/D matcher: `scripts/ta-bench/suite-cd.ts`, its sha256 pinned in the manifest (Suites C and D).
@@ -91,6 +96,41 @@ export async function detectCapabilities(opts: {fullRegistry: boolean}): Promise
   return {
     fixtureProject, exploreEngineNeedsHttps, w10Plugins: {wired: nonDefault.length > 0, nonDefault},
     scenarioDrivers, scenarioDriverProbe: opts.fullRegistry ? 'full-engine-registry' : 'scenario-module-only', workerRegistersScenarioDrivers,
-    realismInLoop, suiteCMatcher, plainAgentArm, fixtureScenarios,
+    realismInLoop, realismProbe, suiteCMatcher, plainAgentArm, fixtureScenarios,
   };
+}
+
+/**
+ * Run the core loop (`explore-core.ts`) for a few steps on the fake driver with realism case RC01 configured
+ * (`explorer.realism`, profile w10, a synthetic lane, the in-app lifecycle signal). Wired means the case ran from the
+ * loop: it was logged by the loop's scheduler with a verdict, and its background step reached the driver as the in-app
+ * lifecycle signal. Anything else, including an error, is "not wired" with the reason.
+ */
+export async function probeRealismInLoop(): Promise<{realismInLoop: boolean; realismProbe: string}> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'x10-realism-probe-'));
+  try {
+    const contracts = await import('../../packages/contracts/src/index.ts');
+    const core: any = await import('../../packages/worker/src/engines/flutter/explore-core.ts');
+    const {resolvePlugins} = await import('../../packages/worker/src/engines/flutter/explore-driver.ts');
+    const {FakeExploreDriver} = await import('../../packages/worker/src/engines/flutter/explore-driver-fake.ts');
+    const app = {start: '/form', screens: {'/form': {controls: [{label: 'Name', kind: 'textField' as const}, {label: 'Save'}]}}};
+    const driver: any = new (FakeExploreDriver as any)(app, 'probe', {lifecycle: true});
+    const cfg = contracts.flutterExplorerConfigSchema.parse({enabled: true, maxSteps: 5, maxMinutes: 1, realism: {cases: ['RC01'], rate: 1, seed: 1}} as any);
+    const input = contracts.mobileExploreInputSchema.parse({buildJobId: '00000000-0000-4000-8000-0000000000aa', buildSha256: 'c'.repeat(64), strategy: 'rule', authenticate: false, seed: 1});
+    const s = core.createExploreSession({
+      job: {id: 'x10-realism-probe', input: {}, project: {config: {}}}, input, cfg, ctx: {}, profile: 'w10', plugins: resolvePlugins('w10', driver),
+      dir, deviceProfile: 'probe', screen: driver.screen, runStartMs: Date.now(), deadline: Date.now() + 30_000, maxSteps: 3, maxMinutes: 1,
+      goals: [], creds: {}, initialDisplayMode: '1x-light', realism: {device: {physical: true, platform: 'android', lane: 'local'}},
+    });
+    await core.runExploreLoop(s);
+    const firings: any[] = typeof s.realismSummary === 'function' ? s.realismSummary().firings ?? [] : [];
+    const ran = firings.filter(f => f.caseId === 'RC01' && (f.status === 'passed' || f.status === 'failed'));
+    const signalled = (driver.lifecycleEvents ?? []).includes('pause');
+    if (ran.length && signalled) return {realismInLoop: true, realismProbe: `core loop fired RC01 (${ran[0].status}) through the in-app lifecycle signal`};
+    return {realismInLoop: false, realismProbe: firings.length ? `the loop logged ${firings.map(f => `${f.caseId}=${f.status}`).join(', ')} but no case ran to a verdict through the lifecycle signal` : 'the core loop fired no realism case with explorer.realism configured'};
+  } catch (e: any) {
+    return {realismInLoop: false, realismProbe: `probe error: ${String(e?.message ?? e).slice(0, 160)}`};
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
 }

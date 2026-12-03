@@ -39,7 +39,7 @@ export const PACKET_TITLES: Record<PacketName, string> = {
 /** Expected wall time per packet with the defaults (mac-lab, one or two phones). */
 export const PACKET_DURATION: Record<PacketName, string> = {
   preflight: '1–2 min', P0: '20–30 min (first fixture build +10 min)', P1: '25–40 min', P2: '≈ 2 h (10 slots × 10 min)', P3: '≈ 1 h 10 min (10 slots × 6 min)',
-  P4: '40–60 min (4 fixture scenarios × 3 clean restores on 2 phones; 2 min dry)', P5: '1–2 h', P6: '2 h 10 min', P7: '1 min (blocked)', P8: '25–35 min',
+  P4: '40–60 min (4 fixture scenarios × 3 clean restores on 2 phones; 2 min dry)', P5: '≈ 5–6 h (direct cases 1–2 h; loop arms 10 plants × 5 seeds × 2 arms × 2 min + 5 clean 6-minute runs)', P6: '2 h 10 min', P7: '1 min (blocked)', P8: '25–35 min',
 };
 
 export type PacketOptions = {
@@ -232,6 +232,43 @@ async function scoreFindings(c: Ctx, name: string, docs: unknown[], opts: {suite
   c.run.write(`${name}/suite-cd-${opts.suite}-${opts.minLevel}.json`, r);
   c.run.write(`${name}/suite-cd-${opts.suite}-${opts.minLevel}.md`, renderMarkdown(r));
   return r;
+}
+
+/** Plan X1.2: 12 realism-only plants in all; the open ground truth holds some, the held-out file the rest. */
+export const H2_REALISM_PLANTS = 12;
+/** Bar H2: plants that must be found with their case on and missed with it off. */
+export const H2_REALISM_NEEDED = 10;
+
+/**
+ * Explore-run findings for the frozen matcher: a loop realism finding (`realism/RCnn@<route>`, X6.4) carries its case
+ * number and route, as the direct P5 arm's findings do; every other finding passes unchanged.
+ */
+export function realismFindingsForMatcher(findings: readonly {signature: string}[]): unknown[] {
+  return findings.map(f => {
+    const m = /^realism\/RC(\d{2})@(.+)$/.exec(f.signature);
+    return m ? {source: 'realism', realismCase: Number(m[1]), route: m[2], signature: f.signature, level: 'E0'} : f;
+  });
+}
+
+export type P5PlantRow = {id: string; realismCase: number; on: boolean[]; off: boolean[]; errors: number};
+
+/**
+ * Bar H2 on the open set: a plant counts when it is found on every case-on seed and missed on every case-off seed.
+ * The held-out plants are excluded (scored once, at G10-code), so the open count alone can only fail the bar for sure:
+ * it fails when even every held-out plant found would leave the total under the bar.
+ */
+export function p5H2Verdict(rows: readonly P5PlantRow[], seeds: number, openPlants: number) {
+  const counted = rows.filter(r => r.errors === 0 && r.on.length === seeds && r.off.length === seeds && r.on.every(Boolean) && r.off.every(x => !x)).map(r => r.id);
+  const heldOutExcluded = Math.max(0, H2_REALISM_PLANTS - openPlants);
+  const reachable = counted.length + heldOutExcluded >= H2_REALISM_NEEDED;
+  return {
+    counted, open: openPlants, heldOutExcluded, needed: H2_REALISM_NEEDED, of: H2_REALISM_PLANTS,
+    status: (reachable ? 'PASS' : 'FAIL') as 'PASS' | 'FAIL',
+    reason: `${counted.length}/${openPlants}-open`,
+    detail: `${counted.length} of ${openPlants} open realism-only plants found with the case on and missed with it off on all ${seeds} seeds (${counted.join(', ') || 'none'}). `
+      + `H2 needs ${H2_REALISM_NEEDED} of ${H2_REALISM_PLANTS}; the ${heldOutExcluded} held-out plants are excluded here and scored only at G10-code, so this is `
+      + (reachable ? 'not the bar verdict: the bar stays reachable.' : 'a FAIL: even every held-out plant found would not reach the bar.'),
+  };
 }
 
 function nepoliveLaneCheck(c: Ctx, id: string, bar: string) {
@@ -616,13 +653,19 @@ async function P5(c: Ctx) {
       return {status: 'PASS', reason: sel.lifecycleMode, detail: `${sel.allowed.length} allowed, ${sel.refused.length} refused; abstract background/interrupt compile to ${osPress ? 'OS presses (emulator)' : 'the in-app lifecycle signal'}`};
     });
   }
-  const offArm = BLOCK('off-arm-unscorable', `${c.caps!.realismInLoop ? '' : 'realism cases are not invoked from the explore loop at this commit (the off arm is a w10 explore run with the case disabled); '}${c.caps!.suiteCMatcher ? '' : 'no frozen Suite C finding matcher in scripts/ta-bench (Suite B only)'}`.trim() || 'the explore-loop realism arm');
+  const loopArms = c.caps!.realismInLoop
+    ? undefined
+    : BLOCK('off-arm-unscorable', 'realism cases are not invoked from the explore loop at this commit (the off arm is a w10 explore run with the case disabled)');
   const build = await fixture(c, {plants: true});
+  const loopMinutes = Math.min(o.slotMinutes, 2), loopSteps = Math.min(o.steps, 30), cleanMinutes = Math.min(o.slotMinutes, 6);
+  run.plan.push(`explore loop (X6.4): per realism-only open plant, ${o.seeds} paired seeds, w10 with its case on (rate 1) vs off on the planted build, ${loopMinutes}-minute slots from the plant's screen, ABAB; scored by the frozen Suite C/D matcher (H2). Then w10 with every case on (rate 0.3) on the clean build, ${o.seeds} × ${cleanMinutes} min (H3)`);
   if (o.dryRun) {
     run.add({id: 'p5.h2-on', title: `case on: ${plants.length} realism-only plants × ${o.seeds} seeds fail on the planted build`, bars: ['H2'], ...PLAN('direct harness, in-app lifecycle signal, fixture /__faults for class D')});
     run.add({id: 'p5.h3-clean', title: 'same cases on the clean build: no realism-caused finding', bars: ['H3'], ...PLAN('paired with p5.h2-on')});
     run.add({id: 'p5.matcher-on', title: 'case on: realism failures matched to plants by the frozen Suite C matcher', bars: ['H2'], ...PLAN('scored from p5.h2-on')});
-    run.add({id: 'p5.h2-off', title: 'case off: plants missed without their case', bars: ['H2'], ...offArm});
+    run.add({id: 'p5.h2-off', title: 'case off: plants missed without their case (explore loop, paired seeds)', bars: ['H2'], ...(loopArms ?? PLAN(`w10 explore loop, realism off vs the plant's case on, ${o.seeds} paired seeds × ${plants.length} plants`))});
+    run.add({id: 'p5.h2-loop', title: `H2 (open set): plants found with the case on and missed with it off on all ${o.seeds} seeds`, bars: ['H2'], ...(loopArms ?? PLAN(`${plants.length} open realism-only plants; the ${Math.max(0, H2_REALISM_PLANTS - plants.length)} held-out ones are scored only at G10-code`))});
+    run.add({id: 'p5.h3-loop', title: `no realism-caused finding on ${o.seeds} clean explore runs with every case on`, bars: ['H3'], ...(loopArms ?? PLAN('w10, realism all, clean build'))});
     return;
   }
   if (!build) return;
@@ -683,7 +726,87 @@ async function P5(c: Ctx) {
     const hit = r.foundIds.filter(id => realismIds.has(id));
     return {status: 'PASS', reason: `${hit.length}/${plants.length}-matched`, detail: `${findings.length} case failure(s) → ${hit.length} realism-only plants matched (${hit.join(', ') || 'none'}), ${r.falseAlarms} false alarm(s); levels E0/E1 only (no clean-room replay here)`};
   });
-  run.add({id: 'p5.h2-off', title: 'case off: plants missed without their case', bars: ['H2'], ...offArm});
+
+  if (loopArms) {
+    for (const id of ['p5.h2-off', 'p5.h2-loop', 'p5.h3-loop']) run.add({id, title: id === 'p5.h3-loop' ? 'clean explore runs with realism on' : 'case on vs off in the explore loop', bars: [id === 'p5.h3-loop' ? 'H3' : 'H2'], ...loopArms});
+    return;
+  }
+  // ---- X6.4: case on vs case off inside the explore loop (paired seeds, same planted build, same start screen) ----
+  const {exploreOnce} = await import('./harness.ts');
+  type LoopRun = {seed: number; arm: 'on' | 'off'; status: string; findings: unknown[]; realism?: unknown; error?: string};
+  const realismEnv = (b: Backend) => ({network: fixtureNetworkShaper(b.control), inputs: {signIn: {identifier: FIXTURE_ACCOUNTS.userA.email, secret: FIXTURE_ACCOUNTS.userA.password}}});
+  const loopRuns: Record<string, LoopRun[]> = Object.fromEntries(plants.map(p => [p.id, []]));
+  await withBackend('all', b => withDevice(c, d, async h => {
+    for (const p of plants) {
+      const rcId = `RC${String(p.realismCase!.number).padStart(2, '0')}`;
+      for (let i = 0; i < o.seeds; i++) {
+        const seed = o.seedStart + i;
+        for (const arm of (i % 2 ? ['off', 'on'] : ['on', 'off']) as ('on' | 'off')[]) {
+          await b.reset({plants: 'all'});
+          try {
+            const r = await exploreOnce(h, exploreOpts(c, {
+              apk: build.apks.plants!, profile: 'w10', seed, maxSteps: loopSteps, maxMinutes: loopMinutes, lane: o.lane, startRoute: p.route ? concrete(p.route) : undefined,
+              realism: arm === 'on' ? {cases: [rcId], rate: 1, seed} : {cases: 'off'}, realismEnv: realismEnv(b),
+              outDir: path.join(run.dir, 'loop', p.id, `${arm}-seed-${seed}`),
+            }));
+            loopRuns[p.id].push({seed, arm, status: r.status, findings: realismFindingsForMatcher(r.findings), realism: r.realism});
+          } catch (e: any) {
+            loopRuns[p.id].push({seed, arm, status: 'error', findings: [], error: String(e?.message ?? e).slice(0, 160)});
+          }
+          run.write('p5-loop.json', loopRuns);
+        }
+      }
+    }
+  }));
+  // Per plant and seed: did the frozen matcher match this plant in that run's findings?
+  const table: P5PlantRow[] = [];
+  for (const p of plants) {
+    const row: P5PlantRow = {id: p.id, realismCase: p.realismCase!.number, on: [], off: [], errors: 0};
+    for (const r of loopRuns[p.id]) {
+      if (r.status === 'error') { row.errors++; continue; }
+      const scored = await scoreFindings(c, `matcher-p5-loop/${p.id}-${r.arm}-${r.seed}`, [{findings: r.findings}], {suite: 'CD', minLevel: 'E0'});
+      row[r.arm].push(scored.foundIds.includes(p.id));
+    }
+    table.push(row);
+  }
+  run.write('p5-loop-table.json', table);
+  await run.check('p5.h2-off', 'case off: plants missed without their case (explore loop, paired seeds)', ['H2'], () => {
+    const missedAll = table.filter(t => t.off.length === o.seeds && t.off.every(x => !x));
+    const errors = table.reduce((n, t) => n + t.errors, 0);
+    return {status: errors ? 'FAIL' : 'PASS', reason: errors ? 'loop-run-errors' : `${missedAll.length}/${plants.length}-missed-off`, data: table,
+      detail: table.map(t => `${t.id} (RC${t.realismCase}): found-on ${t.on.filter(Boolean).length}/${t.on.length}, missed-off ${t.off.filter(x => !x).length}/${t.off.length}${t.errors ? `, ${t.errors} error(s)` : ''}`).join('; ')};
+  });
+  await run.check('p5.h2-loop', `H2 (open set): plants found with the case on and missed with it off on all ${o.seeds} seeds`, ['H2'], () => {
+    const v = p5H2Verdict(table, o.seeds, plants.length);
+    return {status: v.status, reason: v.reason, data: v, detail: v.detail};
+  });
+  // H3 in the loop: every case on, clean build; a realism finding there is caused by a case (the build is clean).
+  const cleanRuns: LoopRun[] = [];
+  await withBackend('clean', b => withDevice(c, d, async h => {
+    for (let i = 0; i < o.seeds; i++) {
+      const seed = o.seedStart + i;
+      await b.reset({plants: 'clean'});
+      try {
+        const r = await exploreOnce(h, exploreOpts(c, {
+          apk: build.apks.clean!, profile: 'w10', seed, maxMinutes: cleanMinutes, lane: o.lane, realism: {cases: 'all', rate: 0.3, seed, maxFirings: 40}, realismEnv: realismEnv(b),
+          outDir: path.join(run.dir, 'loop-clean', `seed-${seed}`),
+        }));
+        cleanRuns.push({seed, arm: 'on', status: r.status, findings: realismFindingsForMatcher(r.findings), realism: r.realism});
+      } catch (e: any) {
+        cleanRuns.push({seed, arm: 'on', status: 'error', findings: [], error: String(e?.message ?? e).slice(0, 160)});
+      }
+      run.write('p5-loop-clean.json', cleanRuns);
+    }
+  }));
+  await run.check('p5.h3-loop', `no realism-caused finding on ${o.seeds} clean explore runs with every case on`, ['H3'], () => {
+    const errors = cleanRuns.filter(r => r.status === 'error');
+    const caused = cleanRuns.flatMap(r => (r.findings as any[]).filter(f => f?.source === 'realism').map(f => `seed ${r.seed}: ${f.signature}`));
+    const fired = cleanRuns.reduce((n, r: any) => n + (r.realism?.firings?.filter((f: any) => f.status === 'passed' || f.status === 'failed').length ?? 0), 0);
+    if (errors.length) return {status: 'FAIL', reason: 'loop-run-errors', detail: errors.map(r => `seed ${r.seed}: ${r.error}`).join('; ')};
+    if (!fired) return {status: 'FAIL', reason: 'no-case-ran', detail: 'no realism case ran to a verdict on the clean runs; H3 cannot be claimed from zero firings'};
+    return caused.length ? {status: 'FAIL', reason: 'realism-caused-finding', detail: caused.slice(0, 8).join('; ')}
+      : {status: 'PASS', reason: 'none', detail: `${cleanRuns.length} clean runs, ${fired} case(s) ran to a verdict, 0 realism findings`};
+  });
 }
 
 async function P6(c: Ctx) {
@@ -891,7 +1014,7 @@ export async function runPacket(run: PacketRun, packet: PacketName, o: PacketOpt
   if (packet === 'preflight') {
     const caps = c.caps!;
     run.add({id: 'caps.summary', title: 'code capabilities at this commit', status: 'PASS', reason: 'detected',
-      detail: `w10 plug-ins ${caps.w10Plugins.wired ? caps.w10Plugins.nonDefault.join('+') : 'not wired'}; scenario drivers ${caps.scenarioDrivers.join(',') || 'none'}; realism in loop ${caps.realismInLoop}; fixture project ${caps.fixtureProject ?? 'none'}; Suite C matcher ${caps.suiteCMatcher}; plain agent ${caps.plainAgentArm}; fixture scenarios ${caps.fixtureScenarios.filter(x => x.valid && x.routesInFixture).length}`});
+      detail: `w10 plug-ins ${caps.w10Plugins.wired ? caps.w10Plugins.nonDefault.join('+') : 'not wired'}; scenario drivers ${caps.scenarioDrivers.join(',') || 'none'}; realism in loop ${caps.realismInLoop} (${caps.realismProbe}); fixture project ${caps.fixtureProject ?? 'none'}; Suite C matcher ${caps.suiteCMatcher}; plain agent ${caps.plainAgentArm}; fixture scenarios ${caps.fixtureScenarios.filter(x => x.valid && x.routesInFixture).length}`});
     return;
   }
   if (!o.dryRun && !pre.ok && NEEDS_DEVICE.has(packet)) {
