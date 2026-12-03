@@ -27,6 +27,11 @@ export type Capabilities = {
   suiteCMatcher: boolean;
   /** A plain-agent arm exists (bar I4). */
   plainAgentArm: boolean;
+  /**
+   * W10 X4.2: explorer findings carry real evidence levels — the recorder and clean-room replay exist and the direct
+   * harness runs them (else every explorer finding is E0 and "no finding at E2+" is empty by construction).
+   */
+  evidenceLadder: {real: boolean; replay: boolean; harness: boolean; levels: string[]};
   /** Fixture scenario documents whose UI routes all exist in the fixture app. */
   fixtureScenarios: {file: string; id: string; valid: boolean; routesInFixture: boolean; unknownRoutes: string[]}[];
 };
@@ -74,7 +79,13 @@ export async function detectCapabilities(opts: {fullRegistry: boolean}): Promise
   const suiteCMatcher = (/ta-bench-mobile\/ground-truth\.json/.test(bench) && /function match/.test(bench))
     || (!!pin?.file && fs.existsSync(path.join(repoRoot, pin.file)) && sha256(path.join(repoRoot, pin.file)) === pin.sha256 && manifest.suites.D?.matcher?.sha256 === pin.sha256);
   const plainAgentArm = /plain[- ]agent|plainAgent/i.test(read('packages/worker/src/gym/arms.ts'));
-  // 7. Fixture scenarios: every `goto` route must exist in the fixture route table.
+  // 7. Evidence ladder (X4.2): the replay module and the harness that levels the packets' findings.
+  const ladder = await import('../../packages/worker/src/engines/flutter/finding-evidence.ts').catch(() => null);
+  const replay = !!ladder && typeof ladder.promoteByReplay === 'function' && typeof ladder.FindingRecorder === 'function';
+  const harness = /promoteByReplay\(/.test(read('scripts/x10/harness.ts')) && /levelReportFindings\(/.test(read('scripts/x10/harness.ts'));
+  const rank = await import('../../packages/contracts/src/finding-rank.ts');
+  const evidenceLadder = {real: replay && harness, replay, harness, levels: [...rank.EVIDENCE_LEVELS]};
+  // 8. Fixture scenarios: every `goto` route must exist in the fixture route table.
   const contracts = await import('../../packages/contracts/src/index.ts');
   const patterns = fixtureRoutes(repoRoot).map(r => r.pattern);
   const fixtureScenarios: Capabilities['fixtureScenarios'] = [];
@@ -91,6 +102,6 @@ export async function detectCapabilities(opts: {fullRegistry: boolean}): Promise
   return {
     fixtureProject, exploreEngineNeedsHttps, w10Plugins: {wired: nonDefault.length > 0, nonDefault},
     scenarioDrivers, scenarioDriverProbe: opts.fullRegistry ? 'full-engine-registry' : 'scenario-module-only', workerRegistersScenarioDrivers,
-    realismInLoop, suiteCMatcher, plainAgentArm, fixtureScenarios,
+    realismInLoop, suiteCMatcher, plainAgentArm, evidenceLadder, fixtureScenarios,
   };
 }

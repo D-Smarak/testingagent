@@ -223,6 +223,14 @@ function exploreOpts(c: Ctx, over: Record<string, unknown>) {
     targetId: 'ta-bench-mobile-x10', creds: FIXTURE_ACCOUNTS.userA, authenticate: true, ...over} as any;
 }
 
+/** Evidence level histogram (E0…E5) of levelled findings; a finding without a level counts as E0. */
+export function levelCounts(findings: {level?: string}[]): Record<string, number> {
+  const h: Record<string, number> = {E0: 0, E1: 0, E2: 0, E3: 0, E4: 0, E5: 0};
+  for (const f of findings) h[/^E[0-5]$/.test(String(f.level)) ? String(f.level) : 'E0']++;
+  return h;
+}
+const fmtLevels = (h: Record<string, number>) => Object.entries(h).map(([k, v]) => `${k} ${v}`).join(', ');
+
 /** Score run findings with the frozen Suite C/D matcher (open ground truth only) and keep JSON + MD in the run. */
 async function scoreFindings(c: Ctx, name: string, docs: unknown[], opts: {suite: 'C' | 'D' | 'CD'; minLevel: 'E0' | 'E1' | 'E2'}) {
   const {extractFindings, scoreSuiteCD, renderMarkdown} = await import('../ta-bench/suite-cd.ts');
@@ -391,7 +399,7 @@ async function P1(c: Ctx) {
 /** Alternate arms seed by seed (ABAB) on one device, same build and day. */
 async function armsRun(c: Ctx, build: FixtureBuild, arms: {name: string; over: Record<string, unknown>}[], minutes: number) {
   const {exploreOnce} = await import('./harness.ts');
-  const results: Record<string, {seed: number; routes: number; states: number; status: string; ms: number; tapRoutes: string[]; findings?: unknown[]}[]> = Object.fromEntries(arms.map(a => [a.name, []]));
+  const results: Record<string, {seed: number; routes: number; states: number; status: string; ms: number; tapRoutes: string[]; findings?: unknown[]; cards?: unknown[]}[]> = Object.fromEntries(arms.map(a => [a.name, []]));
   await withBackend('clean', async b => withDevice(c, c.devices[0], async h => {
     for (let i = 0; i < c.o.seeds; i++) {
       const seed = c.o.seedStart + i;
@@ -399,7 +407,7 @@ async function armsRun(c: Ctx, build: FixtureBuild, arms: {name: string; over: R
         await b.reset({plants: 'clean'});
         try {
           const r = await exploreOnce(h, exploreOpts(c, {apk: build.apks.clean, seed, maxMinutes: minutes, outDir: path.join(c.run.dir, a.name, `seed-${seed}`), ...a.over}));
-          results[a.name].push({seed, routes: r.tapRoutes.length, states: r.states, status: r.status, ms: r.ms, tapRoutes: r.tapRoutes, findings: r.findings});
+          results[a.name].push({seed, routes: r.tapRoutes.length, states: r.states, status: r.status, ms: r.ms, tapRoutes: r.tapRoutes, findings: r.findings, cards: r.evidence?.cards});
           c.run.write(`${a.name}/seed-${seed}/outcome.json`, {...r, trace: undefined, rec: undefined});
         } catch (e: any) {
           // One failed slot is recorded and excluded from the interval (the pairing then drops that seed); it never ends the packet.
@@ -422,6 +430,10 @@ async function P2(c: Ctx) {
     : BLOCK('w10-not-wired', 'merge the w10 plug-in wiring (resolvePlugins("w10") returns only the no-op defaults at this commit); pass --force to run the arms anyway', 'w10 ≡ m9-baseline here except the real status-bar band'));
   if (o.dryRun) {
     run.add({id: 'p2.fixture', title: `fixture routes, ${o.seeds} seeds × 3 arms (m9-baseline, w10, w10+L2L3) × ${o.slotMinutes} min`, bars: ['R1'], ...PLAN('direct harness on device 1')});
+    const ladder = c.caps!.evidenceLadder.real;
+    run.add({id: 'p2.clean-findings', title: 'clean build: no finding at E2 or above (frozen Suite C matcher, per arm)', bars: ['B2'],
+      ...(ladder ? PLAN('each slot levels its findings (E1: screenshot or log; E2: 3 of 3 clean-room replays, ≤ 4 clusters, ≤ 6 min per slot)') : BLOCK('e2-scoring-all-e0', 'the evidence ladder (X4.2) is not at this commit'))});
+    run.add({id: 'p2.cards', title: 'one card per cluster at E2+; every E2 card replays 3 of 3', bars: ['B4'], ...(ladder ? PLAN('cards from each slot') : BLOCK('e2-scoring-all-e0', 'the evidence ladder (X4.2) is not at this commit'))});
     await nepoliveLaneCheck(c, 'p2.nepolive', 'R2');
     return;
   }
@@ -452,17 +464,32 @@ async function P2(c: Ctx) {
       return {status: 'PASS', reason: 'measured', data: ci, detail: `median routes w10+L2L3 ${median(l.map(x => x.value))} vs w10 ${median(w.map(x => x.value))}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]. Reported whatever it shows; L2/L3 stay opt-in unless the interval excludes 1.`};
     });
     // Frozen Suite C matcher over the arms' findings. The build is clean, so every scored finding is a false alarm (B2-style).
+    // Levels are real (W10 X4.2): E1 = seen with a screenshot or log, E2 = replayed 3 of 3 on clean restores.
     await run.check('p2.clean-findings', 'clean build: no finding at E2 or above (frozen Suite C matcher, per arm)', ['B2'], async () => {
-      const per: Record<string, {e2: number; e0: number; e0Matched: number}> = {};
+      if (!c.caps!.evidenceLadder.real) return BLOCK('e2-scoring-all-e0', 'the evidence ladder (X4.2 recorder + clean-room replay in the harness) is not at this commit: every explorer finding is E0, so E2+ is empty by construction');
+      const per: Record<string, {e2: number; e0: number; e0Matched: number; levels: Record<string, number>; replayed: number}> = {};
       for (const arm of Object.keys(res)) {
         const docs = res[arm].map(r => ({findings: r.findings ?? []}));
         const e2 = await scoreFindings(c, `matcher-${arm}`, docs, {suite: 'C', minLevel: 'E2'});
         const e0 = await scoreFindings(c, `matcher-${arm}`, docs, {suite: 'C', minLevel: 'E0'});
-        per[arm] = {e2: e2.scoredFindings, e0: e0.scoredFindings, e0Matched: e0.truePositives};
+        const all = docs.flatMap(d => d.findings as {level?: string; replay?: unknown}[]);
+        per[arm] = {e2: e2.scoredFindings, e0: e0.scoredFindings, e0Matched: e0.truePositives, levels: levelCounts(all), replayed: all.filter(f => f.replay).length};
       }
+      run.write('p2-levels.json', per);
       const bad = Object.entries(per).filter(([, v]) => v.e2 > 0);
-      const detail = Object.entries(per).map(([a, v]) => `${a}: ${v.e2} at E2+, ${v.e0} at E0 (${v.e0Matched} on a plant's family and route)`).join('; ');
-      return bad.length ? {status: 'FAIL', reason: 'confirmed-finding-on-clean', detail} : {status: 'PASS', reason: 'none-at-e2', data: per, detail: `${detail}. Explorer findings carry no evidence level at this commit (E0), so E2+ is empty by construction until the reproducer gate levels them.`};
+      const detail = Object.entries(per).map(([a, v]) => `${a}: ${v.e2} at E2+, ${v.e0} at E0+ (${v.e0Matched} on a plant's family and route); levels ${fmtLevels(v.levels)}; ${v.replayed} replayed`).join('; ');
+      return bad.length ? {status: 'FAIL', reason: 'confirmed-finding-on-clean', detail} : {status: 'PASS', reason: 'none-at-e2', data: per, detail};
+    });
+    // B4: one card per cluster at E2+, every E2 card replays 3 of 3 (on the clean build a card is also a B2 failure above).
+    await run.check('p2.cards', 'one card per cluster at E2+; every E2 card replays 3 of 3', ['B4'], () => {
+      if (!c.caps!.evidenceLadder.real) return BLOCK('e2-scoring-all-e0', 'the evidence ladder (X4.2) is not at this commit');
+      const cards = Object.values(res).flatMap(rs => rs.flatMap(r => (r.cards ?? []) as {clusterId: string; level: string; replays3of3: boolean}[]));
+      run.write('p2-cards.json', cards);
+      const thin = cards.filter(x => !x.replays3of3);
+      const perSlot = Object.values(res).flatMap(rs => rs.map(r => ((r.cards ?? []) as {clusterId: string}[]).map(x => x.clusterId)));
+      const dup = perSlot.filter(ids => new Set(ids).size !== ids.length).length;
+      if (thin.length || dup) return {status: 'FAIL', reason: thin.length ? 'card-without-3of3' : 'two-cards-one-cluster', detail: `${thin.length} card(s) without 3 of 3; ${dup} slot(s) with a duplicate cluster card`};
+      return {status: 'PASS', reason: cards.length ? `${cards.length}-cards` : 'no-cards', detail: cards.length ? `${cards.length} card(s), all 3 of 3` : 'no finding reached E2 on the clean build (no card)'};
     });
   }
   await nepoliveLaneCheck(c, 'p2.nepolive', 'R2');
@@ -666,9 +693,14 @@ async function P5(c: Ctx) {
     const notRun = plants.filter(p => !planted[p.id]?.some(x => x.status === 'failed' || x.status === 'passed'));
     return {status: found.length ? 'PASS' : 'FAIL', reason: `${found.length}/${plants.length}-found`, detail: `found on all seeds: ${found.map(p => p.id).join(', ') || 'none'}; not run (refused / not applicable / missing capability): ${notRun.map(p => `${p.id}=${planted[p.id]?.[0]?.status}`).join(', ') || 'none'}. Bar H2 counts 12 realism-only plants incl. held-out; this is the open set only.`};
   });
-  await run.check('p5.h3-clean', 'same cases on the clean build: no realism-caused finding', ['H3'], () => {
+  await run.check('p5.h3-clean', 'same cases on the clean build: no realism-caused finding (levels reported, B2)', ['H3', 'B2'], () => {
     const fired = plants.filter(p => clean[p.id]?.some(x => x.status === 'failed'));
-    return fired.length ? {status: 'FAIL', reason: 'realism-caused-finding', detail: fired.map(p => p.id).join(', ')} : {status: 'PASS', reason: 'none', detail: `${plants.length} cases × ${o.seeds} seeds on the clean build`};
+    // Same level rule as p5.matcher-on: E1 when every paired seed failed, else E0. A realism case run is not a clean-room
+    // replay of a recorded recipe, so these findings never reach E2 here (B2 counts E2+ only).
+    const levels = levelCounts(fired.map(p => ({level: clean[p.id].filter(x => x.status === 'failed').length === o.seeds ? 'E1' : 'E0'})));
+    run.write('p5-clean-levels.json', levels);
+    return fired.length ? {status: 'FAIL', reason: 'realism-caused-finding', detail: `${fired.map(p => p.id).join(', ')}; levels ${fmtLevels(levels)} (none at E2+: no clean-room replay in P5)`}
+      : {status: 'PASS', reason: 'none', detail: `${plants.length} cases × ${o.seeds} seeds on the clean build; levels ${fmtLevels(levels)}`};
   });
   // Frozen Suite C matcher over the planted arm: a case failure is a finding (family from the case's invariant, route
   // where it ran, E1 when every paired seed failed, else E0). Recall is reported; H2 itself needs the off arm and E2.
@@ -891,7 +923,7 @@ export async function runPacket(run: PacketRun, packet: PacketName, o: PacketOpt
   if (packet === 'preflight') {
     const caps = c.caps!;
     run.add({id: 'caps.summary', title: 'code capabilities at this commit', status: 'PASS', reason: 'detected',
-      detail: `w10 plug-ins ${caps.w10Plugins.wired ? caps.w10Plugins.nonDefault.join('+') : 'not wired'}; scenario drivers ${caps.scenarioDrivers.join(',') || 'none'}; realism in loop ${caps.realismInLoop}; fixture project ${caps.fixtureProject ?? 'none'}; Suite C matcher ${caps.suiteCMatcher}; plain agent ${caps.plainAgentArm}; fixture scenarios ${caps.fixtureScenarios.filter(x => x.valid && x.routesInFixture).length}`});
+      detail: `w10 plug-ins ${caps.w10Plugins.wired ? caps.w10Plugins.nonDefault.join('+') : 'not wired'}; scenario drivers ${caps.scenarioDrivers.join(',') || 'none'}; realism in loop ${caps.realismInLoop}; fixture project ${caps.fixtureProject ?? 'none'}; Suite C matcher ${caps.suiteCMatcher}; evidence ladder ${caps.evidenceLadder.real ? 'real (E0–E2 levelled, clean-room replay)' : 'not at this commit (all E0)'}; plain agent ${caps.plainAgentArm}; fixture scenarios ${caps.fixtureScenarios.filter(x => x.valid && x.routesInFixture).length}`});
     return;
   }
   if (!o.dryRun && !pre.ok && NEEDS_DEVICE.has(packet)) {
