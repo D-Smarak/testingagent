@@ -2,11 +2,11 @@
 
 Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines (PROTOCOL.md §3).
 
-- **Updated:** 2026-12-03 09:10 UTC (night shift; twelfth `contabo` session)
+- **Updated:** 2026-12-03 15:05 UTC (W10 device suite scored)
 - **Role:** lead of the fleet (D-23). Subagents allowed (D-25). `fedora-lab` has no fleet role.
 - **Release tag deployed:** none. Runtime checkout: `master` `167df80` (coordinator and worker together).
 - **Now:** the control plane runs on this host and **`ta-api` is served on the tailnet**: `https://contabo.tail27ad8b.ts.net` → loopback port 18401, tailnet only, no Funnel. Not yet proven from another node (asked of `mac-lab`). Podman 4.9.3, user `ta-svc` under the 8 CPU / 20 GiB ceiling, six containers on loopback, C4 units active, local worker paired, daily backup with restore check.
-- **W10 (D-31):** checkpoints 1 and 2 are on master (`a227e9f`): X0–X8, plus X6.4 realism in the loop, X4.2 evidence levels, X7.4 plain agent, X2.4/X2.5 fixture lane, campaigns and device frontier, X3.4 iOS/black-box drivers, P9. 679 unit tests; integration on Contabo shows no new failures. The `mac-lab` device suite has been running since 08:19Z (Redmi …fef1 + AVD …5554); P2 onward is rerun at `e88ec26`. Scorecard: `docs/fleet/W10_SCORECARD.md`.
+- **W10 (D-31):** checkpoints 1 and 2 are on master. The first device suite has been scored (PR #40, run bundle 8bf953b5…). 0 bars met. On the Redmi the `w10` explorer reached 4 routes per slot against the frozen baseline's 7. Next: fix the four harness defects (P0 parity, P1 triggers, P8 crash classifier, P4 labels) in `scripts/x10`; the owner frees Mac disk for P3/P5/P6; then the NepoLive lane (K3.1 + M4.2). Scorecard: `docs/fleet/W10_SCORECARD.md`.
 - **Owner decisions this session:** D-31 W10 exploration intelligence adopted, run with subagents in one go; OD-11 to OD-15 (plan P-1 to P-5) open with safe defaults. Earlier today: D-26 to D-30.
 - **Waiting for the owner:**
   1. Merge PR #30 (decisions D-26 to D-29, handoff answers, the Mac's instructions).
