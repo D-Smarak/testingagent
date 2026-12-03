@@ -12,7 +12,8 @@
 //
 // P-1 / OD-11 safe default: an adopted change is written as an owner card under `<out>/cards/`; this script never
 // edits code, config or a locked file. The next cycle explores around the adopted values in its own registry copy.
-// Tier S only: fixture (Tier F) and device cycles are still needed for bars I5 and H4.
+// Tier S by default (the gym). Tier F (the fixture on a device, packet P9 in `scripts/x10/`) passes its own `runner`;
+// the gate, the index, the anti-patterns, the cards and the rollback drill are the same code for both tiers.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -29,11 +30,24 @@ import {cachedShape, GYM_SHAPE_NAMES, type GymShapeName} from '../ta-bench/gym/s
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const BOUNDS_FILE = path.join(repoRoot, 'scripts/harness2/w10-tuning-bounds.json');
 
+/** What the gate and the index read from one run (a gym slot or a fixture slot on a device). */
+export type TuningRunMetrics = Pick<GymRunMetrics, 'shape' | 'seed' | 'routes' | 'plantsFound' | 'reachablePlants' | 'findings' | 'falseFindings' | 'simMs'>;
+/** Runs the tuning stack with `values` over shapes × seeds. Default: gym slots (Tier S). */
+export type TuningRunner = (values: Record<string, number>, shapes: readonly string[], seeds: readonly number[]) => Promise<TuningRunMetrics[]>;
+
 export type TuningOptions = {
-  cycles?: number; gateSeeds?: number; evalSeeds?: number; shapes?: GymShapeName[]; resamples?: number; statsSeed?: number; proposalSeed?: number;
+  cycles?: number; gateSeeds?: number; evalSeeds?: number; shapes?: string[]; resamples?: number; statsSeed?: number; proposalSeed?: number;
   /** Anti-patterns carried in from earlier runs (signatures). */
   antiPatterns?: string[];
   bounds?: unknown;
+  /** Tier F (fixture on a device): the packet's runner. Default: the gym (Tier S). */
+  runner?: TuningRunner;
+  tier?: 'S' | 'F';
+  /** Stack and note for the report (default: the Tier S text). */
+  stack?: string;
+  note?: string;
+  /** Also write an owner card for every rejected change (default: adopted changes only). */
+  rejectedCards?: boolean;
 };
 
 /** The stack the loop tunes: every ranking level on, human model in human mode, so every registered knob acts. */
@@ -56,7 +70,7 @@ export async function suiteRuns(values: Record<string, number>, shapes: readonly
 }
 
 /** Per-seed suite scores: Σ over shapes of routes normalised by the reference's per-shape median; Σ plants; precision. */
-function suiteScores(runs: GymRunMetrics[], ref: GymRunMetrics[], shapes: readonly string[]) {
+function suiteScores(runs: TuningRunMetrics[], ref: TuningRunMetrics[], shapes: readonly string[]) {
   const med = new Map(shapes.map((s) => [s, median(ref.filter((r) => r.shape === s).map((r) => r.routes)) || 1]));
   const bySeed = new Map<number, {routes: number; plants: number; findings: number; true: number}>();
   for (const r of runs) {
@@ -83,7 +97,7 @@ export type GateResult = {
 };
 
 /** The simulator gate: adopt iff routes or plants improve (interval beyond no effect) and nothing gets worse. */
-export function gate(change: GateResult['change'], base: GymRunMetrics[], cand: GymRunMetrics[], shapes: readonly string[], resamples: number, statsSeed: number): GateResult {
+export function gate(change: GateResult['change'], base: TuningRunMetrics[], cand: TuningRunMetrics[], shapes: readonly string[], resamples: number, statsSeed: number): GateResult {
   const b = suiteScores(base, base, shapes), c = suiteScores(cand, base, shapes);
   const sig = changeSignature(change.key, change.to);
   const o = (m: string) => ({resamples, seed: deriveSeed(statsSeed, `${sig}|${m}`)});
@@ -133,7 +147,7 @@ export function propose(reg: TuningRegistry, cycle: number, banned: ReadonlySet<
 }
 
 /** Index inputs from runs (means over runs; gym plant recall stands in for held-out recall at Tier S). */
-export function indexInputs(runs: GymRunMetrics[]): IntelligenceInputs {
+export function indexInputs(runs: TuningRunMetrics[]): IntelligenceInputs {
   const hours = runs.reduce((a, r) => a + r.simMs, 0) / 3_600_000;
   const findings = runs.reduce((a, r) => a + r.findings, 0), trueF = runs.reduce((a, r) => a + r.findings - r.falseFindings, 0);
   return {
@@ -146,14 +160,14 @@ export function indexInputs(runs: GymRunMetrics[]): IntelligenceInputs {
 }
 
 /** Paired bootstrap interval (over seeds; each seed carries its shapes) of index(current vs reference). */
-export function indexCI(cur: GymRunMetrics[], ref: GymRunMetrics[], resamples: number, seed: number): {point: number; lo: number; hi: number} {
+export function indexCI(cur: TuningRunMetrics[], ref: TuningRunMetrics[], resamples: number, seed: number): {point: number; lo: number; hi: number} {
   const seeds = [...new Set(ref.map((r) => r.seed))].sort((a, b) => a - b);
   const byC = new Map(seeds.map((s) => [s, cur.filter((r) => r.seed === s)])), byR = new Map(seeds.map((s) => [s, ref.filter((r) => r.seed === s)]));
   const point = intelligenceIndex(indexInputs(cur), indexInputs(ref)).index;
   const rng = mulberry32(seed >>> 0);
   const stats: number[] = [];
   for (let i = 0; i < resamples; i++) {
-    const c: GymRunMetrics[] = [], r: GymRunMetrics[] = [];
+    const c: TuningRunMetrics[] = [], r: TuningRunMetrics[] = [];
     for (let j = 0; j < seeds.length; j++) { const s = seeds[(rng() * seeds.length) | 0]; c.push(...byC.get(s)!); r.push(...byR.get(s)!); }
     stats.push(intelligenceIndex(indexInputs(c), indexInputs(r)).index);
   }
@@ -168,7 +182,7 @@ export type CycleReport = {
 };
 
 export type TuningReport = {
-  meta: {task: 'X7.1/X7.2 tuning loop v3'; tier: 'S'; createdAt: string; boundsVersion: string; shapes: string[]; gateSeeds: number[]; evalSeeds: number[]; resamples: number; statsSeed: number;
+  meta: {task: 'X7.1/X7.2 tuning loop v3'; tier: 'S' | 'F'; createdAt: string; boundsVersion: string; shapes: string[]; gateSeeds: number[]; evalSeeds: number[]; resamples: number; statsSeed: number;
     proposalSeed: number; stack: string; note: string};
   cycle0: {inputs: IntelligenceInputs};
   cycles: CycleReport[];
@@ -182,13 +196,23 @@ export async function runTuning(opts: TuningOptions = {}, outDir?: string): Prom
   const t0 = performance.now();
   const bounds = opts.bounds ?? JSON.parse(fs.readFileSync(BOUNDS_FILE, 'utf8'));
   const reg = new TuningRegistry(bounds);
-  const shapes = opts.shapes ?? [...GYM_SHAPE_NAMES];
+  const shapes: string[] = opts.shapes ?? [...GYM_SHAPE_NAMES];
+  const tier = opts.tier ?? 'S';
+  // The runner's results are cached by values and seeds inside this run (a cycle's base often equals the last one).
+  const cache = new Map<string, Promise<TuningRunMetrics[]>>();
+  const suite: TuningRunner = opts.runner
+    ? (values, sh, seeds) => {
+      const k = JSON.stringify([Object.entries(values).sort(), sh, [...seeds]]);
+      if (!cache.has(k)) cache.set(k, opts.runner!(values, sh, seeds));
+      return cache.get(k)!;
+    }
+    : (values, sh, seeds) => suiteRuns(values, sh as GymShapeName[], seeds);
   const gateSeeds = Array.from({length: opts.gateSeeds ?? 20}, (_, i) => GATE_SEED_BASE + i);
   const evalSeeds = Array.from({length: opts.evalSeeds ?? 30}, (_, i) => EVAL_SEED_BASE + i);
   const resamples = opts.resamples ?? DEFAULT_RESAMPLES, statsSeed = opts.statsSeed ?? DEFAULT_STATS_SEED, proposalSeed = opts.proposalSeed ?? 0x7a11;
   const banned = new Set(opts.antiPatterns ?? []);
   const cycles = opts.cycles ?? 3;
-  const eval0 = await suiteRuns(reg.current().values, shapes, evalSeeds);
+  const eval0 = await suite(reg.current().values, shapes, evalSeeds);
   let prevEval = eval0;
   const reports: CycleReport[] = [];
   let harmfulLast: {key: string; from: number; to: number}[] = [];
@@ -196,10 +220,10 @@ export async function runTuning(opts: TuningOptions = {}, outDir?: string): Prom
 
   for (let cycle = 1; cycle <= cycles; cycle++) {
     const base = reg.current();
-    const baseRuns = await suiteRuns(base.values, shapes, gateSeeds);
+    const baseRuns = await suite(base.values, shapes, gateSeeds);
     const proposals: GateResult[] = [];
     for (const change of propose(reg, cycle, banned, proposalSeed, 3, harmfulLast)) {
-      const cand = await suiteRuns({...base.values, [change.key]: change.to}, shapes, gateSeeds);
+      const cand = await suite({...base.values, [change.key]: change.to}, shapes, gateSeeds);
       proposals.push(gate(change, baseRuns, cand, shapes, resamples, statsSeed));
     }
     const passing = proposals.filter((p) => p.verdict === 'adopt').sort((a, b) => (b.routesRatio.point ?? 0) - (a.routesRatio.point ?? 0) || (b.plantsDiff.point ?? 0) - (a.plantsDiff.point ?? 0));
@@ -213,11 +237,17 @@ export async function runTuning(opts: TuningOptions = {}, outDir?: string): Prom
       if (!res.ok) throw Error('registry refused a gated change: ' + JSON.stringify(res.refused));
       if (outDir) {
         card = path.join(outDir, 'cards', `cycle${cycle}-${winner.change.key}.json`);
-        fs.writeFileSync(card, JSON.stringify({status: 'awaiting-owner', decision: 'P-1 safe default: not applied to live config', tier: 'S', component: 'w10-tuning',
-          change: winner.change, gate: winner, registryVersion: res.version, needs: 'fixture (Tier F) and device cycles before any live use'}, null, 2) + '\n');
+        fs.writeFileSync(card, JSON.stringify({status: 'awaiting-owner', decision: 'P-1 safe default: not applied to live config', tier, component: 'w10-tuning',
+          change: winner.change, gate: winner, registryVersion: res.version, needs: tier === 'S' ? 'fixture (Tier F) and device cycles before any live use' : 'the owner (OD-11 open: every change waits as a card)'}, null, 2) + '\n');
       }
     }
-    const evalRuns = await suiteRuns(reg.current().values, shapes, evalSeeds);
+    if (outDir && opts.rejectedCards) {
+      for (const p of proposals.filter((x) => x.verdict === 'reject')) {
+        fs.writeFileSync(path.join(outDir, 'cards', `cycle${cycle}-${p.change.key}-rejected.json`), JSON.stringify({status: 'rejected', decision: 'gate failed: recorded as an anti-pattern, never proposed again', tier,
+          component: 'w10-tuning', change: p.change, antiPattern: p.signature, gate: p}, null, 2) + '\n');
+      }
+    }
+    const evalRuns = await suite(reg.current().values, shapes, evalSeeds);
     const vs0 = indexCI(evalRuns, eval0, Math.min(resamples, 4000), deriveSeed(statsSeed, `index-c${cycle}-0`));
     const vsPrev = indexCI(evalRuns, prevEval, Math.min(resamples, 4000), deriveSeed(statsSeed, `index-c${cycle}-prev`));
     const full = intelligenceIndex(indexInputs(evalRuns), indexInputs(eval0));
@@ -235,9 +265,9 @@ export async function runTuning(opts: TuningOptions = {}, outDir?: string): Prom
   const oob = reg.apply({l2C: 99}, 'drill: out of bounds');
   const unknown = reg.apply({rewardNewCell: 2} as Record<string, number>, 'drill: unknown parameter');
   return {
-    meta: {task: 'X7.1/X7.2 tuning loop v3', tier: 'S', createdAt: new Date().toISOString(), boundsVersion: reg.bounds.version, shapes, gateSeeds, evalSeeds, resamples, statsSeed, proposalSeed,
-      stack: 'w10 profile, all five ranking levels on, human mode (persona careful), X4 checks minus accessibility + gym symptom checks',
-      note: 'Tier S only. Gate seeds 1..N and index seeds 5001..: disjoint. Gym plant recall stands in for held-out recall; plants are E1 matches (no clean-room replay in the gym); cost is 0 (no model calls). Fixture (Tier F) cycles are still needed for I5 and H4.'},
+    meta: {task: 'X7.1/X7.2 tuning loop v3', tier, createdAt: new Date().toISOString(), boundsVersion: reg.bounds.version, shapes, gateSeeds, evalSeeds, resamples, statsSeed, proposalSeed,
+      stack: opts.stack ?? 'w10 profile, all five ranking levels on, human mode (persona careful), X4 checks minus accessibility + gym symptom checks',
+      note: opts.note ?? 'Tier S only. Gate seeds 1..N and index seeds 5001..: disjoint. Gym plant recall stands in for held-out recall; plants are E1 matches (no clean-room replay in the gym); cost is 0 (no model calls). Fixture (Tier F) cycles are still needed for I5 and H4.'},
     cycle0: {inputs: indexInputs(eval0)}, cycles: reports, antiPatterns: [...banned].sort(),
     rollbackDrill: {fromVersion: before.version, toVersion: 0, restoredDefaults, reapplied, outOfBoundsRefused: !oob.ok, unknownRefused: !unknown.ok, versions: reg.history().slice(-2)},
     registry: reg.toJSON(), wallMs: Math.round(performance.now() - t0),
@@ -246,7 +276,7 @@ export async function runTuning(opts: TuningOptions = {}, outDir?: string): Prom
 
 const f = (x: number | null | undefined, d = 3) => (x === null || x === undefined ? 'n/a' : x.toFixed(d));
 export function tuningMarkdown(r: TuningReport): string {
-  const out = ['# W10 X7.1/X7.2 — tuning loop v3 on the gym (Tier S)', ''];
+  const out = [`# W10 X7.1/X7.2 — tuning loop v3 ${r.meta.tier === 'F' ? 'on the fixture (Tier F)' : 'on the gym (Tier S)'}`, ''];
   out.push(`- Created ${r.meta.createdAt}; bounds \`${r.meta.boundsVersion}\`; shapes ${r.meta.shapes.join(', ')}; gate seeds ${r.meta.gateSeeds[0]}–${r.meta.gateSeeds.at(-1)}; index seeds ${r.meta.evalSeeds[0]}–${r.meta.evalSeeds.at(-1)}; ${r.meta.resamples} resamples; wall ${(r.wallMs / 1000).toFixed(1)} s.`);
   out.push(`- Stack: ${r.meta.stack}.`, `- ${r.meta.note}`, '');
   out.push('| Cycle | Index vs cycle 0 [95% CI] | Index vs previous [95% CI] | Adopted | Rejected (anti-patterns) |', '|---|---|---|---|---|');

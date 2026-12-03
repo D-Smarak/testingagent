@@ -24,6 +24,15 @@ test('reports only paired physical iOS devices and omits personal names', () => 
   }]);
 });
 
+test('simulators that devicectl also lists are never reported as physical devices', () => {
+  const base = {hardwareProperties: {platform: 'iOS', udid: 'C6B280C8-1B08-4658-BB26-660139EE8307'}, connectionProperties: {pairingState: 'paired', tunnelState: 'connected'}};
+  assert.deepEqual(physicalIOSDevices({result: {devices: [
+    {...base, hardwareProperties: {...base.hardwareProperties, reality: 'virtual'}},
+    {...base, hardwareProperties: {...base.hardwareProperties, deviceType: 'iPhone Simulator'}},
+  ]}}), []);
+  assert.equal(physicalIOSDevices({result: {devices: [{...base, hardwareProperties: {...base.hardwareProperties, reality: 'physical'}}]}}).length, 1);
+});
+
 test('local iOS admission requires an exact owner-supplied ID', () => {
   assert.throws(() => assertIOSBundleId('org.example.dev', []));
   assert.throws(() => assertIOSBundleId('org.example.dev.extra', ['org.example.dev']));

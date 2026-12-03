@@ -34,9 +34,10 @@ const recipeFromRow = (r: any): StoredWorldRecipe => ({stateId: r.state_id, rout
 
 /**
  * Move a family to `buildId`. On a change every cell (and every recipe not verified on the new build) goes stale until
- * a run on that build revisits it. Returns how many cells were staled. Must run inside a transaction.
+ * a run on that build revisits it. Cells in `revisited` (the batch that moves the build) are seen on the new build, so
+ * they are not staled. Returns how many cells were staled. Must run inside a transaction.
  */
-export async function advanceWorldBuild(c: pg.PoolClient, key: WorldKey, buildId: string) {
+export async function advanceWorldBuild(c: pg.PoolClient, key: WorldKey, buildId: string, revisited: readonly string[] = []) {
   await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [lockKey(key)]);
   const current = (await c.query('SELECT build_id FROM world_builds WHERE project_id=$1 AND platform=$2 AND build_family=$3 FOR UPDATE', [key.projectId, key.platform, key.buildFamily])).rows[0];
   const step = advanceBuild(current?.build_id, buildId);
@@ -46,14 +47,14 @@ export async function advanceWorldBuild(c: pg.PoolClient, key: WorldKey, buildId
   }
   if (!step.changed) return {changed: false, staled: 0};
   await c.query('UPDATE world_builds SET previous_build_id=build_id,build_id=$4,changed_at=now() WHERE project_id=$1 AND platform=$2 AND build_family=$3', [key.projectId, key.platform, key.buildFamily, buildId]);
-  const staled = await c.query('UPDATE world_cells SET stale=true WHERE project_id=$1 AND platform=$2 AND build_family=$3 AND NOT stale AND last_build_id IS DISTINCT FROM $4', [key.projectId, key.platform, key.buildFamily, buildId]);
+  const staled = await c.query('UPDATE world_cells SET stale=true WHERE project_id=$1 AND platform=$2 AND build_family=$3 AND NOT stale AND last_build_id IS DISTINCT FROM $4 AND NOT (state_id = ANY($5::text[]))', [key.projectId, key.platform, key.buildFamily, buildId, [...revisited]]);
   await c.query('UPDATE world_recipes SET stale=true WHERE project_id=$1 AND platform=$2 AND build_family=$3 AND NOT stale AND verified_build_id IS DISTINCT FROM $4', [key.projectId, key.platform, key.buildFamily, buildId]);
   return {changed: true, staled: staled.rowCount ?? 0};
 }
 
 /** Merge one worker batch (already schema-validated and redacted). Must run inside a transaction. */
 export async function mergeWorldBatch(c: pg.PoolClient, key: WorldKey, batch: WorldMergeBatch, jobId: string | null, now = new Date().toISOString()): Promise<WorldMergeSummary> {
-  const build = await advanceWorldBuild(c, key, batch.buildId);
+  const build = await advanceWorldBuild(c, key, batch.buildId, batch.cells.map(cell => cell.stateId));
   const params = [key.projectId, key.platform, key.buildFamily];
   const summary: WorldMergeSummary = {buildChanged: build.changed, staled: build.staled, cells: 0, newEver: [], newForBuild: [], edges: 0, recipesReplaced: 0, recipes: 0};
 

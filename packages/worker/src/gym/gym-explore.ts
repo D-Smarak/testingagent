@@ -14,8 +14,10 @@
  */
 import type {CheckFinding, DriverActResult, DriverObservation, ExplorePlugins, RankLevel, RewardObservation} from '../engines/flutter/explore-driver.ts';
 import type {GymBootstrapStep} from './shape-model.ts';
+import type {PlainAgentStats} from '../engines/flutter/plain-agent.ts';
 import {normalizeRoute, ruleTextForField, ScreenGraph, type ExploreAction, type ExploreStepAction} from '../engines/flutter/explore-graph.ts';
 import {frontierHop, l1KeyFor, l2KeyFor, RULE_LEAVES_SCREEN} from '../engines/flutter/explore-w10.ts';
+import {routeInRegion} from '../../../contracts/src/campaigns.ts';
 
 export type BootstrapStep = GymBootstrapStep;
 
@@ -40,6 +42,20 @@ export type LoopOptions = {
    * which pays nothing in the reward ledger. Unknown or gated routes are ignored.
    */
   startRoute?: string;
+  /**
+   * Keep the cells (screen states) seen, split into the sign-in bootstrap and the explorer's own phase (from the
+   * campaign jump on). Campaign duplicate-visit measurement (bar M5) counts the explore phase.
+   */
+  keepCells?: boolean;
+  /** Keep, per finding signature, the action path from the last app launch to the finding (clean-room replay input). */
+  keepFindingPaths?: boolean;
+  /**
+   * X5.4 campaign fence: the map regions of this slot's frontier part (`feed`, `feed/post`). After `startRoute`, an
+   * action that leaves every region is followed by a jump back to `startRoute`, so explorers of one campaign stay in
+   * their own parts. The fence lifts after `fenceMaxReturns` jumps or when a jump fails.
+   */
+  fence?: readonly string[];
+  fenceMaxReturns?: number;
 };
 
 export type LoopStep = {step: number; fromRoute: string; action: string; toRoute: string; changed: boolean; atMs: number};
@@ -59,10 +75,19 @@ export type LoopResult = {
   leftApp: number;
   noChange: number;
   apiOps: string[];
-  stopReason: 'steps' | 'budget' | 'aborted';
+  /** The model-driven stops come from the plain-agent arm (X7.4); the rule loop stops on steps, budget or abort. */
+  stopReason: 'steps' | 'budget' | 'aborted' | 'model-calls' | 'model-failing' | 'model-unavailable';
   trace?: LoopStep[];
   /** W10 levels that acted in this run (decisions they changed); present only with a ledger that credits the ranker. */
   levelUse?: {l1Hops: number; l2Overrides: number; l3Inputs: number};
+  /** Model use of the plain-agent arm (X7.4): prompt version, calls, answer outcomes. */
+  plainAgent?: PlainAgentStats;
+  /** With a `fence`: jumps back into the slot's regions. */
+  fenceReturns?: number;
+  /** With `keepCells`: distinct cells seen during the bootstrap and during the explore phase, in first-seen order. */
+  cells?: {bootstrap: string[]; explore: string[]};
+  /** With `keepFindingPaths`: the action path from the last launch to each finding, by signature. */
+  findingPaths?: Record<string, ExploreStepAction[]>;
 };
 
 const actionKeyOf = (action: ExploreStepAction, actions: ExploreAction[]) =>
@@ -91,21 +116,37 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
   const levelUse = {l1Hops: 0, l2Overrides: 0, l3Inputs: 0};
   let lastL3Key: string | undefined;
   let headingTo: string | undefined;
+  let phase: 'bootstrap' | 'explore' = 'bootstrap';
+  const cells = {bootstrap: new Set<string>(), explore: new Set<string>()};
+  const findingPaths: Record<string, ExploreStepAction[]> = {};
+  // Replay prefix for finding paths, so each path replays from a clean install: the sign-in (a relaunch keeps the
+  // session, a clean room does not) and the campaign jump, both of which `path` drops. Only finding paths use it
+  // (recipes keep today's behaviour).
+  let replayPrefix: ExploreStepAction[] = [];
+  let signInPath: ExploreStepAction[] = [];
+  let fenceOn = Boolean(opts.fence?.length && opts.startRoute), fenceReturns = 0;
+  // Controls that already led out of the fence (a tab, a menu entry): not offered again while the fence holds.
+  const fenceExits = new Set<string>();
+  const exitKey = (a: {kind: string; label: string}) => `${a.kind}|${a.label}`;
 
   const emit = (e: RewardObservation) => reward.observe(ownsCredit ? {...e, atMs: e.atMs ?? clock, creditKeys: {...stepKeys, ...e.creditKeys}} : e);
-  const addFindings = (fs: CheckFinding[]) => {
+  const addFindings = (fs: CheckFinding[], pathToFinding: readonly ExploreStepAction[] = [...replayPrefix, ...path]) => {
     let fresh = 0;
     for (const f of fs) {
       if (findingKeys.has(f.signature)) continue;
       findingKeys.add(f.signature);
       findings.push(f);
+      if (opts.keepFindingPaths) findingPaths[f.signature] = [...pathToFinding];
       fresh++;
       emit({kind: 'candidate-finding-e0', step: f.step, source: 'check', key: f.signature});
     }
     return fresh;
   };
-  const filtered = (obs: DriverObservation): DriverObservation =>
-    opts.denyPattern ? {...obs, actions: obs.actions.filter((a) => !opts.denyPattern!.test(a.label || a.hint || ''))} : obs;
+  const filtered = (obs: DriverObservation): DriverObservation => {
+    const deny = opts.denyPattern ? obs.actions.filter((a) => !opts.denyPattern!.test(a.label || a.hint || '')) : obs.actions;
+    const fenced = fenceOn && fenceExits.size ? deny.filter((a) => !fenceExits.has(exitKey(a))) : deny;
+    return fenced === obs.actions ? obs : {...obs, actions: fenced};
+  };
 
   /** Observe, recover a lost foreground, re-check spinners, and run observation checks. */
   const look = async (idx = Math.max(0, step - 1)): Promise<DriverObservation> => {
@@ -115,6 +156,7 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
       await driver.relaunch(opts.signal);
       relaunches++;
       path = [];
+      replayPrefix = [...signInPath];
       obs = filtered(await driver.observe(opts.signal));
       clock = obs.atMs;
     }
@@ -134,6 +176,7 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
     const {isNewState, isNewRoute, node} = graph.observe(route, obs.stateId, obs.actions, Boolean(obs.keyboardShown), step);
     const untried = node.actionKeys.filter((k) => !node.triedActionKeys.has(k)).length;
     world.recordCell({stateId: obs.stateId, route, untriedActions: untried});
+    if (opts.keepCells) cells[phase].add(obs.stateId);
     if (isNewState) { emit({kind: 'new-cell', step: idx, source: 'semantics', key: obs.stateId}); world.recordRecipe({stateId: obs.stateId, steps: [...path]}); }
     if (!routesSeen.has(route)) { routesSeen.add(route); emit({kind: 'new-route-run', step: idx, source: 'route-log', key: route, via: 'tap'}); }
     return {route, isNewRoute, isNewState};
@@ -157,11 +200,14 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
       await driver.relaunch(opts.signal);
       relaunches++;
       path = [];
+      replayPrefix = [...signInPath];
       result = {performed: true, elapsedMs: 0};
     } else {
       result = await driver.act(action, target, opts.signal);
       path.push(action);
     }
+    // The path that led to this action's own findings (a crash relaunches and clears `path` before they are added).
+    const actPath = [...replayPrefix, ...path];
     clock = before.atMs + (result.elapsedMs ?? 0);
     if (result.leftApp) { leftApp++; emit({kind: 'left-app', step: rIdx, source: 'driver'}); }
     for (const op of result.apiOps ?? []) {
@@ -179,7 +225,7 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
     world.recordEdge({fromState: before.stateId, toState: after.stateId, actionKey, changed});
     const totalBefore = reward.total();
     if (!changed) { noChange++; emit({kind: 'no-change', step: ownsCredit ? rIdx : index, source: 'driver', creditKeys: ownsCredit ? {} : {L2: actionKey}}); }
-    addFindings(checks.act(action, result, before, after, ownsCredit ? rIdx : index));
+    addFindings(checks.act(action, result, before, after, ownsCredit ? rIdx : index), actPath);
     const {isNewRoute, isNewState} = record(after, ownsCredit ? rIdx : step);
     if (isNewRoute) await driver.screenshot(opts.signal);
     if (!ownsCredit) ranker.credit('L2', actionKey, reward.total() - totalBefore);
@@ -214,9 +260,11 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
       : {kind: 'type', actionId: match.id, label: match.label, center: human.tapPoint(match.box, match.center), text, isSecret: /\{\{(?:email|password)\}\}/.test(b.text), selector: match.selector};
     cur = await perform(cur, action, match, false);
   }
+  phase = 'explore';
+  signInPath = [...path];
   if (opts.startRoute && driver.navigate && !outOfTime()) {
     const nav = await driver.navigate(opts.startRoute, opts.signal).catch(() => undefined);
-    if (nav?.navigated) { path = []; cur = await look(ownsCredit ? -1 : undefined); record(cur, ownsCredit ? -1 : step); }
+    if (nav?.navigated) { replayPrefix = [...path, {kind: 'open-link', url: opts.startRoute}]; path = []; cur = await look(ownsCredit ? -1 : undefined); record(cur, ownsCredit ? -1 : step); }
   }
 
   while (step < opts.maxSteps) {
@@ -258,11 +306,25 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
       if (typingMs > 0) await idle(typingMs);
     }
     cur = await perform(cur, action, target, true);
+    if (fenceOn && cur.foreground && driver.navigate && !outOfTime() && !opts.fence!.some((r) => routeInRegion(normalizeRoute(cur.route), r))) {
+      const nav = fenceReturns < (opts.fenceMaxReturns ?? 1000) ? await driver.navigate(opts.startRoute!, opts.signal).catch(() => undefined) : undefined;
+      if (nav?.navigated) {
+        fenceReturns++;
+        if (target) fenceExits.add(exitKey(target));
+        replayPrefix = [...signInPath, {kind: 'open-link', url: opts.startRoute!}];
+        path = [];
+        cur = await look(ownsCredit ? -1 : undefined);
+        record(cur, ownsCredit ? -1 : step);
+      } else fenceOn = false;
+    }
   }
   if (step >= opts.maxSteps) stopReason = 'steps';
   return {
     steps: step, bootstrapSteps, startedAtMs, endedAtMs: cur.atMs, elapsedMs: cur.atMs - startedAtMs, routes: [...routesSeen], states: graph.states.size,
     findings, reward: reward.total(), relaunches, leftApp, noChange, apiOps: [...apiOps], stopReason, ...(opts.keepTrace ? {trace} : {}),
     ...(ownsCredit ? {levelUse} : {}),
+    ...(opts.fence?.length ? {fenceReturns} : {}),
+    ...(opts.keepCells ? {cells: {bootstrap: [...cells.bootstrap], explore: [...cells.explore]}} : {}),
+    ...(opts.keepFindingPaths ? {findingPaths} : {}),
   };
 }

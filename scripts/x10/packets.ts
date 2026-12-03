@@ -12,7 +12,7 @@ import {last4, sha256File} from './evidence.ts';
 import {detectCapabilities, type Capabilities} from './capabilities.ts';
 import {buildFixture, startBackend, type Backend, type FixtureBuild} from './fixture.ts';
 import {
-  adbDevices, availableMemory, deviceGrants, freeDiskBytes, gitDirty, gitSha, loopbackTls, modelSignIn, portFree, repoRoot, siteMarker, toolVersions, which, workerProcesses,
+  adbDevices, availableMemory, deviceGrants, freeDiskBytes, gitDirty, gitSha, loopbackTls, portFree, repoRoot, siteMarker, toolVersions, which, workerProcesses,
 } from './host.ts';
 import {
   FIXTURE_ACCOUNTS, FIXTURE_PACKAGE, FIXTURE_PORT, FIXTURE_SCENARIO_ACCOUNTS, FIXTURE_WRONG_PASSWORD, MIN_FREE_DISK_BYTES, MIN_FREE_RAM_BYTES, NEPOLIVE_PACKAGES, bridgePins,
@@ -20,7 +20,7 @@ import {
   type AdbDevice, type DeviceGrantRow,
 } from './policy.ts';
 
-export const PACKETS = ['preflight', 'P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8'] as const;
+export const PACKETS = ['preflight', 'P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'] as const;
 export type PacketName = typeof PACKETS[number];
 
 export const PACKET_TITLES: Record<PacketName, string> = {
@@ -34,12 +34,14 @@ export const PACKET_TITLES: Record<PacketName, string> = {
   P6: 'two-hour unattended soak across granted devices (A3)',
   P7: 'known NepoLive bugs (B3) and plain-agent comparison (I4)',
   P8: 'open M9 phone proofs: crash classifier, bridge checks with the new pin, learning on/off',
+  P9: 'fixture-tier tuning: 3 tuning-loop-v3 cycles on a phone, index with its interval per cycle, owner cards (I5/H4)',
 };
 
 /** Expected wall time per packet with the defaults (mac-lab, one or two phones). */
 export const PACKET_DURATION: Record<PacketName, string> = {
   preflight: '1–2 min', P0: '20–30 min (first fixture build +10 min)', P1: '25–40 min', P2: '≈ 2 h (10 slots × 10 min)', P3: '≈ 1 h 10 min (10 slots × 6 min)',
-  P4: '40–60 min (4 fixture scenarios × 3 clean restores on 2 phones; 2 min dry)', P5: '1–2 h', P6: '2 h 10 min', P7: '1 min (blocked)', P8: '25–35 min',
+  P4: '40–60 min (4 fixture scenarios × 3 clean restores on 2 phones; 2 min dry)', P5: '≈ 5–6 h (direct cases 1–2 h; loop arms 10 plants × 5 seeds × 2 arms × 2 min + 5 clean 6-minute runs)', P6: '2 h 10 min', P7: '1 min when blocked; I4 ≈ seeds × 3 arms × slot minutes (5 × 3 × 10 min ≈ 2 h 40 min with the build)', P8: '25–35 min',
+  P9: '≈ 4–5 h (≤ 48 slots × 5 min with 3 gate and 3 index seeds, plus install and sign-in; repeats are cached)',
 };
 
 export type PacketOptions = {
@@ -59,11 +61,23 @@ export type PacketOptions = {
   rebuild: boolean;
   force: boolean;
   baselineTrace?: string;
+  /** P7 / I4: the plain agent's model (the explorer role on Contabo, D-29). */
+  model: string;
+  /** P2/P6: also run the arms on this TestingAgent iOS simulator (companion driver; lane `local` only). */
+  iosUdid?: string;
+  /** P9: paired gate seeds per proposal and disjoint index seeds per cycle. */
+  tuningGateSeeds: number;
+  tuningEvalSeeds: number;
 };
 
 export const DEFAULT_OPTIONS: PacketOptions = {
   dryRun: false, lane: 'local', devices: [], seeds: 5, seedStart: 1, slotMinutes: 10, steps: 300, soakMinutes: 120, strategy: 'rule', ios: false, rebuild: false, force: false,
+  model: 'claude:claude-haiku-5-5',
+  tuningGateSeeds: 3, tuningEvalSeeds: 3,
 };
+
+/** P9 runs exactly this many tuning cycles (bars I5 and H4 name 3). */
+export const P9_CYCLES = 3;
 
 type Ctx = {run: PacketRun; o: PacketOptions; packet: PacketName; sha: string | null; devices: AdbDevice[]; caps?: Capabilities; grants?: DeviceGrantRow[]};
 
@@ -79,7 +93,7 @@ function targetPackages(o: PacketOptions): string[] {
 }
 
 /** Uses a virtual device (an AVD among the chosen devices, or the iOS simulator)? */
-const usesVirtualDevice = (c: Ctx) => c.o.ios || c.devices.some(d => d.kind === 'emulator');
+const usesVirtualDevice = (c: Ctx) => c.o.ios || !!c.o.iosUdid || c.devices.some(d => d.kind === 'emulator');
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Shared preflight (every packet starts with it). Refusals come first and stop the packet before anything else.
@@ -145,6 +159,8 @@ export async function preflight(c: Ctx): Promise<{ok: boolean}> {
   const {chosen, unknown} = selectDevices(listed.devices, o.devices);
   c.devices = chosen;
   for (const d of chosen) run.devices.push({serial: d.serial, kind: d.kind, model: d.model, state: d.state});
+  // The simulator UDID is scrubbed to its last 4 characters like a serial.
+  if (o.iosUdid) run.devices.push({serial: o.iosUdid, kind: 'ios-simulator'});
   await run.check('devices', 'authorized Android devices (serials: last 4 only)', undefined, () => {
     if (listed.error) return BLOCK('adb-unavailable', listed.error);
     if (unknown.length) return BLOCK('device-unknown', `connect and authorize ${unknown.join(', ')} or drop them from --devices`);
@@ -171,6 +187,16 @@ export async function preflight(c: Ctx): Promise<{ok: boolean}> {
     }
   }
   if (!chosen.length && o.dryRun) run.add({id: 'grant', title: 'per-device grants', ...PLAN('checked per chosen device before any device step')});
+  if (o.iosUdid) {
+    const udid = o.iosUdid;
+    await run.check(`grant.ios.${last4(udid)}`, `iOS simulator ${last4(udid)} has the grant for ${FIXTURE_PACKAGE}`, undefined, async () => {
+      if (o.dryRun) return PLAN('read from .state/ios-grants.json on the Mac (scripts/ios-device.ts grant); the bundle id must be on the local iOS allowlist');
+      const {readGrants} = await import('../../packages/worker/src/ios/session.ts');
+      return readGrants().some(g => g.udid === udid && g.bundleId === FIXTURE_PACKAGE && g.kind === 'simulator')
+        ? {status: 'PASS', reason: 'granted', detail: 'simulator grant'}
+        : BLOCK('ios-grant-missing', `on the Mac: scripts/ios-device.ts grant (simulator ${last4(udid)}, bundle ${FIXTURE_PACKAGE}), with the bundle id on the local iOS allowlist`);
+    });
+  }
   await run.check('host.fixture-port', `loopback port ${FIXTURE_PORT} free for ta-bench-social`, undefined, async () =>
     (await portFree(FIXTURE_PORT)) ? {status: 'PASS', reason: 'free'} : BLOCK('port-busy', `stop whatever listens on 127.0.0.1:${FIXTURE_PORT}`));
   return {ok: !run.has('FAIL') && !run.has('BLOCKED')};
@@ -197,12 +223,12 @@ async function staticChecks(c: Ctx) {
   run.write('capabilities.json', c.caps);
 }
 
-async function fixture(c: Ctx, opts: {plants: boolean; ios?: boolean; diagnostic?: boolean}): Promise<FixtureBuild | undefined> {
+async function fixture(c: Ctx, opts: {plants: boolean; ios?: boolean; diagnostic?: boolean; iosClean?: boolean}): Promise<FixtureBuild | undefined> {
   if (c.o.dryRun) {
-    c.run.add({id: 'fixture.build', title: 'fixture: bootstrap --with-bridge, analyze, test, clean + TA_PLANTS=all profile APKs' + (opts.ios ? ', iOS simulator build' : ''), ...PLAN(`work dir .state/x10/work/<sha>; APKs reused across packets of the same commit unless --rebuild`)});
+    c.run.add({id: 'fixture.build', title: 'fixture: bootstrap --with-bridge, analyze, test, clean + TA_PLANTS=all profile APKs' + (opts.ios ? ', iOS simulator build' : '') + (opts.iosClean ? ', clean iOS simulator build' : ''), ...PLAN(`work dir .state/x10/work/<sha>; APKs reused across packets of the same commit unless --rebuild`)});
     return undefined;
   }
-  return buildFixture(c.run, c.sha ?? 'unknown', {plants: opts.plants, ios: !!opts.ios, diagnostic: !!opts.diagnostic, reuse: !c.o.rebuild});
+  return buildFixture(c.run, c.sha ?? 'unknown', {plants: opts.plants, ios: !!opts.ios, diagnostic: !!opts.diagnostic, iosClean: !!opts.iosClean, reuse: !c.o.rebuild});
 }
 
 // ---- Device helpers ---------------------------------------------------------------------------------------------------
@@ -223,6 +249,14 @@ function exploreOpts(c: Ctx, over: Record<string, unknown>) {
     targetId: 'ta-bench-mobile-x10', creds: FIXTURE_ACCOUNTS.userA, authenticate: true, ...over} as any;
 }
 
+/** Evidence level histogram (E0…E5) of levelled findings; a finding without a level counts as E0. */
+export function levelCounts(findings: {level?: string}[]): Record<string, number> {
+  const h: Record<string, number> = {E0: 0, E1: 0, E2: 0, E3: 0, E4: 0, E5: 0};
+  for (const f of findings) h[/^E[0-5]$/.test(String(f.level)) ? String(f.level) : 'E0']++;
+  return h;
+}
+const fmtLevels = (h: Record<string, number>) => Object.entries(h).map(([k, v]) => `${k} ${v}`).join(', ');
+
 /** Score run findings with the frozen Suite C/D matcher (open ground truth only) and keep JSON + MD in the run. */
 async function scoreFindings(c: Ctx, name: string, docs: unknown[], opts: {suite: 'C' | 'D' | 'CD'; minLevel: 'E0' | 'E1' | 'E2'}) {
   const {extractFindings, scoreSuiteCD, renderMarkdown} = await import('../ta-bench/suite-cd.ts');
@@ -232,6 +266,43 @@ async function scoreFindings(c: Ctx, name: string, docs: unknown[], opts: {suite
   c.run.write(`${name}/suite-cd-${opts.suite}-${opts.minLevel}.json`, r);
   c.run.write(`${name}/suite-cd-${opts.suite}-${opts.minLevel}.md`, renderMarkdown(r));
   return r;
+}
+
+/** Plan X1.2: 12 realism-only plants in all; the open ground truth holds some, the held-out file the rest. */
+export const H2_REALISM_PLANTS = 12;
+/** Bar H2: plants that must be found with their case on and missed with it off. */
+export const H2_REALISM_NEEDED = 10;
+
+/**
+ * Explore-run findings for the frozen matcher: a loop realism finding (`realism/RCnn@<route>`, X6.4) carries its case
+ * number and route, as the direct P5 arm's findings do; every other finding passes unchanged.
+ */
+export function realismFindingsForMatcher(findings: readonly {signature: string}[]): unknown[] {
+  return findings.map(f => {
+    const m = /^realism\/RC(\d{2})@(.+)$/.exec(f.signature);
+    return m ? {source: 'realism', realismCase: Number(m[1]), route: m[2], signature: f.signature, level: 'E0'} : f;
+  });
+}
+
+export type P5PlantRow = {id: string; realismCase: number; on: boolean[]; off: boolean[]; errors: number};
+
+/**
+ * Bar H2 on the open set: a plant counts when it is found on every case-on seed and missed on every case-off seed.
+ * The held-out plants are excluded (scored once, at G10-code), so the open count alone can only fail the bar for sure:
+ * it fails when even every held-out plant found would leave the total under the bar.
+ */
+export function p5H2Verdict(rows: readonly P5PlantRow[], seeds: number, openPlants: number) {
+  const counted = rows.filter(r => r.errors === 0 && r.on.length === seeds && r.off.length === seeds && r.on.every(Boolean) && r.off.every(x => !x)).map(r => r.id);
+  const heldOutExcluded = Math.max(0, H2_REALISM_PLANTS - openPlants);
+  const reachable = counted.length + heldOutExcluded >= H2_REALISM_NEEDED;
+  return {
+    counted, open: openPlants, heldOutExcluded, needed: H2_REALISM_NEEDED, of: H2_REALISM_PLANTS,
+    status: (reachable ? 'PASS' : 'FAIL') as 'PASS' | 'FAIL',
+    reason: `${counted.length}/${openPlants}-open`,
+    detail: `${counted.length} of ${openPlants} open realism-only plants found with the case on and missed with it off on all ${seeds} seeds (${counted.join(', ') || 'none'}). `
+      + `H2 needs ${H2_REALISM_NEEDED} of ${H2_REALISM_PLANTS}; the ${heldOutExcluded} held-out plants are excluded here and scored only at G10-code, so this is `
+      + (reachable ? 'not the bar verdict: the bar stays reachable.' : 'a FAIL: even every held-out plant found would not reach the bar.'),
+  };
 }
 
 function nepoliveLaneCheck(c: Ctx, id: string, bar: string) {
@@ -391,7 +462,7 @@ async function P1(c: Ctx) {
 /** Alternate arms seed by seed (ABAB) on one device, same build and day. */
 async function armsRun(c: Ctx, build: FixtureBuild, arms: {name: string; over: Record<string, unknown>}[], minutes: number) {
   const {exploreOnce} = await import('./harness.ts');
-  const results: Record<string, {seed: number; routes: number; states: number; status: string; ms: number; tapRoutes: string[]; findings?: unknown[]}[]> = Object.fromEntries(arms.map(a => [a.name, []]));
+  const results: Record<string, {seed: number; routes: number; states: number; status: string; ms: number; tapRoutes: string[]; findings?: unknown[]; cards?: unknown[]}[]> = Object.fromEntries(arms.map(a => [a.name, []]));
   await withBackend('clean', async b => withDevice(c, c.devices[0], async h => {
     for (let i = 0; i < c.o.seeds; i++) {
       const seed = c.o.seedStart + i;
@@ -399,7 +470,7 @@ async function armsRun(c: Ctx, build: FixtureBuild, arms: {name: string; over: R
         await b.reset({plants: 'clean'});
         try {
           const r = await exploreOnce(h, exploreOpts(c, {apk: build.apks.clean, seed, maxMinutes: minutes, outDir: path.join(c.run.dir, a.name, `seed-${seed}`), ...a.over}));
-          results[a.name].push({seed, routes: r.tapRoutes.length, states: r.states, status: r.status, ms: r.ms, tapRoutes: r.tapRoutes, findings: r.findings});
+          results[a.name].push({seed, routes: r.tapRoutes.length, states: r.states, status: r.status, ms: r.ms, tapRoutes: r.tapRoutes, findings: r.findings, cards: r.evidence?.cards});
           c.run.write(`${a.name}/seed-${seed}/outcome.json`, {...r, trace: undefined, rec: undefined});
         } catch (e: any) {
           // One failed slot is recorded and excluded from the interval (the pairing then drops that seed); it never ends the packet.
@@ -422,6 +493,11 @@ async function P2(c: Ctx) {
     : BLOCK('w10-not-wired', 'merge the w10 plug-in wiring (resolvePlugins("w10") returns only the no-op defaults at this commit); pass --force to run the arms anyway', 'w10 ≡ m9-baseline here except the real status-bar band'));
   if (o.dryRun) {
     run.add({id: 'p2.fixture', title: `fixture routes, ${o.seeds} seeds × 3 arms (m9-baseline, w10, w10+L2L3) × ${o.slotMinutes} min`, bars: ['R1'], ...PLAN('direct harness on device 1')});
+    const ladder = c.caps!.evidenceLadder.real;
+    run.add({id: 'p2.clean-findings', title: 'clean build: no finding at E2 or above (frozen Suite C matcher, per arm)', bars: ['B2'],
+      ...(ladder ? PLAN('each slot levels its findings (E1: screenshot or log; E2: 3 of 3 clean-room replays, ≤ 4 clusters, ≤ 6 min per slot)') : BLOCK('e2-scoring-all-e0', 'the evidence ladder (X4.2) is not at this commit'))});
+    run.add({id: 'p2.cards', title: 'one card per cluster at E2+; every E2 card replays 3 of 3', bars: ['B4'], ...(ladder ? PLAN('cards from each slot') : BLOCK('e2-scoring-all-e0', 'the evidence ladder (X4.2) is not at this commit'))});
+    if (o.iosUdid) await iosArmsRows(c, 'p2', P2_ARMS, o.slotMinutes);
     await nepoliveLaneCheck(c, 'p2.nepolive', 'R2');
     return;
   }
@@ -429,7 +505,8 @@ async function P2(c: Ctx) {
   if (!c.caps!.w10Plugins.wired && !o.force) {
     run.add({id: 'p2.fixture', title: 'fixture routes, w10 vs m9-baseline', bars: ['R1'], ...BLOCK('w10-not-wired', 'see p2.w10-wired')});
   } else {
-    const res = await armsRun(c, build, [{name: 'm9-baseline', over: {profile: 'm9-baseline'}}, {name: 'w10', over: {profile: 'w10'}}, {name: 'w10+L2L3', over: {profile: 'w10', rankLevels: ['L2', 'L3']}}], o.slotMinutes);
+    const res = await armsRun(c, build, P2_ARMS, o.slotMinutes);
+    run.write('p2-rows.json', Object.entries(res).flatMap(([arm, rows]) => rows.map(r => ({platform: 'android', arm, seed: r.seed, routes: r.routes, states: r.states, status: r.status, ms: r.ms}))));
     await run.check('p2.fixture', 'fixture routes, w10 vs m9-baseline (reported, R1-style)', ['R1'], async () => {
       const {ratioOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
       const ok = (arm: string) => res[arm].filter(r => Number.isFinite(r.routes));
@@ -452,20 +529,107 @@ async function P2(c: Ctx) {
       return {status: 'PASS', reason: 'measured', data: ci, detail: `median routes w10+L2L3 ${median(l.map(x => x.value))} vs w10 ${median(w.map(x => x.value))}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]. Reported whatever it shows; L2/L3 stay opt-in unless the interval excludes 1.`};
     });
     // Frozen Suite C matcher over the arms' findings. The build is clean, so every scored finding is a false alarm (B2-style).
+    // Levels are real (W10 X4.2): E1 = seen with a screenshot or log, E2 = replayed 3 of 3 on clean restores.
     await run.check('p2.clean-findings', 'clean build: no finding at E2 or above (frozen Suite C matcher, per arm)', ['B2'], async () => {
-      const per: Record<string, {e2: number; e0: number; e0Matched: number}> = {};
+      if (!c.caps!.evidenceLadder.real) return BLOCK('e2-scoring-all-e0', 'the evidence ladder (X4.2 recorder + clean-room replay in the harness) is not at this commit: every explorer finding is E0, so E2+ is empty by construction');
+      const per: Record<string, {e2: number; e0: number; e0Matched: number; levels: Record<string, number>; replayed: number}> = {};
       for (const arm of Object.keys(res)) {
         const docs = res[arm].map(r => ({findings: r.findings ?? []}));
         const e2 = await scoreFindings(c, `matcher-${arm}`, docs, {suite: 'C', minLevel: 'E2'});
         const e0 = await scoreFindings(c, `matcher-${arm}`, docs, {suite: 'C', minLevel: 'E0'});
-        per[arm] = {e2: e2.scoredFindings, e0: e0.scoredFindings, e0Matched: e0.truePositives};
+        const all = docs.flatMap(d => d.findings as {level?: string; replay?: unknown}[]);
+        per[arm] = {e2: e2.scoredFindings, e0: e0.scoredFindings, e0Matched: e0.truePositives, levels: levelCounts(all), replayed: all.filter(f => f.replay).length};
       }
+      run.write('p2-levels.json', per);
       const bad = Object.entries(per).filter(([, v]) => v.e2 > 0);
-      const detail = Object.entries(per).map(([a, v]) => `${a}: ${v.e2} at E2+, ${v.e0} at E0 (${v.e0Matched} on a plant's family and route)`).join('; ');
-      return bad.length ? {status: 'FAIL', reason: 'confirmed-finding-on-clean', detail} : {status: 'PASS', reason: 'none-at-e2', data: per, detail: `${detail}. Explorer findings carry no evidence level at this commit (E0), so E2+ is empty by construction until the reproducer gate levels them.`};
+      const detail = Object.entries(per).map(([a, v]) => `${a}: ${v.e2} at E2+, ${v.e0} at E0+ (${v.e0Matched} on a plant's family and route); levels ${fmtLevels(v.levels)}; ${v.replayed} replayed`).join('; ');
+      return bad.length ? {status: 'FAIL', reason: 'confirmed-finding-on-clean', detail} : {status: 'PASS', reason: 'none-at-e2', data: per, detail};
+    });
+    // B4: one card per cluster at E2+, every E2 card replays 3 of 3 (on the clean build a card is also a B2 failure above).
+    await run.check('p2.cards', 'one card per cluster at E2+; every E2 card replays 3 of 3', ['B4'], () => {
+      if (!c.caps!.evidenceLadder.real) return BLOCK('e2-scoring-all-e0', 'the evidence ladder (X4.2) is not at this commit');
+      const cards = Object.values(res).flatMap(rs => rs.flatMap(r => (r.cards ?? []) as {clusterId: string; level: string; replays3of3: boolean}[]));
+      run.write('p2-cards.json', cards);
+      const thin = cards.filter(x => !x.replays3of3);
+      const perSlot = Object.values(res).flatMap(rs => rs.map(r => ((r.cards ?? []) as {clusterId: string}[]).map(x => x.clusterId)));
+      const dup = perSlot.filter(ids => new Set(ids).size !== ids.length).length;
+      if (thin.length || dup) return {status: 'FAIL', reason: thin.length ? 'card-without-3of3' : 'two-cards-one-cluster', detail: `${thin.length} card(s) without 3 of 3; ${dup} slot(s) with a duplicate cluster card`};
+      return {status: 'PASS', reason: cards.length ? `${cards.length}-cards` : 'no-cards', detail: cards.length ? `${cards.length} card(s), all 3 of 3` : 'no finding reached E2 on the clean build (no card)'};
     });
   }
+  if (o.iosUdid) await iosArmsRows(c, 'p2', P2_ARMS, o.slotMinutes);
   await nepoliveLaneCheck(c, 'p2.nepolive', 'R2');
+}
+
+/** The P2 arms (Android rows, and the iOS rows with `--ios-udid`). */
+const P2_ARMS: {name: string; over: Record<string, unknown>}[] = [
+  {name: 'm9-baseline', over: {profile: 'm9-baseline'}}, {name: 'w10', over: {profile: 'w10'}}, {name: 'w10+L2L3', over: {profile: 'w10', rankLevels: ['L2', 'L3']}},
+];
+
+/**
+ * Why an iOS simulator row cannot run here (null: it can): lane `local` only (the simulator reaches the fixture on the
+ * Mac's loopback), macOS, one virtual device at a time (no AVD among the chosen devices) and the 6 GiB floor.
+ */
+export async function iosGuard(c: Pick<Ctx, 'o' | 'devices'>, opts: {checkRam: boolean}): Promise<{reason: string; missing: string; detail?: string} | null> {
+  if (c.o.lane !== 'local') return {reason: 'ios-lane-local-only', missing: 'iOS simulator rows run on lane local only (the fixture on the Mac loopback); drop --ios-udid or use --lane local'};
+  if (c.devices.some(d => d.kind === 'emulator')) return {reason: 'one-virtual-device', missing: 'an AVD is among the chosen devices: at most one virtual device runs at a time; choose physical phones with --devices for the iOS rows'};
+  if (!c.o.dryRun && process.platform !== 'darwin') return {reason: 'not-macos', missing: 'iOS simulator rows run on the Mac (mac-lab)'};
+  if (opts.checkRam) {
+    const avail = await availableMemory();
+    if (avail < MIN_FREE_RAM_BYTES) return {reason: 'ram-low', missing: 'close apps until ≥ 6 GiB is available before the simulator runs', detail: GiB(avail) + ' available'};
+  }
+  return null;
+}
+
+/** The same arms on the iOS simulator through the companion driver, reported as separate rows (`platform: ios`). */
+async function iosArmsRows(c: Ctx, prefix: string, arms: {name: string; over: Record<string, unknown>}[], minutes: number) {
+  const {run, o} = c;
+  const udid = o.iosUdid!;
+  run.plan.push(`iOS rows: the same ${arms.length} arms on simulator ${last4(udid)} through the companion driver (core loop, ${o.seeds} seeds, ${minutes}-minute slots), lane local, clean iOS build, reported as rows with platform ios`);
+  const blocked = await iosGuard(c, {checkRam: !o.dryRun});
+  if (blocked) {
+    run.add({id: `${prefix}.ios`, title: `iOS simulator rows (${arms.map(a => a.name).join(', ')})`, bars: ['R1', 'H1'], ...BLOCK(blocked.reason, blocked.missing, blocked.detail)});
+    return;
+  }
+  if (o.dryRun) {
+    run.add({id: `${prefix}.ios`, title: `iOS simulator rows: ${arms.length} arms × ${o.seeds} seeds × ${minutes} min (platform: ios)`, bars: ['R1', 'H1'],
+      ...PLAN(`clean iOS simulator build (fixture.ios-sim-clean); companion driver on simulator ${last4(udid)}; lane local; ≥ 6 GiB available; no AVD at the same time; grant from .state/ios-grants.json`)});
+    return;
+  }
+  const build = await fixture(c, {plants: false, iosClean: true});
+  if (!build?.iosAppClean) {
+    run.add({id: `${prefix}.ios`, title: 'iOS simulator rows', bars: ['R1', 'H1'], ...BLOCK('ios-build-missing', 'the clean iOS simulator build failed or was skipped (see fixture.ios-sim-clean)')});
+    return;
+  }
+  const {exploreOnceIos} = await import('./harness-ios.ts');
+  const rows: {platform: 'ios'; arm: string; seed: number; routes: number; states: number; status: string; ms: number; reward?: number}[] = [];
+  await withBackend('clean', async b => {
+    for (let i = 0; i < o.seeds; i++) {
+      const seed = o.seedStart + i;
+      for (const a of (i % 2 ? [...arms].reverse() : arms)) {
+        await b.reset({plants: 'clean'});
+        try {
+          const r = await exploreOnceIos({udid, bundleId: FIXTURE_PACKAGE, app: build.iosAppClean!, profile: (a.over.profile as any) ?? 'm9-baseline', rankLevels: a.over.rankLevels as any,
+            seed, maxSteps: o.steps, maxMinutes: minutes, creds: FIXTURE_ACCOUNTS.userA, authenticate: true, outDir: path.join(run.dir, 'ios', a.name, `seed-${seed}`)});
+          rows.push({platform: 'ios', arm: a.name, seed, routes: r.tapRoutes.length, states: r.states, status: r.status, ms: r.ms, ...(r.reward ? {reward: r.reward.total} : {})});
+          run.write(`ios/${a.name}/seed-${seed}/outcome.json`, r);
+        } catch (e: any) {
+          rows.push({platform: 'ios', arm: a.name, seed, routes: NaN, states: NaN, status: 'error: ' + String(e?.message ?? e).slice(0, 160), ms: 0});
+        }
+        run.write(`${prefix}-ios-rows.json`, rows);
+      }
+    }
+  });
+  await run.check(`${prefix}.ios`, `iOS simulator rows: routes per arm (platform: ios)`, ['R1', 'H1'], async () => {
+    const {ratioOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
+    const ok = (arm: string) => rows.filter(r => r.arm === arm && Number.isFinite(r.routes)).map(r => ({seed: r.seed, value: r.routes}));
+    const w = ok('w10'), b = ok('m9-baseline');
+    if (!w.length || !b.length) return {status: 'FAIL', reason: 'no-completed-slots', detail: rows.map(r => `${r.arm}/${r.seed}: ${r.status}`).join('; ').slice(0, 400)};
+    const ci = ratioOfMediansCI(w, b);
+    const stats = {platform: 'ios', medians: Object.fromEntries(arms.map(a => [a.name, median(ok(a.name).map(x => x.value))])), ratioW10VsBaseline: ci};
+    run.write(`${prefix}-ios-stats.json`, stats);
+    return {status: 'PASS', reason: 'measured', data: stats, detail: `platform ios: ${arms.map(a => `${a.name} median ${stats.medians[a.name]}`).join(', ')}; w10/m9 ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]`};
+  });
 }
 
 async function P3(c: Ctx) {
@@ -616,13 +780,19 @@ async function P5(c: Ctx) {
       return {status: 'PASS', reason: sel.lifecycleMode, detail: `${sel.allowed.length} allowed, ${sel.refused.length} refused; abstract background/interrupt compile to ${osPress ? 'OS presses (emulator)' : 'the in-app lifecycle signal'}`};
     });
   }
-  const offArm = BLOCK('off-arm-unscorable', `${c.caps!.realismInLoop ? '' : 'realism cases are not invoked from the explore loop at this commit (the off arm is a w10 explore run with the case disabled); '}${c.caps!.suiteCMatcher ? '' : 'no frozen Suite C finding matcher in scripts/ta-bench (Suite B only)'}`.trim() || 'the explore-loop realism arm');
+  const loopArms = c.caps!.realismInLoop
+    ? undefined
+    : BLOCK('off-arm-unscorable', 'realism cases are not invoked from the explore loop at this commit (the off arm is a w10 explore run with the case disabled)');
   const build = await fixture(c, {plants: true});
+  const loopMinutes = Math.min(o.slotMinutes, 2), loopSteps = Math.min(o.steps, 30), cleanMinutes = Math.min(o.slotMinutes, 6);
+  run.plan.push(`explore loop (X6.4): per realism-only open plant, ${o.seeds} paired seeds, w10 with its case on (rate 1) vs off on the planted build, ${loopMinutes}-minute slots from the plant's screen, ABAB; scored by the frozen Suite C/D matcher (H2). Then w10 with every case on (rate 0.3) on the clean build, ${o.seeds} × ${cleanMinutes} min (H3)`);
   if (o.dryRun) {
     run.add({id: 'p5.h2-on', title: `case on: ${plants.length} realism-only plants × ${o.seeds} seeds fail on the planted build`, bars: ['H2'], ...PLAN('direct harness, in-app lifecycle signal, fixture /__faults for class D')});
     run.add({id: 'p5.h3-clean', title: 'same cases on the clean build: no realism-caused finding', bars: ['H3'], ...PLAN('paired with p5.h2-on')});
     run.add({id: 'p5.matcher-on', title: 'case on: realism failures matched to plants by the frozen Suite C matcher', bars: ['H2'], ...PLAN('scored from p5.h2-on')});
-    run.add({id: 'p5.h2-off', title: 'case off: plants missed without their case', bars: ['H2'], ...offArm});
+    run.add({id: 'p5.h2-off', title: 'case off: plants missed without their case (explore loop, paired seeds)', bars: ['H2'], ...(loopArms ?? PLAN(`w10 explore loop, realism off vs the plant's case on, ${o.seeds} paired seeds × ${plants.length} plants`))});
+    run.add({id: 'p5.h2-loop', title: `H2 (open set): plants found with the case on and missed with it off on all ${o.seeds} seeds`, bars: ['H2'], ...(loopArms ?? PLAN(`${plants.length} open realism-only plants; the ${Math.max(0, H2_REALISM_PLANTS - plants.length)} held-out ones are scored only at G10-code`))});
+    run.add({id: 'p5.h3-loop', title: `no realism-caused finding on ${o.seeds} clean explore runs with every case on`, bars: ['H3'], ...(loopArms ?? PLAN('w10, realism all, clean build'))});
     return;
   }
   if (!build) return;
@@ -666,9 +836,14 @@ async function P5(c: Ctx) {
     const notRun = plants.filter(p => !planted[p.id]?.some(x => x.status === 'failed' || x.status === 'passed'));
     return {status: found.length ? 'PASS' : 'FAIL', reason: `${found.length}/${plants.length}-found`, detail: `found on all seeds: ${found.map(p => p.id).join(', ') || 'none'}; not run (refused / not applicable / missing capability): ${notRun.map(p => `${p.id}=${planted[p.id]?.[0]?.status}`).join(', ') || 'none'}. Bar H2 counts 12 realism-only plants incl. held-out; this is the open set only.`};
   });
-  await run.check('p5.h3-clean', 'same cases on the clean build: no realism-caused finding', ['H3'], () => {
+  await run.check('p5.h3-clean', 'same cases on the clean build: no realism-caused finding (levels reported, B2)', ['H3', 'B2'], () => {
     const fired = plants.filter(p => clean[p.id]?.some(x => x.status === 'failed'));
-    return fired.length ? {status: 'FAIL', reason: 'realism-caused-finding', detail: fired.map(p => p.id).join(', ')} : {status: 'PASS', reason: 'none', detail: `${plants.length} cases × ${o.seeds} seeds on the clean build`};
+    // Same level rule as p5.matcher-on: E1 when every paired seed failed, else E0. A realism case run is not a clean-room
+    // replay of a recorded recipe, so these findings never reach E2 here (B2 counts E2+ only).
+    const levels = levelCounts(fired.map(p => ({level: clean[p.id].filter(x => x.status === 'failed').length === o.seeds ? 'E1' : 'E0'})));
+    run.write('p5-clean-levels.json', levels);
+    return fired.length ? {status: 'FAIL', reason: 'realism-caused-finding', detail: `${fired.map(p => p.id).join(', ')}; levels ${fmtLevels(levels)} (none at E2+: no clean-room replay in P5)`}
+      : {status: 'PASS', reason: 'none', detail: `${plants.length} cases × ${o.seeds} seeds on the clean build; levels ${fmtLevels(levels)}`};
   });
   // Frozen Suite C matcher over the planted arm: a case failure is a finding (family from the case's invariant, route
   // where it ran, E1 when every paired seed failed, else E0). Recall is reported; H2 itself needs the off arm and E2.
@@ -683,7 +858,87 @@ async function P5(c: Ctx) {
     const hit = r.foundIds.filter(id => realismIds.has(id));
     return {status: 'PASS', reason: `${hit.length}/${plants.length}-matched`, detail: `${findings.length} case failure(s) → ${hit.length} realism-only plants matched (${hit.join(', ') || 'none'}), ${r.falseAlarms} false alarm(s); levels E0/E1 only (no clean-room replay here)`};
   });
-  run.add({id: 'p5.h2-off', title: 'case off: plants missed without their case', bars: ['H2'], ...offArm});
+
+  if (loopArms) {
+    for (const id of ['p5.h2-off', 'p5.h2-loop', 'p5.h3-loop']) run.add({id, title: id === 'p5.h3-loop' ? 'clean explore runs with realism on' : 'case on vs off in the explore loop', bars: [id === 'p5.h3-loop' ? 'H3' : 'H2'], ...loopArms});
+    return;
+  }
+  // ---- X6.4: case on vs case off inside the explore loop (paired seeds, same planted build, same start screen) ----
+  const {exploreOnce} = await import('./harness.ts');
+  type LoopRun = {seed: number; arm: 'on' | 'off'; status: string; findings: unknown[]; realism?: unknown; error?: string};
+  const realismEnv = (b: Backend) => ({network: fixtureNetworkShaper(b.control), inputs: {signIn: {identifier: FIXTURE_ACCOUNTS.userA.email, secret: FIXTURE_ACCOUNTS.userA.password}}});
+  const loopRuns: Record<string, LoopRun[]> = Object.fromEntries(plants.map(p => [p.id, []]));
+  await withBackend('all', b => withDevice(c, d, async h => {
+    for (const p of plants) {
+      const rcId = `RC${String(p.realismCase!.number).padStart(2, '0')}`;
+      for (let i = 0; i < o.seeds; i++) {
+        const seed = o.seedStart + i;
+        for (const arm of (i % 2 ? ['off', 'on'] : ['on', 'off']) as ('on' | 'off')[]) {
+          await b.reset({plants: 'all'});
+          try {
+            const r = await exploreOnce(h, exploreOpts(c, {
+              apk: build.apks.plants!, profile: 'w10', seed, maxSteps: loopSteps, maxMinutes: loopMinutes, lane: o.lane, startRoute: p.route ? concrete(p.route) : undefined,
+              realism: arm === 'on' ? {cases: [rcId], rate: 1, seed} : {cases: 'off'}, realismEnv: realismEnv(b),
+              outDir: path.join(run.dir, 'loop', p.id, `${arm}-seed-${seed}`),
+            }));
+            loopRuns[p.id].push({seed, arm, status: r.status, findings: realismFindingsForMatcher(r.findings), realism: r.realism});
+          } catch (e: any) {
+            loopRuns[p.id].push({seed, arm, status: 'error', findings: [], error: String(e?.message ?? e).slice(0, 160)});
+          }
+          run.write('p5-loop.json', loopRuns);
+        }
+      }
+    }
+  }));
+  // Per plant and seed: did the frozen matcher match this plant in that run's findings?
+  const table: P5PlantRow[] = [];
+  for (const p of plants) {
+    const row: P5PlantRow = {id: p.id, realismCase: p.realismCase!.number, on: [], off: [], errors: 0};
+    for (const r of loopRuns[p.id]) {
+      if (r.status === 'error') { row.errors++; continue; }
+      const scored = await scoreFindings(c, `matcher-p5-loop/${p.id}-${r.arm}-${r.seed}`, [{findings: r.findings}], {suite: 'CD', minLevel: 'E0'});
+      row[r.arm].push(scored.foundIds.includes(p.id));
+    }
+    table.push(row);
+  }
+  run.write('p5-loop-table.json', table);
+  await run.check('p5.h2-off', 'case off: plants missed without their case (explore loop, paired seeds)', ['H2'], () => {
+    const missedAll = table.filter(t => t.off.length === o.seeds && t.off.every(x => !x));
+    const errors = table.reduce((n, t) => n + t.errors, 0);
+    return {status: errors ? 'FAIL' : 'PASS', reason: errors ? 'loop-run-errors' : `${missedAll.length}/${plants.length}-missed-off`, data: table,
+      detail: table.map(t => `${t.id} (RC${t.realismCase}): found-on ${t.on.filter(Boolean).length}/${t.on.length}, missed-off ${t.off.filter(x => !x).length}/${t.off.length}${t.errors ? `, ${t.errors} error(s)` : ''}`).join('; ')};
+  });
+  await run.check('p5.h2-loop', `H2 (open set): plants found with the case on and missed with it off on all ${o.seeds} seeds`, ['H2'], () => {
+    const v = p5H2Verdict(table, o.seeds, plants.length);
+    return {status: v.status, reason: v.reason, data: v, detail: v.detail};
+  });
+  // H3 in the loop: every case on, clean build; a realism finding there is caused by a case (the build is clean).
+  const cleanRuns: LoopRun[] = [];
+  await withBackend('clean', b => withDevice(c, d, async h => {
+    for (let i = 0; i < o.seeds; i++) {
+      const seed = o.seedStart + i;
+      await b.reset({plants: 'clean'});
+      try {
+        const r = await exploreOnce(h, exploreOpts(c, {
+          apk: build.apks.clean!, profile: 'w10', seed, maxMinutes: cleanMinutes, lane: o.lane, realism: {cases: 'all', rate: 0.3, seed, maxFirings: 40}, realismEnv: realismEnv(b),
+          outDir: path.join(run.dir, 'loop-clean', `seed-${seed}`),
+        }));
+        cleanRuns.push({seed, arm: 'on', status: r.status, findings: realismFindingsForMatcher(r.findings), realism: r.realism});
+      } catch (e: any) {
+        cleanRuns.push({seed, arm: 'on', status: 'error', findings: [], error: String(e?.message ?? e).slice(0, 160)});
+      }
+      run.write('p5-loop-clean.json', cleanRuns);
+    }
+  }));
+  await run.check('p5.h3-loop', `no realism-caused finding on ${o.seeds} clean explore runs with every case on`, ['H3'], () => {
+    const errors = cleanRuns.filter(r => r.status === 'error');
+    const caused = cleanRuns.flatMap(r => (r.findings as any[]).filter(f => f?.source === 'realism').map(f => `seed ${r.seed}: ${f.signature}`));
+    const fired = cleanRuns.reduce((n, r: any) => n + (r.realism?.firings?.filter((f: any) => f.status === 'passed' || f.status === 'failed').length ?? 0), 0);
+    if (errors.length) return {status: 'FAIL', reason: 'loop-run-errors', detail: errors.map(r => `seed ${r.seed}: ${r.error}`).join('; ')};
+    if (!fired) return {status: 'FAIL', reason: 'no-case-ran', detail: 'no realism case ran to a verdict on the clean runs; H3 cannot be claimed from zero firings'};
+    return caused.length ? {status: 'FAIL', reason: 'realism-caused-finding', detail: caused.slice(0, 8).join('; ')}
+      : {status: 'PASS', reason: 'none', detail: `${cleanRuns.length} clean runs, ${fired} case(s) ran to a verdict, 0 realism findings`};
+  });
 }
 
 async function P6(c: Ctx) {
@@ -695,6 +950,10 @@ async function P6(c: Ctx) {
     run.add({id: 'p6.memory', title: 'packet memory growth < 20%', bars: ['A3'], ...PLAN('rss sampled every minute')});
     run.add({id: 'p6.recovery', title: 'recovery events logged', bars: ['A3'], ...PLAN('foreground recoveries, app crashes, device losses')});
     run.add({id: 'p6.lease', title: 'no orphaned lease', bars: ['A3'], ...PLAN('reverse mappings and the packet lock released; coordinator leases need coordinator jobs')});
+    if (o.iosUdid) {
+      const g = await iosGuard(c, {checkRam: false});
+      run.add({id: 'p6.ios', title: `iOS simulator soak slots in parallel (platform: ios)`, bars: ['A3'], ...(g ? BLOCK(g.reason, g.missing, g.detail) : PLAN(`companion driver on simulator ${last4(o.iosUdid)}, back-to-back slots, profiles alternate`))});
+    }
     return;
   }
   if (!build) return;
@@ -703,8 +962,32 @@ async function P6(c: Ctx) {
   const slots: {device: string; slot: number; status: string; summary: string; ms: number; recoveries: number; crashes: number; error?: string}[] = [];
   const rss: {at: string; rssMiB: number}[] = [];
   const sampler = setInterval(() => rss.push({at: new Date().toISOString(), rssMiB: Math.round(process.memoryUsage().rss / 1024 ** 2)}), 60_000);
+  // iOS simulator slots run beside the phones (one virtual device, lane local, 6 GiB floor checked first).
+  const iosBlock = o.iosUdid ? await iosGuard(c, {checkRam: true}) : null;
+  const iosBuild = o.iosUdid && !iosBlock ? await fixture(c, {plants: false, iosClean: true}) : undefined;
+  const iosLoop = async () => {
+    if (!o.iosUdid || iosBlock || !iosBuild?.iosAppClean) return;
+    const {exploreOnceIos} = await import('./harness-ios.ts');
+    for (let slot = 1; Date.now() + 60_000 < deadline; slot++) {
+      const minutes = Math.max(1, Math.min(o.slotMinutes, (deadline - Date.now()) / 60_000 - 0.5));
+      try {
+        const r = await exploreOnceIos({udid: o.iosUdid, bundleId: FIXTURE_PACKAGE, app: iosBuild.iosAppClean, profile: slot % 2 ? 'm9-baseline' : 'w10', seed: o.seedStart + slot,
+          maxSteps: o.steps, maxMinutes: minutes, creds: FIXTURE_ACCOUNTS.userA, authenticate: true, outDir: path.join(run.dir, 'ios', `slot-${slot}`)});
+        slots.push({device: last4(o.iosUdid), slot, status: r.status, summary: r.summary.slice(0, 160), ms: r.ms, recoveries: r.driverStats.foregroundRecoveries ?? 0, crashes: r.driverStats.appExits ?? 0});
+      } catch (e: any) {
+        slots.push({device: last4(o.iosUdid), slot, status: 'error', summary: '', ms: 0, recoveries: 0, crashes: 0, error: String(e?.message ?? e).slice(0, 200)});
+        await new Promise(r => setTimeout(r, 15_000));
+      } finally {
+        run.write('p6-slots.json', slots);
+      }
+    }
+  };
+  if (o.iosUdid) {
+    run.add({id: 'p6.ios', title: 'iOS simulator soak slots in parallel (platform: ios)', bars: ['A3'],
+      ...(iosBlock ? BLOCK(iosBlock.reason, iosBlock.missing, iosBlock.detail) : !iosBuild?.iosAppClean ? BLOCK('ios-build-missing', 'the clean iOS simulator build failed or was skipped (see fixture.ios-sim-clean)') : {status: 'PASS' as const, reason: 'scheduled', detail: 'slots are counted in p6.slots with the simulator last 4'})});
+  }
   try {
-    await withBackend('clean', b => Promise.all(c.devices.map(async d => {
+    await withBackend('clean', b => Promise.all([iosLoop(), ...c.devices.map(async d => {
       for (let slot = 1; Date.now() + 60_000 < deadline; slot++) {
         const minutes = Math.max(1, Math.min(o.slotMinutes, (deadline - Date.now()) / 60_000 - 0.5));
         let h: any;
@@ -721,7 +1004,7 @@ async function P6(c: Ctx) {
           run.write('p6-slots.json', slots);
         }
       }
-    })));
+    })]));
   } finally { clearInterval(sampler); }
   run.write('p6-rss.json', rss);
   await run.check('p6.slots', '≥ 95% of slots finish or block with a named class', ['A3'], () => {
@@ -748,10 +1031,28 @@ async function P6(c: Ctx) {
   });
 }
 
+/** P7 / I4: the plain agent's model on this host: admitted, or the exact missing owner steps (D-29). */
+async function plainAgentModelStatus(c: Ctx): Promise<{ok: true; model: string; detail: string} | {ok: false; model: string; reason: string; missing: string; detail: string}> {
+  const model = c.o.model;
+  const {isSubscriptionModel} = await import('../../packages/contracts/src/models.ts');
+  if (!isSubscriptionModel(model)) {
+    return {ok: false, model, reason: 'gateway-model-in-direct-mode', detail: `model ${model}`,
+      missing: 'packets run in direct mode with no job-scoped gateway token: pass --model claude:claude-haiku-5-5 (D-29) or codex:gpt-6-luna (Class 0 only)'};
+  }
+  const {hostAdmissionFacts, plainAgentMissingSteps} = await import('../../packages/worker/src/engines/flutter/plain-agent-model.ts');
+  const facts = await hostAdmissionFacts(model, {checkSandbox: !c.o.dryRun});
+  const missing = plainAgentMissingSteps(model, facts);
+  const detail = `model ${model}; sign-in file ${facts.signIn ? 'present' : 'missing'}; sandbox ${facts.sandbox === undefined ? 'not started (dry run)' : facts.sandbox ? 'starts' : 'does not start'}; ` +
+    `admission probe ${facts.probe ? 'passed in the window' : 'none in the window'} (presence checks only; this user, ${process.platform})`;
+  return missing.length ? {ok: false, model, reason: 'model-not-admitted', missing: missing.join('; '), detail} : {ok: true, model, detail};
+}
+
 async function P7(c: Ctx) {
   const {run, o} = c;
-  run.plan.push('B3: re-detect the known NepoLive bugs (bugslists/) on a synthetic NepoLive lane; I4: full stack vs plain agent at equal budget');
-  await run.check('p7.lane', 'synthetic NepoLive lane reachable from this Mac', ['B3', 'I4'], async () => {
+  run.plan.push('B3: re-detect the known NepoLive bugs (bugslists/) on a synthetic NepoLive lane (coordinator jobs from Contabo)',
+    `I4: on the fixture's planted build, device 1, ${o.seeds} seeds × 3 arms at an equal budget (${o.slotMinutes}-minute slots, ≤ ${o.steps} steps; the plain agent ≤ 1 model call per step): ` +
+    `m9-baseline (reference), w10 (full stack), plain-agent (model ${o.model}, prompt plain-agent/v1); every arm's findings scored by the frozen Suite C matcher; confirmed (E2+) and candidate (E0+) defects per device-hour, precision`);
+  await run.check('p7.lane', 'synthetic NepoLive lane reachable from this Mac', ['B3'], async () => {
     if (o.dryRun) return PLAN('qa-clone forward 127.0.0.1:9443 or local stack 8443');
     const qa = await loopbackTls(9443), local = await loopbackTls(8443);
     return qa.ok || local.ok ? {status: 'PASS', reason: qa.ok ? 'qa-clone' : 'local'} : BLOCK('nepolive-lane-missing', 'qa-clone forward 127.0.0.1:9443 (M4.2) to a built qa-clone (K3.1–K3.3), or a local NepoLive stack', `9443 ${qa.reason}, 8443 ${local.reason}`);
@@ -759,19 +1060,91 @@ async function P7(c: Ctx) {
   await run.check('p7.package', 'NepoLive .dev/.stg package named and granted', ['B3'], () => o.nepolivePackage
     ? (run.has('BLOCKED') && !c.grants ? BLOCK('grants-unavailable', 'see grant checks') : {status: 'PASS', reason: o.nepolivePackage})
     : BLOCK('nepolive-package-missing', 'pass --nepolive-package com.nepolive.nepo_live.stg (or .dev); grant it per device on Contabo'));
-  await run.check('p7.model', 'model sign-in for the AI and plain-agent arms', ['I4'], () => {
-    const m = modelSignIn();
-    return m.claude || m.codex ? {status: 'PASS', reason: m.claude ? 'claude-token-present' : 'codex-present', detail: 'presence only; run scripts/phase-a/subscription-probe.ts to prove it'}
-      : BLOCK('model-sign-in-missing', 'owner: `claude setup-token` saved to ~/.config/testingagent/claude-oauth-token (handoff 0711 §6a), then the subscription probe');
-  });
-  await run.check('p7.plain-agent', 'plain-agent arm exists', ['I4'], () => c.caps!.plainAgentArm ? {status: 'PASS', reason: 'present'}
-    : BLOCK('plain-agent-arm-missing', 'implement the plain-agent arm (plan X1.4: screenshots + tap/type/swipe/back, same model, minutes and call budget, graded by the frozen matcher)'));
+  const model = await plainAgentModelStatus(c);
+  await run.check('p7.model', 'explorer model admitted for the plain-agent arm on this host (D-29)', ['I4'], () => model.ok
+    ? {status: 'PASS', reason: 'admitted', detail: model.detail}
+    : BLOCK(model.reason, model.missing, model.detail));
+  await run.check('p7.plain-agent', 'plain-agent arm exists (gym arm with its own loop, device runner)', ['I4'], () => c.caps!.plainAgentArm
+    ? {status: 'PASS', reason: 'present', detail: 'packages/worker/src/engines/flutter/plain-agent.ts; scripts/x10/harness.ts plainAgentOnce'}
+    : BLOCK('plain-agent-arm-missing', 'the plain-agent arm (X7.4) is missing at this commit'));
   await run.check('p7.bugs', 'known NepoLive bug list available', ['B3'], () => {
     const files = fs.readdirSync(path.join(repoRoot, 'bugslists')).filter(f => f.endsWith('.md'));
     return files.length ? {status: 'PASS', reason: `${files.length} list(s)`, detail: files.join(', ')} : BLOCK('no-bug-list', 'bugslists/*.md');
   });
-  run.add({id: 'p7.run', title: 'B3 re-detection and I4 comparison', bars: ['B3', 'I4'], ...BLOCK('needs-lane-model-and-arm',
-    'all of: p7.lane, p7.package, p7.model, p7.plain-agent; then the runs are mobile-explore jobs created from Contabo on qa-clone (they need the NepoLive project, lane credentials in OpenBao and the build job), not a direct packet')});
+  run.add({id: 'p7.run', title: 'B3 re-detection on NepoLive', bars: ['B3'], ...BLOCK('needs-nepolive-lane-and-jobs',
+    'all of: p7.lane, p7.package; then the runs are mobile-explore jobs created from Contabo on qa-clone (they need the NepoLive project, lane credentials in OpenBao and the build job), not a direct packet')});
+  await P7Fixture(c, model);
+}
+
+/** I4 on the fixture: m9-baseline, w10 (full stack) and the plain agent at an equal budget, frozen Suite C matcher. */
+async function P7Fixture(c: Ctx, model: Awaited<ReturnType<typeof plainAgentModelStatus>>) {
+  const {run, o} = c;
+  const title = `I4 on the fixture: w10 (full stack) vs plain agent, ${o.seeds} seeds × ${o.slotMinutes} min, equal budget; m9-baseline reference`;
+  if (!model.ok) {
+    run.add({id: 'p7.i4-fixture', title, bars: ['I4'], ...BLOCK(model.reason, model.missing, model.detail)});
+    return;
+  }
+  if (!c.caps!.plainAgentArm) { run.add({id: 'p7.i4-fixture', title, bars: ['I4'], ...BLOCK('plain-agent-arm-missing', 'see p7.plain-agent')}); return; }
+  const build = await fixture(c, {plants: true});
+  if (o.dryRun) { run.add({id: 'p7.i4-fixture', title, bars: ['I4'], ...PLAN(`direct harness on device 1, planted build and backend (plants all), model ${model.model}`)}); return; }
+  if (!build?.apks.plants) return;
+  const {exploreOnce, plainAgentOnce} = await import('./harness.ts');
+  const {gatewayPlainAgentModel} = await import('../../packages/worker/src/engines/flutter/plain-agent-model.ts');
+  const {FAMILIES} = await import('../ta-bench/suite-cd.ts');
+  const reportFamilies = FAMILIES.filter(f => f !== 'cross-device' && f !== 'release-parity');
+  type ArmRun = {seed: number; ms: number; status: string; steps: number; routes: number; findings: unknown[]; plainAgent?: unknown; error?: string};
+  const arms = ['m9-baseline', 'w10', 'plain-agent'] as const;
+  const res: Record<string, ArmRun[]> = Object.fromEntries(arms.map(a => [a, []]));
+  await withBackend('all', async b => withDevice(c, c.devices[0], async h => {
+    for (let i = 0; i < o.seeds; i++) {
+      const seed = o.seedStart + i;
+      for (const arm of (i % 2 ? [...arms].reverse() : arms)) {
+        await b.reset({plants: 'all'});
+        const outDir = path.join(run.dir, arm, `seed-${seed}`);
+        try {
+          if (arm === 'plain-agent') {
+            const r = await plainAgentOnce(h, {apk: build.apks.plants!, seed, maxSteps: o.steps, maxMinutes: o.slotMinutes, creds: FIXTURE_ACCOUNTS.userA, lane: o.lane,
+              model: gatewayPlainAgentModel({model: model.model}), reportFamilies, outDir});
+            res[arm].push({seed, ms: r.ms, status: r.status, steps: r.steps, routes: r.routes.length, findings: r.findings, plainAgent: r.plainAgent, ...(r.error ? {error: r.error} : {})});
+            run.write(`${arm}/seed-${seed}/outcome.json`, r);
+          } else {
+            const r = await exploreOnce(h, exploreOpts(c, {apk: build.apks.plants, seed, maxMinutes: o.slotMinutes, profile: arm, outDir}));
+            res[arm].push({seed, ms: r.ms, status: r.status, steps: r.steps, routes: r.tapRoutes.length, findings: r.findings});
+            run.write(`${arm}/seed-${seed}/outcome.json`, {...r, trace: undefined, rec: undefined});
+          }
+        } catch (e: any) {
+          res[arm].push({seed, ms: 0, status: 'error', steps: 0, routes: NaN, findings: [], error: String(e?.message ?? e).slice(0, 200)});
+        }
+        run.write('p7-arms.json', res);
+      }
+    }
+  }));
+  await run.check('p7.i4-fixture', title, ['I4'], async () => {
+    const {ratioOfMediansCI, differenceOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
+    const refused = res['plain-agent'].filter(r => r.status === 'refused');
+    if (refused.length) return BLOCK('plain-agent-refused', 'see plain-agent/seed-*/outcome.json: the model was not admitted (or the lane refused) when the slot started', `${refused.length} refused slot(s): ${refused[0].error ?? ''}`.slice(0, 300));
+    const per: Record<string, {seeds: {seed: number; e0: number; e2: number}[]; precision: number[]; errors: number}> = {};
+    for (const arm of arms) {
+      per[arm] = {seeds: [], precision: [], errors: res[arm].filter(r => r.status === 'error').length};
+      for (const r of res[arm].filter(x => x.status !== 'error' && x.ms > 0)) {
+        const e0 = await scoreFindings(c, `matcher-${arm}/seed-${r.seed}`, [{findings: r.findings}], {suite: 'C', minLevel: 'E0'});
+        const e2 = await scoreFindings(c, `matcher-${arm}/seed-${r.seed}`, [{findings: r.findings}], {suite: 'C', minLevel: 'E2'});
+        const hours = r.ms / 3_600_000;
+        per[arm].seeds.push({seed: r.seed, e0: e0.truePositives / hours, e2: e2.truePositives / hours});
+        if (e0.scoredFindings > 0) per[arm].precision.push(e0.truePositives / e0.scoredFindings);
+      }
+    }
+    const s = (arm: string, k: 'e0' | 'e2') => per[arm].seeds.map(x => ({seed: x.seed, value: x[k]}));
+    if (!s('w10', 'e0').length || !s('plain-agent', 'e0').length) return {status: 'FAIL', reason: 'no-completed-slots', detail: JSON.stringify(Object.fromEntries(arms.map(a => [a, res[a].map(r => r.error ?? r.status)]))).slice(0, 400)};
+    const e2 = ratioOfMediansCI(s('w10', 'e2'), s('plain-agent', 'e2'));
+    const e0 = ratioOfMediansCI(s('w10', 'e0'), s('plain-agent', 'e0'));
+    const prec = per['w10'].precision.length && per['plain-agent'].precision.length ? differenceOfMediansCI(per['w10'].precision, per['plain-agent'].precision) : null;
+    const stats = {arms: per, confirmedE2Ratio: e2, candidateE0Ratio: e0, precisionDiff: prec, model: model.model, promptVersion: 'plain-agent/v1'};
+    run.write('p7-i4-stats.json', stats);
+    const f = (x: number | null | undefined) => (x === null || x === undefined ? 'n/a' : Number.isFinite(x) ? x.toFixed(2) : String(x));
+    return {status: 'PASS', reason: 'measured', data: stats, detail: `w10 / plain-agent defects per device-hour: E2+ ${f(e2.point)} [${f(e2.lo)}, ${f(e2.hi)}], E0+ ${f(e0.point)} [${f(e0.lo)}, ${f(e0.hi)}]; ` +
+      `precision Δ ${prec ? `${f(prec.point)} [${f(prec.lo)}, ${f(prec.hi)}]` : 'n/a'}. Bar I4 needs the E2+ ratio ≥ 2 with precision no lower; explorer findings are E0 at this commit until the reproducer gate levels them. Reported whatever it shows.`};
+  });
 }
 
 async function P8(c: Ctx) {
@@ -878,10 +1251,124 @@ async function diagnosticCrashChecks(c: Ctx, d: AdbDevice) {
   });
 }
 
-const BODIES: Record<Exclude<PacketName, 'preflight'>, (c: Ctx) => Promise<void>> = {P0, P1, P2, P3, P4, P5, P6, P7, P8};
+// ---- P9: fixture-tier tuning cycles (bars I5 and H4) -------------------------------------------------------------
+
+/** Slots P9 runs at most: the cycle-0 index runs, then per cycle the base, ≤ 3 candidates and the index runs. */
+export function p9SlotBudget(gateSeeds: number, evalSeeds: number, cycles = P9_CYCLES) {
+  return evalSeeds + cycles * (gateSeeds * 4 + evalSeeds);
+}
+
+/** I5: no cycle falls (its index vs the previous cycle is not entirely below 1) and at least one rises (entirely above 1). */
+export function i5Verdict(cycles: {cycle: number; index: {vsPrevious: {point: number; lo: number; hi: number}}}[]) {
+  const fell = cycles.filter(x => x.index.vsPrevious.hi < 1).map(x => x.cycle);
+  const rose = cycles.filter(x => x.index.vsPrevious.lo > 1).map(x => x.cycle);
+  return {met: cycles.length >= P9_CYCLES && !fell.length && rose.length > 0, fell, rose};
+}
+
+/** H4 (the tuning half): ≥ 1 change adopted and ≥ 1 rejected over the cycles. RL4 on a run is not part of this packet. */
+export function h4Verdict(cycles: {adopted: unknown; proposals: {verdict: string}[]}[]) {
+  const adopted = cycles.filter(x => x.adopted).length;
+  const rejected = cycles.reduce((a, x) => a + x.proposals.filter(p => p.verdict === 'reject').length, 0);
+  return {met: cycles.length >= P9_CYCLES && adopted >= 1 && rejected >= 1, adopted, rejected};
+}
+
+async function P9(c: Ctx) {
+  const {run, o} = c;
+  const minutes = Math.min(o.slotMinutes, 5);
+  const gateSeeds = o.tuningGateSeeds, evalSeeds = o.tuningEvalSeeds;
+  const boundsFile = path.join(repoRoot, 'scripts/harness2/w10-tuning-bounds.json');
+  const bounds = JSON.parse(fs.readFileSync(boundsFile, 'utf8'));
+  const boundsSha = sha256File(boundsFile);
+  const slots = p9SlotBudget(gateSeeds, evalSeeds);
+  run.plan.push(`tuning loop v3 at Tier F on device 1: the fixture's planted build (TA_PLANTS=all) and backend plants all; ${P9_CYCLES} cycles back to back, ≤ 3 proposals per cycle inside the locked bounds ${bounds.version}; ` +
+    `gate on ${gateSeeds} paired seeds (routes ratio, plants found, precision: outside measures, never reward); Intelligence Index with its 95% interval per cycle on ${evalSeeds} disjoint seeds; rollback drill; ` +
+    `adopted and rejected changes written as owner cards (OD-11 safe default: nothing is applied); stack: w10, all five ranking levels, human mode; ≤ ${slots} slots × ${minutes} min`);
+  await run.check('p9.bounds', 'tuning bounds: the locked file, valid, read only', ['I5', 'H4'], async () => {
+    const {validateBounds} = await import('../../packages/contracts/src/tuning-registry.ts');
+    const locked = JSON.parse(fs.readFileSync(path.join(repoRoot, 'scripts/harness2/locked-files.json'), 'utf8')).files as string[];
+    if (!locked.includes('scripts/harness2/w10-tuning-bounds.json')) return {status: 'FAIL', reason: 'bounds-not-locked', detail: 'scripts/harness2/w10-tuning-bounds.json is not in locked-files.json'};
+    try { validateBounds(bounds); } catch (e: any) { return {status: 'FAIL', reason: 'bounds-invalid', detail: String(e?.message ?? e).slice(0, 300)}; }
+    return {status: 'PASS', reason: 'locked', detail: `${bounds.version}, ${bounds.params.length} parameters, sha256 ${boundsSha.slice(0, 12)}`};
+  });
+  const build = await fixture(c, {plants: true});
+  if (o.dryRun) {
+    run.add({id: 'p9.cycles', title: `${P9_CYCLES} tuning cycles recorded (Tier F)`, bars: ['I5', 'H4'], ...PLAN(`≤ ${slots} slots × ${minutes} min on device 1 (≈ ${Math.round(slots * (minutes + 1) / 60 * 10) / 10} h with install and sign-in)`)});
+    run.add({id: 'p9.index', title: 'Intelligence Index per cycle with its 95% interval: no fall, a significant rise in ≥ 1 cycle', bars: ['I5'], ...PLAN(`index vs cycle 0 and vs the previous cycle; paired bootstrap over ${evalSeeds} index seeds`)});
+    run.add({id: 'p9.changes', title: '≥ 1 change adopted and ≥ 1 rejected', bars: ['H4'], ...PLAN('rejected changes become anti-patterns and are never proposed again; RL4 on a run is not part of this packet')});
+    run.add({id: 'p9.cards', title: 'every adopted and rejected change written as an owner card (OD-11)', bars: ['H4'], ...PLAN('tuning/cards/cycle<N>-<key>.json (awaiting-owner) and cycle<N>-<key>-rejected.json')});
+    run.add({id: 'p9.rollback', title: 'rollback drill: defaults restored, adopted version reapplied, out-of-bounds and unknown changes refused', bars: ['I5'], ...PLAN('tuning registry copy; the bounds file is never written')});
+    return;
+  }
+  if (!build?.apks.plants) return;
+  const {exploreOnce} = await import('./harness.ts');
+  const {runTuning, tuningMarkdown} = await import('../harness2/tuning-loop-v3.ts');
+  const {RANK_LEVELS} = await import('../../packages/worker/src/engines/flutter/explore-rank.ts');
+  const {extractFindings, scoreSuiteCD} = await import('../ta-bench/suite-cd.ts');
+  const m = JSON.parse(fs.readFileSync(path.join(repoRoot, 'scripts/ta-bench/manifest.json'), 'utf8')).suites.C;
+  const open = JSON.parse(fs.readFileSync(path.join(repoRoot, m.groundTruth), 'utf8'));
+  const outDir = path.join(run.dir, 'tuning');
+  const slotLog: Record<string, unknown>[] = [];
+  const valuesTag = (v: Record<string, number>) => crypto.createHash('sha256').update(JSON.stringify(Object.entries(v).sort())).digest('hex').slice(0, 8);
+  const report = await withBackend('all', b => withDevice(c, c.devices[0], h => runTuning({
+    cycles: P9_CYCLES, gateSeeds, evalSeeds, shapes: ['fixture'], tier: 'F', rejectedCards: true,
+    stack: 'w10 profile on the fixture (planted build, backend plants all), all five ranking levels, human mode (persona careful), the twelve X4 check families, Android driver on device 1',
+    note: `Tier F. Gate seeds 1..${gateSeeds} and index seeds 5001..${5000 + evalSeeds}: disjoint. Plants found = open plants matched by the frozen Suite C matcher at E0 (explorer findings carry no higher level); held-out plants are never read. Cost is 0 (no model calls).`,
+    runner: async (values, _shapes, seeds) => {
+      const out = [];
+      for (const seed of seeds) {
+        let r: any;
+        for (let attempt = 1; attempt <= 2 && !r; attempt++) {
+          await b.reset({plants: 'all'});
+          try {
+            r = await exploreOnce(h, exploreOpts(c, {apk: build.apks.plants, profile: 'w10', seed, maxMinutes: minutes, rankLevels: [...RANK_LEVELS], human: {mode: 'human', persona: 'careful'}, tuning: values,
+              outDir: path.join(run.dir, 'slots', `${valuesTag(values)}-seed-${seed}`)}));
+          } catch (e: any) {
+            slotLog.push({values, seed, attempt, error: String(e?.message ?? e).slice(0, 200)});
+            if (attempt === 2) throw e;
+          }
+        }
+        const score = scoreSuiteCD({open, findings: extractFindings({findings: r.findings}, `p9-${seed}`), suite: 'C', minLevel: 'E0'});
+        const row = {shape: 'fixture', seed, routes: r.tapRoutes.length, plantsFound: score.found, reachablePlants: score.plants, findings: score.scoredFindings, falseFindings: score.falseAlarms, simMs: r.ms};
+        slotLog.push({values, ...row, status: r.status, reward: r.reward?.total ?? null});
+        run.write('p9-slots.json', slotLog);
+        out.push(row);
+      }
+      return out;
+    },
+  }, outDir)));
+  run.write('tuning/tuning.json', report);
+  run.write('tuning/tuning.md', tuningMarkdown(report));
+  run.write('tuning/anti-patterns.json', report.antiPatterns);
+  await run.check('p9.cycles', `${P9_CYCLES} tuning cycles recorded (Tier F)`, ['I5', 'H4'], () => report.cycles.length === P9_CYCLES
+    ? {status: 'PASS', reason: 'recorded', detail: `${report.cycles.length} cycles, ${slotLog.filter(x => !('error' in x)).length} slots, wall ${(report.wallMs / 60_000).toFixed(0)} min`}
+    : {status: 'FAIL', reason: 'cycles-missing', detail: `${report.cycles.length} of ${P9_CYCLES}`});
+  await run.check('p9.index', 'Intelligence Index per cycle with its 95% interval: no fall, a significant rise in ≥ 1 cycle', ['I5'], () => {
+    const v = i5Verdict(report.cycles);
+    const detail = report.cycles.map(x => `cycle ${x.cycle}: vs previous ${x.index.vsPrevious.point.toFixed(3)} [${x.index.vsPrevious.lo.toFixed(3)}, ${x.index.vsPrevious.hi.toFixed(3)}], vs cycle 0 ${x.index.vsCycle0.point.toFixed(3)} [${x.index.vsCycle0.lo.toFixed(3)}, ${x.index.vsCycle0.hi.toFixed(3)}]`).join('; ');
+    return v.met ? {status: 'PASS', reason: 'i5-met', detail} : {status: 'FAIL', reason: v.fell.length ? 'index-fell' : 'no-significant-rise', detail: `${detail}${v.fell.length ? `; fell in cycle ${v.fell.join(', ')}` : ''}`};
+  });
+  await run.check('p9.changes', '≥ 1 change adopted and ≥ 1 rejected', ['H4'], () => {
+    const v = h4Verdict(report.cycles);
+    const detail = `${v.adopted} adopted, ${v.rejected} rejected; anti-patterns ${report.antiPatterns.join(', ') || 'none'}. RL4 on a run is not part of this packet.`;
+    return v.met ? {status: 'PASS', reason: 'h4-tuning-met', detail} : {status: 'FAIL', reason: v.adopted ? 'none-rejected' : 'none-adopted', detail};
+  });
+  await run.check('p9.cards', 'every adopted and rejected change written as an owner card (OD-11)', ['H4'], () => {
+    const cards = fs.existsSync(path.join(outDir, 'cards')) ? fs.readdirSync(path.join(outDir, 'cards')) : [];
+    const want = report.cycles.reduce((a, x) => a + (x.adopted ? 1 : 0) + x.proposals.filter(p => p.verdict === 'reject').length, 0);
+    return cards.length === want ? {status: 'PASS', reason: 'written', detail: `${cards.length} cards (${cards.filter(f => !f.endsWith('-rejected.json')).length} awaiting the owner)`}
+      : {status: 'FAIL', reason: 'cards-missing', detail: `${cards.length} cards for ${want} decisions`};
+  });
+  await run.check('p9.rollback', 'rollback drill: defaults restored, adopted version reapplied, out-of-bounds and unknown changes refused', ['I5'], () => {
+    const d = report.rollbackDrill;
+    const ok = d.restoredDefaults && d.reapplied && d.outOfBoundsRefused && d.unknownRefused && sha256File(boundsFile) === boundsSha;
+    return ok ? {status: 'PASS', reason: 'drill-passed', detail: `v${d.fromVersion} → v${d.toVersion} → reapplied; bounds file unchanged`} : {status: 'FAIL', reason: 'drill-failed', detail: JSON.stringify({...d, versions: undefined, boundsUnchanged: sha256File(boundsFile) === boundsSha})};
+  });
+}
+
+const BODIES: Record<Exclude<PacketName, 'preflight'>, (c: Ctx) => Promise<void>> = {P0, P1, P2, P3, P4, P5, P6, P7, P8, P9};
 
 /** Packets that need at least two devices or a device at all. */
-const NEEDS_DEVICE = new Set<PacketName>(['P0', 'P1', 'P2', 'P3', 'P5', 'P6', 'P8']);
+const NEEDS_DEVICE = new Set<PacketName>(['P0', 'P1', 'P2', 'P3', 'P5', 'P6', 'P8', 'P9']);
 
 export async function runPacket(run: PacketRun, packet: PacketName, o: PacketOptions): Promise<void> {
   const c: Ctx = {run, o, packet, sha: null, devices: []};
@@ -891,7 +1378,7 @@ export async function runPacket(run: PacketRun, packet: PacketName, o: PacketOpt
   if (packet === 'preflight') {
     const caps = c.caps!;
     run.add({id: 'caps.summary', title: 'code capabilities at this commit', status: 'PASS', reason: 'detected',
-      detail: `w10 plug-ins ${caps.w10Plugins.wired ? caps.w10Plugins.nonDefault.join('+') : 'not wired'}; scenario drivers ${caps.scenarioDrivers.join(',') || 'none'}; realism in loop ${caps.realismInLoop}; fixture project ${caps.fixtureProject ?? 'none'}; Suite C matcher ${caps.suiteCMatcher}; plain agent ${caps.plainAgentArm}; fixture scenarios ${caps.fixtureScenarios.filter(x => x.valid && x.routesInFixture).length}`});
+      detail: `w10 plug-ins ${caps.w10Plugins.wired ? caps.w10Plugins.nonDefault.join('+') : 'not wired'}; scenario drivers ${caps.scenarioDrivers.join(',') || 'none'}; realism in loop ${caps.realismInLoop} (${caps.realismProbe}); fixture project ${caps.fixtureProject ?? 'none'}; Suite C matcher ${caps.suiteCMatcher}; evidence ladder ${caps.evidenceLadder.real ? 'real (E0–E2 levelled, clean-room replay)' : 'not at this commit (all E0)'}; plain agent ${caps.plainAgentArm}; fixture scenarios ${caps.fixtureScenarios.filter(x => x.valid && x.routesInFixture).length}`});
     return;
   }
   if (!o.dryRun && !pre.ok && NEEDS_DEVICE.has(packet)) {

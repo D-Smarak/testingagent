@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
-import {mobileExploreInputSchema, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
+import {checkBuildIdentity, fixtureHttpLaneDecision, mobileExploreInputSchema, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {resolveDeviceProfile, type ResolvedDeviceProfile} from '../../android/device-profile.ts';
 import {jobPackage} from '../../android/policy.ts';
@@ -23,6 +23,8 @@ import {createExploreSession, runExploreLoop, type ExploreLoopResult, type Explo
 import {resolveExplorerProfile, resolvePlugins} from './explore-driver.ts';
 import {AndroidExploreDriver} from './explore-driver-android.ts';
 import {buildW10Plugins, type W10PluginSet} from './explore-w10.ts';
+import {resolveRealismConfig} from './explore-realism.ts';
+import {BridgeLifecycle, lifecycleTransportFor} from './bridge-lifecycle.ts';
 import type {ScreenSize} from './explore-graph.ts';
 import {m7ApplyDisplay, m7RestoreDisplay, type M7Display} from './explore-m7.ts';
 import {loadLiveApiCatalog} from './explore-oracles.ts';
@@ -99,10 +101,12 @@ async function resolveVerifiedApk(job: any, target: ReturnType<typeof flutterTar
   if (!apk || await apkPackage(apk, signal) !== pkg) throw Error('Local build identity or package does not match the job');
   const identity = JSON.parse(fs.readFileSync(under(buildRoot, path.join(path.dirname(apk), 'build-identity.json')), 'utf8'));
   const url = new URL(job.environment.config.origin);
-  if (identity.syntheticEnvironmentVerified !== true || identity.sha256 !== buildSha256 || identity.packageName !== pkg ||
-      identity.origin !== url.origin || await loopbackCertificate(url) !== identity.pinnedSha256) {
-    throw Error('Local APK identity or HTTPS certificate changed');
-  }
+  // W10: the fixture's loopback-HTTP lane (local environment, every flavor internal.testingagent.pilot, APK sha256
+  // still pinned); every other project keeps the loopback-HTTPS certificate pin unchanged.
+  const fixture = fixtureHttpLaneDecision({environmentKind: job.environment?.kind, origin: job.environment?.config?.origin, flavorPackages, packageName: pkg});
+  const check = checkBuildIdentity(identity, {buildSha256, packageName: pkg, origin: url.origin, fixtureLane: fixture.allowed,
+    liveCertificateSha256: fixture.allowed ? undefined : await loopbackCertificate(url)});
+  if (!check.ok) throw Error(fixture.allowed ? check.reason : 'Local APK identity or HTTPS certificate changed');
   return {apk, url, identity};
 }
 
@@ -248,11 +252,26 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
       ? await buildW10Plugins({driver, job, target, seed: input.seed, packageName: pkg, buildId: input.buildSha256})
       : undefined;
     const plugins = resolvePlugins(profile, driver, w10?.plugins ?? {});
+    // X6.4: realism cases in the loop (only when `explorer.realism` opts in on a non-baseline profile). The device
+    // context is fail-closed: anything not named `emulator-*` is a physical phone (no Home/app-switch, OD-12), the lane
+    // is the environment kind (the catalogue gate refuses non-synthetic lanes), backgrounding uses the bridge's in-app
+    // lifecycle signal, and no OS controls or lane-side network shaper are handed in (class C and D cases are skipped).
+    let realism: Parameters<typeof createExploreSession>[0]['realism'];
+    if (resolveRealismConfig(profile, cfg.realism, input.seed)) {
+      const bridge = await driver.ensureBridge(10_000).catch(() => undefined);
+      const lifecycle = bridge ? new BridgeLifecycle(lifecycleTransportFor(bridge)) : undefined;
+      realism = {
+        device: {physical: !isEmulator, platform: 'android', lane: String(job.environment?.kind ?? 'unknown')},
+        ...(lifecycle?.available ? {lifecycle: lifecycle.driverHook()} : {}),
+        env: bridge ? {display: {setDisplay: async (o) => Boolean(await bridge.setDisplayOverrides(o))}} : {},
+      };
+    }
     const s = createExploreSession({
       job, input, cfg, ctx, signal, profile, plugins, dir, deviceProfile, screen, runStartMs, deadline, maxSteps, maxMinutes, goals, creds,
       initialDisplayMode: m7Display.status === 'applied' ? m7Display.variant.replace(/^@/, '') : '1x-light',
       targetId: target.id,
       memStartMiB,
+      ...(realism ? {realism} : {}),
       resetForAuth: async () => {
         if (input.clearState) {
           await driver.clearPackage().catch(() => undefined);
@@ -271,7 +290,7 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
     const explorer = w10
       ? {...w10.info, rewardTotal: s.w10.rewardTotal, reward: s.w10.summary,
         use: {newCells: s.w10.newCells, checkFindings: s.w10.checkFindings, apiOps: s.w10.apiOps, novelShots: s.w10.novelShots, modelCalls: s.w10.modelCalls,
-          l1Hops: s.w10.l1Hops, l2Overrides: s.w10.l2Overrides, l3Inputs: s.w10.l3Inputs}}
+          l1Hops: s.w10.l1Hops, l2Overrides: s.w10.l2Overrides, l3Inputs: s.w10.l3Inputs}, realism: s.realismSummary()}
       : {profile};
     if (report.details) (report.details as Record<string, unknown>).explorer = explorer;
     if (w10) report.evidence.push(await logEvidence(dir, 'w10-explorer.json', JSON.stringify(explorer, null, 2)));

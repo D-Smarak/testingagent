@@ -17,7 +17,11 @@ export type FixtureBuild = {
   apks: {clean?: string; plants?: string; diagnostic?: string};
   sha256: {clean?: string; plants?: string; diagnostic?: string; iosSimulator?: string};
   iosApp?: string;
+  /** iOS simulator build without plants (P2/P6 iOS rows on the clean backend), copied out of the build folder. */
+  iosAppClean?: string;
 };
+
+export type FixtureBuildOptions = {ios: boolean; plants: boolean; diagnostic?: boolean; iosClean?: boolean; reuse?: boolean};
 
 const FIXTURE_FILES = ['lib', 'test', 'tool', 'pubspec.yaml', 'analysis_options.yaml', 'bootstrap.sh'];
 
@@ -44,7 +48,7 @@ const dartDefines = (plants?: string) => [`--dart-define=TA_BENCH_API=http://127
  * Build everything the device packets need. Any compiler failure ends the step with BLOCKED and the compiler output
  * saved under `logs/` (the fixture was written without a Flutter SDK; small fixes are expected and easy to report).
  */
-export async function buildFixture(run: PacketRun, sha: string, opts: {ios: boolean; plants: boolean; diagnostic?: boolean; reuse?: boolean}): Promise<FixtureBuild | undefined> {
+export async function buildFixture(run: PacketRun, sha: string, opts: FixtureBuildOptions): Promise<FixtureBuild | undefined> {
   if (opts.reuse) {
     const cached = cachedBuild(sha, opts);
     if (cached) {
@@ -91,6 +95,20 @@ export async function buildFixture(run: PacketRun, sha: string, opts: {ios: bool
     out.apks.diagnostic = keep('diagnostic');
     out.sha256.diagnostic = sha256File(out.apks.diagnostic);
   }
+  // The clean iOS build first: the planted one below stays in the build folder (`iosApp`), the clean one is copied out.
+  if (opts.iosClean) {
+    if (process.platform !== 'darwin') {
+      run.add({id: 'fixture.ios-sim-clean', title: 'iOS simulator build, clean', status: 'SKIP', reason: 'not-macos'});
+    } else if (await step('ios-sim-clean', 'iOS simulator build (debug, clean reference)', ['build', 'ios', '--simulator', '--debug', ...dartDefines()])) {
+      const app = path.join(appDir, 'build/ios/iphonesimulator/Runner.app');
+      if (fs.existsSync(app)) {
+        const dest = path.join(workDir, 'pilot-clean-sim.app');
+        fs.rmSync(dest, {recursive: true, force: true});
+        fs.cpSync(app, dest, {recursive: true});
+        out.iosAppClean = dest;
+      }
+    }
+  }
   if (opts.ios) {
     if (process.platform !== 'darwin') {
       run.add({id: 'fixture.ios-sim', title: 'iOS simulator build', status: 'SKIP', reason: 'not-macos'});
@@ -99,19 +117,20 @@ export async function buildFixture(run: PacketRun, sha: string, opts: {ios: bool
       if (fs.existsSync(app)) out.iosApp = app;
     }
   }
-  run.write('fixture-build.json', {sha, sha256: out.sha256, ios: !!out.iosApp});
+  run.write('fixture-build.json', {sha, sha256: out.sha256, ios: !!out.iosApp, iosClean: !!out.iosAppClean});
   fs.writeFileSync(path.join(workDir, 'fixture-build.json'), JSON.stringify({sha, ...out}, null, 2));
   return out;
 }
 
 /** A build of the same commit made by an earlier packet run (APK hashes re-verified). */
-export function cachedBuild(sha: string, opts: {ios: boolean; plants: boolean; diagnostic?: boolean}): FixtureBuild | undefined {
+export function cachedBuild(sha: string, opts: Omit<FixtureBuildOptions, 'reuse'>): FixtureBuild | undefined {
   try {
     const rec = JSON.parse(fs.readFileSync(path.join(fixtureWorkDir(sha), 'fixture-build.json'), 'utf8')) as FixtureBuild & {sha: string};
     if (rec.sha !== sha || !rec.apks.clean || sha256File(rec.apks.clean) !== rec.sha256.clean) return undefined;
     if (opts.plants && (!rec.apks.plants || sha256File(rec.apks.plants) !== rec.sha256.plants)) return undefined;
     if (opts.diagnostic && (!rec.apks.diagnostic || sha256File(rec.apks.diagnostic) !== rec.sha256.diagnostic)) return undefined;
     if (opts.ios && process.platform === 'darwin' && !(rec.iosApp && fs.existsSync(rec.iosApp))) return undefined;
+    if (opts.iosClean && process.platform === 'darwin' && !(rec.iosAppClean && fs.existsSync(rec.iosAppClean))) return undefined;
     return rec;
   } catch {
     return undefined;
