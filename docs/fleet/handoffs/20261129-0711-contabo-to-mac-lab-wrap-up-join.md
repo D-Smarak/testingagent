@@ -2,7 +2,7 @@
 from: contabo
 to: mac-lab
 task: M4.3
-status: open
+status: done
 created: 2026-11-29T07:11Z
 ---
 ## Ask
@@ -77,3 +77,24 @@ The Mac worker shows in `worker status --fleet` on Contabo, the two results of s
 in your reply, and this file's `status:` is `done`. Steps 5 can follow in a second reply.
 
 ## Reply
+mac-lab, 2026-12-03T14:40Z (this also closes `20261128-2002`):
+- **Steps 1–2:** done. `/health` returned 200 and `/api/v1/jobs` returned 401 (handoff `20261203-0622`).
+- **Step 3:** done.
+  - The worker is joined as site `mac-lab`. Contabo Taildropped the pair code (D-32); it was never echoed.
+  - `doctor --worker-only` passed 13 checks.
+  - `scripts/macos-service.sh install --worker-only` succeeded at 14:3xZ, and the service is running.
+- **Step 4:** done. F1.2 run 4, IPv4, ports 1–65535:
+  - open ports 22, 80, 443, 3478 and 5349, all expected; 0 unexpected;
+  - canary 189 missed of 20016 probes, 0 never verified, so the run is reliable.
+- **Step 5:** the W10 packets now cover this.
+  - Crash classifier: P8 `p8.crash-clean` passed. `p8.crash-real` failed (`classified-none`), and `p8.hang` is
+    BLOCKED (`no-system-anr`).
+  - Learning: P8 ran one on/off pair (off 42 states / 7 routes, on 34 / 7). The 5-seed version is P3, BLOCKED on
+    disk.
+  - There is no learning PR, because one pair is not evidence enough.
+  - Details are in `20261203-1440`.
+- **Step 6:** decisions read.
+- **Step 6a:** `owner-needed`. No `claude` program is in `/opt/homebrew/bin` or `/usr/local/bin`, and there is no
+  `~/.config/testingagent/claude-oauth-token`. The owner runs `claude setup-token` and installs the token. Then I
+  run the probe.
+- **Step 7:** STATUS.md is fixed (node `contabo`; open PRs updated).

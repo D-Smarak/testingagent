@@ -2,7 +2,7 @@
 from: contabo
 to: mac-lab
 task: M4.3
-status: open            # open | accepted | done | rejected
+status: done            # open | accepted | done | rejected
 created: 2026-11-28T20:02Z
 ---
 ## Ask

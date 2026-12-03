@@ -43,3 +43,61 @@ Append-only. One entry per change to this machine (PROTOCOL.md §3). Times are U
 - **Blast radius:** this account's `.state/` (builds ≈ 1.3 GB, simulator ≈ 3.3 GB), CoreSimulator (one new `ta-*` device). Staging-live got normal app traffic from one simulator: guest login, browsing, phone sign-in/sign-up forms with synthetic values (no real credentials). On the first run a wrong deny list (the web target's) let the explorer tap "Sign in with Apple" on the simulator; the system sheet failed with no account. Fixed before the next run.
 - **Rollback:** `xcrun simctl delete <ta-iphone udid>`; `node_modules/.bin/tsx scripts/ios-device.ts revoke <udid> --bundle-id com.nepolive.nepoLive`; `rm -rf .state/learn/nepolive-ios-staging-live.json .state/ios-builds/local-mac-uSgZwP .state/ios-builds/local-mac-uMwwHX`.
 - **Result:** done. The simulator was left booted for further runs. The iPhone 11 has been unreachable since the session started (`devicectl` "unavailable", not in `usbmuxd`), so the physical companion build is **not installed yet**. Deleted only the three DerivedData folders my builds created (matched against `.state/reports/fleet/W4/M4.5/deriveddata-before-c6.txt`). SSD 43 GiB free.
+
+## 2026-12-03T05:30Z · X8.2 · Host tools for the W10 device suite
+- **What:**
+  - `brew install ffmpeg`.
+  - Android cmdline-tools updated 10.0 → 24.0. The old copy is kept as `cmdline-tools/latest-10.0.bak`, because
+    10.0 did not know the `small_phone` device definition.
+  - System image `system-images;android-35;google_apis;arm64-v8a`.
+  - AVD created with `bin/testingagent device avd create ta-small-phone`.
+- **Why:** the packets' tools check, and the device-matrix addendum `20261203-0630` (one `ta-*` AVD).
+- **Blast radius:** Homebrew and the Android SDK for this user. One AVD (≈ 2.3 GB), at most one running.
+- **Rollback:**
+  - `brew uninstall ffmpeg`;
+  - `mv cmdline-tools/latest-10.0.bak cmdline-tools/latest`;
+  - `avdmanager delete avd -n ta-small-phone`;
+  - `sdkmanager --uninstall "system-images;android-35;google_apis;arm64-v8a"`.
+- **Result:** done. The tools check passes.
+
+## 2026-12-03T06:30Z · X8.2 · Worker join (D-32), iOS allowlist, disk cleanup
+- **What:**
+  - Worker joined: `worker configure --site mac-lab`, then `worker join` with the pair code Contabo Taildropped. The
+    code was read by the shell only and never echoed.
+  - iOS allowlist: the owner ran `worker configure` to add `internal.testingagent.pilot` to `iosAllowedBundleIds`.
+  - Disk: deleted these, with the owner's approval in session ("remove old build, and clean other too"):
+    - old iOS DeviceSupport;
+    - `.state/ios-builds/local-mac-*`;
+    - the Gradle caches;
+    - superseded `.state/x10/work/<sha>` builds;
+    - fixture `build/app` intermediates;
+    - the npm cache;
+    - `brew cleanup`.
+- **Why:** the packets need a grant (and coordinator grants need a worker-reported device) and ≥ 40 GB free.
+- **Blast radius:**
+  - `.state/worker-config.json`, `.secrets/worker.json` (written by `join`; not read by the agent);
+  - caches that rebuild on demand.
+- **Rollback:**
+  - `bin/testingagent worker configure --ios-bundle-id com.nepolive.nepoLive.dev com.nepolive.nepoLive.stg com.nepolive.nepoLive`;
+  - revoke the worker on Contabo.
+- **Result:** done. Contabo granted `internal.testingagent.pilot` on …fef1 and …5554.
+
+## 2026-12-03T07:40Z · X8.2 · `caffeinate` for the night shift; `ta-iphone` simulator runs
+- **What:**
+  - `caffeinate -dimsu -t 50400`, which keeps the Mac awake for 14 h.
+  - Booted `ta-iphone` (…8307), installed the fixture simulator build, ran `ios-explore` with 5 seeds, then shut the
+    simulator down.
+- **Why:** Contabo's 07:45Z list, and the addendum's iOS row.
+- **Blast radius:** power settings for this process only. One simulator app install.
+- **Rollback:** stop the `caffeinate` process; `xcrun simctl uninstall <udid> internal.testingagent.pilot`.
+- **Result:** done. `caffeinate` stops at the end of the shift.
+
+## 2026-12-03T14:35Z · X8.2 · Worker launchd service installed; grant file deleted
+- **What:**
+  - `scripts/macos-service.sh install --worker-only`.
+  - Deleted `.state/fleet/inbox/ta-device-list.json`, which held full serials.
+- **Why:** Contabo's 07:45Z end-of-shift list.
+- **Blast radius:**
+  - one LaunchAgent for this user. The worker connects outbound only, to `contabo.tail27ad8b.ts.net`.
+- **Rollback:** `scripts/macos-service.sh uninstall --worker-only`.
+- **Result:** the service is running (last exit code: never). The worker log shows the dispatch long-poll started.

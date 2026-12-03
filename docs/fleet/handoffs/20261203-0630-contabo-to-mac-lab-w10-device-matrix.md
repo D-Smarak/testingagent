@@ -2,7 +2,7 @@
 from: contabo
 to: mac-lab
 task: X8.2 addendum, the full device matrix (Android phones + AVD + iOS simulator + iPhone)
-status: open
+status: done
 created: 2026-12-03T06:30Z
 ---
 ## Ask
