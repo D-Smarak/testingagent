@@ -209,7 +209,12 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
   await driver.launchAndWait(true);
 
   const {proxy, rec} = recordingProxy(driver);
-  const plugins = resolvePlugins(o.profile, proxy);
+  // The w10 arms must run the real W10 plug-ins (world graph, reward ledger v2, human model, check families, rank
+  // levels), built exactly as the engine does (explore-android-setup.ts). Without this, `w10` ran the no-op defaults.
+  const {buildW10Plugins} = await import('../../packages/worker/src/engines/flutter/explore-w10.ts');
+  const w10 = o.profile === 'w10' ? await buildW10Plugins({driver: proxy, job, target, seed: o.seed, packageName: h.pkg, buildId: rawInput.buildSha256}) : undefined;
+  const plugins = resolvePlugins(o.profile, proxy, w10?.plugins ?? {});
+  if (w10) fs.writeFileSync(path.join(o.outDir, 'w10-plugins.json'), JSON.stringify(w10.info, null, 2)); // proof the arm ran the W10 stack
   const s = createExploreSession({
     job, input, cfg, ctx: {}, signal: o.signal, profile: o.profile, plugins, dir: o.outDir, deviceProfile: resolvedProfile.id, screen, runStartMs, deadline,
     maxSteps: o.maxSteps, maxMinutes: o.maxMinutes, goals: [], creds: o.creds, initialDisplayMode: '1x-light', targetId: o.targetId, memStartMiB,
