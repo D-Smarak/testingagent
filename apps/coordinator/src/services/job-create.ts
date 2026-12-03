@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
-import {ENGINE_POLICY, knowledgePromptBlock, investigationInputSchema, investigationPlan, jobSchema, laneOf, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, knowledgePromptBlock, investigationInputSchema, investigationPlan, jobSchema, laneOf, planScenarioJob, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
 import {audit} from './audit.ts';
 import {assertDevicePackage, isDeviceEngine, jobPackage} from './devices.ts';
+import {declaredLeasesSchema} from './leases.ts';
 import {decideJob, resolveEnvironment} from './policy.ts';
 import {bindSecrets, resolveSecretInput} from './session-secrets.ts';
 
@@ -35,10 +36,20 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
     job.targetId = targets[0].id;
     job.maxAttempts = 1;
   }
+  // W10 X5.2: a multi-device scenario binds every role once; its accounts become exclusive account leases, taken with
+  // its devices in one sorted all-or-nothing acquisition at lease time.
+  let scenarioDevices: string[] = [];
+  if (job.engine === 'mobile-scenario') {
+    const plan = planScenarioJob(job.input, job.deviceId, env.name);
+    scenarioDevices = plan.deviceIds.filter(id => id !== job.deviceId);
+    const declared = declaredLeasesSchema.parse([...(plan.input.resourceLeases ?? []).filter(l => !plan.accountLeases.some(a => a.name === l.name)), ...plan.accountLeases]);
+    job.input = {...(job.input as any), resourceLeases: declared};
+  }
   let packageName: string | undefined;
   if (isDeviceEngine(job.engine)) {
     try {
       packageName = await assertDevicePackage(db, job.deviceId, jobPackage(job.engine, job.packageName, project.config));
+      for (const id of scenarioDevices) await assertDevicePackage(db, id, packageName);
       // Physical Android devices have full parity for android-profile; only reject non-ta-* emulators.
       if (job.engine === 'android-profile' && (await db.query(
         "SELECT id FROM devices WHERE id=$1 AND kind='emulator' AND COALESCE(avd_name, '') NOT LIKE 'ta-%'", [job.deviceId])).rowCount)

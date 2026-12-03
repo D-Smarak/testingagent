@@ -1,0 +1,271 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "fake-social-follow-gift",
+  "title": "Fake social: A follows B and sends a gift",
+  "feature": "profile-wallet-settings",
+  "source": "fixture",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [],
+  "roles": [
+    {
+      "id": "alice",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "bob",
+      "platform": "android",
+      "account": "userB"
+    }
+  ],
+  "steps": {
+    "alice": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/profile/userA"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "a-following-before",
+        "pattern": "Following: (\\d+)"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/wallet"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "a-balance-before",
+        "pattern": "Balance: (\\d+)"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/profile/userB"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "b-followers-before",
+        "pattern": "Followers: (\\d+)"
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Follow"
+          }
+        },
+        "id": "a-follow"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send gift"
+          }
+        },
+        "id": "a-gift"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Gift sent"
+        },
+        "timeoutMs": 10000
+      },
+      {
+        "kind": "captureUi",
+        "name": "b-followers-after",
+        "pattern": "Followers: (\\d+)"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/profile/userA"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "a-following-after",
+        "pattern": "Following: (\\d+)"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/wallet"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "a-balance-after",
+        "pattern": "Balance: (\\d+)"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ],
+    "bob": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/wallet"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "b-balance-before",
+        "pattern": "Balance: (\\d+)"
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "alice",
+          "step": "a-gift"
+        },
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Balance: 100",
+          "route": "/wallet",
+          "absent": true
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "captureUi",
+        "name": "b-balance-after",
+        "pattern": "Balance: (\\d+)"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [
+      {
+        "id": "bob-credited",
+        "after": {
+          "role": "alice",
+          "step": "a-gift"
+        },
+        "observer": "bob",
+        "sees": {
+          "text": "Balance: 110",
+          "route": "/wallet"
+        },
+        "withinMs": 10000
+      }
+    ],
+    "backend": [
+      {
+        "id": "backend-follower",
+        "after": {
+          "role": "alice",
+          "step": "a-follow"
+        },
+        "probe": "profile",
+        "params": {
+          "user": "userB"
+        },
+        "path": "followers",
+        "expect": {
+          "deltaFrom": "b-followers-before",
+          "delta": 1
+        },
+        "withinMs": 5000
+      }
+    ]
+  },
+  "checks": [
+    {
+      "kind": "conservation",
+      "id": "followers-plus-one",
+      "terms": [
+        {
+          "before": "b-followers-before",
+          "after": "b-followers-after"
+        }
+      ],
+      "expectedSum": 1
+    },
+    {
+      "kind": "conservation",
+      "id": "following-plus-one",
+      "terms": [
+        {
+          "before": "a-following-before",
+          "after": "a-following-after"
+        }
+      ],
+      "expectedSum": 1
+    },
+    {
+      "kind": "conservation",
+      "id": "gift-conserved",
+      "terms": [
+        {
+          "before": "a-balance-before",
+          "after": "a-balance-after"
+        },
+        {
+          "before": "b-balance-before",
+          "after": "b-balance-after"
+        }
+      ],
+      "expectedSum": 0
+    },
+    {
+      "kind": "conservation",
+      "id": "gift-price",
+      "terms": [
+        {
+          "before": "a-balance-before",
+          "after": "a-balance-after"
+        }
+      ],
+      "expectedSum": -10
+    },
+    {
+      "kind": "nonNegative",
+      "id": "balances-non-negative",
+      "pattern": "Balance: (-?\\d+)",
+      "captures": [
+        "a-balance-after",
+        "b-balance-after"
+      ]
+    }
+  ]
+}

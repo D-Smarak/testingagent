@@ -18,6 +18,7 @@ This is the plan every agent follows. It says **what** happens, **in which order
 | G7 Live triage | open | | |
 | G8 Load | open | | |
 | G9 Hardening | open | | |
+| G10 Exploration intelligence (W10) | open | | Two finish lines: G10-code (simulator + fixture bars, `contabo`) and G10 (plus device bars, `mac-lab` proof packets). Scorecard: `W10_SCORECARD.md`. D-31. |
 
 The **current wave** is the lowest wave whose gate is still open. A site may start a task from a later wave
 when every dependency of that task is met; it must not skip a gate the task depends on.
@@ -85,7 +86,7 @@ flowchart TB
 ## Task ID prefixes
 
 `O` owner · `F` fedora-lab · `K` contabo · `M` mac-lab · `T` gcp-obs (telemetry) · `C` core code (built by `fedora-lab`
-unless noted). Task IDs never change once merged; a dropped task is marked "dropped" with a reason.
+unless noted) · `X` W10 exploration intelligence (built by `contabo`, D-31). Task IDs never change once merged; a dropped task is marked "dropped" with a reason.
 
 **Lead handover (D-23, 2026-11-28).** `contabo` is the lead. Every task below that names `fedora-lab` and is not
 done belongs to `contabo` now; the IDs keep their `F` and `C` prefixes. Done by `fedora-lab` before the handover:
@@ -240,6 +241,30 @@ payloads sent to any model other than DeepSeek.
 | F9.2 | fedora-lab | Retire `docs/COLLAB.md` (M6/M7 coordination is over) and fold `docs/PHASE2.md` into this workflow. |
 
 **G9 passes when** each task has evidence.
+
+---
+
+## W10 — Exploration intelligence (D-31)
+
+Plan: `sites/fedora-lab/W10_EXPLORATION_INTELLIGENCE.md` (tasks X0.1–X8.3, appendices A–G). Scorecard, one row per
+G10 bar: `W10_SCORECARD.md`. Built by `contabo` with subagents (D-25) in one continuous run; checkpoint PRs with the
+scorecard replace the review stop after each milestone, for this wave only. Device bars are run by the site that
+has the devices (`mac-lab`) as one-command proof packets (`scripts/x10/packet.ts`).
+
+| Track | Tasks | Site |
+|---|---|---|
+| X0 Foundations | scorecard and frozen `m9-baseline` arm; false-signal fixes; `ExploreDriver` seams; split of `explore.ts`; experiment statistics | contabo |
+| X1 Measurement | `ta-gym` simulator; fixture app and backend with sealed plants; headless runner; league table | contabo (fixture build/run: mac-lab while Contabo has no Flutter SDK) |
+| X2 Routes | world graph across runs; return by recipe; route unlockers; campaign engine; throughput | contabo |
+| X3 Reward | reward ledger v2; missing signals; ranking levels L0–L4; hypotheses; Intelligence Index | contabo |
+| X4 Bugs | evidence ladder and rank score; twelve check families; release parity | contabo |
+| X5 Multi-device | scenario contract; `mobile-scenario` engine and N-device lease; cross-device checks; NepoLive scenarios | contabo |
+| X6 Human | human input on every driver; human model v1; realism catalogue; recorder; realism levels | contabo |
+| X7 Tuning | tuning loop v3; parameter registry; dashboard and digest | contabo |
+| X8 Close-out | proof packets P0–P8; device runs; docs and release tag | contabo, mac-lab |
+
+**G10 passes when** every bar in `W10_SCORECARD.md` is `met` with evidence, or the owner has changed it. Only the
+owner changes a bar.
 
 ---
 

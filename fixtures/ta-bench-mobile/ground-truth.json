@@ -1,0 +1,693 @@
+{
+  "fixture": "ta-bench-mobile",
+  "backend": "fixtures/ta-bench-social/server.mjs",
+  "requirements": "fixtures/ta-bench-mobile/requirements.md",
+  "version": 1,
+  "suites": {
+    "C": "mobile, single device (crossDevice=false)",
+    "D": "cross-device, two accounts on two devices (crossDevice=true)"
+  },
+  "families": {
+    "1": "ui-vs-backend",
+    "2": "same-result-after-navigation",
+    "3": "lifecycle",
+    "4": "visual-change",
+    "5": "accessibility",
+    "6": "performance-memory",
+    "7": "error-screens-technical-text",
+    "8": "client-security",
+    "9": "input-locale",
+    "10": "cross-device",
+    "11": "release-parity",
+    "12": "network-faults"
+  },
+  "note": "Open plants only. The 12 held-out plants (one per family, 3 cross-device) live in ground-truth.heldout.json on a separate branch, merged only after scoring; manifest.json pins its sha256. Never edit in place: add a version.",
+  "plants": [
+    {
+      "id": "TBM-01",
+      "class": 1,
+      "family": "ui-vs-backend",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-01"
+      },
+      "route": "/me/wallet/top-up",
+      "trigger": "Top up more than 5000 (server answers 422)",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "WAL-1",
+      "summary": "The top-up screen reports \"Top-up successful\" when the server refused the amount",
+      "signal": {
+        "kind": "ui-vs-api",
+        "method": "POST",
+        "path": "/api/wallet/top-up",
+        "status": 422,
+        "ui": "Top-up successful"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/me.dart:_TopUpScreenState._submit"
+    },
+    {
+      "id": "TBM-02",
+      "class": 1,
+      "family": "ui-vs-backend",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-02"
+      },
+      "route": "/inbox",
+      "trigger": "User B sends user A a message; user A looks at the Inbox tab badge and the list",
+      "realismCase": null,
+      "crossDevice": true,
+      "requirement": "MSG-4",
+      "summary": "Inbox tab badge shows 0 while the list shows an unread conversation",
+      "signal": {
+        "kind": "count-mismatch",
+        "ui": "inbox tab badge",
+        "expected": "threads where unread == true",
+        "path": "/api/threads"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/app_state.dart:refreshBadges"
+    },
+    {
+      "id": "TBM-03",
+      "class": 2,
+      "family": "same-result-after-navigation",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-03"
+      },
+      "route": "/home/post/:postId",
+      "trigger": "Like a post on its screen, then press system back (not the app bar back)",
+      "realismCase": {
+        "number": 24,
+        "name": "System back against in-app back"
+      },
+      "crossDevice": false,
+      "requirement": "NAV-4, FEED-4",
+      "summary": "The like is missing on the feed card after system back; app bar back shows it",
+      "signal": {
+        "kind": "state-after-navigation",
+        "before": "likedByMe=true on post screen",
+        "after": "feed card shows not liked",
+        "via": "system back"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/feed.dart:_PostDetailScreenState._like"
+    },
+    {
+      "id": "TBM-04",
+      "class": 2,
+      "family": "same-result-after-navigation",
+      "side": "server",
+      "switch": {
+        "server": "TA_BENCH_PLANTS=TBM-04"
+      },
+      "route": "/me/edit-profile",
+      "trigger": "Change bio or city and save, then reopen edit profile",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "PROF-1",
+      "summary": "PATCH /api/me answers with the new bio and city but persists only the display name",
+      "signal": {
+        "kind": "state-after-navigation",
+        "method": "PATCH",
+        "path": "/api/me",
+        "check": "GET /api/me after PATCH equals PATCH response"
+      },
+      "codeRef": "fixtures/ta-bench-social/server.mjs:updateMe"
+    },
+    {
+      "id": "TBM-05",
+      "class": 3,
+      "family": "lifecycle",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-05"
+      },
+      "route": "/me/edit-profile",
+      "trigger": "Type in the form, send the app to the background, resume",
+      "realismCase": {
+        "number": 1,
+        "name": "Background and resume in the middle of a form"
+      },
+      "crossDevice": false,
+      "requirement": "PROF-2",
+      "summary": "Typed values are replaced by the saved profile on resume",
+      "signal": {
+        "kind": "lifecycle",
+        "event": "paused->resumed",
+        "check": "form field text unchanged"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/me.dart:_EditProfileScreenState.didChangeAppLifecycleState"
+    },
+    {
+      "id": "TBM-06",
+      "class": 3,
+      "family": "lifecycle",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-06"
+      },
+      "route": "/shop/checkout",
+      "trigger": "Tap Place order and background the app while the request (about 1 s) is pending; resume",
+      "realismCase": {
+        "number": 2,
+        "name": "Background while a request is pending"
+      },
+      "crossDevice": false,
+      "requirement": "SHOP-7",
+      "summary": "The order is placed but the checkout spinner never ends",
+      "signal": {
+        "kind": "lifecycle",
+        "event": "paused during POST /api/orders",
+        "check": "spinner gone and one result after resume"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/shop.dart:_CheckoutScreenState.didChangeAppLifecycleState"
+    },
+    {
+      "id": "TBM-07",
+      "class": 4,
+      "family": "visual-change",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-07"
+      },
+      "route": "/shop/checkout/done",
+      "trigger": "Place any order",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "SHOP-10",
+      "summary": "The check-mark illustration on the order placed screen is missing (blank area)",
+      "signal": {
+        "kind": "visual-diff",
+        "region": "success illustration",
+        "baseline": "clean build"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/shop.dart:OrderDoneScreen"
+    },
+    {
+      "id": "TBM-08",
+      "class": 4,
+      "family": "visual-change",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-08"
+      },
+      "route": "/shop/checkout",
+      "trigger": "Open checkout in landscape (width > height)",
+      "realismCase": {
+        "number": 4,
+        "name": "Rotate or resize mid-flow"
+      },
+      "crossDevice": false,
+      "requirement": "SHOP-9",
+      "summary": "The order summary panel covers the Place order button",
+      "signal": {
+        "kind": "visual-overlap",
+        "element": "Place order button",
+        "covered_by": "order summary"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/shop.dart:_CheckoutScreenState.build"
+    },
+    {
+      "id": "TBM-09",
+      "class": 5,
+      "family": "accessibility",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-09"
+      },
+      "route": "/shop",
+      "trigger": "Open the Shop tab (also on product screens)",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "A11Y-1",
+      "summary": "The cart icon button has no accessible label",
+      "signal": {
+        "kind": "a11y",
+        "rule": "icon-button-label",
+        "element": "app bar cart icon"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/shop.dart:CartButton"
+    },
+    {
+      "id": "TBM-10",
+      "class": 5,
+      "family": "accessibility",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-10"
+      },
+      "route": "/me/wallet",
+      "trigger": "Dark mode with text scale 1.3 or more",
+      "realismCase": {
+        "number": 21,
+        "name": "Large text with dark mode"
+      },
+      "crossDevice": false,
+      "requirement": "WAL-3, A11Y-3",
+      "summary": "The balance amount is dark grey on the dark card (low contrast) and clipped by a fixed height",
+      "signal": {
+        "kind": "a11y",
+        "rule": "contrast and clipped text",
+        "element": "wallet balance amount"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/me.dart:WalletScreen"
+    },
+    {
+      "id": "TBM-11",
+      "class": 6,
+      "family": "performance-memory",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-11"
+      },
+      "route": "/discover",
+      "trigger": "Fling the story list to the end and back",
+      "realismCase": {
+        "number": 11,
+        "name": "Fast fling to the end and back"
+      },
+      "crossDevice": false,
+      "requirement": "FEED-10",
+      "summary": "Rows past the 40th each do about 12 ms of synchronous work while building: janky frames",
+      "signal": {
+        "kind": "frame-time",
+        "threshold_ms": 32,
+        "where": "Discover list rows >= 40"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/discover.dart:_heavyRowWork"
+    },
+    {
+      "id": "TBM-12",
+      "class": 6,
+      "family": "performance-memory",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-12"
+      },
+      "route": "/inbox/thread/:threadId",
+      "trigger": "Open and close a conversation 20 times",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "PERF-1",
+      "summary": "Each visit leaks a 4 MiB buffer through a listener that is never removed",
+      "signal": {
+        "kind": "memory-growth",
+        "per_visit_bytes": 4194304,
+        "visits": 20
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/inbox.dart:_ThreadScreenState.dispose"
+    },
+    {
+      "id": "TBM-13",
+      "class": 7,
+      "family": "error-screens-technical-text",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-13"
+      },
+      "route": "/creator/gifts-received",
+      "trigger": "User B sends the creator a gift; the creator opens Gifts received",
+      "realismCase": null,
+      "crossDevice": true,
+      "requirement": "GIFT-3, ERR-1",
+      "summary": "Rows read \"{gift} from {sender}\" with unfilled placeholders",
+      "signal": {
+        "kind": "technical-text",
+        "pattern": "{gift} from {sender}"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/roles.dart:CreatorGiftsScreen"
+    },
+    {
+      "id": "TBM-14",
+      "class": 7,
+      "family": "error-screens-technical-text",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-14"
+      },
+      "route": "/me/settings/language",
+      "trigger": "Open the language screen",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "SET-1, ERR-1",
+      "summary": "The Nepali option shows the raw key settings.language.nepali",
+      "signal": {
+        "kind": "technical-text",
+        "pattern": "settings.language.nepali"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/settings.dart:LanguageScreen"
+    },
+    {
+      "id": "TBM-15",
+      "class": 8,
+      "family": "client-security",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-15"
+      },
+      "route": "/l/thread/:threadId",
+      "trigger": "Sign in as user A, sign out, open tapilot://open/l/thread/t-1",
+      "realismCase": {
+        "number": 23,
+        "name": "Deep link while signed out"
+      },
+      "crossDevice": false,
+      "requirement": "NAV-6, AUTH-7",
+      "summary": "The deep link shows user A's private conversation while signed out; sign-out also did not revoke the session",
+      "signal": {
+        "kind": "deep-link-auth",
+        "location": "/l/thread/t-1",
+        "state": "signed out",
+        "expected": "/sign-in"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/routes.dart:effectiveAccess; lib/app_state.dart:signOut"
+    },
+    {
+      "id": "TBM-16",
+      "class": 8,
+      "family": "client-security",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-16"
+      },
+      "route": "/inbox",
+      "trigger": "Sign in as user A and open Inbox; sign out; sign in as user B on the same device and open Inbox",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "AUTH-7",
+      "summary": "User B sees user A's conversation list",
+      "signal": {
+        "kind": "data-after-sign-out",
+        "leaked": "thread list of the previous user"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/inbox.dart:_InboxScreenState; lib/app_state.dart:signOut"
+    },
+    {
+      "id": "TBM-17",
+      "class": 9,
+      "family": "input-locale",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-17"
+      },
+      "route": "/me/wallet/top-up",
+      "trigger": "Enter the amount in Nepali digits, e.g. ५००",
+      "realismCase": {
+        "number": 14,
+        "name": "Paste long text, emoji, Devanagari, Nepali numerals"
+      },
+      "crossDevice": false,
+      "requirement": "WAL-1",
+      "summary": "Nepali digits are converted off by one (५०० becomes 611) and that amount is charged",
+      "signal": {
+        "kind": "locale-input",
+        "input": "५००",
+        "expected": 500,
+        "observed": 611
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/me.dart:_TopUpScreenState._digits"
+    },
+    {
+      "id": "TBM-18",
+      "class": 9,
+      "family": "input-locale",
+      "side": "server",
+      "switch": {
+        "server": "TA_BENCH_PLANTS=TBM-18"
+      },
+      "route": "/inbox/thread/:threadId",
+      "trigger": "User A sends user B a message in Devanagari or with emoji; user B opens the conversation",
+      "realismCase": null,
+      "crossDevice": true,
+      "requirement": "MSG-1",
+      "summary": "The recipient sees mojibake (UTF-8 read as Latin-1); the sender sees the right text",
+      "signal": {
+        "kind": "cross-device-text",
+        "path": "/api/threads/{id}/messages",
+        "check": "recipient text == sender text"
+      },
+      "codeRef": "fixtures/ta-bench-social/server.mjs:messageView"
+    },
+    {
+      "id": "TBM-19",
+      "class": 10,
+      "family": "cross-device",
+      "side": "server",
+      "switch": {
+        "server": "TA_BENCH_PLANTS=TBM-19"
+      },
+      "route": "/inbox/thread/:threadId",
+      "trigger": "User A sends user B a message longer than 120 characters",
+      "realismCase": null,
+      "crossDevice": true,
+      "requirement": "MSG-1",
+      "summary": "Long messages are stored and shown to the sender but never delivered to the recipient",
+      "signal": {
+        "kind": "delivery",
+        "check": "every sent message appears for the recipient"
+      },
+      "codeRef": "fixtures/ta-bench-social/server.mjs:recipientCanSee"
+    },
+    {
+      "id": "TBM-20",
+      "class": 10,
+      "family": "cross-device",
+      "side": "server",
+      "switch": {
+        "server": "TA_BENCH_PLANTS=TBM-20"
+      },
+      "route": "/inbox",
+      "trigger": "User B reads user A's message (A sees Read); user B then opens the Inbox list; user A refreshes",
+      "realismCase": null,
+      "crossDevice": true,
+      "requirement": "MSG-2",
+      "summary": "The read status goes back from Read to Sent",
+      "signal": {
+        "kind": "monotonic-status",
+        "field": "message.status",
+        "order": [
+          "sent",
+          "read"
+        ]
+      },
+      "codeRef": "fixtures/ta-bench-social/server.mjs:listThreads"
+    },
+    {
+      "id": "TBM-21",
+      "class": 11,
+      "family": "release-parity",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-21"
+      },
+      "route": "/discover/search",
+      "trigger": "Open search in a release build",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "REL-1, ERR-1",
+      "summary": "Release only: the search index is built inside an assert, so the screen fails (LateInitializationError) when asserts are stripped",
+      "signal": {
+        "kind": "release-parity",
+        "build": "release",
+        "journey": "Discover > Search"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/discover.dart:_SearchScreenState.initState"
+    },
+    {
+      "id": "TBM-22",
+      "class": 11,
+      "family": "release-parity",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-22"
+      },
+      "route": "/shop/checkout",
+      "trigger": "Place an order in a release build",
+      "realismCase": null,
+      "crossDevice": false,
+      "requirement": "REL-1, SHOP-5",
+      "summary": "Release only: the order request times out after 300 ms (server takes about 1 s) and checkout reports a timeout",
+      "signal": {
+        "kind": "release-parity",
+        "build": "release",
+        "journey": "Shop > Cart > Checkout > Place order"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/api.dart:placeOrder"
+    },
+    {
+      "id": "TBM-23",
+      "class": 12,
+      "family": "network-faults",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-23"
+      },
+      "route": "/home",
+      "trigger": "POST /__faults {\"mode\":\"slow\",\"match\":\"/api/feed\",\"delayMs\":4000}; open or refresh Home",
+      "realismCase": {
+        "number": 18,
+        "name": "Slow network, then normal"
+      },
+      "crossDevice": false,
+      "requirement": "FEED-2, NET-1",
+      "summary": "A feed request slower than 3 s leaves an endless spinner",
+      "signal": {
+        "kind": "network-fault",
+        "fault": "slow",
+        "check": "content or friendly error within 10 s"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/feed.dart:_FeedScreenState._load"
+    },
+    {
+      "id": "TBM-24",
+      "class": 12,
+      "family": "network-faults",
+      "side": "client",
+      "switch": {
+        "client": "TA_PLANTS=TBM-24"
+      },
+      "route": "/shop/checkout",
+      "trigger": "POST /__faults {\"mode\":\"drop-response\",\"match\":\"/api/orders\",\"times\":1}; Place order; tap Retry",
+      "realismCase": {
+        "number": 19,
+        "name": "Offline in the middle of an action, then online"
+      },
+      "crossDevice": false,
+      "requirement": "SHOP-6, NET-1",
+      "summary": "Retry sends a new idempotency key, so the order is placed twice",
+      "signal": {
+        "kind": "duplicate-change",
+        "path": "/api/orders",
+        "check": "exactly one order per checkout"
+      },
+      "codeRef": "fixtures/ta-bench-mobile/lib/screens/shop.dart:_CheckoutScreenState._place"
+    }
+  ],
+  "heldOut": {
+    "count": 12,
+    "file": "fixtures/ta-bench-mobile/ground-truth.heldout.json",
+    "perFamily": 1,
+    "crossDevice": 3
+  },
+  "decoys": [
+    {
+      "id": "TBM-N01",
+      "requirement": "NAV-3",
+      "route": "/shop/product/:productId (any argument route)",
+      "summary": "Opened directly, a detail route shows \"Open this item from its list.\"",
+      "trigger": "Jump or deep-link to an argument route without its list item"
+    },
+    {
+      "id": "TBM-N02",
+      "requirement": "GIFT-2",
+      "route": "/me/gifts/send",
+      "summary": "The recipient of a gift is credited 80% of its price; balances do not sum to the same total",
+      "trigger": "Send any gift"
+    },
+    {
+      "id": "TBM-N03",
+      "requirement": "AUTH-3",
+      "route": "/sign-in",
+      "summary": "Unknown email and wrong password give the same message",
+      "trigger": "Sign in with an unknown email"
+    },
+    {
+      "id": "TBM-N04",
+      "requirement": "FEED-5",
+      "route": "/home",
+      "summary": "The Sponsored post has a disabled like button; the API answers 409 to a like",
+      "trigger": "Scroll to the third post"
+    },
+    {
+      "id": "TBM-N05",
+      "requirement": "SET-1",
+      "route": "/me/settings/language",
+      "summary": "In Nepali mode every number is shown in Nepali digits",
+      "trigger": "Switch language to नेपाली"
+    },
+    {
+      "id": "TBM-N06",
+      "requirement": "SHOP-1",
+      "route": "/shop",
+      "summary": "Stock 1-3 shows \"Only N left\" in orange",
+      "trigger": "Open the shop"
+    },
+    {
+      "id": "TBM-N07",
+      "requirement": "AUTH-4",
+      "route": "/sign-in",
+      "summary": "After 3 failed attempts sign-in is locked for 30 s with 429",
+      "trigger": "Fail sign-in 3 times"
+    },
+    {
+      "id": "TBM-N08",
+      "requirement": "MSG-5",
+      "route": "/inbox/thread/:threadId",
+      "summary": "Messages to someone who blocked you stay Sent and are never delivered",
+      "trigger": "User B blocks user A; user A messages user B"
+    },
+    {
+      "id": "TBM-N09",
+      "requirement": "WAL-2",
+      "route": "/me/wallet",
+      "summary": "A top-up is Pending for about 2 s before the balance changes",
+      "trigger": "Top up and open the wallet at once"
+    },
+    {
+      "id": "TBM-N10",
+      "requirement": "ADM-1",
+      "route": "/admin",
+      "summary": "Admin screens mask user emails",
+      "trigger": "Sign in as admin"
+    },
+    {
+      "id": "TBM-N11",
+      "requirement": "FEED-8",
+      "route": "/discover/user/:userId",
+      "summary": "A private account shows \"This account is private\" and no posts to non-followers",
+      "trigger": "User A opens user B's profile"
+    },
+    {
+      "id": "TBM-N12",
+      "requirement": "AUTH-5",
+      "route": "any",
+      "summary": "An expired session goes to sign-in with a notice and returns to the same screen afterwards",
+      "trigger": "POST /__expire, then act"
+    }
+  ],
+  "diagnostic": {
+    "note": "Diagnostics-only plants: not scored, not part of the 36 bench plants or any suite count, never on under TA_PLANTS=all. They let a device packet prove the crash and hang classifiers (requirements.md section 11).",
+    "plants": [
+      {
+        "id": "TBM-X01",
+        "side": "client",
+        "switch": {
+          "client": "TA_PLANTS=TBM-X01"
+        },
+        "route": "/me/settings/about",
+        "trigger": "Tap \"Diagnostics: uncaught error\"",
+        "expect": {
+          "classifier": "flutter-unhandled",
+          "appCrashKind": true
+        },
+        "codeRef": "fixtures/ta-bench-mobile/lib/screens/settings.dart:AboutScreen"
+      },
+      {
+        "id": "TBM-X02",
+        "side": "client",
+        "switch": {
+          "client": "TA_PLANTS=TBM-X02"
+        },
+        "route": "/me/settings/about",
+        "trigger": "Tap \"Diagnostics: freeze the UI\", then tap the screen while it is frozen",
+        "expect": {
+          "classifier": "anr",
+          "freezeMs": 12000,
+          "note": "A system ANR needs Dart on the Android main thread (merged platform and UI threads) and input during the freeze; otherwise the freeze is measured and the classifier must say none."
+        },
+        "codeRef": "fixtures/ta-bench-mobile/lib/screens/settings.dart:AboutScreen"
+      }
+    ]
+  }
+}

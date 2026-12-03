@@ -1,0 +1,853 @@
+/**
+ * W10 X0.3/X0.4 — the mobile explorer's core loop, driver-neutral.
+ *
+ * The loop observes and acts only through `ExplorePlugins` (driver, world graph, ranker, reward sink, human model,
+ * check registry; `explore-driver.ts`). In the `m9-baseline` profile the plug-ins are the no-op defaults, so the loop
+ * behaves exactly like the pre-W10 explorer: rule order, no world-graph persistence, no reward, exact-centre taps.
+ * Moved from `explore.ts` (`observe`, `performAction`, `runBootstrap`, unauthenticated pre-pass and the three arms).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {
+  formatFeatureContext,
+  type Assertion,
+  type CapturedScreen,
+  type ExplorerProfile,
+  type FlutterExplorerConfig,
+  type MobileBootstrapStep,
+  type MobileExploreInput,
+} from '../../../../contracts/src/index.ts';
+import type {BridgeUiHealth} from '../../android/flutter-bridge.ts';
+import {availableMemoryBytes} from '../../platform/memory.ts';
+import {evidence, state, stepEvent} from '../../runtime.ts';
+import type {EngineContext} from '../types.ts';
+import {MobileAiPlanner, buildSetOfMarkImage, resolvePlaceholders, shouldConsultAi, shouldUseSetOfMark, type AiPlannedStep, type ExploreCreds} from './explore-ai.ts';
+import {NoveltyIndex, perceptualHash} from '../../../../contracts/src/reward-signals.ts';
+import type {RewardSummary} from '../../../../contracts/src/reward.ts';
+import type {CheckFinding, DriverActResult, DriverObservation, ExplorePlugins, RankLevel, RewardObservation, SavedScreenshot} from './explore-driver.ts';
+import {runFastCheckWalk, type WalkerSnapshot} from './explore-fastcheck.ts';
+import {
+  ScreenGraph,
+  normalizeRoute,
+  routePatternMatches,
+  type DoubledLabelFinding,
+  type ExploreAction,
+  type ExploreStepAction,
+  type ExploreStepRecord,
+  type ScreenSize,
+  type SmallTouchTargetFinding,
+  type UnlabeledInteractiveFinding,
+  ruleTextForField,
+} from './explore-graph.ts';
+import {abstractActionKey, ActionValueLearner, LearnStore, stepReward} from './explore-learn.ts';
+import {M7Explore, parseM7Input, systemOnePlan} from './explore-m7.ts';
+import {DecisionCardCollector, type StepTimingRecord, type UiHealthSnapshotEntry, type VisitedRouteSnapshot} from './explore-oracles.ts';
+import {shotRoute, stepsToScreen} from './explore-report.ts';
+import {captureTargetMemorySnapshot, sliceTargetMemory} from './memory-reflect.ts';
+import {frontierHop, l1KeyFor, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
+
+const slug = (s: string) => s.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'root';
+export {slug as exploreSlug};
+
+export type ExploreSnapshot = WalkerSnapshot & {rawLabels: string[]};
+export type PerformActionResult = {after: ExploreSnapshot; changed: boolean; defects: string[]; stop?: boolean};
+export type MaybeSnapMeta = {route?: string; stateId?: string; imeShown?: boolean; displayMode?: string};
+
+export type ExploreCoreOptions = {
+  job: any;
+  input: MobileExploreInput;
+  cfg: FlutterExplorerConfig;
+  ctx: EngineContext;
+  signal?: AbortSignal;
+  profile: ExplorerProfile;
+  plugins: ExplorePlugins;
+  /** Evidence directory for screenshots. */
+  dir: string;
+  deviceProfile: string;
+  /** Action geometry (the driver's screen). */
+  screen: ScreenSize;
+  runStartMs: number;
+  deadline: number;
+  maxSteps: number;
+  maxMinutes: number;
+  goals: string[];
+  creds: ExploreCreds;
+  /** Display mode the run starts in (M7 display variant, else `1x-light`). */
+  initialDisplayMode: string;
+  /** Target id used to name the C6 learner store (`learn/<target>-android.json`). */
+  targetId?: string;
+  /** Host memory (MiB) sampled when the run started (default: now). */
+  memStartMiB?: number;
+  /**
+   * Re-prepare the app before the authenticated bootstrap after an unauthenticated pre-pass. The Android setup
+   * clears the granted package and re-applies its permissions before a cold launch; default: `driver.relaunch()`.
+   */
+  resetForAuth?: () => Promise<void>;
+};
+
+type RouteAccessibilityBucket = {
+  route: string;
+  smallTouchTargets: Map<string, SmallTouchTargetFinding>;
+  unlabeledButtons: Map<string, UnlabeledInteractiveFinding>;
+  doubledLabels: Map<string, DoubledLabelFinding>;
+};
+
+const CHECK_SEVERITY: Record<CheckFinding['severity'], Assertion['severity']> = {critical: 'P0', high: 'P1', medium: 'P2', low: 'P3'};
+
+/** Shared, mutable state of one exploration run, read by the passes and the report after the loop. */
+export type ExploreSession = ReturnType<typeof createExploreSession>;
+
+export function createExploreSession(o: ExploreCoreOptions) {
+  const {driver, world, ranker, reward, human, checks} = o.plugins;
+  const {signal, dir, deviceProfile, job} = o;
+
+  const memStartMiB = o.memStartMiB ?? Math.round(availableMemoryBytes() / 1024 / 1024);
+  const s = {
+    options: o,
+    driver,
+    graph: new ScreenGraph(),
+    trace: [] as ExploreStepRecord[],
+    visitedRoutes: new Map<string, VisitedRouteSnapshot>(),
+    decisionCards: new DecisionCardCollector(),
+    stepAssertions: [] as Assertion[],
+    stepDefectKeys: new Set<string>(),
+    triedLinks: new Set<string>(),
+    shots: [] as SavedScreenshot[],
+    capturedScreens: [] as CapturedScreen[],
+    uiHealthSnapshots: [] as UiHealthSnapshotEntry[],
+    uiHealthAuditedStates: new Set<string>(),
+    stepTimings: [] as StepTimingRecord[],
+    accessibilityByRoute: new Map<string, RouteAccessibilityBucket>(),
+    counters: {smallTouchTargetsSeen: 0, unlabeledInteractiveMax: 0, doubledLabelsSeen: 0, occludedByImeSkipped: 0},
+    activeDisplayMode: o.initialDisplayMode,
+    shotsTaken: 0,
+    maxShots: 14,
+    /** X0.2: the route on display at the last observation (screenshots without route metadata pair with it). */
+    lastObservedScreenRoute: undefined as string | undefined,
+    /** X0.2: routes the app entered with a go_router `extra` argument object (never jumped to by a plain `go`). */
+    routesWithArgs: new Set<string>(),
+    stopExploration: false,
+    memory: {startMiB: memStartMiB, minMiB: memStartMiB},
+    /** W10 plug-in accounting (all zero in `m9-baseline`). */
+    w10: {rewardTotal: 0, newCells: 0, checkFindings: 0, apiOps: 0, novelShots: 0, modelCalls: 0, l1Hops: 0, l2Overrides: 0, l3Inputs: 0,
+      summary: undefined as RewardSummary | undefined},
+    /** W10: the trace index the current action will get (reward events of one step share it). */
+    rewardStep: 0,
+    /** W10: ranking keys of the step in flight (passed on every reward event when the sink credits the ranker). */
+    stepKeys: {} as Partial<Record<RankLevel, string>>,
+    /** The last driver observation (for check-registry `onAct`). */
+    lastObservation: undefined as DriverObservation | undefined,
+    sampleMem() {
+      const cur = Math.round(availableMemoryBytes() / 1024 / 1024);
+      if (Number.isFinite(cur) && cur > 0 && cur < s.memory.minMiB) s.memory.minMiB = cur;
+      return cur;
+    },
+    recordAccessibility,
+    addStepDefect,
+    maybeSnap,
+    observe,
+    performAction,
+    setNextKeys: (_keys: {L1?: string; L3?: string}) => {},
+    modelCalls: (_n: number) => {},
+    finishReward: () => {},
+  };
+
+  function recordAccessibility(
+    route: string,
+    extracted: {smallTouchTargets: SmallTouchTargetFinding[]; unlabeledButtons: UnlabeledInteractiveFinding[]; doubledLabels: DoubledLabelFinding[]},
+  ) {
+    const norm = normalizeRoute(route);
+    let bucket = s.accessibilityByRoute.get(norm);
+    if (!bucket) {
+      bucket = {route: norm, smallTouchTargets: new Map(), unlabeledButtons: new Map(), doubledLabels: new Map()};
+      s.accessibilityByRoute.set(norm, bucket);
+    }
+    for (const t of extracted.smallTouchTargets) {
+      bucket.smallTouchTargets.set(`${t.label}|${t.widthDp}x${t.heightDp}`, t);
+    }
+    for (const u of extracted.unlabeledButtons) {
+      bucket.unlabeledButtons.set(`${u.kind}|${Math.round(u.center[0] / 8)}|${Math.round(u.center[1] / 8)}`, u);
+    }
+    for (const d of extracted.doubledLabels) {
+      bucket.doubledLabels.set(d.label.toLowerCase(), d);
+    }
+    s.counters.doubledLabelsSeen = Math.max(s.counters.doubledLabelsSeen, extracted.doubledLabels.length);
+  }
+
+  function addStepDefect(defectClass: string, severity: 'P0' | 'P1' | 'P2' | 'P3', route: string, signature: string, title: string, shotName?: string) {
+    const key = `${defectClass}|${route}|${signature}`;
+    if (s.stepDefectKeys.has(key)) return;
+    s.stepDefectKeys.add(key);
+    s.stepAssertions.push({
+      probe: {surface: 'android', location: route, deviceProfile, defectClass},
+      status: 'failed',
+      severity,
+      signature,
+      title: title.slice(0, 240),
+      ...(shotName ? {evidenceRefs: [shotName]} : {}),
+    });
+  }
+
+  // W10: a ledger that credits the ranker gets the step's ranking keys and the driver clock on every event.
+  const ownsCredit = o.profile !== 'm9-baseline' && Boolean(reward.creditsRanker);
+  const novelty = new NoveltyIndex();
+  function emit(e: RewardObservation): number {
+    const paid = reward.observe(ownsCredit ? {...e, atMs: e.atMs ?? s.lastObservation?.atMs, creditKeys: {...s.stepKeys, ...e.creditKeys}} : e);
+    s.w10.rewardTotal += paid;
+    return paid;
+  }
+
+  /** Screenshot through the driver: its own privacy-safe writer when it has one, else `screenshot()` bytes. */
+  async function saveShot(name: string): Promise<SavedScreenshot | undefined> {
+    if (driver.saveScreenshot) return driver.saveScreenshot(dir, name, signal);
+    const shot = await driver.screenshot(signal).catch(() => undefined);
+    if (!shot?.ok || !shot.png) return undefined;
+    const file = path.join(dir, name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120));
+    fs.writeFileSync(file, shot.png);
+    return evidence(file, 'image/png');
+  }
+
+  async function maybeSnap(label: string, force = false, meta?: MaybeSnapMeta): Promise<string | undefined> {
+    if (!force && s.shotsTaken >= s.maxShots) return undefined;
+    if (s.shotsTaken >= s.maxShots + 10) return undefined;
+    const name = `shot-${deviceProfile}-${slug(label)}-${s.shotsTaken + 1}.png`;
+    const shot = await saveShot(name);
+    if (!shot) return undefined;
+    if (o.profile !== 'm9-baseline') {
+      // Novel screenshot (X3.2): perceptual hash far from every stored shot of this route and display mode.
+      try {
+        const hash = perceptualHash(fs.readFileSync(shot.path));
+        const route = shotRoute(label, meta?.route, s.lastObservedScreenRoute);
+        if (novelty.observe(route, meta?.displayMode ?? s.activeDisplayMode, hash).novel) {
+          s.w10.novelShots++;
+          emit({kind: 'novel-screenshot', step: s.rewardStep, source: 'image-hash', key: hash, route});
+        }
+      } catch { /* not a decodable PNG (fake drivers): no novelty signal */ }
+    }
+    s.shots.push(shot);
+    s.shotsTaken++;
+    s.capturedScreens.push({
+      artifactName: shot.name,
+      route: shotRoute(label, meta?.route, s.lastObservedScreenRoute),
+      ...(meta?.stateId ? {stateId: meta.stateId} : {}),
+      deviceProfile,
+      imeShown: Boolean(meta?.imeShown),
+      displayMode: meta?.displayMode ?? s.activeDisplayMode,
+    });
+    return shot.name;
+  }
+  // Drivers take evidence screenshots mid-action (keyboard occlusion, rejected numerals) through the loop's budget.
+  driver.evidenceShooter = (label, meta) => maybeSnap(label, true, meta);
+
+  async function observe(): Promise<ExploreSnapshot> {
+    s.sampleMem();
+    const obs = await driver.observe(signal);
+    s.lastObservation = obs;
+    const route = obs.route ?? '/unknown';
+    const actions = obs.actions;
+    const rawLabels = obs.labels;
+    const imeShown = Boolean(obs.keyboardShown);
+    if (obs.routeHasExtra) s.routesWithArgs.add(obs.accessibility?.route ?? route);
+    if (obs.accessibility) {
+      const a = obs.accessibility;
+      s.counters.smallTouchTargetsSeen = Math.max(s.counters.smallTouchTargetsSeen, a.smallTouchTargets.length);
+      s.counters.unlabeledInteractiveMax = Math.max(s.counters.unlabeledInteractiveMax, a.unlabeledInteractive);
+      s.counters.occludedByImeSkipped += a.occludedByImeCount;
+      recordAccessibility(a.route, a);
+    }
+
+    const stateId = obs.stateId;
+    s.lastObservedScreenRoute = route;
+    const {isNewRoute, node} = s.graph.observe(route, stateId, actions, imeShown, s.trace.length);
+    if (isNewRoute && !node.screenshotRef) {
+      node.screenshotRef = await maybeSnap(route, false, {route, stateId, imeShown, displayMode: s.activeDisplayMode});
+    }
+    // M6: Capture deterministic in-app render-tree health on each new (route, stateId, displayMode)
+    // and re-check after >=5s whenever active spinners are detected.
+    const healthKey = `${route}|${stateId}|${s.activeDisplayMode}`;
+    if (obs.healthProbe && !s.uiHealthAuditedStates.has(healthKey)) {
+      s.uiHealthAuditedStates.add(healthKey);
+      const readHealth = (): Promise<BridgeUiHealth | undefined> => (driver.uiHealth ? driver.uiHealth(signal) : Promise.resolve(undefined)).catch(() => undefined);
+      const health = obs.healthSnapshot ?? await readHealth();
+      if (health) {
+        const firstAtMs = Date.now();
+        const shotRef = node.screenshotRef ?? (health.rawErrorTexts.count > 0 || health.brokenImages.count > 0 || health.errorScreen
+          ? await maybeSnap(`health-${route}`, true, {route, stateId, imeShown, displayMode: s.activeDisplayMode})
+          : undefined);
+        s.uiHealthSnapshots.push({route, stateId, atMs: firstAtMs, displayMode: s.activeDisplayMode, health, screenshotRef: shotRef});
+        if (health.activeSpinners.count > 0 && Date.now() + 5500 < o.deadline) {
+          await delay(5100, undefined, {signal}).catch(() => undefined);
+          const secondHealth = await readHealth();
+          if (secondHealth) {
+            const stuckShot = secondHealth.activeSpinners.count > 0
+              ? (shotRef ?? await maybeSnap(`stuck-loader-${route}`, true, {route, stateId, imeShown, displayMode: s.activeDisplayMode}))
+              : shotRef;
+            s.uiHealthSnapshots.push({route, stateId, atMs: Date.now(), displayMode: s.activeDisplayMode, health: secondHealth, screenshotRef: stuckShot});
+          }
+        }
+      }
+    }
+    if (!s.visitedRoutes.has(route) || rawLabels.length > (s.visitedRoutes.get(route)?.labels.length ?? 0)) {
+      s.visitedRoutes.set(route, {
+        route,
+        stateId,
+        labels: [...new Set(rawLabels)].slice(0, 200),
+        screenshotRef: node.screenshotRef,
+        stepIndex: Math.max(0, s.trace.length - 1),
+      });
+    }
+
+    // W10 plug-ins (no-ops in `m9-baseline`): world graph cell, reward for independent observations, checks.
+    const untried = actions.filter(a => !node.triedActionKeys.has(a.controlKey)).length;
+    const cell = world.recordCell({stateId, route, untriedActions: untried});
+    const step = ownsCredit ? s.rewardStep : s.trace.length;
+    if (cell.newForBuild) {
+      s.w10.newCells++;
+      emit({kind: 'new-cell', step, source: 'driver', key: stateId});
+    }
+    if (isNewRoute) emit({kind: 'new-route-run', step, source: obs.route ? 'semantics' : 'driver', key: route, via: 'tap'});
+    applyCheckFindings(checks.observation(obs, step));
+    return {route, stateId, imeShown, actions, rawLabels};
+  }
+
+  function applyCheckFindings(findings: CheckFinding[]) {
+    for (const f of findings) {
+      s.w10.checkFindings++;
+      addStepDefect(f.family, CHECK_SEVERITY[f.severity] ?? 'P2', f.route ?? '/unknown', f.signature, f.message);
+      emit({kind: 'candidate-finding-e0', step: f.step, source: 'check', key: `${f.family}|${f.signature}`});
+    }
+  }
+
+  /** Human model (X6): only tap-like steps move; the fixed model returns the exact centre, so the step is unchanged. */
+  function humanize(action: ExploreStepAction, target: ExploreAction | undefined): ExploreStepAction {
+    if (!target || !('center' in action)) return action;
+    const point = human.tapPoint(target.box, action.center);
+    return point === action.center ? action : {...action, center: point};
+  }
+
+  /** W10: L3 / L1 keys of the next action (set by the loop right before `performAction`). */
+  let stepL3Key: string | undefined;
+  let stepL1Key: string | undefined;
+  function setNextKeys(keys: {L1?: string; L3?: string}) { stepL1Key = keys.L1; stepL3Key = keys.L3; }
+  /** Count model calls on the usage meter (each costs -0.05 in the ledger). */
+  function modelCalls(n: number) {
+    for (let i = 0; i < n; i++) { s.w10.modelCalls++; emit({kind: 'model-call', step: s.trace.length, source: 'usage-meter'}); }
+  }
+  /** Close the ledger (minutes, slot and campaign credit) and keep its summary. */
+  function finishReward() {
+    if (reward instanceof W10RewardSink) s.w10.summary = reward.finish(s.lastObservation?.atMs);
+  }
+  Object.assign(s, {setNextKeys, modelCalls, finishReward});
+
+  async function performAction(action: ExploreStepAction, source: ExploreStepRecord['source'], reason: string, before: WalkerSnapshot & {rawLabels?: string[]}): Promise<PerformActionResult> {
+    const stepStartedAtMs = Date.now();
+    const defects: string[] = [];
+    const beforeObs = s.lastObservation;
+    const target = 'actionId' in action ? before.actions.find(a => a.id === action.actionId) : undefined;
+    const thinkMs = human.thinkMs({labels: before.rawLabels?.length ?? 0});
+    if (ownsCredit) {
+      s.rewardStep = s.trace.length;
+      s.stepKeys = source === 'bootstrap' ? {} : {
+        L2: l2KeyFor(before.route, action, target),
+        ...(stepL3Key ? {L3: stepL3Key} : {}),
+        ...(human.lastBehaviourKey ? {L4: human.lastBehaviourKey} : {}),
+        ...(stepL1Key ? {L1: stepL1Key} : {}),
+      };
+    }
+    stepL3Key = undefined;
+    stepL1Key = undefined;
+    if (thinkMs > 0) await delay(thinkMs, undefined, {signal});
+    const res: DriverActResult = await driver.act(humanize(action, target), target, signal, {route: before.route, stateId: before.stateId});
+    for (const d of res.defects ?? []) {
+      defects.push(d.defectClass);
+      addStepDefect(d.defectClass, d.severity, d.route, d.signature, d.title, d.evidenceRef);
+    }
+    const rStep = ownsCredit ? s.rewardStep : s.trace.length;
+    if (res.stop) {
+      s.stopExploration = true;
+      emit({kind: 'left-app', step: rStep, source: 'driver'});
+      return {after: {...before, rawLabels: []}, changed: false, defects, stop: true};
+    }
+    // API operations seen by the driver's network tap during the action (method + path shape only).
+    for (const op of res.apiOps ?? []) {
+      if (emit({kind: 'new-api-op-run', step: rStep, source: 'network-tap', key: `${op.method} ${op.pathShape}`}) > 0) s.w10.apiOps++;
+    }
+    const findingsBefore = s.w10.checkFindings;
+    const newStateBefore = s.graph.states.size, newRouteBefore = s.graph.routes.size;
+
+    const after = await observe();
+    const changed = after.route !== before.route || after.stateId !== before.stateId || after.imeShown !== before.imeShown;
+    const actionKey = 'actionId' in action
+      ? (target?.controlKey ?? `${action.kind}:${action.label}`)
+      : action.kind === 'scroll' ? `scroll:${action.direction}` : action.kind;
+    const label = 'label' in action ? action.label : action.kind === 'open-link' ? action.url : action.kind;
+
+    const stepEndedAtMs = Date.now();
+    s.stepTimings.push({
+      stepIndex: s.trace.length + 1,
+      route: before.route,
+      stateId: before.stateId,
+      actionKind: action.kind,
+      actionLabel: label,
+      startedAtMs: stepStartedAtMs,
+      endedAtMs: stepEndedAtMs,
+      changed,
+      beforeLabels: before.rawLabels ?? [],
+      afterLabels: after.rawLabels ?? [],
+      screenshotRef: s.graph.states.get(before.stateId)?.screenshotRef,
+    });
+
+    s.graph.recordTransition(before.stateId, after.stateId, before.route, actionKey, label, action.kind, changed, s.trace.length);
+    const inputVia = res.inputVia === 'os' ? 'adb' as const : res.inputVia === 'bridge' ? 'bridge' as const : undefined;
+    s.trace.push({
+      step: s.trace.length + 1,
+      at: new Date().toISOString(),
+      source,
+      fromRoute: before.route,
+      fromState: before.stateId,
+      action: action.kind === 'type' && action.isSecret
+        ? {...action, text: '[REDACTED]', redactedText: '[REDACTED]'}
+        : action,
+      toRoute: after.route,
+      toState: after.stateId,
+      changed,
+      reason: reason.slice(0, 220),
+      inputVia,
+      inputAccepted: res.inputAccepted,
+      keyboardShown: res.keyboardShown ?? after.imeShown,
+      foregroundLost: res.foregroundLost || undefined,
+      defects: defects.length ? defects : undefined,
+    });
+    // M9: live per-step progress over SSE (fire-and-forget; never blocks or fails the step).
+    stepEvent(job, {index: s.trace.length - 1, phase: 'explore', route: after.route, source: String(source).slice(0, 40),
+      action: `${action.kind}${'label' in action && action.label ? ' ' + String(action.label).slice(0, 120) : ''}`,
+      latencyMs: Date.now() - stepStartedAtMs, ...(defects.length ? {defects: defects.slice(0, 5)} : {})});
+
+    // W10 plug-ins (no-ops in `m9-baseline`).
+    const wStep = ownsCredit ? rStep : s.trace.length;
+    world.recordEdge({fromState: before.stateId, toState: after.stateId, actionKey, changed});
+    if (!changed) emit({kind: 'no-change', step: wStep, source: 'driver', key: actionKey});
+    if (res.leftApp) emit({kind: 'left-app', step: wStep, source: 'driver', key: actionKey});
+    for (const d of res.defects ?? []) emit({kind: 'candidate-finding-e0', step: wStep, source: 'driver', key: `${d.defectClass}|${d.signature}`});
+    if (beforeObs && s.lastObservation) applyCheckFindings(checks.act(action, res, beforeObs, s.lastObservation, wStep));
+    if (o.profile !== 'm9-baseline' && !ownsCredit) ranker.credit('L2', actionKey, stepReward({newState: s.graph.stepsSinceNewState === 0, newRoute: s.graph.stepsSinceNewRoute === 0, changed, newFindings: defects.length}));
+    human.afterAct?.({changed, newState: s.graph.states.size > newStateBefore, newRoute: s.graph.routes.size > newRouteBefore,
+      newFindings: defects.length + (s.w10.checkFindings - findingsBefore), leftApp: Boolean(res.leftApp), elapsedMs: res.elapsedMs});
+
+    return {after, changed, defects};
+  }
+
+  return s;
+}
+
+export type ExploreLoopResult = {
+  unauthPrePassExecuted: number;
+  bootstrapStepsExecuted: number;
+  bootstrapEndStep: number;
+  bootstrapSucceeded: boolean;
+  exploreStartStep: number;
+  fastCheckSummary?: {seed: number; commandsExecuted: number; commandLog: string[]; defectsFound: string[]};
+  aiPlanner?: MobileAiPlanner;
+  m7: M7Explore;
+};
+
+/**
+ * Unauthenticated pre-pass, declarative sign-in bootstrap, then the selected arm (`rule`, `fast-check`, `ai`) until
+ * the step budget, the deadline, an abort or an unrecoverable driver stop.
+ */
+export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResult> {
+  const o = s.options;
+  const {input, cfg, ctx, signal, screen, deadline, maxSteps, maxMinutes, runStartMs, goals, creds, job} = o;
+  const {graph, trace, decisionCards, triedLinks, observe, performAction, maybeSnap} = s;
+  const {ranker} = o.plugins;
+
+  // C6 reward learner (opt-in): shared with the iOS companion explorer; persisted per target and platform.
+  const learnStore = cfg.learning ? new LearnStore(path.join(state, 'learn', `${String(o.targetId ?? 'target').replace(/[^A-Za-z0-9_-]/g, '_')}-android.json`)) : undefined;
+  const learner = learnStore ? new ActionValueLearner(learnStore) : undefined;
+  /** L2 ranker over the live candidates (identity in `m9-baseline`). */
+  const ranked = (snap: WalkerSnapshot) => o.profile === 'm9-baseline'
+    ? snap.actions
+    : ranker.rankActions({route: snap.route, stateId: snap.stateId, step: trace.length, seed: input.seed}, snap.actions);
+
+  // Optional declarative auth / onboarding bootstrap (identical across all 3 pilot arms when authenticate=true).
+  const runBootstrap = async (steps: MobileBootstrapStep[]) => {
+    let cur = await observe();
+    for (const bstep of steps) {
+      if (Date.now() >= deadline) break;
+      signal?.throwIfAborted();
+      if (bstep.kind === 'waitRoute') {
+        const end = Date.now() + bstep.timeoutMs;
+        while (cur.route !== bstep.route && !cur.route.startsWith(bstep.route) && Date.now() < end) {
+          await delay(600, undefined, {signal});
+          cur = await observe();
+        }
+        continue;
+      }
+      if (bstep.kind === 'scroll') {
+        cur = (await performAction({kind: 'scroll', direction: bstep.direction}, 'bootstrap', 'Auth bootstrap scroll', cur)).after;
+        if (bstep.waitMs) await delay(bstep.waitMs, undefined, {signal});
+        continue;
+      }
+      if (bstep.kind === 'hideKeyboard') {
+        cur = (await performAction({kind: 'hide-keyboard'}, 'bootstrap', 'Auth bootstrap hide keyboard', cur)).after;
+        if (bstep.waitMs) await delay(bstep.waitMs, undefined, {signal});
+        continue;
+      }
+      if (bstep.kind === 'pressBack') {
+        cur = (await performAction({kind: 'back', count: 1}, 'bootstrap', 'Auth bootstrap back', cur)).after;
+        if (bstep.waitMs) await delay(bstep.waitMs, undefined, {signal});
+        continue;
+      }
+      if (bstep.kind === 'tap') {
+        const findBtn = (snap: WalkerSnapshot) => snap.actions.find(a =>
+          a.label.toLowerCase() === bstep.text.toLowerCase() || a.label.toLowerCase().includes(bstep.text.toLowerCase()));
+        let match = findBtn(cur);
+        if (!match) {
+          // Try waiting briefly or scrolling down once for below-the-fold buttons (e.g. small phones).
+          await delay(1000, undefined, {signal});
+          cur = await observe();
+          match = findBtn(cur);
+        }
+        if (!match && !bstep.optional) {
+          cur = (await performAction({kind: 'scroll', direction: 'DOWN'}, 'bootstrap', `Scroll to locate "${bstep.text}"`, cur)).after;
+          match = findBtn(cur);
+        }
+        if (!match) {
+          if (bstep.optional) continue;
+          break;
+        }
+        cur = (await performAction({kind: 'tap', actionId: match.id, label: match.label, center: match.center, selector: match.selector}, 'bootstrap', `Auth bootstrap tap "${bstep.text}"`, cur)).after;
+        if (bstep.waitMs) await delay(bstep.waitMs, undefined, {signal});
+        continue;
+      }
+      if (bstep.kind === 'type') {
+        const resolved = resolvePlaceholders(bstep.text, creds);
+        const fields = cur.actions.filter(a => a.kind === 'textField');
+        let match = bstep.field
+          ? fields.find(a => `${a.label} ${a.hint}`.toLowerCase().includes(bstep.field!.toLowerCase()))
+          : fields[0];
+        if (!match && bstep.field) {
+          match = cur.actions.find(a => `${a.label} ${a.hint}`.toLowerCase().includes(bstep.field!.toLowerCase()));
+        }
+        if (!match) break;
+        cur = (await performAction(
+          {kind: 'type', actionId: match.id, label: match.label, center: match.center, text: resolved.text, isSecret: resolved.isSecret, selector: match.selector},
+          'bootstrap',
+          `Auth bootstrap type into "${bstep.field ?? match.label}"`,
+          cur,
+        )).after;
+        if (bstep.waitMs) await delay(bstep.waitMs, undefined, {signal});
+      }
+    }
+    return cur;
+  };
+
+  // Optional bounded unauthenticated pre-pass BEFORE authSteps so onboarding/sign-up/phone/age/OTP/Mailpit are exercised.
+  let unauthPrePassExecuted = 0;
+  if (input.unauthPrePassSteps > 0) {
+    const prePassDeadline = Math.min(deadline, runStartMs + Math.round(maxMinutes * 60_000 * 0.4));
+    let preCur = await observe();
+    while (unauthPrePassExecuted < input.unauthPrePassSteps && !s.stopExploration && !signal?.aborted && Date.now() < prePassDeadline) {
+      signal?.throwIfAborted();
+      ctx.guard?.assertValid();
+      const pick = graph.pickRuleAction({
+        stateId: preCur.stateId,
+        route: preCur.route,
+        actions: ranked(preCur),
+        screenHeight: screen.height,
+        imeShown: preCur.imeShown,
+        step: trace.length,
+        creds: {email: creds.email, phone: creds.phone},
+        sampleInputs: cfg.sampleInputs,
+        seedLinks: cfg.seedLinks,
+        triedLinks,
+      });
+      const res = await performAction(pick.action, 'rule', `[unauth-prepass] ${pick.reason}`, preCur);
+      preCur = res.after;
+      unauthPrePassExecuted++;
+    }
+    if (input.authenticate && cfg.authSteps.length && !s.stopExploration && Date.now() < deadline) {
+      await (o.resetForAuth ? o.resetForAuth() : s.driver.relaunch(signal));
+    }
+  }
+
+  const bootstrapStartStep = trace.length;
+  let bootstrapStepsExecuted = 0;
+  let bootstrapEndStep = trace.length;
+  let bootstrapSucceeded = false;
+  const authPrefixes = cfg.authRoutePrefixes?.length ? cfg.authRoutePrefixes : ['/welcome', '/sign-', '/login', '/signin', '/auth'];
+  const isAuthRoute = (r: string) => r === '/unknown' || authPrefixes.some(p => r === p || r.startsWith(p));
+  if (input.authenticate && cfg.authSteps.length && !s.stopExploration && Date.now() < deadline) {
+    const postBoot = await runBootstrap(cfg.authSteps);
+    bootstrapEndStep = trace.length;
+    bootstrapStepsExecuted = bootstrapEndStep - bootstrapStartStep;
+    bootstrapSucceeded = !isAuthRoute(postBoot.route);
+  }
+
+  /**
+   * W10 levels on the rule pick (identity unless the ranker has the level on): L1 picks which frontier cell to head
+   * for when the rule would leave the screen; L2 may replace the pick with a better-ranked untried control; L3 chooses
+   * the text for a typed field (non-secret fields only).
+   */
+  const w10Pick = (cur: WalkerSnapshot, chosen: {action: ExploreStepAction; reason: string; source: ExploreStepRecord['source']}) => {
+    let {action, reason} = chosen;
+    let target = 'actionId' in action ? cur.actions.find(a => a.id === (action as {actionId: string}).actionId) : undefined;
+    let l1: string | undefined;
+    if (RULE_LEAVES_SCREEN.test(reason)) {
+      const hop = frontierHop(graph, cur.stateId, cur.actions, ranker);
+      if (hop) { action = hop.action; target = hop.target; reason = `[L1 frontier ${hop.cell.route}] ${reason}`; l1 = l1KeyFor(hop.cell); s.w10.l1Hops++; }
+    }
+    if (target && ranker.levels.includes('L2')) {
+      const node = graph.states.get(cur.stateId);
+      const candidates = [target, ...cur.actions.filter(a => a !== target && a.enabled && !node?.triedActionKeys.has(a.controlKey))];
+      const best = ranker.rankActions({route: cur.route, stateId: cur.stateId, step: trace.length, seed: input.seed}, candidates)[0];
+      if (best && best !== target) {
+        target = best;
+        action = best.kind === 'textField'
+          ? {kind: 'type', actionId: best.id, label: best.label, center: best.center, ...ruleTextForField(best, {...creds, sampleInputs: cfg.sampleInputs, step: trace.length}), selector: best.selector}
+          : {kind: 'tap', actionId: best.id, label: best.label, center: best.center, selector: best.selector};
+        reason = `[L2 ranked] tap "${best.label}"`;
+        s.w10.l2Overrides++;
+      }
+    }
+    let l3: string | undefined;
+    if (target && action.kind === 'type' && !action.isSecret && ranker.chooseInput) {
+      const pickIn = ranker.chooseInput({route: cur.route, stateId: cur.stateId, step: trace.length, seed: input.seed}, target);
+      if (pickIn) { action = {...action, text: pickIn.text, isSecret: false}; l3 = pickIn.inputClass; s.w10.l3Inputs++; }
+    }
+    s.setNextKeys({L1: l1, L3: l3});
+    return {action, reason, source: chosen.source};
+  };
+
+  // Main exploration loop per arm (`rule`, `fast-check`, or `ai`).
+  // Hermes frozen-snapshot pattern: capture target MEMORY.md once before the loop so prompt prefixes stay cacheable.
+  const targetMemorySnapshot = captureTargetMemorySnapshot(cfg.memoryFile);
+  const explorerModel = input.model || job.modelRoles?.explorer || 'tier:standard';
+  const aiPlanner = input.strategy === 'ai' ? new MobileAiPlanner(job, explorerModel, signal) : undefined;
+  const m7Input = parseM7Input(job.input);
+  const m7 = new M7Explore(job, m7Input, {memoryFile: cfg.memoryFile, persona: input.persona});
+  let fastCheckSummary: ExploreLoopResult['fastCheckSummary'];
+  const exploreStartStep = trace.length;
+  const shouldStop = () => s.stopExploration || Boolean(signal?.aborted) || Date.now() >= deadline || (trace.length - exploreStartStep) >= maxSteps;
+
+  if (input.strategy === 'fast-check') {
+    let currentSnap = await observe();
+    fastCheckSummary = await runFastCheckWalk({
+      seed: input.seed,
+      maxSteps,
+      persona: input.persona,
+      sampleInputs: cfg.sampleInputs,
+      edgeInputs: cfg.edgeInputs,
+      monotonicRules: cfg.monotonicRules,
+      initialSnapshot: currentSnap,
+      real: {
+        graph,
+        shouldStop,
+        observe: async () => {
+          currentSnap = await observe();
+          return currentSnap;
+        },
+        execute: async (action, reason) => {
+          const res = await performAction(action, 'fast-check', reason, currentSnap);
+          currentSnap = res.after;
+          return {changed: res.changed, defects: res.defects, stop: shouldStop(), after: res.after};
+        },
+      },
+    });
+  } else {
+    let cur = await observe();
+    const aiQueue: {step: AiPlannedStep; trigger: string; expectedRoute: string}[] = [];
+
+    const resolveQueuedStep = (queued: AiPlannedStep, liveActions: ExploreAction[]): ExploreStepAction | undefined => {
+      const a = queued.action;
+      if (a.kind === 'scroll' || a.kind === 'swipe' || a.kind === 'pull-to-refresh' || a.kind === 'ime-submit' || a.kind === 'back' || a.kind === 'hide-keyboard' || a.kind === 'open-link' || a.kind === 'relaunch') {
+        return a;
+      }
+      const refreshed = liveActions.find(x => x.id === a.actionId)
+        ?? liveActions.find(x => x.label === a.label && ((a.kind === 'type' && x.kind === 'textField') || (a.kind !== 'type' && x.kind !== 'textField')));
+      if (!refreshed) return undefined;
+      return {...a, actionId: refreshed.id, center: refreshed.center, selector: refreshed.selector};
+    };
+
+    while (!shouldStop()) {
+      signal?.throwIfAborted();
+      ctx.guard?.assertValid();
+
+      let chosen: {action: ExploreStepAction; reason: string; source: ExploreStepRecord['source']} | undefined;
+      let learnKey: string | undefined;
+
+      if (input.strategy === 'ai' && aiPlanner) {
+        // Consume validated follow-up actions from an active multi-step mini-plan before making another model call.
+        while (aiQueue.length && !chosen) {
+          const nextQueued = aiQueue.shift()!;
+          if (cur.route !== nextQueued.expectedRoute) {
+            aiQueue.length = 0;
+            break;
+          }
+          const resolvedAction = resolveQueuedStep(nextQueued.step, cur.actions);
+          if (!resolvedAction) {
+            aiQueue.length = 0;
+            break;
+          }
+          chosen = {
+            action: resolvedAction,
+            reason: `[AI ${nextQueued.trigger} queued] ${nextQueued.step.reason ?? ''}`.trim(),
+            source: 'ai',
+          };
+        }
+
+        if (!chosen) {
+          const gate = shouldConsultAi({
+            calls: aiPlanner.stats.calls,
+            maxModelCalls: input.maxModelCalls,
+            isNewRoute: graph.stepsSinceNewRoute === 0,
+            aiEveryNewRoute: input.aiEveryNewRoute,
+            stepsSinceNewState: graph.stepsSinceNewState,
+            aiStallThreshold: input.aiStallThreshold,
+            actions: cur.actions,
+            step: trace.length - exploreStartStep,
+          });
+          if (gate.consult) {
+            const node = graph.states.get(cur.stateId);
+            // SkillTree selective context compaction: only inject BRD rules & memory sections relevant to the current route.
+            const relevantBrdRules = cfg.oracles.flatMap(oracle => {
+              if ((oracle.kind === 'ui-route-check' || oracle.kind === 'mailpit-check') && routePatternMatches(oracle.routePattern, cur.route)) {
+                const summary = oracle.kind === 'ui-route-check' ? oracle.title : (oracle.brdCitation ?? oracle.routePattern);
+                return [`${oracle.id}: ${summary}`];
+              }
+              return [];
+            });
+            const targetMemory = sliceTargetMemory(targetMemorySnapshot, cur.route);
+            // M7: compacted candidates + stall-only route skills (avoids +13.9% overhead on routine steps); System One pick in act mode.
+            const m7Actions = m7.compact(cur.actions, cur.stateId, trace, screen.height, screen.width);
+            const m7Tried = node?.triedActionKeys ?? new Set<string>();
+            // M6: Set-of-Mark visual stall recovery annotated against the exact compacted `m7Actions` sent to the planner.
+            let somImageDataUrl: string | undefined;
+            if (shouldUseSetOfMark(gate.trigger, m7Actions)) {
+              const refName = node?.screenshotRef ?? await maybeSnap(`som-${cur.route}`, false, {route: cur.route, stateId: cur.stateId, imeShown: cur.imeShown, displayMode: s.activeDisplayMode});
+              if (refName) {
+                somImageDataUrl = await buildSetOfMarkImage({
+                  screenshotPath: path.join(o.dir, refName),
+                  actions: m7Actions,
+                  screen,
+                  dir: o.dir,
+                  signal,
+                });
+              }
+            }
+            const callsBefore = aiPlanner.stats.calls;
+            const s1PickId = await m7.pick({step: trace.length, trigger: gate.trigger, route: cur.route, stateId: cur.stateId, goals, actions: m7Actions, tried: m7Tried, formEntry: gate.trigger === 'form-entry', signal});
+            const s1Target = s1PickId ? cur.actions.find(a => a.id === s1PickId) : undefined;
+            const plan = s1Target ? systemOnePlan(s1Target) : await aiPlanner.choose({
+              route: cur.route,
+              stateId: cur.stateId,
+              imeShown: cur.imeShown,
+              trigger: gate.trigger,
+              goals,
+              sampleInputs: cfg.sampleInputs,
+              seedLinks: cfg.seedLinks,
+              actions: m7Actions,
+              targetSkills: m7.skills(cur.route, gate.trigger),
+              guidanceOverride: m7Input.guidanceOverride,
+              featureContext: formatFeatureContext(job.project?.config?.featureMap, cur.route),
+              teamKnowledge: input.teamKnowledge,
+              triedOnState: node?.triedActionKeys ?? new Set(),
+              graph,
+              recentTrace: trace,
+              creds,
+              multiStep: input.aiMultiStep,
+              persona: input.persona,
+              targetMemory,
+              relevantBrdRules,
+              somImageDataUrl,
+            });
+            s.modelCalls(aiPlanner.stats.calls - callsBefore);
+            if (plan.ambiguity) {
+              const shot = node?.screenshotRef ?? await maybeSnap(`decision-${cur.route}`, false, {route: cur.route, stateId: cur.stateId, imeShown: cur.imeShown});
+              decisionCards.add({
+                title: plan.ambiguity.title,
+                screen: {route: cur.route, stateId: cur.stateId},
+                summary: plan.ambiguity.summary,
+                minimalSteps: stepsToScreen(trace, {route: cur.route, stateId: cur.stateId}),
+                screenshotRef: shot,
+                brdCitation: plan.ambiguity.brdNote,
+                choices: [
+                  {id: 'file-bug', label: 'Confirm as a product defect', effect: 'file-bug'},
+                  {id: 'accept-rule', label: 'Accept as intended behavior (save permanent rule)', effect: 'accept-rule'},
+                  {id: 'defer', label: 'Needs product team review later', effect: 'defer'},
+                ],
+              });
+            }
+            const plannedSteps = plan.actions?.length ? plan.actions : (plan.action ? [{action: plan.action, reason: plan.reason}] : []);
+            const m7First = plannedSteps[0]?.action;
+            if (!s1Target) m7.notePlannerPick(m7First && 'actionId' in m7First ? m7First.actionId : undefined);
+            m7.beginDecision({step: trace.length, trigger: gate.trigger, route: cur.route, stateHash: cur.stateId.slice(-16), actions: m7Actions, full: cur.actions.length, tried: m7Tried,
+              chosen: m7First ? {source: s1Target ? 'system-one' : 'ai', actionId: 'actionId' in m7First ? m7First.actionId : undefined, kind: m7First.kind} : undefined});
+            if (plannedSteps.length) {
+              chosen = {
+                action: plannedSteps[0].action,
+                reason: `[AI ${gate.trigger}] ${plannedSteps[0].reason ?? plan.reason ?? ''}`.trim(),
+                source: 'ai',
+              };
+              if (input.aiMultiStep && plannedSteps.length > 1) {
+                for (const follow of plannedSteps.slice(1, 3)) {
+                  aiQueue.push({step: follow, trigger: gate.trigger, expectedRoute: cur.route});
+                }
+              }
+            } else {
+              aiPlanner.stats.fallbackChoices++;
+            }
+          }
+        }
+      }
+
+      if (!chosen) {
+        const rulePick = graph.pickRuleAction({
+          stateId: cur.stateId,
+          route: cur.route,
+          actions: ranked(cur),
+          screenHeight: screen.height,
+          imeShown: cur.imeShown,
+          step: trace.length,
+          creds,
+          sampleInputs: cfg.sampleInputs,
+          seedLinks: cfg.seedLinks,
+          triedLinks,
+        });
+        chosen = {action: rulePick.action, reason: rulePick.reason, source: 'rule'};
+        if (o.profile !== 'm9-baseline') chosen = w10Pick(cur, chosen);
+        if (learner) {
+          // Candidates: the rule pick plus every untried, enabled, non-text control on this screen.
+          const node = graph.states.get(cur.stateId);
+          const options: {action: ExploreStepAction; reason: string; control?: ExploreAction}[] = [{action: rulePick.action, reason: rulePick.reason,
+            control: 'actionId' in rulePick.action ? cur.actions.find(a => a.id === (rulePick.action as {actionId: string}).actionId) : undefined}];
+          for (const a of cur.actions) {
+            if (!a.enabled || a.kind === 'textField' || node?.triedActionKeys.has(a.controlKey)) continue;
+            if ('actionId' in rulePick.action && rulePick.action.actionId === a.id) continue;
+            options.push({action: {kind: 'tap', actionId: a.id, label: a.label, center: a.center, selector: a.selector}, reason: `Learned: tap "${a.label}"`, control: a});
+          }
+          const rankedOptions = learner.rank(options, opt => abstractActionKey(cur.route, opt.action, opt.control));
+          if (rankedOptions.best && rankedOptions.best !== options[0]) chosen = {action: rankedOptions.best.action, reason: rankedOptions.best.reason, source: 'rule'};
+          learnKey = abstractActionKey(cur.route, chosen.action, rankedOptions.best?.control);
+        }
+      }
+
+      const prevRoute = cur.route;
+      const res = await performAction(chosen.action, chosen.source, chosen.reason, cur);
+      if (learner && learnKey) {
+        learner.observe(learnKey, stepReward({newState: graph.stepsSinceNewState === 0, newRoute: graph.stepsSinceNewRoute === 0, changed: res.changed, newFindings: res.defects.length}));
+        learnStore?.save();
+      }
+      m7.endDecision(trace.at(-1), {newState: graph.stepsSinceNewState === 0, newRoute: graph.stepsSinceNewRoute === 0});
+      if (res.defects.length > 0 || res.after.route !== prevRoute || res.stop) {
+        aiQueue.length = 0;
+      }
+      cur = res.after;
+    }
+  }
+
+  await o.plugins.world.flush();
+  s.finishReward();
+  return {unauthPrePassExecuted, bootstrapStepsExecuted, bootstrapEndStep, bootstrapSucceeded, exploreStartStep, fastCheckSummary, aiPlanner, m7};
+}

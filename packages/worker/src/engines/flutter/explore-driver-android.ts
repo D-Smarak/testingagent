@@ -1,0 +1,546 @@
+/**
+ * W10 X0.3 — the Android `ExploreDriver`: `DeviceBroker` (adb, fail-closed allowlist) + `FlutterBridge` (in-app VM
+ * service). Every adb command the mobile explorer issues lives here (moved verbatim from `explore.ts`); the core loop,
+ * the passes and the report only talk to this adapter.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {ADB_TEXT, PERMISSION_GROUPS} from '../../../../contracts/src/index.ts';
+import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
+import type {DeviceBroker} from '../../android/broker.ts';
+import {bounds, keyboardState, parseStatusBarPx, safeShotCropFilter, type Bounds} from '../../android/diagnostics.ts';
+import {routesFromLog} from '../../android/flow-outcomes.ts';
+import {FlutterBridge, imeFromSnapshot, summarizeUiHealth, type BridgeSnapshot, type BridgeStepSnapshot, type BridgeUiHealth} from '../../android/flutter-bridge.ts';
+import {evidence, run} from '../../runtime.ts';
+import {classifyCrash, isAppCrashKind} from './crash-classifier.ts';
+import type {DriverActContext, DriverActResult, DriverDefect, DriverObservation, DriverScreenshot, EvidenceShooter, ExploreDriver, SavedScreenshot} from './explore-driver.ts';
+import {
+  abstractStateHash,
+  extractBridgeActions,
+  extractPlatformActions,
+  normalizeRoute,
+  pullToRefreshCoords,
+  type ExploreAction,
+  type ExploreStepAction,
+  type PlatformNode,
+  type ScreenSize,
+} from './explore-graph.ts';
+
+const decodeXml = (text: string) => text.replace(/&(amp|quot|apos|lt|gt);/g, (_, name) =>
+  ({amp: '&', quot: '"', apos: "'", lt: '<', gt: '>'})[name as 'amp']);
+const intersects = (a: Bounds, b: Bounds) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** Display size for action geometry, plus the real status bar height (X0.2) for the physical-device screenshot crop. */
+export async function readDisplaySize(broker: DeviceBroker): Promise<{screen: ScreenSize; statusBarPx?: number}> {
+  const r = await broker.adb(['shell', 'dumpsys', 'window', 'displays'], {timeout: 5000}).catch(() => undefined);
+  const out = r?.stdout ?? '';
+  const m = /\bcur=(\d+)x(\d+)\b/.exec(out) ?? /\binit=(\d+)x(\d+)\b/.exec(out);
+  const width = m ? Number(m[1]) : 720;
+  const height = m ? Number(m[2]) : 1280;
+  return {screen: {width: width > 100 ? width : 720, height: height > 100 ? height : 1280}, statusBarPx: parseStatusBarPx(out)};
+}
+
+async function readPlatformNodes(broker: DeviceBroker, signal?: AbortSignal, attempts = 3): Promise<PlatformNode[]> {
+  let xml = '';
+  for (let i = 0; i < attempts; i++) {
+    const dump = await broker.adb(['shell', '-tt', 'uiautomator', 'dump', '/dev/tty'], {timeout: 12000}).catch(() => undefined);
+    if (dump?.code === 0 && dump.stdout.includes('</hierarchy>')) { xml = dump.stdout; break; }
+    if (i + 1 < attempts) await delay(500 * (i + 1), undefined, {signal});
+  }
+  if (!xml) return [];
+  return [...xml.matchAll(/<node\s+([^>]+)>/g)].flatMap(([, source]) => {
+    const attrs = Object.fromEntries([...source.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decodeXml(value)]));
+    const box = bounds(attrs.bounds ?? '');
+    return box && attrs.package === broker.pkg ? [{
+      box,
+      labels: [attrs.text, attrs['content-desc'], attrs.hint].filter(Boolean),
+      id: attrs['resource-id'],
+      className: attrs.class,
+      focused: attrs.focused === 'true',
+    }] : [];
+  });
+}
+
+/**
+ * Capture screenshot safely: directly on TestingAgent-owned emulators; on physical devices crop the top status bar
+ * (its real height when the display reports it, else a fail-safe 8%) so owner notifications are never persisted.
+ */
+async function captureSafeShot(broker: DeviceBroker, dir: string, name: string, isEmulator: boolean, crop: {screen: ScreenSize; statusBarPx?: number}, signal?: AbortSignal) {
+  const safeName = name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+  if (isEmulator) return androidCapture(broker, dir, safeName).catch(() => undefined);
+  const rawName = 'raw-' + safeName;
+  const raw = await androidCapture(broker, dir, rawName).catch(() => undefined);
+  if (!raw?.path) return undefined;
+  const cropped = path.join(dir, safeName);
+  try {
+    const r = await run('ffmpeg', ['-y', '-i', raw.path, '-vf', safeShotCropFilter(crop.screen, crop.statusBarPx), cropped], {timeout: 10_000, signal});
+    fs.rmSync(raw.path, {force: true});
+    if (r.code === 0 && fs.existsSync(cropped)) return await evidence(cropped, 'image/png');
+    fs.rmSync(cropped, {force: true});
+    return undefined;
+  } catch {
+    fs.rmSync(raw.path, {force: true});
+    fs.rmSync(cropped, {force: true});
+    return undefined;
+  }
+}
+
+export type AndroidDriverOptions = {
+  /** The granted package (the broker refuses every other one). */
+  pkg: string;
+  observeMode: 'batched' | 'legacy';
+  isEmulator: boolean;
+  denyRegex: RegExp;
+  deepLinks: {schemes: string[]; hosts: string[]};
+  signal?: AbortSignal;
+};
+
+type AdbResult = {code: number; stdout: string; stderr: string};
+
+export class AndroidExploreDriver implements ExploreDriver {
+  readonly kind = 'android' as const;
+  readonly deviceId: string;
+  /** Action geometry (set by `readDisplay()`; `w10` may add `statusBarPx`). */
+  screen: ScreenSize = {width: 720, height: 1280};
+  /** Real status bar height for the screenshot crop (X0.2); never changes action geometry by itself. */
+  statusBarPx?: number;
+  bridge?: FlutterBridge;
+  readonly pids = new Set<string>();
+  currentPid?: string;
+  readonly stats = {bridgeSnapshots: 0, platformFallbacks: 0, foregroundRecoveries: 0, appCrashes: 0};
+  /** M9 observation latency + RPC accounting (A/B: batched stepSnapshot vs legacy serial calls). */
+  readonly observeStats = {samples: [] as number[], rpc: 0, batched: 0, imeFromBridge: 0};
+  /** Keyboard state from the latest observation (bridge-sourced when available). */
+  lastIme?: {shown: boolean; frame?: Bounds};
+  evidenceShooter?: EvidenceShooter;
+  /** The bridge handle the last observation used (its `uiHealth()` answers for that screen). */
+  private observedBridge?: FlutterBridge;
+
+  constructor(readonly broker: DeviceBroker, private readonly opts: AndroidDriverOptions) {
+    this.deviceId = broker.serial;
+  }
+
+  private get signal() { return this.opts.signal; }
+
+  // ------------------------------------------------------------------------------------------------------------
+  // Device setup and diagnostics (moved from explore.ts; same commands, same timeouts).
+  // ------------------------------------------------------------------------------------------------------------
+
+  ready() { return deviceReady(this.broker); }
+  gone() { return deviceGone(this.broker); }
+  get transport() { return this.broker.transport; }
+
+  async reverseList(): Promise<AdbResult> { return this.broker.adb(['reverse', '--list']); }
+  async reverseAdd(portSpec: string): Promise<AdbResult> { return this.broker.adb(['reverse', '--no-rebind', portSpec, portSpec]); }
+  async reverseRemove(portSpec: string): Promise<AdbResult> { return this.broker.adb(['reverse', '--remove', portSpec]); }
+
+  async install(apk: string, forceArm: boolean): Promise<AdbResult> {
+    return this.broker.adb(['install', '-r', ...(forceArm ? ['--abi', 'arm64-v8a'] : []), apk], {timeout: 180_000});
+  }
+
+  async readDisplay() {
+    const display = await readDisplaySize(this.broker);
+    this.screen = display.screen;
+    this.statusBarPx = display.statusBarPx;
+    return display;
+  }
+
+  async clearPackage(): Promise<AdbResult> { return this.broker.adb(['shell', 'pm', 'clear', this.opts.pkg]); }
+
+  /** Apply package-scoped runtime permission groups (never global settings). */
+  async applyPermissions(permissions: Record<string, string>, opts: {tolerant?: boolean} = {}) {
+    for (const [group, permState] of Object.entries(permissions)) {
+      for (const name of PERMISSION_GROUPS[group] ?? []) {
+        const set = this.broker.setPermission('android.permission.' + name, permState === 'allow');
+        if (opts.tolerant) await set.catch(() => undefined); else await set;
+      }
+    }
+  }
+
+  /** Device clock (`date +%s`); undefined when unreadable. `tolerant: false` lets an adb failure throw (run start). */
+  async deviceEpochSec(opts: {timeout?: number; tolerant?: boolean} = {}): Promise<number | undefined> {
+    const call = this.broker.adb(['shell', 'date', '+%s'], opts.timeout ? {timeout: opts.timeout} : {});
+    const r = opts.tolerant === false ? await call : await call.catch(() => undefined);
+    return Number(r?.stdout?.trim() ?? '0') || undefined;
+  }
+
+  async gfxFramestats(timeout?: number): Promise<{stdout: string}> {
+    return this.broker.adb(['shell', 'dumpsys', 'gfxinfo', this.opts.pkg, 'framestats'], timeout ? {timeout} : {}).catch(() => ({stdout: ''}));
+  }
+
+  /** Pid-scoped app log in `-v epoch` format (Flutter + AndroidRuntime errors). */
+  async epochAppLog(pid: string, timeout: number): Promise<AdbResult> {
+    return this.broker.adb(['logcat', '--pid=' + pid, '-d', '-v', 'epoch', '-s', 'flutter:V', 'AndroidRuntime:E'], {timeout});
+  }
+
+  // ------------------------------------------------------------------------------------------------------------
+  // App lifecycle and bridge (moved from explore.ts).
+  // ------------------------------------------------------------------------------------------------------------
+
+  async refreshPids() {
+    const res = await this.broker.adb(['shell', 'pidof', this.opts.pkg], {timeout: 5000}).catch(() => undefined);
+    const list = (res?.stdout ?? '').trim().split(/\s+/).filter(p => /^\d+$/.test(p));
+    for (const p of list) this.pids.add(p);
+    this.currentPid = list.at(-1);
+    return this.currentPid;
+  }
+
+  async waitForForeground(ms = 10_000) {
+    const end = Date.now() + ms;
+    for (;;) {
+      try { await this.broker.assertForeground(); return true; }
+      catch (err: any) {
+        if (!err?.policyBlocked || Date.now() >= end) return false;
+        await delay(300, undefined, {signal: this.signal});
+      }
+    }
+  }
+
+  async ensureBridge(timeoutMs = 15_000): Promise<FlutterBridge | undefined> {
+    const pid = await this.refreshPids();
+    if (!pid) return undefined;
+    if (this.bridge) {
+      // M9 batched mode: an open VM-service socket is enough; a failing stepSnapshot reconnects below.
+      if (this.opts.observeMode === 'batched' && this.bridge.connected()) return this.bridge;
+      try {
+        await this.bridge.route();
+        return this.bridge;
+      } catch {
+        await this.bridge.close().catch(() => undefined);
+        this.bridge = undefined;
+      }
+    }
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      const log = await this.broker.adb(['logcat', '--pid=' + pid, '-d', '-s', 'flutter:V'], {timeout: 6000}).catch(() => undefined);
+      const candidate = new FlutterBridge(this.broker, this.signal);
+      if (this.opts.observeMode === 'legacy') candidate.observeForegroundTtlMs = 0;
+      try {
+        this.bridge = await candidate.connect(log?.stdout ?? '', 8000);
+        return this.bridge;
+      } catch {
+        await candidate.close().catch(() => undefined);
+        await delay(900, undefined, {signal: this.signal});
+      }
+    }
+    return undefined;
+  }
+
+  async launchAndWait(forceRestart = false) {
+    await this.bridge?.close().catch(() => undefined);
+    this.bridge = undefined;
+    if (forceRestart) {
+      await this.broker.adb(['shell', 'am', 'force-stop', this.opts.pkg]).catch(() => undefined);
+      await delay(400, undefined, {signal: this.signal});
+    }
+    await this.broker.launch({clearTask: forceRestart});
+    const fg = await this.waitForForeground(16_000);
+    if (!fg) throw Error('Granted app did not reach foreground after launch');
+    await delay(1500, undefined, {signal: this.signal});
+    await this.refreshPids();
+    await this.ensureBridge(16_000);
+  }
+
+  // ------------------------------------------------------------------------------------------------------------
+  // ExploreDriver.
+  // ------------------------------------------------------------------------------------------------------------
+
+  async observe(signal: AbortSignal | undefined = this.signal): Promise<DriverObservation> {
+    // Recover foreground if a previous action left the app (never interact with non-granted packages).
+    const inFg = await this.waitForForeground(2500);
+    if (!inFg) {
+      this.stats.foregroundRecoveries++;
+      await this.launchAndWait(true);
+    }
+    // M9: in batched mode the keyboard state comes from the app's own stepSnapshot (viewInsets); `dumpsys input_method`
+    // (measured 4.4 s / 670 KB per call on Android 15) is only the fallback for APKs that do not report it.
+    const b = await this.ensureBridge(4000);
+    this.observedBridge = b;
+    let prefetched: BridgeStepSnapshot | undefined;
+    if (b && this.opts.observeMode === 'batched') prefetched = await b.stepSnapshot({uiHealth: true}).catch(() => undefined);
+    const ime: {shown: boolean; frame?: Bounds} = imeFromSnapshot(prefetched) ?? await keyboardState(this.broker).catch(() => ({shown: false, frame: undefined}));
+    if (prefetched?.ime) this.observeStats.imeFromBridge++;
+    this.lastIme = ime;
+    const imeFrame = ime.shown ? ime.frame : undefined;
+    let route = '/unknown';
+    let actions: ExploreAction[] = [];
+    let rawLabels: string[] = [];
+    let accessibility: DriverObservation['accessibility'];
+    let routeHasExtra: boolean | undefined;
+
+    let batchedHealth: BridgeUiHealth | undefined;
+    if (b) {
+      try {
+        const observeStartedAt = performance.now();
+        let snap: BridgeSnapshot;
+        if (this.opts.observeMode === 'batched') {
+          const step = prefetched ?? await b.stepSnapshot({uiHealth: true});
+          snap = step;
+          batchedHealth = step.uiHealth;
+          this.observeStats.batched += step.via === 'batched' ? 1 : 0;
+          this.observeStats.rpc += step.rpcCount;
+        } else {
+          snap = await b.semantics();
+          this.observeStats.rpc += 1;
+        }
+        this.observeStats.samples.push(Math.round(performance.now() - observeStartedAt));
+        this.stats.bridgeSnapshots++;
+        route = normalizeRoute(snap.route);
+        if (snap.routeHasExtra === true) routeHasExtra = true;
+        const extracted = extractBridgeActions(snap, this.screen, this.opts.denyRegex, imeFrame);
+        actions = extracted.actions;
+        accessibility = {
+          route,
+          smallTouchTargets: extracted.smallTouchTargets,
+          unlabeledButtons: extracted.unlabeledButtons,
+          doubledLabels: extracted.doubledLabels,
+          unlabeledInteractive: extracted.unlabeledInteractive,
+          occludedByImeCount: extracted.occludedByImeCount,
+        };
+        rawLabels = (snap.nodes ?? []).flatMap(n => [n.label, n.hint, n.obscured ? '' : (n.value ?? '')]).filter(Boolean);
+      } catch {
+        await b.close().catch(() => undefined);
+        this.bridge = undefined;
+      }
+    }
+    if (!actions.length) {
+      const pNodes = await readPlatformNodes(this.broker, signal, 2);
+      if (pNodes.length) {
+        this.stats.platformFallbacks++;
+        actions = extractPlatformActions(pNodes, this.screen, this.opts.denyRegex, imeFrame);
+        rawLabels = pNodes.flatMap(n => n.labels).filter(Boolean);
+      }
+      if (route === '/unknown' && this.currentPid) {
+        const log = await this.broker.adb(['logcat', '--pid=' + this.currentPid, '-d', '-s', 'flutter:V'], {timeout: 5000}).catch(() => undefined);
+        const logged = routesFromLog(log?.stdout ?? '');
+        if (logged.length) route = normalizeRoute(logged.at(-1));
+      }
+    }
+
+    const {stateId} = abstractStateHash(route, actions, ime.shown, this.screen.height);
+    return {
+      route,
+      stateId,
+      actions,
+      labels: rawLabels,
+      foreground: true,
+      keyboardShown: ime.shown,
+      ...(batchedHealth ? {uiHealth: summarizeUiHealth(batchedHealth), healthSnapshot: batchedHealth} : {}),
+      healthProbe: Boolean(b),
+      ...(accessibility ? {accessibility} : {}),
+      ...(routeHasExtra ? {routeHasExtra} : {}),
+      screen: this.screen,
+      atMs: Date.now(),
+    };
+  }
+
+  async uiHealth(): Promise<BridgeUiHealth | undefined> {
+    return this.observedBridge ? this.observedBridge.uiHealth() : undefined;
+  }
+
+  async act(action: ExploreStepAction, target: ExploreAction | undefined, signal: AbortSignal | undefined = this.signal, ctx?: DriverActContext): Promise<DriverActResult> {
+    const startedAtMs = Date.now();
+    const beforeRoute = ctx?.route ?? '/unknown';
+    const screen = this.screen;
+    const defects: DriverDefect[] = [];
+    let inputVia: 'os' | 'bridge' | undefined;
+    let inputAccepted: boolean | undefined;
+    let foregroundLost = false;
+    const pidBefore = await this.refreshPids();
+    const shoot = (label: string, meta: Parameters<EvidenceShooter>[1]) => this.evidenceShooter?.(label, meta) ?? Promise.resolve(undefined);
+
+    const safeSwipe = async (direction: 'DOWN' | 'UP') => {
+      // Swipe geometry only needs the current IME band; the bridge reports it in one RPC (dumpsys is the fallback).
+      const fresh = this.opts.observeMode === 'batched' && this.bridge?.connected() ? imeFromSnapshot(await this.bridge.stepSnapshot({uiHealth: false}).catch(() => undefined)) : undefined;
+      const ime = fresh ?? await keyboardState(this.broker).catch(() => ({shown: false, frame: undefined}));
+      const top = Math.round(screen.height * 0.25);
+      const bottomLimit = ime.frame ? Math.min(screen.height * 0.76, ime.frame.top - 24) : Math.round(screen.height * 0.76);
+      const bottom = Math.max(top + 80, Math.round(bottomLimit));
+      const x = Math.round(screen.width / 2);
+      const [y1, y2] = direction === 'UP' ? [top, bottom] : [bottom, top];
+      await this.broker.adb(['shell', 'input', 'swipe', ...[x, y1, x, y2].map(String), '350']);
+    };
+
+    const checkKeyboardOcclusion = async (route: string) => {
+      const ime = await keyboardState(this.broker).catch(() => ({shown: false, frame: undefined}));
+      if (!ime.shown || !ime.frame) return ime.shown;
+      await delay(450, undefined, {signal});
+      const pNodes = await readPlatformNodes(this.broker, signal, 2);
+      const focused = pNodes.find(n => n.focused && n.className === 'android.widget.EditText');
+      const settledIme = await keyboardState(this.broker).catch(() => ime);
+      if (focused && settledIme.shown && settledIme.frame && intersects(focused.box, settledIme.frame)) {
+        const shot = await shoot(`occlusion-${route}`, {route, imeShown: true});
+        defects.push({defectClass: 'keyboard-occlusion', severity: 'P2', route, signature: `focused-field-occluded:${route}`,
+          title: `Focused text field is occluded by keyboard on ${route}`, evidenceRef: shot});
+      }
+      return settledIme.shown;
+    };
+
+    let kbShown: boolean | undefined;
+    try {
+      if (action.kind === 'tap') {
+        await this.broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
+        await delay(750, undefined, {signal});
+        if (target?.kind === 'textField') kbShown = await checkKeyboardOcclusion(beforeRoute);
+      } else if (action.kind === 'double-tap') {
+        await this.broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
+        await delay(120, undefined, {signal});
+        await this.broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]).catch(() => undefined);
+        await delay(800, undefined, {signal});
+      } else if (action.kind === 'long-press') {
+        const [cx, cy] = action.center;
+        await this.broker.adb(['shell', 'input', 'swipe', String(cx), String(cy), String(cx), String(cy), '750']);
+        await delay(800, undefined, {signal});
+      } else if (action.kind === 'type') {
+        await this.broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
+        await delay(500, undefined, {signal});
+        kbShown = await checkKeyboardOcclusion(beforeRoute);
+        if (ADB_TEXT.test(action.text)) {
+          await this.broker.inputText(action.text);
+          inputVia = 'os';
+          inputAccepted = true;
+        } else {
+          const b = await this.ensureBridge(6000);
+          if (b) {
+            const entered = await b.enterText(action.text);
+            inputVia = 'bridge';
+            inputAccepted = entered.entered ? entered.accepted : false;
+            // Record an Owner Decision Card when Nepali Devanagari digits are rejected by a field formatter.
+            if (/[०-९]/.test(action.text) && entered.entered && entered.accepted === false) {
+              const shot = await shoot(`nepali-digits-${beforeRoute}`, {route: beforeRoute, stateId: ctx?.stateId});
+              defects.push({defectClass: 'nepali-numeral-rejected', severity: 'P2', route: beforeRoute, signature: `nepali-digits-rejected:${action.label}`,
+                title: `Field "${action.label}" on ${beforeRoute} rejected Nepali Devanagari numerals (${action.text})`, evidenceRef: shot});
+            }
+          }
+        }
+        await delay(550, undefined, {signal});
+      } else if (action.kind === 'scroll') {
+        await safeSwipe(action.direction);
+        await delay(650, undefined, {signal});
+      } else if (action.kind === 'swipe') {
+        const y = Math.round(screen.height * 0.52);
+        const leftX = Math.round(screen.width * 0.16);
+        const rightX = Math.round(screen.width * 0.84);
+        const [x1, x2] = action.direction === 'LEFT' ? [rightX, leftX] : [leftX, rightX];
+        await this.broker.adb(['shell', 'input', 'swipe', String(x1), String(y), String(x2), String(y), '350']);
+        await delay(650, undefined, {signal});
+      } else if (action.kind === 'pull-to-refresh') {
+        const ptr = pullToRefreshCoords(screen);
+        await this.broker.adb(['shell', 'input', 'swipe', String(ptr.x), String(ptr.y1), String(ptr.x), String(ptr.y2), ptr.durationMs]);
+        await delay(1100, undefined, {signal});
+      } else if (action.kind === 'ime-submit') {
+        const keycode = action.key === 'SEARCH' ? 'KEYCODE_SEARCH' : 'KEYCODE_ENTER';
+        await this.broker.adb(['shell', 'input', 'keyevent', keycode]).catch(() => undefined);
+        await delay(750, undefined, {signal});
+      } else if (action.kind === 'back') {
+        const count = Math.min(2, Math.max(1, action.count ?? 1));
+        for (let i = 0; i < count; i++) {
+          await this.broker.adb(['shell', 'input', 'keyevent', 'KEYCODE_BACK']).catch(() => undefined);
+          if (i + 1 < count) await delay(180, undefined, {signal});
+        }
+        await delay(700, undefined, {signal});
+      } else if (action.kind === 'hide-keyboard') {
+        const ime = await keyboardState(this.broker).catch(() => ({shown: false}));
+        if (ime.shown) {
+          await this.broker.adb(['shell', 'input', 'keyevent', 'KEYCODE_BACK']).catch(() => undefined);
+          await delay(500, undefined, {signal});
+        }
+      } else if (action.kind === 'open-link') {
+        const parsedUrl = new URL(action.url);
+        const scheme = parsedUrl.protocol.slice(0, -1);
+        if (this.opts.deepLinks.schemes.includes(scheme) && (!parsedUrl.hostname || this.opts.deepLinks.hosts.includes(parsedUrl.hostname))) {
+          await this.broker.adb(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', action.url, '-p', this.opts.pkg]);
+          await delay(1400, undefined, {signal});
+        }
+      } else if (action.kind === 'relaunch') {
+        await this.launchAndWait();
+      }
+    } catch (err: any) {
+      if (err?.policyBlocked) {
+        foregroundLost = true;
+      } else if (await deviceGone(this.broker)) {
+        throw err;
+      }
+    }
+
+    // Check whether the app crashed (PID vanished) or lost foreground.
+    const pidAfter = await this.refreshPids();
+    if (pidBefore && (!pidAfter || pidAfter !== pidBefore) && action.kind !== 'relaunch') {
+      // No `-s` tag filter: native crashes log under `libc`/`DEBUG` (crash buffer, included in the default
+      // main,system,crash buffers). Bounded by pid scope, a tail count and the timeout.
+      const crashLog = await this.broker.adb(['logcat', '--pid=' + pidBefore, '-d', '-t', '2000'], {timeout: 5000}).catch(() => undefined);
+      // Only call an unexplained death a defect when the device answered the log read (not an adb hiccup).
+      const crash = classifyCrash({logcat: crashLog?.stdout ?? '', packageName: this.opts.pkg, pid: pidBefore, processDied: crashLog?.code === 0});
+      const crashSignature = `${action.kind}-${'label' in action ? action.label : beforeRoute}`;
+      if (isAppCrashKind(crash.kind)) {
+        this.stats.appCrashes++;
+        defects.push({defectClass: 'app-crash', severity: 'P1', route: beforeRoute, signature: `crash-after-${crashSignature}`,
+          title: `App crashed after ${action.kind} on ${beforeRoute}: ${crash.reason}`});
+      } else if (crash.kind === 'anr') {
+        defects.push({defectClass: 'app-anr', severity: 'P1', route: beforeRoute, signature: `anr-after-${crashSignature}`,
+          title: `App not responding after ${action.kind} on ${beforeRoute}: ${crash.reason}`});
+      } else if (crash.kind === 'process-death-unknown') {
+        defects.push({defectClass: 'app-process-death', severity: 'P2', route: beforeRoute, signature: `process-death-after-${crashSignature}`,
+          title: `App process died after ${action.kind} on ${beforeRoute} with no crash or ANR in logcat`});
+      }
+    }
+
+    if (!(await this.waitForForeground(1500))) {
+      foregroundLost = true;
+      this.stats.foregroundRecoveries++;
+      let recovered = false;
+      for (let attempt = 0; attempt < 2 && !recovered; attempt++) {
+        try {
+          await this.launchAndWait(true);
+          recovered = true;
+        } catch (err) {
+          if (await deviceGone(this.broker)) throw err;
+          if (attempt === 0) await delay(1500, undefined, {signal});
+        }
+      }
+      if (!recovered) return {performed: true, leftApp: true, foregroundLost: true, stop: true, defects, elapsedMs: Date.now() - startedAtMs};
+    }
+
+    return {
+      performed: true,
+      ...(inputVia ? {inputVia} : {}),
+      ...(inputAccepted !== undefined ? {inputAccepted} : {}),
+      ...(kbShown !== undefined ? {keyboardShown: kbShown} : {}),
+      ...(foregroundLost ? {foregroundLost: true, leftApp: true} : {}),
+      defects,
+      elapsedMs: Date.now() - startedAtMs,
+    };
+  }
+
+  /** App-rendered pixels from the in-app companion (no OS chrome, so nothing to crop); `saveScreenshot` is the evidence path. */
+  async screenshot(): Promise<DriverScreenshot> {
+    const b = this.bridge;
+    if (!b) return {ok: false, reason: 'bridge unavailable'};
+    try {
+      const shot = await b.screenshot();
+      return {ok: shot.ok, png: shot.png, route: shot.route ?? null, width: shot.width, height: shot.height, reason: shot.reason};
+    } catch (e: any) {
+      return {ok: false, reason: String(e?.message ?? e).slice(0, 120)};
+    }
+  }
+
+  async saveScreenshot(dir: string, name: string, signal: AbortSignal | undefined = this.signal): Promise<SavedScreenshot | undefined> {
+    return captureSafeShot(this.broker, dir, name, this.opts.isEmulator, {screen: this.screen, statusBarPx: this.statusBarPx}, signal);
+  }
+
+  async navigate(route: string): Promise<{navigated: boolean; route: string | null; error?: string}> {
+    const b = await this.ensureBridge(6000);
+    if (!b) return {navigated: false, route: null, error: 'FlutterBridge unavailable'};
+    const nav = await b.navigate(route, 'go');
+    return {navigated: nav.navigated, route: nav.route, ...(nav.error ? {error: nav.error} : {})};
+  }
+
+  async relaunch(): Promise<void> {
+    await this.launchAndWait(true);
+  }
+
+  async close(opts: {removeForward?: boolean} = {}): Promise<void> {
+    await this.bridge?.close(opts);
+  }
+}

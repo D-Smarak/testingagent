@@ -1,0 +1,246 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "nl-block-unblock",
+  "title": "A blocks B, then unblocks: B loses and regains exactly the access the rules name",
+  "feature": "private-messaging",
+  "source": "appendix-e#8",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [
+    "signed-in-synthetic-accounts",
+    "seed-ta-display-names"
+  ],
+  "roles": [
+    {
+      "id": "userA",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "userB",
+      "platform": "android",
+      "account": "userB"
+    }
+  ],
+  "steps": {
+    "userA": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chats-list"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA User B"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Block"
+          }
+        },
+        "id": "a-block"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Unblock"
+        },
+        "timeoutMs": 15000
+      },
+      {
+        "kind": "barrier",
+        "name": "blocked",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "userB",
+          "step": "b-tried"
+        },
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/blocked-accounts"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Unblock"
+          }
+        },
+        "id": "a-unblock"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA User B",
+          "absent": true
+        },
+        "timeoutMs": 15000,
+        "id": "a-unblocked"
+      },
+      {
+        "kind": "barrier",
+        "name": "unblocked",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chats-list"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA User B"
+          }
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ],
+    "userB": [
+      {
+        "kind": "barrier",
+        "name": "blocked",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chats-list"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA User A"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-X5-blk1 are you there"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "b-tried"
+      },
+      {
+        "kind": "barrier",
+        "name": "unblocked",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-X5-blk2 back again"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "b-send2"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [
+      {
+        "id": "a-gets-after-unblock",
+        "after": {
+          "role": "userB",
+          "step": "b-send2"
+        },
+        "observer": "userA",
+        "sees": {
+          "text": "TA-X5-blk2"
+        },
+        "withinMs": 30000
+      }
+    ],
+    "backend": [
+      {
+        "id": "blocked-message-not-delivered",
+        "after": {
+          "role": "userB",
+          "step": "b-tried"
+        },
+        "probe": "dm-thread",
+        "params": {
+          "peer": "userB",
+          "text": "TA-X5-blk1"
+        },
+        "as": "userA",
+        "path": "matches",
+        "expect": {
+          "equals": 0
+        },
+        "withinMs": 15000
+      }
+    ]
+  },
+  "checks": [
+    {
+      "kind": "exactlyOnce",
+      "id": "once",
+      "receiver": "userA",
+      "tokenPattern": "TA-X5-blk\\d"
+    }
+  ]
+}

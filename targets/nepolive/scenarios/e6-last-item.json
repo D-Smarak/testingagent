@@ -1,0 +1,235 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "nl-last-item",
+  "title": "A and B buy the last item at the same moment: one order succeeds; stock never goes negative",
+  "feature": "cart-vat-checkout",
+  "source": "appendix-e#6",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [
+    "signed-in-synthetic-accounts",
+    "seed-ta-display-names",
+    "seed-ta-m1-last-item-stock-1"
+  ],
+  "roles": [
+    {
+      "id": "userA",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "userB",
+      "platform": "android",
+      "account": "userB"
+    }
+  ],
+  "steps": {
+    "userA": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/search-product"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Search"
+          },
+          "text": "TA M1 Last Item"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA M1 Last Item"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Add to Cart"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/cart"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Checkout"
+          }
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "at-confirm",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Confirm"
+          }
+        },
+        "id": "a-buy"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 3000
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "settled",
+        "timeoutMs": 120000
+      }
+    ],
+    "userB": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/search-product"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Search"
+          },
+          "text": "TA M1 Last Item"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA M1 Last Item"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Add to Cart"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/cart"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Checkout"
+          }
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "at-confirm",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Confirm"
+          }
+        },
+        "id": "b-buy"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 3000
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "settled",
+        "timeoutMs": 120000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [],
+    "backend": [
+      {
+        "id": "stock-zero",
+        "after": {
+          "role": "userB",
+          "step": "b-buy"
+        },
+        "probe": "ecom-product",
+        "params": {
+          "product": "ta-m1-last-item"
+        },
+        "path": "stock",
+        "expect": {
+          "equals": 0
+        },
+        "withinMs": 15000
+      }
+    ]
+  },
+  "checks": [
+    {
+      "kind": "singleWinner",
+      "id": "one-order",
+      "buyers": [
+        {
+          "role": "userA",
+          "step": "a-buy"
+        },
+        {
+          "role": "userB",
+          "step": "b-buy"
+        }
+      ],
+      "successText": "Order",
+      "failureText": "out of stock",
+      "withinMs": 15000
+    },
+    {
+      "kind": "nonNegative",
+      "id": "stock-non-negative",
+      "pattern": "(?:Stock|left)\\D{0,4}(-?\\d+)"
+    }
+  ]
+}

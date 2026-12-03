@@ -81,6 +81,33 @@ export function flutterFrameStats(log: string, since: number) {
   return summarizeFrames(times);
 }
 
+/**
+ * Status bar height (px) of the default display from `dumpsys window displays` insets; undefined when not reported.
+ * Android 11-12 print `InsetsSource type=ITYPE_STATUS_BAR frame=[l,t][r,b]`, Android 13+ `type=statusBars`. The first
+ * frame anchored at the top edge is the default display's bar.
+ */
+export function parseStatusBarPx(dumpsysDisplays: string): number | undefined {
+  for (const m of dumpsysDisplays.matchAll(/\btype=(?:ITYPE_STATUS_BAR|statusBars)\b[^\n]*?\bframe=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/g)) {
+    const [top, bottom] = [Number(m[2]), Number(m[4])];
+    if (top === 0 && bottom > 0 && bottom < 1000) return bottom;
+  }
+  return undefined;
+}
+
+/** Fixed fail-safe crop used when the status bar height is unknown (the pre-W10 behaviour). */
+const FALLBACK_SHOT_CROP = 'crop=iw:ih*0.92:0:ih*0.08';
+
+/**
+ * ffmpeg crop that removes the status bar (owner notifications) from a physical-device screenshot. The crop is a
+ * ratio of the image height, rounded up, so it also holds when the screenshot is scaled relative to the display.
+ * Unknown or implausible heights (over a quarter of the screen) keep the fixed 8% fail-safe crop.
+ */
+export function safeShotCropFilter(screen: {width: number; height: number}, statusBarPx?: number): string {
+  if (!statusBarPx || !(screen.height > 0) || statusBarPx <= 0 || statusBarPx >= screen.height * 0.25) return FALLBACK_SHOT_CROP;
+  const ratio = Math.ceil((statusBarPx / screen.height) * 10_000) / 10_000;
+  return `crop=iw:ih*${(1 - ratio).toFixed(4)}:0:ih*${ratio.toFixed(4)}`;
+}
+
 function summarizeFrames(times: number[]) {
   const sorted = times.sort((a, b) => a - b);
   const slow = sorted.filter(ms => ms > 16.67).length;

@@ -1,0 +1,213 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "nl-follow",
+  "title": "A follows B: follower and following counts rise by one, B is notified, the backend agrees",
+  "feature": "live-reels-games",
+  "source": "appendix-e#3",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [
+    "signed-in-synthetic-accounts",
+    "seed-ta-display-names",
+    "seed-reel-by-user-b"
+  ],
+  "roles": [
+    {
+      "id": "userA",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "userB",
+      "platform": "android",
+      "account": "userB"
+    }
+  ],
+  "steps": {
+    "userA": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "a-following-before",
+        "pattern": "Following\\D{0,6}(\\d+)"
+      },
+      {
+        "kind": "captureBackend",
+        "name": "b-followers-api-before",
+        "probe": "user-profile",
+        "path": "followers",
+        "params": {
+          "user": "userB"
+        }
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/home"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA User B"
+          }
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Follow"
+          }
+        },
+        "id": "a-follow"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Following"
+        },
+        "timeoutMs": 15000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "a-following-after",
+        "pattern": "Following\\D{0,6}(\\d+)"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ],
+    "userB": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "b-followers-before",
+        "pattern": "Followers\\D{0,6}(\\d+)"
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "userA",
+          "step": "a-follow"
+        },
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/notification"
+        }
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "started following"
+        },
+        "timeoutMs": 60000,
+        "id": "b-notified"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        }
+      },
+      {
+        "kind": "captureUi",
+        "name": "b-followers-after",
+        "pattern": "Followers\\D{0,6}(\\d+)"
+      },
+      {
+        "kind": "barrier",
+        "name": "done",
+        "timeoutMs": 120000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [],
+    "backend": [
+      {
+        "id": "api-followers",
+        "after": {
+          "role": "userA",
+          "step": "a-follow"
+        },
+        "probe": "user-profile",
+        "params": {
+          "user": "userB"
+        },
+        "path": "followers",
+        "expect": {
+          "deltaFrom": "b-followers-api-before",
+          "delta": 1
+        },
+        "withinMs": 15000
+      }
+    ]
+  },
+  "checks": [
+    {
+      "kind": "conservation",
+      "id": "b-followers-plus-one",
+      "terms": [
+        {
+          "before": "b-followers-before",
+          "after": "b-followers-after"
+        }
+      ],
+      "expectedSum": 1
+    },
+    {
+      "kind": "conservation",
+      "id": "a-following-plus-one",
+      "terms": [
+        {
+          "before": "a-following-before",
+          "after": "a-following-after"
+        }
+      ],
+      "expectedSum": 1
+    }
+  ]
+}

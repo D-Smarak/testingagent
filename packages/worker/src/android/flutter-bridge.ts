@@ -31,7 +31,9 @@ export function parseVmServiceAnnouncement(log: string): {port: number; auth: st
 
 export type BridgeNode = {id: number; label: string; hint: string; value?: string; valueLength?: number; identifier: string;
   rect: [number, number, number, number]; textField: boolean; focused: boolean; button: boolean; enabled: boolean; obscured: boolean; tap: boolean};
-export type BridgeSnapshot = {route: string | null; devicePixelRatio: number; nodes: BridgeNode[]};
+export type BridgeSnapshot = {route: string | null; devicePixelRatio: number; nodes: BridgeNode[];
+  /** W10 X0.2: the active go_router match carries an `extra` argument object (a plain `go(route)` cannot rebuild it). Absent on older APKs. */
+  routeHasExtra?: boolean};
 export type EnterTextResult = {entered: boolean; reason?: string; obscured?: boolean; length?: number; accepted?: boolean; value?: string};
 export type BridgeRoutesResult = {count: number; routes: string[]};
 export type BridgeNavigateResult = {navigated: boolean; requested: string; route: string | null; error?: string};
@@ -50,6 +52,9 @@ export type BridgeUiHealth = {
   brokenImages: {count: number; samples: BridgeUiBrokenImage[]};
   rawErrorTexts: {count: number; samples: BridgeUiRawErrorText[]};
   displayOverrides: {textScale: number | null; brightness: 'light' | 'dark' | null};
+  /** W10 X0.2: Flutter's error screen (`ErrorWidget`, red in debug, grey in profile/release) is on screen. */
+  errorScreen?: boolean;
+  errorWidgets?: {count: number; samples: BridgeUiRawErrorText[]};
 };
 /** M9 batched observation: one RPC instead of route + semantics + uiHealth (+ one foreground dump instead of three). */
 export type BridgeStepSnapshot = BridgeSnapshot & {
@@ -72,6 +77,7 @@ export function parseStepSnapshot(raw: any): Omit<BridgeStepSnapshot, 'via' | 'r
     nodes: Array.isArray(raw?.nodes) ? raw.nodes : [],
     viewport: {width: Math.max(0, Math.round(Number(raw?.viewport?.width) || 0)), height: Math.max(0, Math.round(Number(raw?.viewport?.height) || 0))},
     ...(raw?.uiHealth && typeof raw.uiHealth === 'object' ? {uiHealth: parseUiHealthResult(raw.uiHealth)} : {}),
+    ...(typeof raw?.routeHasExtra === 'boolean' ? {routeHasExtra: raw.routeHasExtra} : {}),
     lifecycleResumed: typeof raw?.lifecycleResumed === 'boolean' ? raw.lifecycleResumed : null,
     timestampMs: typeof raw?.timestampMs === 'number' ? raw.timestampMs : null,
     ...(raw?.ime && typeof raw.ime === 'object' && typeof raw.ime.shown === 'boolean' ? {ime: {
@@ -146,6 +152,12 @@ export function parseUiHealthResult(raw: any): BridgeUiHealth {
     text: String(e?.text ?? '').slice(0, 120),
     rect: toRect4(e?.rect),
   }));
+  const errorWidgetsRaw = Array.isArray(raw?.errorWidgets?.samples) ? raw.errorWidgets.samples : [];
+  const errorWidgetSamples: BridgeUiRawErrorText[] = errorWidgetsRaw.slice(0, 5).map((e: any) => ({
+    text: String(e?.text ?? '').slice(0, 120),
+    rect: toRect4(e?.rect),
+  }));
+  const errorWidgetCount = typeof raw?.errorWidgets?.count === 'number' ? raw.errorWidgets.count : errorWidgetSamples.length;
   const rawBright = raw?.displayOverrides?.brightness;
   const brightness = rawBright === 'light' || rawBright === 'dark' ? rawBright : null;
   const rawScale = raw?.displayOverrides?.textScale;
@@ -164,6 +176,19 @@ export function parseUiHealthResult(raw: any): BridgeUiHealth {
     brokenImages: {count: typeof raw?.brokenImages?.count === 'number' ? raw.brokenImages.count : brokenImages.length, samples: brokenImages},
     rawErrorTexts: {count: typeof raw?.rawErrorTexts?.count === 'number' ? raw.rawErrorTexts.count : rawErrorTexts.length, samples: rawErrorTexts},
     displayOverrides: {textScale, brightness},
+    errorScreen: raw?.errorScreen === true || errorWidgetCount > 0,
+    errorWidgets: {count: errorWidgetCount, samples: errorWidgetSamples},
+  };
+}
+
+/** Map a bridge health snapshot onto the driver-neutral `DriverObservation.uiHealth` summary. */
+export function summarizeUiHealth(h: BridgeUiHealth) {
+  return {
+    errorScreen: h.errorScreen === true,
+    spinners: h.activeSpinners.count,
+    clippedText: h.clippedTexts.count,
+    brokenImages: h.brokenImages.count,
+    rawErrorText: h.rawErrorTexts.samples.map(s => s.text),
   };
 }
 

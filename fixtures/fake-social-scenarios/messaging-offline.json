@@ -1,0 +1,282 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "fake-social-messaging",
+  "title": "Fake social: A messages B, B goes away and catches up",
+  "feature": "private-messaging",
+  "source": "fixture",
+  "lanes": [
+    "local",
+    "qa-clone"
+  ],
+  "requires": [],
+  "roles": [
+    {
+      "id": "alice",
+      "platform": "android",
+      "account": "userA"
+    },
+    {
+      "id": "bob",
+      "platform": "android",
+      "account": "userB"
+    }
+  ],
+  "steps": {
+    "alice": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chat/userB"
+        },
+        "id": "a-open"
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-X5-m1 hello"
+        },
+        "id": "a-type1"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "a-send1"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-X5-m2 second"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "a-send2"
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "bob",
+          "step": "b-offline"
+        },
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-X5-m3 while away"
+        }
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "id": "a-send3"
+      },
+      {
+        "kind": "barrier",
+        "name": "back",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-X5-m3 while away · read",
+          "route": "/chat/*"
+        },
+        "timeoutMs": 60000,
+        "id": "a-read3"
+      }
+    ],
+    "bob": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chat/userA"
+        },
+        "id": "b-open"
+      },
+      {
+        "kind": "barrier",
+        "name": "ready",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-X5-m2",
+          "route": "/chat/*"
+        },
+        "timeoutMs": 60000,
+        "id": "b-got2"
+      },
+      {
+        "kind": "lifecycle",
+        "event": "detach",
+        "id": "b-offline"
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "alice",
+          "step": "a-send3"
+        },
+        "timeoutMs": 120000,
+        "id": "b-wait3"
+      },
+      {
+        "kind": "lifecycle",
+        "event": "relaunch",
+        "id": "b-online"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/chat/userA"
+        },
+        "id": "b-reopen"
+      },
+      {
+        "kind": "barrier",
+        "name": "back",
+        "timeoutMs": 120000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-X5-m3",
+          "route": "/chat/*"
+        },
+        "timeoutMs": 30000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [
+      {
+        "id": "bob-sees-m1",
+        "after": {
+          "role": "alice",
+          "step": "a-send1"
+        },
+        "observer": "bob",
+        "sees": {
+          "text": "TA-X5-m1",
+          "route": "/chat/*"
+        },
+        "withinMs": 10000
+      }
+    ],
+    "backend": [
+      {
+        "id": "thread-has-two",
+        "after": {
+          "role": "alice",
+          "step": "a-send2"
+        },
+        "probe": "thread",
+        "params": {
+          "peer": "userB"
+        },
+        "path": "count",
+        "expect": {
+          "equals": 2
+        },
+        "withinMs": 5000
+      }
+    ]
+  },
+  "checks": [
+    {
+      "kind": "delivery",
+      "id": "delivered",
+      "sender": "alice",
+      "receiver": "bob",
+      "tokenPattern": "TA-X5-m\\d+",
+      "route": "/chat/*",
+      "withinMs": 60000
+    },
+    {
+      "kind": "order",
+      "id": "in-order",
+      "sender": "alice",
+      "receiver": "bob",
+      "tokenPattern": "TA-X5-m\\d+",
+      "route": "/chat/*"
+    },
+    {
+      "kind": "exactlyOnce",
+      "id": "once",
+      "receiver": "bob",
+      "tokenPattern": "TA-X5-m\\d+",
+      "route": "/chat/*"
+    },
+    {
+      "kind": "monotonic",
+      "id": "status-forward",
+      "observer": "alice",
+      "rule": {
+        "id": "dm-status",
+        "routePattern": "/chat*",
+        "orderedStates": [
+          "sent",
+          "delivered",
+          "read"
+        ],
+        "severity": "P1",
+        "title": "Private message status never regresses (sent -> delivered -> read)"
+      }
+    },
+    {
+      "kind": "offlineCatchUp",
+      "id": "catch-up",
+      "sender": "alice",
+      "receiver": "bob",
+      "tokenPattern": "TA-X5-m\\d+",
+      "offlineAt": {
+        "role": "bob",
+        "step": "b-offline"
+      },
+      "onlineAt": {
+        "role": "bob",
+        "step": "b-online"
+      },
+      "route": "/chat/*",
+      "withinMs": 60000
+    }
+  ]
+}

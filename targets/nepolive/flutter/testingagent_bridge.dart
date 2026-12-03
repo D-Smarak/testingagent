@@ -7,8 +7,8 @@
 //   and the bridge works the same on physical phones and emulators.
 // - Text values of obscured fields are never returned; only their lengths.
 // - Companion (identical on Android and iOS): pointer input (`tap`, `swipe`), `back`, `screenshot`, a `logs` ring
-//   and a `frames` ring, plus `info`. The host needs no adb input, no XCUITest and no OS screenshot tool for
-//   ordinary Flutter screens. The VM service URI is also printed as `TA_VM_SERVICE <uri>` on stdout, which is how
+//   and a `frames` ring, plus `info` and an in-app `lifecycle` signal. The host needs no adb input, no XCUITest
+//   and no OS screenshot tool for ordinary Flutter screens. The VM service URI is also printed as `TA_VM_SERVICE <uri>` on stdout, which is how
 //   iOS hosts find it (iOS does not print the Dart announcement to the console in profile builds).
 import 'dart:async';
 import 'dart:convert';
@@ -161,6 +161,7 @@ void installTestingAgentBridge() {
       final ratio = view?.devicePixelRatio ?? 1.0;
       return developer.ServiceExtensionResponse.result(jsonEncode({
         'route': semantics['route'],
+        'routeHasExtra': _currentRouteHasExtra(),
         'devicePixelRatio': ratio,
         'viewport': {
           'width': view == null ? 0 : (view.physicalSize.width / ratio).round(),
@@ -227,6 +228,29 @@ void _watchRouter() {
 /// The route pattern (go_router `fullPath`, e.g. `/product/:id`), never concrete ids or query strings.
 /// Unwraps `ShellRouteMatch` and `ImperativeRouteMatch` (`context.push(...)`) so pushed screens are logged accurately.
 String? _currentRoute() {
+  final dynamic activeList = _activeMatchList();
+  if (activeList == null) return null;
+  try {
+    final Object? pattern = activeList.fullPath;
+    if (pattern is String && pattern.isNotEmpty) return pattern;
+  } catch (_) {}
+  return null;
+}
+
+/// Whether the active go_router match was entered with an `extra` argument object. Such a screen cannot be rebuilt
+/// by a plain `go(location)`, so the host never jumps to it programmatically (W10 X0.2). Null when unknown.
+bool? _currentRouteHasExtra() {
+  final dynamic activeList = _activeMatchList();
+  if (activeList == null) return null;
+  try {
+    final Object? extra = activeList.extra;
+    return extra != null;
+  } catch (_) {}
+  return null;
+}
+
+/// The innermost active `RouteMatchList` (shell and imperative matches unwrapped), or null.
+dynamic _activeMatchList() {
   if (_delegate == null) _attachRouter();
   final config = _delegate?.currentConfiguration;
   if (config == null) return null;
@@ -251,8 +275,7 @@ String? _currentRoute() {
       }
       break;
     }
-    final Object? pattern = activeList.fullPath;
-    if (pattern is String && pattern.isNotEmpty) return pattern;
+    return activeList;
   } catch (_) {}
   return null;
 }
@@ -428,7 +451,7 @@ Future<Map<String, Object?>> _semanticsSnapshot() async {
     final root = view.owner?.semanticsOwner?.rootSemanticsNode;
     if (root != null) _collect(root, Matrix4.identity(), nodes);
   }
-  return {'route': _currentRoute(), 'devicePixelRatio': ratio, 'nodes': nodes};
+  return {'route': _currentRoute(), 'routeHasExtra': _currentRouteHasExtra(), 'devicePixelRatio': ratio, 'nodes': nodes};
 }
 
 void _collect(SemanticsNode node, Matrix4 parent, List<Map<String, Object?>> out) {
@@ -548,6 +571,8 @@ Map<String, Object?> _uiHealthSnapshot() {
   final seenRaw = <String>{};
   final seenClipped = <String>{};
   final seenImages = <String>{};
+  final errorWidgets = <Map<String, Object?>>[];
+  int errorWidgetCount = 0;
   int visited = 0;
   const maxNodes = 2000;
 
@@ -615,6 +640,16 @@ Map<String, Object?> _uiHealthSnapshot() {
       }
     }
 
+    // 4. Flutter's error screen: an ErrorWidget (red box in debug, grey box in profile/release) replaced a widget
+    //    whose build threw. It paints through RenderErrorBox, not RenderParagraph, so step 2 never sees its text.
+    if (widget is ErrorWidget || ro is RenderErrorBox) {
+      errorWidgetCount++;
+      if (errorWidgets.length < 5) {
+        final message = widget is ErrorWidget ? widget.message : '';
+        errorWidgets.add({'text': _taRedactSnippet(message), 'rect': rect ?? <int>[0, 0, 0, 0]});
+      }
+    }
+
     element.visitChildElements(visit);
   }
 
@@ -631,6 +666,8 @@ Map<String, Object?> _uiHealthSnapshot() {
     'clippedTexts': {'count': clippedTexts.length, 'samples': clippedTexts},
     'brokenImages': {'count': brokenImages.length, 'samples': brokenImages},
     'rawErrorTexts': {'count': rawErrorTexts.length, 'samples': rawErrorTexts},
+    'errorScreen': errorWidgetCount > 0,
+    'errorWidgets': {'count': errorWidgetCount, 'samples': errorWidgets},
     'displayOverrides': {
       'textScale': ov.textScale,
       'brightness': ov.brightness?.name,
@@ -792,6 +829,38 @@ Future<Map<String, Object?>> _taScreenshot(double scale) async {
   }
 }
 
+/// W10 X6.3: in-app lifecycle signal for realism cases, so phones never need a real Home press (OD-12). Steps through
+/// the order the engine reports (resumed, inactive, hidden where the Flutter version has it, paused); never `detached`.
+/// No frame wait: a paused app schedules no frames.
+Map<String, Object?> _taLifecycle(String target) {
+  final want = target == 'resume'
+      ? AppLifecycleState.resumed
+      : target == 'inactive'
+          ? AppLifecycleState.inactive
+          : target == 'pause'
+              ? AppLifecycleState.paused
+              : null;
+  if (want == null) return {'ok': false, 'reason': 'state must be pause, resume or inactive'};
+  final ladder = <AppLifecycleState>[
+    AppLifecycleState.resumed,
+    AppLifecycleState.inactive,
+    ...AppLifecycleState.values.where((s) => s.name == 'hidden'),
+    AppLifecycleState.paused,
+  ];
+  final binding = WidgetsBinding.instance;
+  final from = ladder.indexOf(binding.lifecycleState ?? AppLifecycleState.resumed);
+  final to = ladder.indexOf(want);
+  final steps = <String>[];
+  var i = from < 0 ? 0 : from;
+  while (i != to) {
+    i += to > i ? 1 : -1;
+    // ignore: invalid_use_of_protected_member
+    binding.handleAppLifecycleStateChanged(ladder[i]);
+    steps.add(ladder[i].name);
+  }
+  return {'ok': true, 'state': binding.lifecycleState?.name, 'transitions': steps, 'route': _currentRoute()};
+}
+
 void _registerCompanionExtensions() {
   developer.registerExtension('ext.testingagent.tap', (method, params) async {
     try {
@@ -823,6 +892,13 @@ void _registerCompanionExtensions() {
       return _taOk(await _taScreenshot(double.tryParse(params['scale'] ?? '') ?? 0.5));
     } catch (error) {
       return _taFail('screenshot', error);
+    }
+  });
+  developer.registerExtension('ext.testingagent.lifecycle', (method, params) async {
+    try {
+      return _taOk(_taLifecycle(params['state'] ?? ''));
+    } catch (error) {
+      return _taFail('lifecycle', error);
     }
   });
   developer.registerExtension('ext.testingagent.logs', (method, params) async {

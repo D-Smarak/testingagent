@@ -10,12 +10,25 @@ import type {DeviceBroker} from './broker.ts';
  */
 export type ResolvedDeviceProfile = {id: string; source: 'avd' | 'display' | 'unknown'; display?: {px: [number, number]; dpi: number; dp: [number, number]}};
 
-/** `dumpsys window displays` → the default display's initial (physical) size and density. */
-export function parseDisplay(dumpsys: string): {w: number; h: number; dpi: number} | undefined {
-  const match = dumpsys.match(/\binit=(\d{2,5})x(\d{2,5})\s+(\d{2,4})dpi\b/);
-  if (!match) return undefined;
-  const [w, h, dpi] = match.slice(1).map(Number);
+/**
+ * `dumpsys window displays` → the default display's active size and density. `init=` is the physical display;
+ * `base=` (printed when the user or `wm size`/`wm density` forced another size or density, e.g. the "Display size"
+ * setting) is what apps actually lay out against, so it wins. Optional `wm density` output overrides the density.
+ */
+export function parseDisplay(dumpsys: string, wmDensity?: string): {w: number; h: number; dpi: number} | undefined {
+  const init = dumpsys.match(/\binit=(\d{2,5})x(\d{2,5})\s+(\d{2,4})dpi\b/);
+  if (!init) return undefined;
+  const base = dumpsys.slice(init.index ?? 0).match(/^[^\n]*?\bbase=(\d{2,5})x(\d{2,5})\s+(\d{2,4})dpi\b/);
+  const [w, h, parsedDpi] = (base ?? init).slice(1).map(Number);
+  const dpi = (wmDensity ? parseWmDensity(wmDensity) : undefined) ?? parsedDpi;
   return w > 0 && h > 0 && dpi >= 72 ? {w, h, dpi} : undefined;
+}
+
+/** `wm density` output → the active density: `Override density` when set, else `Physical density`. */
+export function parseWmDensity(out: string): number | undefined {
+  const pick = (label: string) => Number(out.match(new RegExp(`\\b${label} density:\\s*(\\d{2,4})\\b`))?.[1]);
+  const value = pick('Override') || pick('Physical');
+  return value >= 72 ? value : undefined;
 }
 
 /** Portrait-normalized logical size in dp, matched onto a Tier 1 Android profile when exact (±1 dp). */

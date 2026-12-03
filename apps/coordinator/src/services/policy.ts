@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import {decide, LEGACY_LOCAL_ENVIRONMENT, safetyPolicySchema, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
+import {decide, LEGACY_LOCAL_ENVIRONMENT, safetyPolicySchema, scenarioLaneDecision, validateScenario, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
 import {executionSettings} from '../db/settings.ts';
 
 type Querier = pg.Pool | pg.PoolClient;
@@ -22,7 +22,7 @@ export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: En
   // mobile-explore defaults clearState to true when omitted (mobileExploreInputSchema); reflect that here so
   // coordinator admission stays fail-closed on environments with allowClearState=false.
   const clearState = engine === 'mobile-explore' ? input.clearState !== false : input.clearState === true;
-  return decide(
+  const decision = decide(
     env.kind,
     env.safety,
     {
@@ -33,4 +33,13 @@ export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: En
     },
     await executionSettings(q),
   );
+  if (!decision.allowed) return decision;
+  // W10 X5: multi-device scenarios (accounts messaging each other) run on synthetic lanes only, at creation and lease.
+  if (engine === 'mobile-scenario') {
+    const v = validateScenario((input as any)?.scenario);
+    if (!v.ok) return {allowed: false, code: 'scenario-invalid', reason: `Invalid scenario: ${v.errors.slice(0, 3).map(e => `${e.path}: ${e.message}`).join('; ')}`};
+    const lane = scenarioLaneDecision(v.scenario, env);
+    if (!lane.allowed) return {allowed: false, code: lane.code, reason: lane.reason};
+  }
+  return decision;
 }

@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "generator": "scripts/ta-bench/gym/shapes.ts",
+  "shapes": [
+    {
+      "name": "nepolive",
+      "seed": 213,
+      "version": 1,
+      "sha256": "735882650ced82d4929acfc1cfcd3f39115e499f8b466815bdf9db27a7b784a5",
+      "routes": 213,
+      "argumentRoutes": 25,
+      "reachableRoutes": 196,
+      "plants": 12,
+      "reachablePlants": 11,
+      "controls": 1393,
+      "apiOps": 415
+    },
+    {
+      "name": "small-form",
+      "seed": 15,
+      "version": 1,
+      "sha256": "ba3ed60ec0f527c45fa4fa3997ab4d3c153c6b93bcc0f094f3494334256ca599",
+      "routes": 15,
+      "argumentRoutes": 0,
+      "reachableRoutes": 15,
+      "plants": 4,
+      "reachablePlants": 4,
+      "controls": 49,
+      "apiOps": 16
+    },
+    {
+      "name": "deep-list",
+      "seed": 54,
+      "version": 1,
+      "sha256": "a5f89e86df287cb4717a196979406cdfd792e37a74d123de2aa94e0b2f629972",
+      "routes": 55,
+      "argumentRoutes": 6,
+      "reachableRoutes": 55,
+      "plants": 5,
+      "reachablePlants": 5,
+      "controls": 1259,
+      "apiOps": 62
+    },
+    {
+      "name": "wide-tab",
+      "seed": 90,
+      "version": 1,
+      "sha256": "d31d1565ea2c1b62e5a57272868de3b3d8278b88c47e8ec59dfa2f7f01db0b6b",
+      "routes": 90,
+      "argumentRoutes": 0,
+      "reachableRoutes": 90,
+      "plants": 4,
+      "reachablePlants": 4,
+      "controls": 512,
+      "apiOps": 143
+    },
+    {
+      "name": "maze",
+      "seed": 49,
+      "version": 1,
+      "sha256": "70bd54e05aa424c12101de4354715286b215d1bd79088beb6f4eb6e9e1427e1c",
+      "routes": 50,
+      "argumentRoutes": 0,
+      "reachableRoutes": 50,
+      "plants": 4,
+      "reachablePlants": 4,
+      "controls": 291,
+      "apiOps": 50
+    }
+  ]
+}

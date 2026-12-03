@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 2,
+  "name": "ta-bench-mobile",
+  "requirements": "W10 mobile bench fixture (fixtures/ta-bench-mobile, Android and iOS id internal.testingagent.pilot) against the ta-bench-social backend (fixtures/ta-bench-social/server.mjs) on loopback, reached from a phone through adb reverse. Synthetic data only; zero NepoLive code. Specified behaviour: fixtures/ta-bench-mobile/requirements.md.",
+  "repos": [],
+  "environments": [
+    {
+      "name": "local",
+      "kind": "local",
+      "origin": "http://127.0.0.1:18490",
+      "healthPath": "/healthz",
+      "safety": {
+        "allowMutatingHttp": true,
+        "allowClearState": true
+      },
+      "fixtures": {
+        "resetHttp": {
+          "method": "POST",
+          "path": "/__reset"
+        }
+      },
+      "accounts": {
+        "userA": "bao:testingagent/targets/ta-bench-mobile/local/accounts/user-a",
+        "userB": "bao:testingagent/targets/ta-bench-mobile/local/accounts/user-b"
+      }
+    }
+  ],
+  "targets": [
+    {
+      "kind": "flutter",
+      "id": "pilot-android",
+      "environment": "local",
+      "repo": "ta-bench-mobile",
+      "androidPlatforms": [
+        "android-arm64"
+      ],
+      "flavors": {
+        "bench": {
+          "packageName": "internal.testingagent.pilot",
+          "entrypoint": "lib/main.dart"
+        }
+      },
+      "deepLinks": {
+        "schemes": [
+          "tapilot"
+        ],
+        "hosts": [
+          "open"
+        ]
+      },
+      "explorer": {
+        "enabled": true,
+        "profile": "m9-baseline",
+        "maxSteps": 300,
+        "maxMinutes": 10,
+        "denyActionPattern": "delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|block",
+        "authRole": "userA",
+        "authSteps": [
+          {"kind": "waitRoute", "route": "/sign-in", "timeoutMs": 12000},
+          {"kind": "type", "field": "Email", "text": "{{email}}", "waitMs": 400},
+          {"kind": "type", "field": "Password", "text": "{{password}}", "waitMs": 400},
+          {"kind": "hideKeyboard", "waitMs": 400},
+          {"kind": "tap", "text": "Sign in", "waitMs": 2500},
+          {"kind": "waitRoute", "route": "/home", "timeoutMs": 12000}
+        ],
+        "authRoutePrefixes": [
+          "/splash",
+          "/onboarding",
+          "/sign-in",
+          "/sign-up",
+          "/forgot-password"
+        ],
+        "routeCatalogCount": 57,
+        "sampleInputs": [
+          "TA bench",
+          "42"
+        ]
+      }
+    }
+  ],
+  "featureMap": [
+    {
+      "id": "private-messaging",
+      "name": "Inbox and conversations",
+      "summary": "Two accounts exchange messages; each message is delivered once, in order, and its status moves from Sent to Read.",
+      "area": "messaging",
+      "routes": ["/inbox", "/inbox/*", "/l/thread/*"],
+      "apiPrefixes": ["/api/threads"],
+      "keyControls": ["Message", "Send message", "New message"],
+      "brdRuleIds": ["MSG-1", "MSG-2", "MSG-3"]
+    },
+    {
+      "id": "social-graph",
+      "name": "Profiles and follows",
+      "summary": "Following a user adds one follower to them and one following to the follower, on every screen and in the API.",
+      "area": "profile",
+      "routes": ["/discover/user/*", "/l/user/*", "/me", "/me/following"],
+      "apiPrefixes": ["/api/users", "/api/me"],
+      "keyControls": ["Follow", "Following", "Message"],
+      "brdRuleIds": ["FEED-1"]
+    },
+    {
+      "id": "wallet-gifts",
+      "name": "Wallet and gifts",
+      "summary": "A gift costs the sender its full price and credits the recipient 80% (GIFT-2); balances are never negative.",
+      "area": "commerce",
+      "routes": ["/me/wallet", "/me/wallet/*", "/me/gifts", "/me/gifts/*"],
+      "apiPrefixes": ["/api/wallet", "/api/gifts"],
+      "keyControls": ["Top up", "Send a gift", "Send"],
+      "brdRuleIds": ["WAL-1", "GIFT-2"]
+    },
+    {
+      "id": "shop-checkout",
+      "name": "Shop, cart and checkout",
+      "summary": "Stock never goes below zero; two buyers of the last item get one order and one out-of-stock answer.",
+      "area": "commerce",
+      "routes": ["/shop", "/shop/*", "/l/product/*"],
+      "apiPrefixes": ["/api/products", "/api/cart", "/api/orders"],
+      "keyControls": ["Add to cart", "Checkout", "Place order"],
+      "brdRuleIds": ["SHOP-1", "SHOP-4", "SHOP-8"]
+    }
+  ]
+}
