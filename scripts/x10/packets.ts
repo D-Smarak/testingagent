@@ -12,7 +12,7 @@ import {last4, sha256File} from './evidence.ts';
 import {detectCapabilities, type Capabilities} from './capabilities.ts';
 import {buildFixture, startBackend, type Backend, type FixtureBuild} from './fixture.ts';
 import {
-  adbDevices, availableMemory, deviceGrants, freeDiskBytes, gitDirty, gitSha, loopbackTls, modelSignIn, portFree, repoRoot, siteMarker, toolVersions, which, workerProcesses,
+  adbDevices, availableMemory, deviceGrants, freeDiskBytes, gitDirty, gitSha, loopbackTls, portFree, repoRoot, siteMarker, toolVersions, which, workerProcesses,
 } from './host.ts';
 import {
   FIXTURE_ACCOUNTS, FIXTURE_PACKAGE, FIXTURE_PORT, FIXTURE_SCENARIO_ACCOUNTS, FIXTURE_WRONG_PASSWORD, MIN_FREE_DISK_BYTES, MIN_FREE_RAM_BYTES, NEPOLIVE_PACKAGES, bridgePins,
@@ -39,7 +39,7 @@ export const PACKET_TITLES: Record<PacketName, string> = {
 /** Expected wall time per packet with the defaults (mac-lab, one or two phones). */
 export const PACKET_DURATION: Record<PacketName, string> = {
   preflight: '1–2 min', P0: '20–30 min (first fixture build +10 min)', P1: '25–40 min', P2: '≈ 2 h (10 slots × 10 min)', P3: '≈ 1 h 10 min (10 slots × 6 min)',
-  P4: '40–60 min (4 fixture scenarios × 3 clean restores on 2 phones; 2 min dry)', P5: '≈ 5–6 h (direct cases 1–2 h; loop arms 10 plants × 5 seeds × 2 arms × 2 min + 5 clean 6-minute runs)', P6: '2 h 10 min', P7: '1 min (blocked)', P8: '25–35 min',
+  P4: '40–60 min (4 fixture scenarios × 3 clean restores on 2 phones; 2 min dry)', P5: '≈ 5–6 h (direct cases 1–2 h; loop arms 10 plants × 5 seeds × 2 arms × 2 min + 5 clean 6-minute runs)', P6: '2 h 10 min', P7: '1 min when blocked; I4 ≈ seeds × 3 arms × slot minutes (5 × 3 × 10 min ≈ 2 h 40 min with the build)', P8: '25–35 min',
 };
 
 export type PacketOptions = {
@@ -59,10 +59,13 @@ export type PacketOptions = {
   rebuild: boolean;
   force: boolean;
   baselineTrace?: string;
+  /** P7 / I4: the plain agent's model (the explorer role on Contabo, D-29). */
+  model: string;
 };
 
 export const DEFAULT_OPTIONS: PacketOptions = {
   dryRun: false, lane: 'local', devices: [], seeds: 5, seedStart: 1, slotMinutes: 10, steps: 300, soakMinutes: 120, strategy: 'rule', ios: false, rebuild: false, force: false,
+  model: 'claude:claude-haiku-5-5',
 };
 
 type Ctx = {run: PacketRun; o: PacketOptions; packet: PacketName; sha: string | null; devices: AdbDevice[]; caps?: Capabilities; grants?: DeviceGrantRow[]};
@@ -903,10 +906,28 @@ async function P6(c: Ctx) {
   });
 }
 
+/** P7 / I4: the plain agent's model on this host: admitted, or the exact missing owner steps (D-29). */
+async function plainAgentModelStatus(c: Ctx): Promise<{ok: true; model: string; detail: string} | {ok: false; model: string; reason: string; missing: string; detail: string}> {
+  const model = c.o.model;
+  const {isSubscriptionModel} = await import('../../packages/contracts/src/models.ts');
+  if (!isSubscriptionModel(model)) {
+    return {ok: false, model, reason: 'gateway-model-in-direct-mode', detail: `model ${model}`,
+      missing: 'packets run in direct mode with no job-scoped gateway token: pass --model claude:claude-haiku-5-5 (D-29) or codex:gpt-6-luna (Class 0 only)'};
+  }
+  const {hostAdmissionFacts, plainAgentMissingSteps} = await import('../../packages/worker/src/engines/flutter/plain-agent-model.ts');
+  const facts = await hostAdmissionFacts(model, {checkSandbox: !c.o.dryRun});
+  const missing = plainAgentMissingSteps(model, facts);
+  const detail = `model ${model}; sign-in file ${facts.signIn ? 'present' : 'missing'}; sandbox ${facts.sandbox === undefined ? 'not started (dry run)' : facts.sandbox ? 'starts' : 'does not start'}; ` +
+    `admission probe ${facts.probe ? 'passed in the window' : 'none in the window'} (presence checks only; this user, ${process.platform})`;
+  return missing.length ? {ok: false, model, reason: 'model-not-admitted', missing: missing.join('; '), detail} : {ok: true, model, detail};
+}
+
 async function P7(c: Ctx) {
   const {run, o} = c;
-  run.plan.push('B3: re-detect the known NepoLive bugs (bugslists/) on a synthetic NepoLive lane; I4: full stack vs plain agent at equal budget');
-  await run.check('p7.lane', 'synthetic NepoLive lane reachable from this Mac', ['B3', 'I4'], async () => {
+  run.plan.push('B3: re-detect the known NepoLive bugs (bugslists/) on a synthetic NepoLive lane (coordinator jobs from Contabo)',
+    `I4: on the fixture's planted build, device 1, ${o.seeds} seeds × 3 arms at an equal budget (${o.slotMinutes}-minute slots, ≤ ${o.steps} steps; the plain agent ≤ 1 model call per step): ` +
+    `m9-baseline (reference), w10 (full stack), plain-agent (model ${o.model}, prompt plain-agent/v1); every arm's findings scored by the frozen Suite C matcher; confirmed (E2+) and candidate (E0+) defects per device-hour, precision`);
+  await run.check('p7.lane', 'synthetic NepoLive lane reachable from this Mac', ['B3'], async () => {
     if (o.dryRun) return PLAN('qa-clone forward 127.0.0.1:9443 or local stack 8443');
     const qa = await loopbackTls(9443), local = await loopbackTls(8443);
     return qa.ok || local.ok ? {status: 'PASS', reason: qa.ok ? 'qa-clone' : 'local'} : BLOCK('nepolive-lane-missing', 'qa-clone forward 127.0.0.1:9443 (M4.2) to a built qa-clone (K3.1–K3.3), or a local NepoLive stack', `9443 ${qa.reason}, 8443 ${local.reason}`);
@@ -914,19 +935,91 @@ async function P7(c: Ctx) {
   await run.check('p7.package', 'NepoLive .dev/.stg package named and granted', ['B3'], () => o.nepolivePackage
     ? (run.has('BLOCKED') && !c.grants ? BLOCK('grants-unavailable', 'see grant checks') : {status: 'PASS', reason: o.nepolivePackage})
     : BLOCK('nepolive-package-missing', 'pass --nepolive-package com.nepolive.nepo_live.stg (or .dev); grant it per device on Contabo'));
-  await run.check('p7.model', 'model sign-in for the AI and plain-agent arms', ['I4'], () => {
-    const m = modelSignIn();
-    return m.claude || m.codex ? {status: 'PASS', reason: m.claude ? 'claude-token-present' : 'codex-present', detail: 'presence only; run scripts/phase-a/subscription-probe.ts to prove it'}
-      : BLOCK('model-sign-in-missing', 'owner: `claude setup-token` saved to ~/.config/testingagent/claude-oauth-token (handoff 0711 §6a), then the subscription probe');
-  });
-  await run.check('p7.plain-agent', 'plain-agent arm exists', ['I4'], () => c.caps!.plainAgentArm ? {status: 'PASS', reason: 'present'}
-    : BLOCK('plain-agent-arm-missing', 'implement the plain-agent arm (plan X1.4: screenshots + tap/type/swipe/back, same model, minutes and call budget, graded by the frozen matcher)'));
+  const model = await plainAgentModelStatus(c);
+  await run.check('p7.model', 'explorer model admitted for the plain-agent arm on this host (D-29)', ['I4'], () => model.ok
+    ? {status: 'PASS', reason: 'admitted', detail: model.detail}
+    : BLOCK(model.reason, model.missing, model.detail));
+  await run.check('p7.plain-agent', 'plain-agent arm exists (gym arm with its own loop, device runner)', ['I4'], () => c.caps!.plainAgentArm
+    ? {status: 'PASS', reason: 'present', detail: 'packages/worker/src/engines/flutter/plain-agent.ts; scripts/x10/harness.ts plainAgentOnce'}
+    : BLOCK('plain-agent-arm-missing', 'the plain-agent arm (X7.4) is missing at this commit'));
   await run.check('p7.bugs', 'known NepoLive bug list available', ['B3'], () => {
     const files = fs.readdirSync(path.join(repoRoot, 'bugslists')).filter(f => f.endsWith('.md'));
     return files.length ? {status: 'PASS', reason: `${files.length} list(s)`, detail: files.join(', ')} : BLOCK('no-bug-list', 'bugslists/*.md');
   });
-  run.add({id: 'p7.run', title: 'B3 re-detection and I4 comparison', bars: ['B3', 'I4'], ...BLOCK('needs-lane-model-and-arm',
-    'all of: p7.lane, p7.package, p7.model, p7.plain-agent; then the runs are mobile-explore jobs created from Contabo on qa-clone (they need the NepoLive project, lane credentials in OpenBao and the build job), not a direct packet')});
+  run.add({id: 'p7.run', title: 'B3 re-detection on NepoLive', bars: ['B3'], ...BLOCK('needs-nepolive-lane-and-jobs',
+    'all of: p7.lane, p7.package; then the runs are mobile-explore jobs created from Contabo on qa-clone (they need the NepoLive project, lane credentials in OpenBao and the build job), not a direct packet')});
+  await P7Fixture(c, model);
+}
+
+/** I4 on the fixture: m9-baseline, w10 (full stack) and the plain agent at an equal budget, frozen Suite C matcher. */
+async function P7Fixture(c: Ctx, model: Awaited<ReturnType<typeof plainAgentModelStatus>>) {
+  const {run, o} = c;
+  const title = `I4 on the fixture: w10 (full stack) vs plain agent, ${o.seeds} seeds × ${o.slotMinutes} min, equal budget; m9-baseline reference`;
+  if (!model.ok) {
+    run.add({id: 'p7.i4-fixture', title, bars: ['I4'], ...BLOCK(model.reason, model.missing, model.detail)});
+    return;
+  }
+  if (!c.caps!.plainAgentArm) { run.add({id: 'p7.i4-fixture', title, bars: ['I4'], ...BLOCK('plain-agent-arm-missing', 'see p7.plain-agent')}); return; }
+  const build = await fixture(c, {plants: true});
+  if (o.dryRun) { run.add({id: 'p7.i4-fixture', title, bars: ['I4'], ...PLAN(`direct harness on device 1, planted build and backend (plants all), model ${model.model}`)}); return; }
+  if (!build?.apks.plants) return;
+  const {exploreOnce, plainAgentOnce} = await import('./harness.ts');
+  const {gatewayPlainAgentModel} = await import('../../packages/worker/src/engines/flutter/plain-agent-model.ts');
+  const {FAMILIES} = await import('../ta-bench/suite-cd.ts');
+  const reportFamilies = FAMILIES.filter(f => f !== 'cross-device' && f !== 'release-parity');
+  type ArmRun = {seed: number; ms: number; status: string; steps: number; routes: number; findings: unknown[]; plainAgent?: unknown; error?: string};
+  const arms = ['m9-baseline', 'w10', 'plain-agent'] as const;
+  const res: Record<string, ArmRun[]> = Object.fromEntries(arms.map(a => [a, []]));
+  await withBackend('all', async b => withDevice(c, c.devices[0], async h => {
+    for (let i = 0; i < o.seeds; i++) {
+      const seed = o.seedStart + i;
+      for (const arm of (i % 2 ? [...arms].reverse() : arms)) {
+        await b.reset({plants: 'all'});
+        const outDir = path.join(run.dir, arm, `seed-${seed}`);
+        try {
+          if (arm === 'plain-agent') {
+            const r = await plainAgentOnce(h, {apk: build.apks.plants!, seed, maxSteps: o.steps, maxMinutes: o.slotMinutes, creds: FIXTURE_ACCOUNTS.userA, lane: o.lane,
+              model: gatewayPlainAgentModel({model: model.model}), reportFamilies, outDir});
+            res[arm].push({seed, ms: r.ms, status: r.status, steps: r.steps, routes: r.routes.length, findings: r.findings, plainAgent: r.plainAgent, ...(r.error ? {error: r.error} : {})});
+            run.write(`${arm}/seed-${seed}/outcome.json`, r);
+          } else {
+            const r = await exploreOnce(h, exploreOpts(c, {apk: build.apks.plants, seed, maxMinutes: o.slotMinutes, profile: arm, outDir}));
+            res[arm].push({seed, ms: r.ms, status: r.status, steps: r.steps, routes: r.tapRoutes.length, findings: r.findings});
+            run.write(`${arm}/seed-${seed}/outcome.json`, {...r, trace: undefined, rec: undefined});
+          }
+        } catch (e: any) {
+          res[arm].push({seed, ms: 0, status: 'error', steps: 0, routes: NaN, findings: [], error: String(e?.message ?? e).slice(0, 200)});
+        }
+        run.write('p7-arms.json', res);
+      }
+    }
+  }));
+  await run.check('p7.i4-fixture', title, ['I4'], async () => {
+    const {ratioOfMediansCI, differenceOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
+    const refused = res['plain-agent'].filter(r => r.status === 'refused');
+    if (refused.length) return BLOCK('plain-agent-refused', 'see plain-agent/seed-*/outcome.json: the model was not admitted (or the lane refused) when the slot started', `${refused.length} refused slot(s): ${refused[0].error ?? ''}`.slice(0, 300));
+    const per: Record<string, {seeds: {seed: number; e0: number; e2: number}[]; precision: number[]; errors: number}> = {};
+    for (const arm of arms) {
+      per[arm] = {seeds: [], precision: [], errors: res[arm].filter(r => r.status === 'error').length};
+      for (const r of res[arm].filter(x => x.status !== 'error' && x.ms > 0)) {
+        const e0 = await scoreFindings(c, `matcher-${arm}/seed-${r.seed}`, [{findings: r.findings}], {suite: 'C', minLevel: 'E0'});
+        const e2 = await scoreFindings(c, `matcher-${arm}/seed-${r.seed}`, [{findings: r.findings}], {suite: 'C', minLevel: 'E2'});
+        const hours = r.ms / 3_600_000;
+        per[arm].seeds.push({seed: r.seed, e0: e0.truePositives / hours, e2: e2.truePositives / hours});
+        if (e0.scoredFindings > 0) per[arm].precision.push(e0.truePositives / e0.scoredFindings);
+      }
+    }
+    const s = (arm: string, k: 'e0' | 'e2') => per[arm].seeds.map(x => ({seed: x.seed, value: x[k]}));
+    if (!s('w10', 'e0').length || !s('plain-agent', 'e0').length) return {status: 'FAIL', reason: 'no-completed-slots', detail: JSON.stringify(Object.fromEntries(arms.map(a => [a, res[a].map(r => r.error ?? r.status)]))).slice(0, 400)};
+    const e2 = ratioOfMediansCI(s('w10', 'e2'), s('plain-agent', 'e2'));
+    const e0 = ratioOfMediansCI(s('w10', 'e0'), s('plain-agent', 'e0'));
+    const prec = per['w10'].precision.length && per['plain-agent'].precision.length ? differenceOfMediansCI(per['w10'].precision, per['plain-agent'].precision) : null;
+    const stats = {arms: per, confirmedE2Ratio: e2, candidateE0Ratio: e0, precisionDiff: prec, model: model.model, promptVersion: 'plain-agent/v1'};
+    run.write('p7-i4-stats.json', stats);
+    const f = (x: number | null | undefined) => (x === null || x === undefined ? 'n/a' : Number.isFinite(x) ? x.toFixed(2) : String(x));
+    return {status: 'PASS', reason: 'measured', data: stats, detail: `w10 / plain-agent defects per device-hour: E2+ ${f(e2.point)} [${f(e2.lo)}, ${f(e2.hi)}], E0+ ${f(e0.point)} [${f(e0.lo)}, ${f(e0.hi)}]; ` +
+      `precision Δ ${prec ? `${f(prec.point)} [${f(prec.lo)}, ${f(prec.hi)}]` : 'n/a'}. Bar I4 needs the E2+ ratio ≥ 2 with precision no lower; explorer findings are E0 at this commit until the reproducer gate levels them. Reported whatever it shows.`};
+  });
 }
 
 async function P8(c: Ctx) {

@@ -54,6 +54,8 @@ export type GymRunMetrics = {
   rewardPerDeviceMinute: number;
   /** W10 level use (decisions changed), when the arm runs the ledger. */
   levelUse?: LoopResult['levelUse'];
+  /** Plain-agent arm only (X7.4): model calls and answer outcomes. */
+  plainAgent?: {model: string; promptVersion: string; modelCalls: number; modelLatencyMs: number; answers: NonNullable<LoopResult['plainAgent']>['answers']; reports: number};
 };
 
 export async function runGymSlot(opts: {shape: GymShape; arm: GymArm | string; seed: number; slot?: Partial<Slot>; keepRoutes?: boolean}): Promise<GymRunMetrics> {
@@ -63,7 +65,8 @@ export async function runGymSlot(opts: {shape: GymShape; arm: GymArm | string; s
   const gym = createGym(shape, opts.seed);
   const plugins = resolvePlugins(arm.profile, gym.driver, arm.plugins?.(ctx) ?? {});
   const slot = {...defaultSlot(shape), ...opts.slot, ...arm.loop?.(ctx)};
-  const res = await runExploreLoop(plugins, {...slot, seed: opts.seed, idle: (ms) => gym.driver.idle(ms)});
+  const loop = arm.runLoop ? (p: typeof plugins, o: LoopOptions) => arm.runLoop!(p, o, ctx) : runExploreLoop;
+  const res = await loop(plugins, {...slot, seed: opts.seed, idle: (ms) => gym.driver.idle(ms)});
   // The W10 ledger closes its minute clock and credits slot (L1) totals at the end of the slot.
   (plugins.reward as {finish?: () => unknown}).finish?.();
   const reward = plugins.reward.total();
@@ -91,5 +94,7 @@ export async function runGymSlot(opts: {shape: GymShape; arm: GymArm | string; s
     ...(opts.keepRoutes ? {routeList: visited} : {}),
     reward, rewardPerDeviceMinute: simMs > 0 ? reward / (simMs / 60_000) : 0,
     ...(res.levelUse ? {levelUse: res.levelUse} : {}),
+    ...(res.plainAgent ? {plainAgent: {model: res.plainAgent.model, promptVersion: res.plainAgent.promptVersion, modelCalls: res.plainAgent.modelCalls,
+      modelLatencyMs: res.plainAgent.modelLatencyMs, answers: res.plainAgent.answers, reports: res.plainAgent.reports}} : {}),
   };
 }

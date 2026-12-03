@@ -14,6 +14,7 @@
  */
 import type {CheckFinding, DriverActResult, DriverObservation, ExplorePlugins, RankLevel, RewardObservation} from '../engines/flutter/explore-driver.ts';
 import type {GymBootstrapStep} from './shape-model.ts';
+import type {PlainAgentStats} from '../engines/flutter/plain-agent.ts';
 import {normalizeRoute, ruleTextForField, ScreenGraph, type ExploreAction, type ExploreStepAction} from '../engines/flutter/explore-graph.ts';
 import {frontierHop, l1KeyFor, l2KeyFor, RULE_LEAVES_SCREEN} from '../engines/flutter/explore-w10.ts';
 
@@ -59,10 +60,13 @@ export type LoopResult = {
   leftApp: number;
   noChange: number;
   apiOps: string[];
-  stopReason: 'steps' | 'budget' | 'aborted';
+  /** The model-driven stops come from the plain-agent arm (X7.4); the rule loop stops on steps, budget or abort. */
+  stopReason: 'steps' | 'budget' | 'aborted' | 'model-calls' | 'model-failing' | 'model-unavailable';
   trace?: LoopStep[];
   /** W10 levels that acted in this run (decisions they changed); present only with a ledger that credits the ranker. */
   levelUse?: {l1Hops: number; l2Overrides: number; l3Inputs: number};
+  /** Model use of the plain-agent arm (X7.4): prompt version, calls, answer outcomes. */
+  plainAgent?: PlainAgentStats;
 };
 
 const actionKeyOf = (action: ExploreStepAction, actions: ExploreAction[]) =>

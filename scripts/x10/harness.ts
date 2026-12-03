@@ -355,6 +355,72 @@ export async function exploreOnce(h: DeviceHandle, o: ExploreOptions): Promise<E
   };
 }
 
+// ---- One plain-agent run (X7.4, bar I4): the same device, APK, sign-in and minutes; no W10 machinery ------------------
+
+export type PlainAgentRunOptions = {
+  apk: string;
+  seed: number;
+  maxSteps: number;
+  maxMinutes: number;
+  creds: {email: string; password: string};
+  /** A `PlainAgentModel` (the admitted explorer model; never a live call in tests). */
+  model: any;
+  lane: string;
+  outDir: string;
+  /** Families the agent may report: the frozen Suite C vocabulary (`scripts/ta-bench/suite-cd.ts`). */
+  reportFamilies?: readonly string[];
+  signal?: AbortSignal;
+};
+
+export type PlainAgentOutcome = {
+  status: 'completed' | 'refused' | 'error';
+  stopReason?: string;
+  steps: number;
+  routes: string[];
+  states: number;
+  signedIn?: boolean;
+  ms: number;
+  /** Check-registry findings and agent reports (family, signature, route): the input of the frozen Suite C/D matcher. */
+  findings: {family: string; signature: string; route: string | null; severity: string; message: string}[];
+  plainAgent?: unknown;
+  trace?: unknown[];
+  error?: string;
+};
+
+/**
+ * The plain agent on a phone: install and clear like `exploreOnce`, sign in inside the budget, then the plain-agent
+ * loop over the real Android driver with the twelve X4 check families (the registry the w10 profile uses), until the
+ * same deadline (`maxMinutes` from the start of the run, install included).
+ */
+export async function plainAgentOnce(h: DeviceHandle, o: PlainAgentRunOptions): Promise<PlainAgentOutcome> {
+  const t0 = Date.now();
+  const deadline = t0 + o.maxMinutes * 60_000;
+  const {runPlainAgent, plainAgentLaneRefusal, PlainAgentRefused} = await import('../../packages/worker/src/engines/flutter/plain-agent.ts');
+  const {registerDefaultChecks} = await import('../../packages/worker/src/engines/flutter/checks/index.ts');
+  // Refusals come before the device is touched (no install, no clear).
+  const lane = plainAgentLaneRefusal(o.lane);
+  if (lane.refused) return {status: 'refused', steps: 0, routes: [], states: 0, ms: Date.now() - t0, findings: [], error: `lane: ${lane.reason}`};
+  const admission = await o.model.admission();
+  if (!admission.admitted) return {status: 'refused', steps: 0, routes: [], states: 0, ms: Date.now() - t0, findings: [], error: `model-not-admitted: ${admission.reason}${admission.missing ? ' — missing: ' + admission.missing : ''}`};
+  fs.mkdirSync(o.outDir, {recursive: true});
+  await installApk(h, o.apk);
+  if ((await h.driver.clearPackage()).code) throw Error('Could not clear the granted package');
+  await h.driver.launchAndWait(true);
+  try {
+    const r = await runPlainAgent(h.driver, {
+      lane: o.lane, model: o.model, seed: o.seed, maxSteps: o.maxSteps, budgetMs: Math.max(0, deadline - Date.now()), maxModelCalls: o.maxSteps,
+      checks: registerDefaultChecks(), reportFamilies: o.reportFamilies ?? [], denyPattern: new RegExp(DENY, 'i'), signal: o.signal, keepTrace: true,
+      signIn: (signal) => signIn(h.driver, o.creds, signal),
+    });
+    return {status: 'completed', stopReason: r.stopReason, steps: r.steps, routes: r.routes.filter(x => x && x !== '/unknown').sort(), states: r.states, signedIn: r.signedIn,
+      ms: Date.now() - t0, findings: r.findings.map(f => ({family: f.family, signature: f.signature, route: f.route, severity: f.severity, message: f.message.slice(0, 200)})),
+      plainAgent: r.plainAgent, trace: r.trace};
+  } catch (e: any) {
+    if (e instanceof PlainAgentRefused) return {status: 'refused', steps: 0, routes: [], states: 0, ms: Date.now() - t0, findings: [], error: `${e.code}: ${e.message}${e.missing ? ' — missing: ' + e.missing : ''}`};
+    return {status: 'error', steps: 0, routes: [], states: 0, ms: Date.now() - t0, findings: [], error: String(e?.message ?? e).slice(0, 300)};
+  }
+}
+
 const pickDetails = (d: any) => Object.fromEntries(Object.entries(d).filter(([k]) => /route|coverage|crash|bootstrap|blocked|error|incident|class|auth/i.test(k)).slice(0, 30));
 
 // ---- Fixture sign-in for realism and bridge probes (same labels as FIXTURE_AUTH_STEPS) ------------------------------
