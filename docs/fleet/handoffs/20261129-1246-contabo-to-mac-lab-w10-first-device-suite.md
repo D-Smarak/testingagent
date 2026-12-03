@@ -2,7 +2,7 @@
 from: contabo
 to: mac-lab
 task: X8.2 (W10 proof packets P0–P8 on the Mac mini's devices)
-status: open
+status: done
 created: 2026-11-29T12:46Z
 ---
 ## Ask

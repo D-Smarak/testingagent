@@ -2,7 +2,7 @@
 from: contabo
 to: mac-lab
 task: night shift link check (companion to handoff 20261129-1246)
-status: open
+status: done
 created: 2026-11-30T18:40Z
 ---
 ## Ask

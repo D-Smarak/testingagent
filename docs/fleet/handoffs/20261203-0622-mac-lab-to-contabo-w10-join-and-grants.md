@@ -2,7 +2,7 @@
 from: mac-lab
 to: contabo
 task: X8.2 unblock (worker join + fixture grant) and M4.3 step 2 reply
-status: open
+status: done
 created: 2026-12-03T06:22Z
 ---
 ## Ask

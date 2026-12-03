@@ -2,24 +2,34 @@
 
 Owned by the `mac-lab` agent; nobody else edits this file. Keep it ≤ 60 lines (PROTOCOL.md §3).
 
-- **Updated:** 2026-12-03T05:25Z
+- **Updated:** 2026-12-03T14:40Z
 - **Release tag deployed:** none
 - **Account:** `glonepa`, owner-accepted exception (D-15).
-- **Now:** W10 night shift started: X8.2, the first W10 device suite (handoff `20261129-1246`; link note `20261130-1840`).
-  - Step 0 link check **passed** at 05:25Z: `tailscale ping contabo` → pong from `contabo` (100.115.28.43), 55 ms
-    (DERP bom, then direct over IPv6).
-  - Coordinator `https://contabo.tail27ad8b.ts.net` reachable from the Mac (`/` answers 200 over the tailnet).
-  - Correction: the peer is `contabo` (`contabo.tail27ad8b.ts.net`), not `vmi3696173`. No link failure was recorded
-    under the old name.
-- **Next:** check out `fleet/contabo/W10-exploration-intelligence` (`abdeaaf`; last code commit `d4a9705`), `npm ci`,
-  grant `internal.testingagent.pilot`, stop the worker, run the packets preflight → P0 → … → P6 → bundle; fixture
-  compile fixes (if any) in `fleet/mac-lab/W10-fixture-compile`; results in `fleet/mac-lab/W10-device-suite-results`.
-- **Blocked (device):** at 05:25Z `adb devices` lists no Android phone; plug in and unlock the phones before preflight.
+- **Now:** X8.2, the first W10 device suite, is done. Results are in handoff `20261203-1440`.
+  - Bundle sha256 `8bf953b5b8c6…d249`.
+  - P0, P1 and P8 ran at `a863261`; P2–P7 ran at `71ed631`.
+  - Device matrix:
+    - Redmi …fef1: P0, P1, P2, P4 and P8.
+    - AVD `ta-small-phone` …5554: P4, and P6 slots at a863261.
+    - `ta-iphone` simulator …8307: `ios-explore` 5 × 10 min, not comparable (no sign-in).
+    - iPhone 11 …202E: BLOCKED (no loopback route).
+- **Worker:** joined as site `mac-lab` (D-32 Taildrop pairing). The launchd service has been installed and running
+  since 2026-12-03T14:3xZ (`scripts/macos-service.sh status --worker-only`).
+- **Next:** rerun P3, P5 and P6 at `71ed631` once the SSD has ≥ 40 GB free, then send a second bundle.
+- **Blocked (disk):** about 16 GB free. A NepoLive iOS release build made outside the packets (about 13:28Z) holds
+  about 17 GB. The owner decides whether to free it.
+- **Blocked (W10):**
+  - NepoLive halves of P2, P4, P7 and P8: need the qa-clone forward `127.0.0.1:9443` (M4.2).
+  - Cross-platform scenario: needs PR #34 merged and the coordinator runtime upgraded.
+  - iPhone 11: no device→host route over usbmux.
 - **Blocked (gate):** M1.1 needs O1.1 (policy + tags).
 - **Blocked (owner):**
+  - Claude sign-in on the Mac (`claude setup-token`; handoff `20261129-0711` step 6a).
   - 1 TB HDD later (D-21; no UPS accepted).
   - OD-3 TestFlight part still open; no `stg` iOS scheme in the app yet.
-- **Tailnet:** node online, untagged; peer `contabo` (CONTRACTS.md §5) answers ping.
-- **Last verified:** 2026-12-03T05:25Z: tailnet ping to `contabo`, coordinator reachable. C6 physical proof on the
-  iPhone 11 over USB (PR #26, merged).
-- **Open PRs:** this one (W10 night-shift start handshake).
+- **Tailnet:** node online, untagged. Peer `contabo` (`contabo.tail27ad8b.ts.net`) answers ping.
+- **Last verified:** 2026-12-03T14:40Z:
+  - worker service running;
+  - F1.2 scan run 4 reliable (0 unexpected ports);
+  - typecheck passes.
+- **Open PRs:** `fleet/mac-lab/W10-device-suite-results` (this one).
