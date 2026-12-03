@@ -70,6 +70,8 @@ export class SimCoordinatorDb {
     this.t.projects.push({id: projectId, name: config.name, config: clone(config), schema_version: config.schemaVersion ?? 2, created_at: now()});
     const environmentIds: Record<string, string> = {};
     for (const e of config.environments ?? []) {
+      // 0016 environments_kind_check.
+      if (!['local', 'qa', 'staging', 'production'].includes(e.kind)) throw Error('SimDb: new row violates check constraint "environments_kind_check"');
       const id = crypto.randomUUID();
       environmentIds[e.name] = id;
       this.t.environments.push({id, project_id: projectId, name: e.name, kind: e.kind, config: clone(e)});
@@ -111,7 +113,7 @@ export class SimCoordinatorDb {
   recordIncident(i: {jobId: string; projectId: string; fingerprint: string; title: string; details?: Record<string, unknown>}) {
     const existing = this.t.incidents.find(x => x.fingerprint === i.fingerprint);
     if (existing) return existing;
-    const row = {id: crypto.randomUUID(), project_id: i.projectId, job_id: i.jobId, fingerprint: i.fingerprint, title: i.title, status: 'detected', details: clone(i.details ?? {}), created_at: new Date(Date.now() + this.seq++)};
+    const row = {id: crypto.randomUUID(), project_id: i.projectId, job_id: i.jobId, last_job_id: i.jobId, fingerprint: i.fingerprint, title: i.title, status: 'detected', details: clone(i.details ?? {}), created_at: new Date(Date.now() + this.seq++)};
     this.t.incidents.push(row);
     this.bus?.publish('incident.updated', {id: row.id, projectId: row.project_id, status: row.status});
     return row;
@@ -181,6 +183,8 @@ export class SimCoordinatorDb {
     // Jobs (services/job-create.ts, campaigns, scenario routes, auth guard).
     [/^INSERT INTO jobs\(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id,data_class\) VALUES\(\$1,\$2,\$3,\$4,\$5,\$6,\$7,\$8,\$9,\$10,\$11,\$12,\$13,\$14,\$15\) ON CONFLICT \(project_id,idempotency_key\) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING \*$/,
       ([id, project_id, engine, input, device_id, max_attempts, environment_id, target_id, scenario_id, idempotency_key, policy_snapshot, lane, schedule_run_id, parent_job_id, data_class]) => {
+        // 0016: data_class smallint NOT NULL CHECK (data_class IN (0,1)).
+        if (data_class !== 0 && data_class !== 1) throw Error('SimDb: new row violates check constraint "jobs_data_class_check" (or NOT NULL)');
         if (idempotency_key && this.t.jobs.some(j => j.project_id === project_id && j.idempotency_key === idempotency_key)) return ok([], 0);
         const row = {id, project_id, engine, input, device_id, max_attempts, environment_id, target_id, scenario_id, idempotency_key, policy_snapshot, lane, schedule_run_id, parent_job_id, data_class,
           status: 'queued', worker_id: null, fence: null, lease_until: null, attempts: 0, result: null, created_at: now(), updated_at: now(), seq: this.seq++};
@@ -188,6 +192,16 @@ export class SimCoordinatorDb {
         this.notifyJob(row);
         return ok([clone(row)]);
       }],
+    // C3 data classes (services/policy.ts `evidenceDataClass`, models.ts `gatewayDataClass`). Columns as Postgres
+    // returns them: `data_class` smallint (number), `kind` text, `declared` = `config->'dataClass'` (parsed jsonb, or
+    // null when absent). LEFT JOIN: a job with no environment yields kind/declared null.
+    [/^SELECT j\.data_class, e\.kind, e\.config->'dataClass' AS declared FROM jobs j LEFT JOIN environments e ON e\.id=j\.environment_id WHERE j\.project_id=\$1 AND \(j\.id=ANY\(\$2::uuid\[\]\) OR j\.id IN \( SELECT unnest\(ARRAY\[i\.job_id, i\.last_job_id\]\) FROM incidents i WHERE i\.project_id=\$1 AND i\.id=ANY\(\$3::uuid\[\]\)\)\)$/,
+      ([pid, jobIds, incidentIds]) => {
+        const viaIncidents = new Set(this.t.incidents.filter(i => i.project_id === pid && incidentIds.includes(i.id)).flatMap(i => [i.job_id, i.last_job_id]).filter(x => x != null));
+        return ok(this.t.jobs.filter(j => j.project_id === pid && (jobIds.includes(j.id) || viaIncidents.has(j.id))).map(j => this.jobClassRow(j)));
+      }],
+    [/^SELECT j\.data_class, e\.kind, e\.config->'dataClass' AS declared FROM jobs j LEFT JOIN environments e ON e\.id=j\.environment_id WHERE j\.id=\$1$/, ([id]) =>
+      ok(this.t.jobs.filter(j => j.id === id).map(j => this.jobClassRow(j)))],
     [/^SELECT \* FROM jobs WHERE project_id=\$1 AND idempotency_key=\$2$/, ([pid, key]) => ok(this.t.jobs.filter(j => j.project_id === pid && j.idempotency_key === key).map(clone))],
     [/^SELECT \* FROM jobs WHERE id=\$1$/, ([id]) => ok(this.t.jobs.filter(j => j.id === id).map(clone))],
     [/^SELECT id, status, result FROM jobs WHERE id=\$1$/, ([id]) => ok(this.t.jobs.filter(j => j.id === id).map(j => ({id: j.id, status: j.status, result: clone(j.result)})))],
@@ -333,6 +347,12 @@ export class SimCoordinatorDb {
       ok(this.t.world_cells.filter(c => c.project_id === pid && c.platform === pl && c.build_family === bf && (c.untried_actions > 0 || c.stale)).map(clone))],
   ];
 
+  /** One row of the C3 data-class join. `data_class` has the 0016 default (0) when a seeded row omits it. */
+  private jobClassRow(j: Row): Row {
+    const e = this.t.environments.find(x => x.id === j.environment_id);
+    const declared = e?.config?.dataClass;
+    return {data_class: j.data_class ?? 0, kind: e ? e.kind : null, declared: e && declared !== undefined ? clone(declared) : null};
+  }
   private projectName(id: string) { return this.t.projects.find(p => p.id === id)?.name; }
   private envName(id: string) { return this.t.environments.find(e => e.id === id)?.name; }
   private update(rows: Row[], where: (r: Row) => boolean, set: Row): Result {
