@@ -23,6 +23,8 @@ import {createExploreSession, runExploreLoop, type ExploreLoopResult, type Explo
 import {resolveExplorerProfile, resolvePlugins} from './explore-driver.ts';
 import {AndroidExploreDriver} from './explore-driver-android.ts';
 import {buildW10Plugins, type W10PluginSet} from './explore-w10.ts';
+import {resolveRealismConfig} from './explore-realism.ts';
+import {BridgeLifecycle, lifecycleTransportFor} from './bridge-lifecycle.ts';
 import type {ScreenSize} from './explore-graph.ts';
 import {m7ApplyDisplay, m7RestoreDisplay, type M7Display} from './explore-m7.ts';
 import {loadLiveApiCatalog} from './explore-oracles.ts';
@@ -248,11 +250,26 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
       ? await buildW10Plugins({driver, job, target, seed: input.seed, packageName: pkg, buildId: input.buildSha256})
       : undefined;
     const plugins = resolvePlugins(profile, driver, w10?.plugins ?? {});
+    // X6.4: realism cases in the loop (only when `explorer.realism` opts in on a non-baseline profile). The device
+    // context is fail-closed: anything not named `emulator-*` is a physical phone (no Home/app-switch, OD-12), the lane
+    // is the environment kind (the catalogue gate refuses non-synthetic lanes), backgrounding uses the bridge's in-app
+    // lifecycle signal, and no OS controls or lane-side network shaper are handed in (class C and D cases are skipped).
+    let realism: Parameters<typeof createExploreSession>[0]['realism'];
+    if (resolveRealismConfig(profile, cfg.realism, input.seed)) {
+      const bridge = await driver.ensureBridge(10_000).catch(() => undefined);
+      const lifecycle = bridge ? new BridgeLifecycle(lifecycleTransportFor(bridge)) : undefined;
+      realism = {
+        device: {physical: !isEmulator, platform: 'android', lane: String(job.environment?.kind ?? 'unknown')},
+        ...(lifecycle?.available ? {lifecycle: lifecycle.driverHook()} : {}),
+        env: bridge ? {display: {setDisplay: async (o) => Boolean(await bridge.setDisplayOverrides(o))}} : {},
+      };
+    }
     const s = createExploreSession({
       job, input, cfg, ctx, signal, profile, plugins, dir, deviceProfile, screen, runStartMs, deadline, maxSteps, maxMinutes, goals, creds,
       initialDisplayMode: m7Display.status === 'applied' ? m7Display.variant.replace(/^@/, '') : '1x-light',
       targetId: target.id,
       memStartMiB,
+      ...(realism ? {realism} : {}),
       resetForAuth: async () => {
         if (input.clearState) {
           await driver.clearPackage().catch(() => undefined);
@@ -271,7 +288,7 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
     const explorer = w10
       ? {...w10.info, rewardTotal: s.w10.rewardTotal, reward: s.w10.summary,
         use: {newCells: s.w10.newCells, checkFindings: s.w10.checkFindings, apiOps: s.w10.apiOps, novelShots: s.w10.novelShots, modelCalls: s.w10.modelCalls,
-          l1Hops: s.w10.l1Hops, l2Overrides: s.w10.l2Overrides, l3Inputs: s.w10.l3Inputs}}
+          l1Hops: s.w10.l1Hops, l2Overrides: s.w10.l2Overrides, l3Inputs: s.w10.l3Inputs}, realism: s.realismSummary()}
       : {profile};
     if (report.details) (report.details as Record<string, unknown>).explorer = explorer;
     if (w10) report.evidence.push(await logEvidence(dir, 'w10-explorer.json', JSON.stringify(explorer, null, 2)));

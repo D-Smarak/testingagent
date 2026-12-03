@@ -208,6 +208,18 @@ export const flutterExplorerConfigSchema = z.object({
     mode: z.enum(['fast', 'human']).default('fast'),
     persona: z.enum(['careful', 'hurried', 'elderly', 'power-user', 'one-thumb']).default('careful'),
   }).optional(),
+  /**
+   * W10 X6.4: realism catalogue cases fired from inside the explore loop (`explore-realism.ts`). `m9-baseline` never
+   * runs them; `w10` runs them only when this opts in (absent = `off`). `rate` is the chance per loop decision that an
+   * applicable case fires (at most once per case and route); `seed` defaults to the run seed. The catalogue's safety
+   * gate still decides per device and lane (synthetic lanes only; no real Home or app-switch on a physical phone).
+   */
+  realism: z.object({
+    cases: z.union([z.enum(['off', 'all']), z.array(z.string().regex(/^RC\d{2}$/)).min(1).max(28)]).default('off'),
+    rate: z.number().min(0).max(1).default(0.15),
+    seed: z.number().int().optional(),
+    maxFirings: z.number().int().min(1).max(200).default(12),
+  }).optional(),
 });
 export type FlutterExplorerConfig = z.infer<typeof flutterExplorerConfigSchema>;
 

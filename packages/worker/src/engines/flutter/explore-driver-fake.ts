@@ -19,7 +19,11 @@ export type FakeControl = {
   /** Flaky crash (X4.2 tests): each tap crashes with this probability, drawn from the driver's seeded PRNG (`opts.seed`). */
   crashP?: number;
 };
-export type FakeScreen = {controls: FakeControl[]; text?: string[]; errorScreen?: boolean; routeHasExtra?: boolean};
+export type FakeScreen = {
+  controls: FakeControl[]; text?: string[]; errorScreen?: boolean; routeHasExtra?: boolean;
+  /** W10 X6.4 planted realism-only defect: after an in-app pause and resume, typed fields on this screen are reset. */
+  clearOnResume?: boolean;
+};
 export type FakeApp = {start: string; screens: Record<string, FakeScreen>};
 
 const DPR = 2;
@@ -39,10 +43,33 @@ export class FakeExploreDriver implements ExploreDriver {
 
   private readonly rng: () => number;
 
-  constructor(readonly app: FakeApp, readonly deviceId = 'fake-1', private readonly opts: {screenshots?: boolean; denyRegex?: RegExp; seed?: number} = {}) {
+  /** W10 X6.4: in-app lifecycle signal (present only with `opts.lifecycle`). */
+  lifecycle?: (event: 'pause' | 'resume' | 'inactive' | 'detach', signal?: AbortSignal) => Promise<boolean>;
+  /** Lifecycle signals received, in order. */
+  readonly lifecycleEvents: string[] = [];
+  private paused = false;
+
+  constructor(readonly app: FakeApp, readonly deviceId = 'fake-1', private readonly opts: {screenshots?: boolean; denyRegex?: RegExp; lifecycle?: boolean; seed?: number} = {}) {
     this.stack = [app.start];
     this.rng = mulberry32(opts.seed ?? 1);
+    if (opts.lifecycle) {
+      this.lifecycle = async (event) => {
+        this.lifecycleEvents.push(event);
+        if (event === 'detach') return false;
+        if (event === 'pause') this.paused = true;
+        if (event === 'resume') {
+          if (this.paused && this.app.screens[this.route]?.clearOnResume) {
+            for (const k of [...this.typed.keys()]) if (k.startsWith(`${this.route}|`)) this.typed.delete(k);
+          }
+          this.paused = false;
+        }
+        return true;
+      };
+    }
   }
+
+  /** Simulated waiting (realism case holds and settles): advances the clock only. */
+  async idle(ms: number): Promise<void> { this.clock += Math.max(0, ms); }
 
   get route() { return this.stack.at(-1) ?? this.app.start; }
 
