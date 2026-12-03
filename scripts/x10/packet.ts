@@ -3,6 +3,8 @@
 //
 //   node_modules/.bin/tsx scripts/x10/packet.ts preflight --expect-sha <sha>
 //   node_modules/.bin/tsx scripts/x10/packet.ts P0 --expect-sha <sha> [--devices 1a2b,3c4d] [--grants-file grants.json]
+//   node_modules/.bin/tsx scripts/x10/packet.ts P2 --expect-sha <sha> --ios-udid <simulator udid>   # also iOS rows
+//   node_modules/.bin/tsx scripts/x10/packet.ts P9 --expect-sha <sha>   # fixture-tier tuning cycles (I5/H4)
 //   node_modules/.bin/tsx scripts/x10/packet.ts all --expect-sha <sha>
 //   node_modules/.bin/tsx scripts/x10/packet.ts bundle            # tar every run, print the sha256 to send back
 //   ... --dry-run                                                   # plan + static checks only (no device, no SDK)
@@ -34,7 +36,7 @@ export async function runOne(packet: PacketName, o: Partial<PacketOptions> & {ou
   return {packet, runId: run.id, dir: run.dir, ...fin};
 }
 
-/** `all`: preflight, then P0…P8 in runbook order. Stops after a refusal; continues past BLOCKED (blocked is not stopped). */
+/** `all`: preflight, then P0…P9 in numeric order. Stops after a refusal; continues past BLOCKED (blocked is not stopped). */
 export async function runAll(o: Partial<PacketOptions> & {outRoot?: string; quiet?: boolean; argv?: string[]} = {}): Promise<PacketResult[]> {
   const out: PacketResult[] = [];
   for (const p of PACKETS) {
@@ -83,6 +85,9 @@ function parseArgs(argv: string[]) {
     .option('--strategy <s>', 'rule | fast-check', 'rule')
     .option('--nepolive-package <pkg>', 'com.nepolive.nepo_live.dev or .stg, for the NepoLive halves')
     .option('--ios', 'also build the iOS simulator app (P4 cross-worker preparation)')
+    .option('--ios-udid <udid>', 'P2/P6: also run the arms on this TestingAgent iOS simulator (companion driver, lane local, rows with platform ios)')
+    .option('--tuning-gate-seeds <n>', 'P9: paired gate seeds per proposed change', '3')
+    .option('--tuning-eval-seeds <n>', 'P9: index seeds per cycle (disjoint from the gate seeds)', '3')
     .option('--rebuild', 'rebuild the fixture even if this commit was built before')
     .option('--force', 'run the w10 arms even when the w10 plug-ins are not wired')
     .option('--baseline-trace <file>', 'P0: trace.json from a pre-split commit to compare against')
@@ -97,6 +102,7 @@ function parseArgs(argv: string[]) {
     seeds: Number(a.seeds), seedStart: Number(a.seedStart), slotMinutes: Number(a.slotMinutes), steps: Number(a.steps), soakMinutes: Number(a.soakMinutes),
     strategy: a.strategy === 'fast-check' ? 'fast-check' : 'rule', nepolivePackage: a.nepolivePackage, ios: !!a.ios, rebuild: !!a.rebuild, force: !!a.force,
     baselineTrace: a.baselineTrace, outRoot: path.resolve(a.out), argv,
+    ...(a.iosUdid ? {iosUdid: String(a.iosUdid)} : {}), tuningGateSeeds: Number(a.tuningGateSeeds), tuningEvalSeeds: Number(a.tuningEvalSeeds),
   };
   return {packet, opts, withImages: !!a.withImages};
 }

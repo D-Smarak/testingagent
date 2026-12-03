@@ -5,7 +5,7 @@ single command. It checks its own results, runs on a synthetic lane only, and wr
 the Mac mini with the Android phones on USB. The iOS simulator is optional (P4 preparation).
 
 ```
-node_modules/.bin/tsx scripts/x10/packet.ts <preflight|P0…P8|all|bundle> --expect-sha <W10 commit> [options]
+node_modules/.bin/tsx scripts/x10/packet.ts <preflight|P0…P9|all|bundle> --expect-sha <W10 commit> [options]
 ```
 
 Every check prints `PASS`, `FAIL`, `BLOCKED`, `PLAN` or `SKIP` with a named reason. A `BLOCKED` check also names the
@@ -100,15 +100,19 @@ device. P0–P3, P5 and P8 use the first chosen device, P6 uses all of them, and
 | 7 | `P4 --expect-sha $SHA` | scenario checks, then 4 fixture scenarios × 3 clean restores on 2 phones | 40–60 min |
 | 8 | `P7 --expect-sha $SHA` | B3/I4 prerequisites (blocked today) | 1 min |
 | 9 | `P6 --expect-sha $SHA` | 2 h unattended soak on every granted phone | 2 h 10 min |
-| 10 | `bundle` | tar every run, print the sha256 | 1 min |
+| 10 | `P9 --expect-sha $SHA` | fixture-tier tuning: 3 `tuning-loop-v3` cycles on device 1 (planted build, w10, all levels, human mode), index with its 95% interval per cycle, owner cards for adopted and rejected changes, rollback drill | ≈ 4–5 h |
+| 11 | `bundle` | tar every run, print the sha256 | 1 min |
 
-`all --expect-sha $SHA` runs preflight, then P0 to P8 in numeric order; P6 alone takes 2 hours. It stops only after a
+`all --expect-sha $SHA` runs preflight, then P0 to P9 in numeric order; P6 alone takes 2 hours and P9 4–5 hours. It stops only after a
 refusal. Useful options:
 - `--seeds`, `--slot-minutes`, `--soak-minutes`;
 - `--rebuild` (build the fixture again);
 - `--force` (run the P2 arms even when `w10` is not wired);
 - `--nepolive-package com.nepolive.nepo_live.stg` (the NepoLive halves);
 - `--ios` (also build the iOS simulator app);
+- `--ios-udid <udid>` (P2 and P6: also run the arms on that granted TestingAgent iOS simulator through the companion
+  driver, as separate rows with `platform: ios`; lane `local` only, no AVD at the same time, ≥ 6 GiB available);
+- `--tuning-gate-seeds`, `--tuning-eval-seeds` (P9, default 3 each);
 - `--dry-run` (plan and static checks only).
 
 **Fixture build failures.** The fixture app was written without a Flutter SDK, so small compile fixes are expected.
@@ -130,6 +134,7 @@ the full compiler output in `logs/fixture-<step>.log`. Send the summary line and
 | P6 | 2 h unattended on every granted phone: slot outcome classes, memory growth, recovery events, reverse mappings released (A3) | the coordinator half of "no orphaned lease" (direct mode takes no lease) |
 | P7 | the B3 bug list exists | a synthetic NepoLive lane, a NepoLive package and grant, a model sign-in, and the plain-agent arm (not implemented) |
 | P8 | bridge extensions on a device with the new pin; no false crash on a clean run; one learning on/off pair; the crash classifier on a real uncaught Dart error (`p8.crash-real`, diagnostics-only plant X01 in a separate diagnostic build); the hang classifier on a 12 s UI freeze (`p8.hang`, X02) | `p8.hang` reports BLOCKED `no-system-anr` when the build's Flutter engine keeps Dart off the Android main thread (no ANR can exist; the classifier must then say none); the NepoLive crash repro needs a synthetic lane |
+| P9 | the tuning loop at Tier F: 3 cycles inside the locked bounds (`scripts/harness2/w10-tuning-bounds.json`), the gate on outside measures (routes, open plants found by the frozen Suite C matcher at E0, precision), the Intelligence Index with its interval per cycle (I5: no fall, one significant rise), ≥ 1 adopted and ≥ 1 rejected change (H4, tuning half), one owner card per decision (OD-11: nothing is applied), the rollback drill | RL4 on a run is not part of P9; plants are matched at E0 (no reproducer in the loop) |
 
 ## What to send back
 
