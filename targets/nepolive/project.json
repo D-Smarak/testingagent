@@ -78,6 +78,47 @@
         "requireCanaryAccounts": false
       },
       "healthPath": "/nginx-health"
+    },
+    {
+      "name": "qa-clone",
+      "kind": "qa",
+      "origin": "https://localhost:9443",
+      "dataClass": 0,
+      "hostSite": "contabo",
+      "tls": {
+        "allowSelfSigned": true,
+        "pinnedSha256": "cb8d60f125abc3da89c12d4af9e7ebc0ce6a4130bf843155786e1a4ec97573bf"
+      },
+      "logs": {
+        "kind": "container",
+        "engine": "podman",
+        "containers": [
+          "nepolive_qa_api",
+          "nepolive_qa_chat",
+          "nepolive_qa_messaging",
+          "nepolive_qa_celery_worker",
+          "nepolive_qa_nginx"
+        ],
+        "pathMappings": []
+      },
+      "forbiddenExternalHosts": [
+        "nepolive.com"
+      ],
+      "accounts": {},
+      "safety": {
+        "allowMutatingHttp": true,
+        "allowFuzz": true,
+        "allowRace": true,
+        "allowLoad": false,
+        "allowFaultInjection": true,
+        "allowClearState": true,
+        "allowedRepairPolicies": [
+          "report"
+        ],
+        "maxRequestsPerMinute": 600,
+        "requireCanaryAccounts": false
+      },
+      "healthPath": "/nginx-health"
     }
   ],
   "targets": [
