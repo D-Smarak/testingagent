@@ -436,7 +436,7 @@ services:
       # Staging's own check: the outbox publisher task must have run in the last 5 minutes after warm-up.
       test: ["CMD-SHELL", "python -c \"import os, signal, time, psutil; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings'); import django; django.setup(); from django.utils import timezone; from django_celery_beat.models import PeriodicTask; task = PeriodicTask.objects.get(name='publish-messaging-outbox', enabled=True); warming = time.time() - psutil.Process(1).create_time() < 300; stale = not warming and (task.last_run_at is None or (timezone.now() - task.last_run_at).total_seconds() >= 300); os.kill(1, signal.SIGKILL) if stale else None; assert not stale\""]
       interval: 30s
-      timeout: 5s
+      timeout: 30s  # django.setup() under cpus 0.25 takes ~10 s
       retries: 3
       start_period: 30s
     cpus: 0.25
