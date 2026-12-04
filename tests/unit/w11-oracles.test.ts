@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {
   RateLimiter, authzSeverity, bflaVerdict, bolaVerdict, chainProblems, controlVerdict, doubleSpendProblems, forgedActionAccepted,
   leakedFrames, objectUnchanged, reconcileTotal, reconcileWallet, redact, sessionVerdict, toAssertions, totalValue, type LedgerRow,
-} from '../../scripts/w11/oracles/matching.ts';
-import {fillPath, parseOperations} from '../../scripts/w11/oracles/authz.ts';
+} from '../../packages/worker/src/engines/api/oracles/matching.ts';
+import {fillPath, parseOperations} from '../../packages/worker/src/engines/api/oracles/authz.ts';
 
 test('BOLA: 2xx on a foreign object fails, refusals pass, odd answers stay inconclusive', () => {
   assert.equal(bolaVerdict(200), 'fail');

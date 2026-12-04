@@ -78,7 +78,7 @@ export const LANE_MATRIX: Readonly<Record<'local' | 'qa' | 'staging', Readonly<R
   staging: {
     observe: 'allow',
     // W11 amendment (D-36): test accounts only (checked in decide()).
-    mutating: ['api-authz', 'api-coverage', 'ws-scenario', 'session-web', 'repro-gate'],
+    mutating: ['api-authz', 'api-coverage', 'api-oracles', 'ws-scenario', 'session-web', 'repro-gate'],
     destructive: 'deny',
     device: ['mobile-explore', 'mobile-flow', 'mobile-scenario', 'session-mobile', 'repro-gate-mobile', 'install'],
     source: ['flutter-build'], model: ['diagnose'],

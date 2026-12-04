@@ -6,7 +6,7 @@ import {readSecret, secretExists, writeSecret, assertTargetPath} from '../secret
 import type {Deps} from './types.ts';
 
 /** Engines that may resolve test-account credentials, and for which purposes. */
-const CREDENTIAL_ENGINES = new Set(['web', 'api-authz', 'api-contract', 'api-coverage', 'api-fuzz', 'api-race', 'ws-auth', 'infra-security', 'mobile-flow', 'mobile-explore', 'flutter-build', 'investigate', 'ws-scenario',
+const CREDENTIAL_ENGINES = new Set(['web', 'api-authz', 'api-contract', 'api-coverage', 'api-oracles', 'api-fuzz', 'api-race', 'ws-auth', 'infra-security', 'mobile-flow', 'mobile-explore', 'flutter-build', 'investigate', 'ws-scenario',
   // M9: warm sessions (inputSecret, authenticated oracles) and the clean-room gate (authenticated replays); refs must still be declared by the environment.
   'session-web', 'session-mobile', 'repro-gate', 'repro-gate-mobile']);
 

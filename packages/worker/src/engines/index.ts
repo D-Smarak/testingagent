@@ -10,6 +10,7 @@ import {web} from './web/index.ts';
 import {apiContract} from './api/contract.ts';
 import {apiAuthz} from './api/authz.ts';
 import {apiCoverage} from './api/coverage.ts';
+import {apiOracles} from './api/oracles.ts';
 import {apiFuzz} from './api/fuzz.ts';
 import {apiRace} from './api/race.ts';
 import {infraSecurity} from './api/infra.ts';
@@ -53,6 +54,7 @@ export const ENGINES = registerEngines([
   [m('api-contract', 'observe', ['api'], 'Live schema vs client call sites and committed specs', {timeoutMinutes: 10, memoryMiB: 512}), apiContract as EngineFn],
   [m('api-authz', 'mutating', ['api'], 'Four-role authentication/authorization matrix and IDOR probes', {timeoutMinutes: 20, memoryMiB: 512}), apiAuthz as EngineFn],
   [m('api-coverage', 'mutating', ['api'], 'Full-catalog live OpenAPI operation sweep across primary and service schemas', {timeoutMinutes: 25, memoryMiB: 512}), apiCoverage as EngineFn],
+  [m('api-oracles', 'mutating', ['api'], 'W11 API oracles: authorization matrix, wallet conservation, session lifecycle and chat WebSocket authorization with test accounts; <=100 req/min, <=5 in flight, request guard', {timeoutMinutes: 30, memoryMiB: 512}), apiOracles as EngineFn],
   [m('api-fuzz', 'destructive', ['api'], 'Bounded Schemathesis shards in a container', {timeoutMinutes: 30, memoryMiB: 1024}, {containerEngine: true}), apiFuzz as EngineFn],
   [m('api-race', 'destructive', ['api'], 'Parallel identical requests against declared race probes', {timeoutMinutes: 10, memoryMiB: 256}), apiRace as EngineFn],
   [m('infra-security', 'observe', ['api'], 'Django/nginx/storage hardening and login abuse probes', {timeoutMinutes: 10, memoryMiB: 256}), infraSecurity as EngineFn],

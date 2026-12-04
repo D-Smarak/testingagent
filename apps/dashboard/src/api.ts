@@ -50,6 +50,7 @@ const ENGINE_LABELS: Record<string, {label: string; short: string; category: str
   'apk-import': {label: 'Uploaded Build Import', short: 'Build Import', category: 'Mobile'},
   web: {label: 'Web App Check', short: 'Web Check', category: 'Web'},
   'api-coverage': {label: 'Full API Endpoint Sweep', short: 'API Sweep', category: 'API'},
+  'api-oracles': {label: 'API Oracles (authz, wallet, session, chat)', short: 'API Oracles', category: 'Security'},
   'api-contract': {label: 'API Contract Check', short: 'API Contract', category: 'API'},
   'api-authz': {label: 'API Permissions & Auth', short: 'API Authz', category: 'Security'},
   'api-fuzz': {label: 'API Fuzzing', short: 'API Fuzz', category: 'API'},

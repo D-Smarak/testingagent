@@ -11,7 +11,9 @@ export type Ctx = {
   cleanups: Array<{label: string; run: () => Promise<unknown>}>;
   log: (line: string) => void;
   /** Per-oracle run switches. */
-  opts: {overspend: boolean};
+  opts: {overspend: boolean; /** Optional: give `deficit` Rupins back to an account (no API path exists on staging). */ restoreRupins?: (username: string, deficit: number) => Promise<void>};
+  /** Facts the owner must act on (e.g. a wallet that could not be restored); surfaced in the report and job summary. */
+  notes: string[];
 };
 
 export type Check = {

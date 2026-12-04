@@ -24,6 +24,27 @@ async function newRows(ctx: Ctx, s: Session, before: Snap): Promise<LedgerRow[]>
 const exchange = (ctx: Ctx, s: Session, rupins: number, version: number, key?: string) =>
   ctx.http.call('POST', '/api/v1/usermanagement/wallet/exchange/', {token: s.access, body: {rupins_to_convert: rupins, rate_version: version}, headers: key ? {'Idempotency-Key': key} : undefined});
 
+/**
+ * The overspend probe may leave seller2 with fewer Rupins (a successful exchange converts them). The staging API has no
+ * reverse path (exchange is Rupin -> Diamond only; wallet-topup credits Diamonds through payment providers, which are
+ * never called), so restoration goes through `ctx.opts.restoreRupins` when the caller provides one. Without it the
+ * deficit is recorded in `ctx.notes` and surfaced in the report and job summary so the owner can top it up; the probe is
+ * opt-in for exactly this reason.
+ */
+export async function restoreRupins(ctx: Ctx, w: Session, startRupins: number) {
+  const now = await walletOf(ctx.http, w);
+  const deficit = startRupins - now.rupins;
+  if (!(deficit > 0)) return;
+  if (ctx.opts.restoreRupins) {
+    try {
+      await ctx.opts.restoreRupins(w.account.username, deficit);
+      const after = await walletOf(ctx.http, w);
+      if (after.rupins >= startRupins) { ctx.log(`${w.account.username}: ${deficit} Rupins restored`); return; }
+    } catch (e: any) { ctx.log(`restore hook failed: ${String(e?.message ?? e).slice(0, 120)}`); }
+  }
+  ctx.notes.push(`${w.account.username} is ${deficit} Rupins short after the overspend probe (start ${startRupins}); the staging API has no reverse of exchange, top it up manually`);
+}
+
 export async function runWallet(ctx: Ctx) {
   const {http, s} = ctx;
   const wallets: Session[] = [s.user1, s.user2, s.host1, s.host2, s.seller1, s.seller2];
@@ -89,6 +110,7 @@ export async function runWallet(ctx: Ctx) {
       const problems = doubleSpendProblems({attempts: 5, successes: rs.filter(r => isSuccess(r.status)).length, amount: used, startRupins: b.wallet.rupins, endRupins: after.rupins, ledgerRows: rows.length, idempotent: false});
       record(ctx, {oracle: A, location: 'POST /api/v1/usermanagement/wallet/exchange/ (overspend x5)', actor: w.account.username, defectClass: 'wallet-double-spend', verdict: problems.length ? 'fail' : 'pass', severity: 'P0', confidence: 'high',
         title: 'Parallel exchanges spent more Rupins than the wallet held', evidence: [...problems, `start=${b.wallet.rupins} each=${used} answers=${rs.map(r => r.status).join(',')}`]});
+      await restoreRupins(ctx, w, b.wallet.rupins);
     } else ctx.log('seller2 balance too low for the overspend probe; skipped');
   }
 
