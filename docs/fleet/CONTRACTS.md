@@ -100,6 +100,13 @@ stricter, never looser.
 | **destructive** (`api-fuzz`, `api-race`, `load`, `fault-injection`) | per safety flags | per safety flags | **never** |
 | **device** (`mobile-flow`, `mobile-explore`, `android-profile`, `session-mobile`, `repro-gate-mobile`, `install`) | yes | yes | only a scripted canary `mobile-flow` with `clearState=false` and canary accounts |
 | **source** (`flutter-build`, `repair`, `command`) | yes | `flutter-build` only | `flutter-build` only (it builds; it sends no traffic) |
+
+**W11 amendment (owner, D-36, 2026-12-04).** For `staging-live` the rows above change as follows; every other cell stands.
+- **device**: `mobile-explore`, `mobile-flow`, `session-mobile`, `repro-gate-mobile` and `install` run with the `.stg` build, signed in only as a TestingAgent test account (OD-16), on AVDs (several at once when host RAM allows) and the lab phone. Human-like input (`human` mode) is the default.
+- **mutating**: `api-authz`, `api-coverage`, `ws-scenario`, `session-web`, `repro-gate` run with test accounts only; writes touch only objects those accounts own or create.
+- **destructive**: unchanged, never on `staging-live` (real testers use it); they run on `qa-clone`.
+- Rate: ≤ 120 requests per minute per device, ≤ 600 per minute for the whole fleet; a staging health check every 15 minutes stops all W11 jobs when medians exceed 3× the baseline (`sites/contabo/STATUS.md`).
+- No real money, no store billing, no push or SMS to numbers the team does not own.
 | **model** (`diagnose`, `investigate`, `ux-review`, `prompt-tune`) | Class 0 | Class 0 | `diagnose` only, as a Class 1 job |
 
 `investigate` keeps its read-only probe rule. `qa-clone` defaults: `allowMutatingHttp=true`, `allowFuzz=true`,
