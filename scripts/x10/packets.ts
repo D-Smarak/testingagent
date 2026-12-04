@@ -11,6 +11,7 @@ import type {PacketRun} from './evidence.ts';
 import {last4, sha256File} from './evidence.ts';
 import {detectCapabilities, type Capabilities} from './capabilities.ts';
 import {buildFixture, startBackend, type Backend, type FixtureBuild} from './fixture.ts';
+import {diagnoseSlot, envSummary, slotMetric, SLOT_ATTEMPTS, type SlotRowEnv} from './slot-env.ts';
 import {
   adbDevices, availableMemory, deviceGrants, freeDiskBytes, gitDirty, gitSha, loopbackTls, portFree, repoRoot, siteMarker, toolVersions, which, workerProcesses,
 } from './host.ts';
@@ -554,23 +555,51 @@ async function P1(c: Ctx) {
   });
 }
 
-/** Alternate arms seed by seed (ABAB) on one device, same build and day. */
+/**
+ * Alternate arms seed by seed (ABAB) on one device, same build and day. Each slot first checks the phone → backend
+ * path (`ensureFixtureReverse`) and counts the backend's API requests across the run. A slot the environment broke
+ * (`slot-env.ts`: reverse mapping lost, or a sign-in that never reached the backend) is retried once after the mapping
+ * is rebound; if it fails again it is excluded from the interval by name. The broken attempt's evidence is kept.
+ */
 async function armsRun(c: Ctx, build: FixtureBuild, arms: {name: string; over: Record<string, unknown>}[], minutes: number) {
-  const {exploreOnce} = await import('./harness.ts');
-  const results: Record<string, {seed: number; routes: number; states: number; status: string; ms: number; tapRoutes: string[]; findings?: unknown[]; cards?: unknown[]}[]> = Object.fromEntries(arms.map(a => [a.name, []]));
+  const {exploreOnce, ensureFixtureReverse, fixtureReversePresent} = await import('./harness.ts');
+  type Row = {seed: number; routes: number; states: number; status: string; ms: number; tapRoutes: string[]; findings?: unknown[]; cards?: unknown[]; env?: SlotRowEnv};
+  const results: Record<string, Row[]> = Object.fromEntries(arms.map(a => [a.name, []]));
+  const apiCount = async (b: Backend): Promise<number | null> => {
+    try { const n = (await b.control('/__stats'))?.api; return Number.isFinite(n) ? n : null; } catch { return null; }
+  };
   await withBackend('clean', async b => withDevice(c, c.devices[0], async h => {
     for (let i = 0; i < c.o.seeds; i++) {
       const seed = c.o.seedStart + i;
       for (const a of (i % 2 ? [...arms].reverse() : arms)) {
-        await b.reset({plants: 'clean'});
+        const dir = path.join(c.run.dir, a.name, `seed-${seed}`);
+        const env: SlotRowEnv = {bootstrapSucceeded: false, envReason: null, apiRequests: null, reverseRestored: 0, retriedAfter: [], routesObserved: 0};
+        let row: Row | undefined;
         try {
-          const r = await exploreOnce(h, exploreOpts(c, {apk: build.apks.clean, seed, maxMinutes: minutes, outDir: path.join(c.run.dir, a.name, `seed-${seed}`), ...a.over}));
-          results[a.name].push({seed, routes: r.tapRoutes.length, states: r.states, status: r.status, ms: r.ms, tapRoutes: r.tapRoutes, findings: r.findings, cards: r.evidence?.cards});
-          c.run.write(`${a.name}/seed-${seed}/outcome.json`, {...r, trace: undefined, rec: undefined});
+          for (let attempt = 1; attempt <= SLOT_ATTEMPTS; attempt++) {
+            if ((await ensureFixtureReverse(h, {rebind: attempt > 1})).restored) env.reverseRestored++;
+            await b.reset({plants: 'clean'});
+            const apiBefore = await apiCount(b);
+            const opts = exploreOpts(c, {apk: build.apks.clean, seed, maxMinutes: minutes, outDir: dir, ...a.over});
+            const r = await exploreOnce(h, opts);
+            const verdict = diagnoseSlot({authenticate: opts.authenticate !== false, bootstrapSucceeded: r.bootstrapSucceeded,
+              apiBefore, apiAfter: await apiCount(b), reverseAfter: await fixtureReversePresent(h)});
+            Object.assign(env, {bootstrapSucceeded: r.bootstrapSucceeded, envReason: verdict.reason, apiRequests: verdict.apiRequests, routesObserved: r.tapRoutes.length});
+            c.run.write(`${a.name}/seed-${seed}/outcome.json`, {...r, trace: undefined, rec: undefined, env});
+            if (verdict.environmentFailed && attempt < SLOT_ATTEMPTS) {
+              env.retriedAfter.push(verdict.reason!);
+              fs.renameSync(dir, `${dir}-attempt-${attempt}-${verdict.reason}`);
+              continue;
+            }
+            row = {seed, ...slotMetric({routes: r.tapRoutes.length, states: r.states, status: r.status}, verdict), ms: r.ms, tapRoutes: r.tapRoutes,
+              findings: r.findings, cards: r.evidence?.cards, env};
+            break;
+          }
         } catch (e: any) {
           // One failed slot is recorded and excluded from the interval (the pairing then drops that seed); it never ends the packet.
-          results[a.name].push({seed, routes: NaN, states: NaN, status: 'error: ' + String(e?.message ?? e).slice(0, 160), ms: 0, tapRoutes: []});
+          row = {seed, routes: NaN, states: NaN, status: 'error: ' + String(e?.message ?? e).slice(0, 160), ms: 0, tapRoutes: [], env};
         }
+        results[a.name].push(row!);
         c.run.write('arms.json', results);
       }
     }
@@ -601,17 +630,18 @@ async function P2(c: Ctx) {
     run.add({id: 'p2.fixture', title: 'fixture routes, w10 vs m9-baseline', bars: ['R1'], ...BLOCK('w10-not-wired', 'see p2.w10-wired')});
   } else {
     const res = await armsRun(c, build, P2_ARMS, o.slotMinutes);
-    run.write('p2-rows.json', Object.entries(res).flatMap(([arm, rows]) => rows.map(r => ({platform: 'android', arm, seed: r.seed, routes: r.routes, states: r.states, status: r.status, ms: r.ms}))));
+    run.write('p2-rows.json', Object.entries(res).flatMap(([arm, rows]) => rows.map(r => ({platform: 'android', arm, seed: r.seed, routes: r.routes, states: r.states, status: r.status, ms: r.ms, ...(r.env ? {env: r.env} : {})}))));
+    const envNote = envSummary(res);
     await run.check('p2.fixture', 'fixture routes, w10 vs m9-baseline (reported, R1-style)', ['R1'], async () => {
       const {ratioOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
       const ok = (arm: string) => res[arm].filter(r => Number.isFinite(r.routes));
       const w = ok('w10').map(r => ({seed: r.seed, value: r.routes})), b = ok('m9-baseline').map(r => ({seed: r.seed, value: r.routes}));
       if (!w.length || !b.length) return {status: 'FAIL', reason: 'no-completed-slots', detail: JSON.stringify(res).slice(0, 300)};
       const ci = ratioOfMediansCI(w, b);
-      const union = new Set(res['w10'].flatMap(r => r.tapRoutes));
+      const union = new Set(ok('w10').flatMap(r => r.tapRoutes));
       const stats = {w10: {median: median(w.map(x => x.value)), shareOfRoutes: (median(w.map(x => x.value)) ?? 0) / total}, baseline: {median: median(b.map(x => x.value))}, ratio: ci, w10UnionRoutes: union.size, total};
       run.write('p2-stats.json', stats);
-      return {status: 'PASS', reason: 'measured', data: stats, detail: `${w.length}+${b.length} completed slots; median routes w10 ${stats.w10.median} vs baseline ${stats.baseline.median} of ${total}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]; w10 union ${union.size}. A ${o.slotMinutes}-minute slot is not the R1 bar (90% within 60 device-minutes).`};
+      return {status: 'PASS', reason: 'measured', data: stats, detail: `${w.length}+${b.length} completed slots; median routes w10 ${stats.w10.median} vs baseline ${stats.baseline.median} of ${total}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]; w10 union ${union.size}. A ${o.slotMinutes}-minute slot is not the R1 bar (90% within 60 device-minutes).${envNote ? ` Slots: ${envNote}.` : ''}`};
     });
     // Pre-registered third arm (W10_SCORECARD.md, checkpoint 1): w10 with the opt-in levels L2 + L3, against w10.
     await run.check('p2.fixture-l2l3', 'fixture routes, w10+L2L3 vs w10 (pre-registered opt-in arm; I2 fixture half)', ['I2'], async () => {
@@ -621,7 +651,7 @@ async function P2(c: Ctx) {
       if (!l.length || !w.length) return {status: 'FAIL', reason: 'no-completed-slots', detail: 'w10+L2L3 or w10 has no completed slot'};
       const ci = ratioOfMediansCI(l, w);
       run.write('p2-l2l3-stats.json', {l2l3: median(l.map(x => x.value)), w10: median(w.map(x => x.value)), ratio: ci});
-      return {status: 'PASS', reason: 'measured', data: ci, detail: `median routes w10+L2L3 ${median(l.map(x => x.value))} vs w10 ${median(w.map(x => x.value))}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]. Reported whatever it shows; L2/L3 stay opt-in unless the interval excludes 1.`};
+      return {status: 'PASS', reason: 'measured', data: ci, detail: `median routes w10+L2L3 ${median(l.map(x => x.value))} vs w10 ${median(w.map(x => x.value))}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]. Reported whatever it shows; L2/L3 stay opt-in unless the interval excludes 1.${envNote ? ` Slots: ${envNote}.` : ''}`};
     });
     // Frozen Suite C matcher over the arms' findings. The build is clean, so every scored finding is a false alarm (B2-style).
     // Levels are real (W10 X4.2): E1 = seen with a screenshot or log, E2 = replayed 3 of 3 on clean restores.
@@ -758,7 +788,7 @@ async function P3(c: Ctx) {
     if (arm === 'learner-on') Object.assign(stats, {states, routes});
     else stats[arm] = {states, routes};
     run.write('p3-stats.json', stats);
-    return {status: 'PASS', reason: 'measured', detail: `${arm} vs learner-off: states Δ ${states.point} [${states.lo}, ${states.hi}]; routes Δ ${routes.point} [${routes.lo}, ${routes.hi}] (fixture; I6 itself names NepoLive)`};
+    return {status: 'PASS', reason: 'measured', detail: `${arm} vs learner-off: states Δ ${states.point} [${states.lo}, ${states.hi}]; routes Δ ${routes.point} [${routes.lo}, ${routes.hi}] (fixture; I6 itself names NepoLive)${envSummary(res) ? `. Slots: ${envSummary(res)}` : ''}`};
   });
   await armCheck('p3.fixture', 'learner-on', 'learner on/off on the fixture (interval reported whatever it shows)');
   await armCheck('p3.tiered', 'learner-tiered', 'tiered learner vs off on the fixture (interval reported whatever it shows)');

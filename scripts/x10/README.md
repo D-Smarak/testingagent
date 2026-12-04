@@ -137,6 +137,16 @@ the full compiler output in `logs/fixture-<step>.log`. Send the summary line and
 | P8 | bridge extensions on a device with the new pin; no false crash on a clean run; one learning on/off pair; the crash classifier on a real uncaught Dart error (`p8.crash-real`, diagnostics-only plant X01 in a separate diagnostic build); the hang classifier on a 12 s UI freeze (`p8.hang`, X02) | `p8.hang` reports BLOCKED `no-system-anr` when the build's Flutter engine keeps Dart off the Android main thread (no ANR can exist; the classifier must then say none); the NepoLive crash repro needs a synthetic lane |
 | P9 | the tuning loop at Tier F: 3 cycles inside the locked bounds (`scripts/harness2/w10-tuning-bounds.json`), the gate on outside measures (routes, open plants found by the frozen Suite C matcher at E0, precision), the Intelligence Index with its interval per cycle (I5: no fall, one significant rise), ≥ 1 adopted and ≥ 1 rejected change (H4, tuning half), one owner card per decision (OD-11: nothing is applied), the rollback drill | RL4 on a run is not part of P9; plants are matched at E0 (no reproducer in the loop) |
 
+P2 and P3 slots (`armsRun`, `scripts/x10/slot-env.ts`): before each slot the packet checks the phone's `adb reverse
+tcp:18490` mapping and restores it if it is gone; across the slot it counts the backend's API requests (`GET /__stats`).
+A slot whose mapping is gone afterwards (`reverse-lost`), or whose sign-in failed with no API request reaching the
+backend (`backend-unreachable`), is rerun once after the mapping is rebound (the broken attempt stays in
+`seed-N-attempt-1-<reason>/`). If it fails again it is excluded from the interval as `excluded: environment (<reason>)`,
+as an errored slot is. A sign-in that failed while requests reached the backend (`sign-in-not-completed`) stays in the
+metric. Each row in `arms.json`, `p2-rows.json` and each `outcome.json` carries `env`, and the check detail lists
+excluded, retried and kept-failed seeds per arm. Why: run `20261203T114340Z-c88a` lost the mapping mid-packet, and the
+8 slots after that counted as 4-route results.
+
 ## Evidence levels (W10 X4.2)
 
 Every finding an explore slot emits carries an evidence level (`level` in `outcome.json`; the frozen matcher reads it):
