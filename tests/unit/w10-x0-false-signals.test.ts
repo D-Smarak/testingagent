@@ -6,7 +6,7 @@ import {parseDisplay, parseWmDensity} from '../../packages/worker/src/android/de
 import {parseStepSnapshot, parseUiHealthResult, summarizeUiHealth} from '../../packages/worker/src/android/flutter-bridge.ts';
 import {redactText} from '../../packages/worker/src/shared/redact.ts';
 import {adaptabilityCandidateRoutes} from '../../packages/worker/src/engines/flutter/explore-passes.ts';
-import {exploreRunStatus, shotRoute, stepsToScreen} from '../../packages/worker/src/engines/flutter/explore-report.ts';
+import {exploreRunStatus, failsRun, shotRoute, stepsToScreen} from '../../packages/worker/src/engines/flutter/explore-report.ts';
 import type {ExploreStepRecord} from '../../packages/worker/src/engines/flutter/explore-graph.ts';
 import {conclusivePassKeys} from '../../apps/coordinator/src/services/incidents.ts';
 
@@ -91,6 +91,19 @@ test('X0.2 error screen: the bridge reports Flutter ErrorWidget screens and the 
   assert.equal(parseUiHealthResult({errorWidgets: {count: 1, samples: []}}).errorScreen, true);
   assert.equal(parseStepSnapshot({route: '/checkout', routeHasExtra: true}).routeHasExtra, true);
   assert.equal(parseStepSnapshot({route: '/checkout'}).routeHasExtra, undefined);
+});
+
+test('X0.2 sign-in: with sign-in blocked, a dead control alone does not fail the run; every other failure still does', () => {
+  // P1 at d29d932 (run 20261204T222537Z-7742): "Sign in" and "Send reset link" were confirmed dead across 2 taps while
+  // no request reached the backend, and the run became `failed` instead of `blocked`.
+  const dead = {status: 'failed', probe: {defectClass: 'dead-control'}};
+  assert.equal(failsRun(dead, true), false);
+  assert.equal(failsRun(dead, false), true, 'with a working backend a dead control is a real finding');
+  for (const defectClass of ['flutter-exception', 'crash', 'error-screen', 'anr']) {
+    assert.equal(failsRun({status: 'failed', probe: {defectClass}}, true), true, `${defectClass} must still fail a sign-in-blocked run`);
+  }
+  assert.equal(failsRun({status: 'passed', probe: {defectClass: 'dead-control'}}, false), false);
+  assert.equal(failsRun({status: 'failed'}, true), true, 'an assertion without a class still fails the run');
 });
 
 test('X0.2 sign-in: a run whose sign-in failed and saw no API traffic is blocked and closes no incident', () => {

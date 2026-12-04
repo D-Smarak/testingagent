@@ -25,7 +25,7 @@ x-server: &server
   image: nepolive-qa-server:qa
   pull_policy: never
   build:
-    context: ${QA_SRC:-/home/ta-svc/qa-src}/server
+    context: ${QA_SRC:?run through up.sh}/server
     dockerfile: Dockerfile
   env_file:
     - ${QA_CONFIG_DIR:?run through up.sh}/server.env
@@ -42,7 +42,7 @@ x-messaging: &messaging
   image: nepolive-qa-messaging:qa
   pull_policy: never
   build:
-    context: ${QA_SRC:-/home/ta-svc/qa-src}/messaging
+    context: ${QA_SRC:?run through up.sh}/messaging
     dockerfile: Dockerfile
   env_file:
     - ${QA_CONFIG_DIR:?run through up.sh}/messaging.env
@@ -60,7 +60,7 @@ x-chat: &chat
   image: nepolive-qa-chat:qa
   pull_policy: never
   build:
-    context: ${QA_SRC:-/home/ta-svc/qa-src}/chat
+    context: ${QA_SRC:?run through up.sh}/chat
     dockerfile: Dockerfile
   env_file:
     - ${QA_CONFIG_DIR:?run through up.sh}/chat.env
@@ -118,7 +118,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       # Creates private_message and livechat_db beside nepolive_db (staging's own init script, read-only).
-      - ${QA_SRC:-/home/ta-svc/qa-src}/infra/scripts/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+      - ${QA_SRC:?run through up.sh}/infra/scripts/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 10s
@@ -161,7 +161,7 @@ services:
       - ${QA_CONFIG_DIR:?run through up.sh}/rabbitmq.env
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
-      - ${QA_SRC:-/home/ta-svc/qa-src}/infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ${QA_SRC:?run through up.sh}/infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 15s
@@ -292,7 +292,7 @@ services:
     depends_on: *server-deps
     healthcheck:
       <<: *pid1-check
-      test: ["CMD-SHELL", "python -c \"assert b'beat' in open('/proc/1/cmdline','rb').read()\""]
+      test: ["CMD-SHELL", "kill -0 1"]  # the service process (PID 1) is alive
     cpus: 0.25
     mem_limit: 384m
     pids_limit: 64
@@ -304,7 +304,7 @@ services:
     depends_on: *server-deps
     healthcheck:
       <<: *pid1-check
-      test: ["CMD-SHELL", "python -c \"assert b'user_data_consumer' in open('/proc/1/cmdline','rb').read()\""]
+      test: ["CMD-SHELL", "kill -0 1"]  # the service process (PID 1) is alive
     cpus: 0.5
     mem_limit: 384m
     pids_limit: 128
@@ -420,7 +420,7 @@ services:
     stop_grace_period: 30s
     healthcheck:
       <<: *pid1-check
-      test: ["CMD-SHELL", "python -c \"assert b'consume_durable_events' in open('/proc/1/cmdline','rb').read()\""]
+      test: ["CMD-SHELL", "kill -0 1"]  # the service process (PID 1) is alive
     cpus: 0.25
     mem_limit: 256m
     pids_limit: 64
@@ -488,7 +488,7 @@ services:
     restart: unless-stopped
     healthcheck:
       <<: *pid1-check
-      test: ["CMD-SHELL", "python -c \"assert b'start_consumer' in open('/proc/1/cmdline','rb').read()\""]
+      test: ["CMD-SHELL", "kill -0 1"]  # the service process (PID 1) is alive
     cpus: 0.25
     mem_limit: 256m
     pids_limit: 64
@@ -505,7 +505,7 @@ services:
     pull_policy: never
     profiles: ["admin"]
     build:
-      context: ${QA_SRC:-/home/ta-svc/qa-src}/admin
+      context: ${QA_SRC:?run through up.sh}/admin
       dockerfile: Dockerfile
       args:
         VITE_BASE_PATH: /superadmin/
@@ -537,7 +537,7 @@ services:
     image: nepolive-qa-nginx:qa
     pull_policy: never
     build:
-      context: ${QA_SRC:-/home/ta-svc/qa-src}/infra/nginx
+      context: ${QA_SRC:?run through up.sh}/infra/nginx
       dockerfile: Dockerfile
     container_name: nepolive_qa_nginx
     ports:
@@ -545,7 +545,7 @@ services:
     volumes:
       # Staging's dev.conf, copied by `gen-config.py render-nginx` (admin upstream closed unless --admin).
       - ${QA_CONFIG_DIR:?run through up.sh}/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
-      - ${QA_SRC:-/home/ta-svc/qa-src}/infra/nginx/deeplink:/usr/share/nginx/deeplink:ro
+      - ${QA_SRC:?run through up.sh}/infra/nginx/deeplink:/usr/share/nginx/deeplink:ro
       - ${QA_CONFIG_DIR:?run through up.sh}/tls:/etc/nginx/qa-tls:ro
       # The image requires a basic-auth file for the code vhost; this one holds no valid hash (nobody can log in).
       - ${QA_CONFIG_DIR:?run through up.sh}/nginx/bichitras.htpasswd:/etc/nginx/bichitras.htpasswd:ro

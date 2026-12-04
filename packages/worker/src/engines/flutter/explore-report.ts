@@ -50,6 +50,16 @@ export function exploreRunStatus(o: {failed: boolean; diagnosticsComplete: boole
 }
 
 /**
+ * Whether a failed assertion fails the run (X0.2). When the configured sign-in failed and no API traffic reached the
+ * backend, a control that "does nothing" (dead-control) reflects the cut-off environment, not the app: nothing the
+ * control could call was reachable. Such a finding alone does not fail the run; it stays in the report and the run
+ * is `blocked`. Every other failed assertion (crash, Flutter exception, error screen, oracle) still fails it.
+ */
+export function failsRun(a: {status: string; probe?: {defectClass?: string}}, signInBlocked: boolean): boolean {
+  return a.status === 'failed' && !(signInBlocked && a.probe?.defectClass === 'dead-control');
+}
+
+/**
  * Human-readable minimal steps for a decision card about `screen`: the trace up to the last step that reached that
  * screen (exact state first, then route), not the trace up to wherever the run ended. The start screen needs no
  * step; a screen the trace never reached keeps the previous behaviour (the recent trace).
@@ -844,12 +854,14 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
     capturedEvidence.push(await logEvidence(dir, 'mobile-correlated-api.log', traffic.sampleLines.join('\n')));
   }
 
-  const failed = allAssertions.some(a => a.status === 'failed');
+  const signInAttempted = Boolean(input.authenticate && cfg.authSteps.length);
+  const signInBlocked = signInAttempted && !bootstrapSucceeded && traffic.observedRequests === 0;
+  const failed = allAssertions.some(a => failsRun(a, signInBlocked));
   // Unreadable backend logs mean the backend oracles were not evaluated: never a pass, never a product defect.
   const backendLogsRead = traffic.backendLogs.status !== 'unavailable';
   // X0.2: a configured sign-in that failed, with no API traffic at all, is `blocked`, never `passed`.
   const runStatus = exploreRunStatus({failed, diagnosticsComplete, backendLogsRead,
-    signInAttempted: Boolean(input.authenticate && cfg.authSteps.length), signInSucceeded: bootstrapSucceeded, observedRequests: traffic.observedRequests});
+    signInAttempted, signInSucceeded: bootstrapSucceeded, observedRequests: traffic.observedRequests});
   return {
     status: runStatus.status,
     summary: failed
