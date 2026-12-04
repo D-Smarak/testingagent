@@ -90,7 +90,7 @@ device. P0–P3, P5 and P8 use the first chosen device, P6 uses all of them, and
 
 | # | Packet | What it runs | Time |
 |---|---|---|---|
-| 0 | `preflight --expect-sha $SHA` | host, commit, tools, doctor, devices, grants, floors (≥ 40 GB SSD, ≥ 6 GiB RAM before a virtual device), capabilities | 1–2 min |
+| 0 | `preflight --expect-sha $SHA` | host, commit, tools, doctor, devices, grants, floors (≥ 10 GB SSD (D-33), ≥ 2 GiB RAM before a virtual device), capabilities | 1–2 min |
 | 1 | `P0 --expect-sha $SHA` | first fixture build (shared by later packets of the same commit), then two m9-baseline runs with the same seed | 20–30 min |
 | 2 | `P1 --expect-sha $SHA` | status-bar crop, error screen (planted vs clean), sign-in failure → `blocked`, no argument-route jumps, screenshot/route pairing | 25–40 min |
 | 3 | `P8 --expect-sha $SHA` | bridge extensions with the new pin, crash classifier on a clean run and on the diagnostic build (crash, freeze), one learning on/off pair | 25–35 min |
@@ -112,7 +112,7 @@ refusal. Useful options:
 - `--nepolive-package com.nepolive.nepo_live.stg` (the NepoLive halves);
 - `--ios` (also build the iOS simulator app);
 - `--ios-udid <udid>` (P2 and P6: also run the arms on that granted TestingAgent iOS simulator through the companion
-  driver, as separate rows with `platform: ios`; lane `local` only, no AVD at the same time, ≥ 6 GiB available);
+  driver, as separate rows with `platform: ios`; lane `local` only, no AVD at the same time, ≥ 2 GiB available);
 - `--tuning-gate-seeds`, `--tuning-eval-seeds` (P9, default 3 each);
 - `--dry-run` (plan and static checks only).
 
@@ -206,7 +206,7 @@ and `fixture`, and refuses to start when the model is not admitted, before the d
 - Never run exploration, scenarios or learning against `staging-live` or `production`. `--lane` accepts only `local`
   and `qa-clone`; the packets refuse every other lane (D-31, CONTRACTS §4).
 - Never run a packet while the worker is running. Never run two packets at once on the same phone.
-- Never boot an AVD or a simulator with less than 6 GiB of available memory. Never boot more than one virtual device.
+- Never boot an AVD or a simulator with less than 2 GiB of available memory (D-33). Never boot more than one virtual device.
 - Never put full serials, grant files, tester data or raw logs into git or a handoff.
 - Never open the held-out ground truth or the held-out branch. The packets read only `ground-truth.json`. The held-out
   set is scored once, at G10-code, by the lead: `scripts/x10/score.ts --score-heldout <path>` (counts only) or

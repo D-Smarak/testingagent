@@ -4,7 +4,7 @@
 //
 // Safety: `IosAppSession` gates every companion call on the exact local iOS allowlist and the per-device grant
 // (`.state/ios-grants.json`); nothing here changes simulator settings, other apps or the home screen. Lane `local`
-// only, one virtual device at a time and the 6 GiB floor are checked by the packet before this module is loaded.
+// only, one virtual device at a time and the 2 GiB floor are checked by the packet before this module is loaded.
 //
 // Difference from the Android harness, stated, not hidden: the C6 session offers no uninstall or data clear, so app
 // state (a signed-in session) can carry over between slots on the same simulator; each slot relaunches the app.

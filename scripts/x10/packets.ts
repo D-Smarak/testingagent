@@ -151,7 +151,7 @@ export async function preflight(c: Ctx): Promise<{ok: boolean}> {
   });
   await run.check('host.disk', `≥ ${GB(MIN_FREE_DISK_BYTES)} free on the SSD`, undefined, () => {
     const free = freeDiskBytes();
-    return free >= MIN_FREE_DISK_BYTES ? {status: 'PASS', reason: 'ok', detail: GB(free) + ' free'} : BLOCK('disk-low', 'free SSD space to ≥ 40 GB (move cold archives to the HDD)', GB(free) + ' free');
+    return free >= MIN_FREE_DISK_BYTES ? {status: 'PASS', reason: 'ok', detail: GB(free) + ' free'} : BLOCK('disk-low', 'free SSD space to ≥ 10 GB (D-33; move cold archives to the HDD)', GB(free) + ' free');
   });
 
   // Devices.
@@ -171,7 +171,7 @@ export async function preflight(c: Ctx): Promise<{ok: boolean}> {
   await run.check('host.ram', `≥ ${GiB(MIN_FREE_RAM_BYTES)} available before an AVD or simulator boot`, undefined, async () => {
     const avail = await availableMemory();
     if (!usesVirtualDevice(c)) return {status: 'PASS', reason: 'no-virtual-device', detail: GiB(avail) + ' available (physical phones only)'};
-    return avail >= MIN_FREE_RAM_BYTES ? {status: 'PASS', reason: 'ok', detail: GiB(avail) + ' available'} : BLOCK('ram-low', 'close apps until ≥ 6 GiB is available, or use physical phones only', GiB(avail) + ' available');
+    return avail >= MIN_FREE_RAM_BYTES ? {status: 'PASS', reason: 'ok', detail: GiB(avail) + ' available'} : BLOCK('ram-low', 'close apps until ≥ 2 GiB is available, or use physical phones only', GiB(avail) + ' available');
   });
 
   // Per-device grants.
@@ -568,7 +568,7 @@ const P2_ARMS: {name: string; over: Record<string, unknown>}[] = [
 
 /**
  * Why an iOS simulator row cannot run here (null: it can): lane `local` only (the simulator reaches the fixture on the
- * Mac's loopback), macOS, one virtual device at a time (no AVD among the chosen devices) and the 6 GiB floor.
+ * Mac's loopback), macOS, one virtual device at a time (no AVD among the chosen devices) and the 2 GiB floor.
  */
 export async function iosGuard(c: Pick<Ctx, 'o' | 'devices'>, opts: {checkRam: boolean}): Promise<{reason: string; missing: string; detail?: string} | null> {
   if (c.o.lane !== 'local') return {reason: 'ios-lane-local-only', missing: 'iOS simulator rows run on lane local only (the fixture on the Mac loopback); drop --ios-udid or use --lane local'};
@@ -576,7 +576,7 @@ export async function iosGuard(c: Pick<Ctx, 'o' | 'devices'>, opts: {checkRam: b
   if (!c.o.dryRun && process.platform !== 'darwin') return {reason: 'not-macos', missing: 'iOS simulator rows run on the Mac (mac-lab)'};
   if (opts.checkRam) {
     const avail = await availableMemory();
-    if (avail < MIN_FREE_RAM_BYTES) return {reason: 'ram-low', missing: 'close apps until ≥ 6 GiB is available before the simulator runs', detail: GiB(avail) + ' available'};
+    if (avail < MIN_FREE_RAM_BYTES) return {reason: 'ram-low', missing: 'close apps until ≥ 2 GiB is available before the simulator runs', detail: GiB(avail) + ' available'};
   }
   return null;
 }
@@ -593,7 +593,7 @@ async function iosArmsRows(c: Ctx, prefix: string, arms: {name: string; over: Re
   }
   if (o.dryRun) {
     run.add({id: `${prefix}.ios`, title: `iOS simulator rows: ${arms.length} arms × ${o.seeds} seeds × ${minutes} min (platform: ios)`, bars: ['R1', 'H1'],
-      ...PLAN(`clean iOS simulator build (fixture.ios-sim-clean); companion driver on simulator ${last4(udid)}; lane local; ≥ 6 GiB available; no AVD at the same time; grant from .state/ios-grants.json`)});
+      ...PLAN(`clean iOS simulator build (fixture.ios-sim-clean); companion driver on simulator ${last4(udid)}; lane local; ≥ 2 GiB available; no AVD at the same time; grant from .state/ios-grants.json`)});
     return;
   }
   const build = await fixture(c, {plants: false, iosClean: true});
@@ -962,7 +962,7 @@ async function P6(c: Ctx) {
   const slots: {device: string; slot: number; status: string; summary: string; ms: number; recoveries: number; crashes: number; error?: string}[] = [];
   const rss: {at: string; rssMiB: number}[] = [];
   const sampler = setInterval(() => rss.push({at: new Date().toISOString(), rssMiB: Math.round(process.memoryUsage().rss / 1024 ** 2)}), 60_000);
-  // iOS simulator slots run beside the phones (one virtual device, lane local, 6 GiB floor checked first).
+  // iOS simulator slots run beside the phones (one virtual device, lane local, 2 GiB floor checked first).
   const iosBlock = o.iosUdid ? await iosGuard(c, {checkRam: true}) : null;
   const iosBuild = o.iosUdid && !iosBlock ? await fixture(c, {plants: false, iosClean: true}) : undefined;
   const iosLoop = async () => {
