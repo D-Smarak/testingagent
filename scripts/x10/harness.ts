@@ -125,7 +125,7 @@ export type ExploreOptions = {
   seed: number;
   maxSteps: number;
   maxMinutes: number;
-  learning: boolean;
+  learning: boolean | 'tiered';
   /** W10 ranking levels to switch on (opt-in; I2 on the gym rejected all five as defaults). */
   rankLevels?: ('L0' | 'L1' | 'L2' | 'L3' | 'L4')[];
   /** `w10` only: human input model (default fast mode, persona careful). */

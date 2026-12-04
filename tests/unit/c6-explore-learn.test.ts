@@ -28,6 +28,30 @@ test('abstract action keys ignore coordinates and ids but keep route, kind and l
   assert.notEqual(a, abstractActionKey('/product/1', {kind: 'scroll', direction: 'DOWN'}));
 });
 
+test('unlabeled controls keep distinct learner keys by position (P3 1204: one dead icon must not poison the nav tabs)', () => {
+  const icon = (x: number, y: number) => abstractActionKey('/home',
+    {kind: 'tap', actionId: `a${x}`, label: `button@(${x},${y})`, center: [x, y]},
+    {kind: 'button', label: `button@(${x},${y})`, hint: '', identifier: ''});
+  // The P3 trace: step 6 tapped the dead icon at (96,1228); step 7's rule pick was the Discover tab at (232,1228).
+  assert.notEqual(icon(96, 1228), icon(232, 1228));
+  assert.equal(icon(96, 1228), icon(90, 1230), 'same 40 px bucket, same control across runs');
+  const empty = (x: number) => abstractActionKey('/home', {kind: 'tap', actionId: 'e', label: '', center: [x, 1228]}, {kind: 'button', label: '', hint: '', identifier: ''});
+  assert.notEqual(empty(96), empty(232));
+  // Labelled controls are unchanged: coordinates still do not matter.
+  assert.equal(abstractActionKey('/home', {kind: 'tap', actionId: 'x', label: 'Shop Tab 3 of 5', center: [400, 1228]}, {kind: 'button', label: 'Shop Tab 3 of 5', hint: '', identifier: ''}),
+    abstractActionKey('/home', {kind: 'tap', actionId: 'y', label: 'Shop Tab 3 of 5', center: [1, 2]}, {kind: 'button', label: 'Shop Tab 3 of 5', hint: '', identifier: ''}));
+});
+
+test('with distinct positional keys the learner defers to the rule pick after a dead neighbouring icon', () => {
+  const learner = new ActionValueLearner(LearnStore.inMemory());
+  const opt = (x: number, label: string) => ({x, label, key: abstractActionKey('/home', {kind: 'tap', actionId: label, label, center: [x, label.startsWith('button@') ? 1228 : 600]},
+    {kind: label.startsWith('button@') ? 'button' : 'tap', label, hint: '', identifier: ''})});
+  learner.observe(opt(96, 'button@(96,1228)').key, stepReward({newState: false, newRoute: false, changed: false, newFindings: 0}));
+  const rulePick = opt(232, 'button@(232,1228)');
+  const {best} = learner.rank([rulePick, opt(0, 'AG Rain in the valley #monsoon')], o => o.key);
+  assert.equal(best, rulePick, 'both unseen: the tie keeps the rule order');
+});
+
 test('action learner converges to the rewarding action and persists across runs with decay', () => {
   const file = tmp();
   const store = new LearnStore(file);

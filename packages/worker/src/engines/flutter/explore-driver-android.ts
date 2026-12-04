@@ -485,7 +485,9 @@ export class AndroidExploreDriver implements ExploreDriver {
           await delay(1400, undefined, {signal});
         }
       } else if (action.kind === 'relaunch') {
-        await this.launchAndWait();
+        // A real restart (force-stop + clear task), as `relaunch()` and the replay's `launchApp` do. Without it `am start`
+        // only re-fronts the running task on the same screen, and the stall rule relaunches in a no-op loop (P3 1204).
+        await this.launchAndWait(true);
       }
     } catch (err: any) {
       if (err?.policyBlocked) {

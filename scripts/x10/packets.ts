@@ -727,28 +727,41 @@ async function iosArmsRows(c: Ctx, prefix: string, arms: {name: string; over: Re
   });
 }
 
+/** P3 arms: off, the plain learner (`learning: true`) and the opt-in tiered learner; each learning arm has its own store. */
+export const P3_ARMS = (store: string): {name: string; over: Record<string, unknown>}[] => [
+  {name: 'learner-off', over: {learning: false}},
+  {name: 'learner-on', over: {learning: true, targetId: store}},
+  {name: 'learner-tiered', over: {learning: 'tiered', targetId: store}},
+];
+
 async function P3(c: Ctx) {
   const {run, o} = c;
   const minutes = Math.min(o.slotMinutes, 6);
-  run.plan.push(`learner off vs on (cfg.learning), m9-baseline profile, device 1, ${o.seeds} seeds per arm, ${minutes}-minute slots; the on arm keeps one fresh learner store across its seeds; difference of medians (states, routes) with a paired 95% interval, reported whatever it shows`);
+  run.plan.push(`learner off vs on vs tiered (cfg.learning false / true / 'tiered'), m9-baseline profile, device 1, ${o.seeds} seeds per arm, ${minutes}-minute slots; each learning arm keeps its own fresh learner store across its seeds; difference of medians (states, routes) against learner-off with a paired 95% interval, reported whatever it shows`);
   const build = await fixture(c, {plants: false});
   if (o.dryRun) {
     run.add({id: 'p3.fixture', title: `learner on/off on the fixture, ${o.seeds} seeds per arm`, bars: ['I6'], ...PLAN('direct harness on device 1')});
+    run.add({id: 'p3.tiered', title: `tiered learner vs off on the fixture, ${o.seeds} seeds per arm`, bars: ['I6'], ...PLAN('direct harness on device 1, same slots as p3.fixture')});
     await nepoliveLaneCheck(c, 'p3.nepolive', 'I6');
     return;
   }
   if (!build) return;
   const store = `x10-p3-${run.id}`;
-  const res = await armsRun(c, build, [{name: 'learner-off', over: {learning: false}}, {name: 'learner-on', over: {learning: true, targetId: store}}], minutes);
-  await run.check('p3.fixture', 'learner on/off on the fixture (interval reported whatever it shows)', ['I6'], async () => {
-    const {differenceOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
-    const s = (arm: string, k: 'states' | 'routes') => res[arm].filter(r => Number.isFinite(r[k])).map(r => ({seed: r.seed, value: r[k]}));
-    if (!s('learner-on', 'states').length || !s('learner-off', 'states').length) return {status: 'FAIL', reason: 'no-completed-slots', detail: JSON.stringify(res).slice(0, 300)};
-    const states = differenceOfMediansCI(s('learner-on', 'states'), s('learner-off', 'states'));
-    const routes = differenceOfMediansCI(s('learner-on', 'routes'), s('learner-off', 'routes'));
-    run.write('p3-stats.json', {states, routes, store: `.state/learn/${store}-android.json`});
-    return {status: 'PASS', reason: 'measured', detail: `states Δ ${states.point} [${states.lo}, ${states.hi}]; routes Δ ${routes.point} [${routes.lo}, ${routes.hi}] (fixture; I6 itself names NepoLive)`};
+  const res = await armsRun(c, build, P3_ARMS(store), minutes);
+  const {differenceOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
+  const s = (arm: string, k: 'states' | 'routes') => res[arm].filter(r => Number.isFinite(r[k])).map(r => ({seed: r.seed, value: r[k]}));
+  const vsOff = (arm: string) => ({states: differenceOfMediansCI(s(arm, 'states'), s('learner-off', 'states')), routes: differenceOfMediansCI(s(arm, 'routes'), s('learner-off', 'routes'))});
+  const stats: Record<string, unknown> = {store: `.state/learn/${store}-android.json`, tieredStore: `.state/learn/${store}-tiered-android.json`};
+  const armCheck = (id: string, arm: string, title: string) => run.check(id, title, ['I6'], async () => {
+    if (!s(arm, 'states').length || !s('learner-off', 'states').length) return {status: 'FAIL', reason: 'no-completed-slots', detail: JSON.stringify(res).slice(0, 300)};
+    const {states, routes} = vsOff(arm);
+    if (arm === 'learner-on') Object.assign(stats, {states, routes});
+    else stats[arm] = {states, routes};
+    run.write('p3-stats.json', stats);
+    return {status: 'PASS', reason: 'measured', detail: `${arm} vs learner-off: states Δ ${states.point} [${states.lo}, ${states.hi}]; routes Δ ${routes.point} [${routes.lo}, ${routes.hi}] (fixture; I6 itself names NepoLive)`};
   });
+  await armCheck('p3.fixture', 'learner-on', 'learner on/off on the fixture (interval reported whatever it shows)');
+  await armCheck('p3.tiered', 'learner-tiered', 'tiered learner vs off on the fixture (interval reported whatever it shows)');
   await nepoliveLaneCheck(c, 'p3.nepolive', 'I6');
 }
 
