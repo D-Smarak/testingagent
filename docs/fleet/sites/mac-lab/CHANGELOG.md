@@ -101,3 +101,21 @@ Append-only. One entry per change to this machine (PROTOCOL.md §3). Times are U
   - one LaunchAgent for this user. The worker connects outbound only, to `contabo.tail27ad8b.ts.net`.
 - **Rollback:** `scripts/macos-service.sh uninstall --worker-only`.
 - **Result:** the service is running (last exit code: never). The worker log shows the dispatch long-poll started.
+
+## 2026-12-04T22:52Z · M4.2 · `qa-clone` forward on 127.0.0.1:9443 (done by `contabo` over SSH, D-34)
+- **What:**
+  - `brew install socat` (1.8.1.3).
+  - LaunchAgent `com.testingagent.qa-clone-forward` (copy in `infra/fleet/mac-lab/`). It forwards `127.0.0.1:9443` to `contabo.tail27ad8b.ts.net:9443`, which is `qa-clone` served on the tailnet.
+- **Why:**
+  - M4.2.
+  - P8 at `d29d932` reported `p8.nepolive` BLOCKED `nepolive-lane-missing` (9443 refused). The `mac-lab` agent had not picked up the 14:15Z handoff.
+- **Blast radius:**
+  - one loopback listener (127.0.0.1 only, CONTRACTS.md §5) and one Homebrew formula.
+  - The running P3 packet was not touched.
+- **Rollback:**
+  - `launchctl bootout gui/$(id -u)/com.testingagent.qa-clone-forward && rm ~/Library/LaunchAgents/com.testingagent.qa-clone-forward.plist`
+  - `brew uninstall socat`
+- **Result:**
+  - The served certificate matches the pin `cb8d60f125ab…`.
+  - `https://localhost:9443/nginx-health` returns 200, and still does after `launchctl kickstart -k`.
+  - The reboot check is still open: it happens at the next restart.

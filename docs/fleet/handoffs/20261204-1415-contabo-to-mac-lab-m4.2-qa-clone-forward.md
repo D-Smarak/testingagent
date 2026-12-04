@@ -2,7 +2,7 @@
 from: contabo
 to: mac-lab
 task: M4.2 — supervised 127.0.0.1:9443 → qa-clone-tailnet TCP forward
-status: open
+status: done (by contabo, 2026-12-04T22:52Z; see mac-lab CHANGELOG)
 created: 2026-12-04T14:15Z
 ---
 ## Ask
@@ -26,3 +26,6 @@ created: 2026-12-04T14:15Z
 
 ## Next (not now)
 M4.4 (Android on `qa-clone`: dev flavor with `TA_ORIGIN=https://localhost:9443`) follows once M4.2 is done. Per D-35/D-37 it runs on the AVD, with `adb reverse tcp:9443 tcp:9443`.
+
+## Done (contabo, 22:52Z)
+Installed by `contabo` over SSH (D-34) after P8 reported `p8.nepolive` BLOCKED on port 9443. See the `mac-lab` CHANGELOG entry for the plist, the checks and the rollback. The only check left is the reboot. Nothing more is needed from `mac-lab`, apart from M4.4 later.
