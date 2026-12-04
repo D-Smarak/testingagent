@@ -25,7 +25,7 @@
       "text": "Beer",
       "file": "NepoLiveServer/sample_data/gift_animations/lucky/Beer (Lucky).json",
       "kind": "server-data",
-      "note": "only the animation asset name (sample_data/gift_animations/lucky) was found; the gift catalogue name, its price (assumed 100) and its presence on staging are UNVERIFIED",
+      "note": "verified on staging 2026-12-04: StoreItem id 26 'Beer', is_gift, is_lucky, gift_category lucky, price 100 diamonds, active",
       "verified": true,
       "line": 1
     },
@@ -77,11 +77,11 @@
       "verified": true,
       "line": 65
     },
-    "Electronics & Gadgets": {
-      "text": "Electronics & Gadgets",
+    "TA Test Category": {
+      "text": "TA Test Category",
       "file": "NepoLiveServer/apps/Ecommerce/management/commands/seed_categories.py",
       "kind": "server-data",
-      "note": "seeded parent category; staging GET /ecommerce/core/parent-categories/ returned [] on 2026-12-04 (UNVERIFIED, likely missing)",
+      "note": "staging had zero shop categories on 2026-12-04, so a parent category named TA Test Category was created (Y3.1-preconditions report); the seeded Electronics & Gadgets is absent",
       "verified": true,
       "line": 32
     },
@@ -104,7 +104,7 @@
       "text": "Fashion",
       "file": "NepoLiveServer/apps/UserManagement/management/commands/seed_interests.py",
       "kind": "server-data",
-      "note": "first seeded interest; live topics chips come from /usermanagement/onboard/interests/ (server data, UNVERIFIED on staging)",
+      "note": "first seeded interest; live topics chips come from /usermanagement/onboard/interests/ (server data; Interest Fashion verified present on staging 2026-12-04)",
       "verified": true,
       "line": 14
     },

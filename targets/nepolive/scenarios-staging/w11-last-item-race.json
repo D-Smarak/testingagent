@@ -10,7 +10,7 @@
   "requires": [
     "staging-test-accounts",
     "seller1-approved-vendor",
-    "staging-category-electronics-and-gadgets",
+    "staging-category-ta-test-category",
     "buyers-default-shipping-address",
     "unique-product-name-per-run"
   ],
@@ -71,7 +71,7 @@
         "step": {
           "action": "tap",
           "target": {
-            "text": "Electronics & Gadgets"
+            "text": "TA Test Category"
           }
         },
         "timeoutMs": 9000
