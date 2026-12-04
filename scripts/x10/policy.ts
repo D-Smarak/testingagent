@@ -3,7 +3,7 @@
 // - Android packages: exact match against the TestingAgent allowlist, plus an explicit per-device grant.
 // - Lanes: exploration, scenario and learning packets run on synthetic lanes only (D-31, CONTRACTS §4). The fixture
 //   backend on the Mac's loopback, reached by `adb reverse`, is the `local` lane.
-// - Host floors: ≥ 6 GiB available memory before an AVD or simulator boots, ≥ 40 GB free on the SSD (mac-lab AGENT §4).
+// - Host floors: ≥ 6 GiB available memory before an AVD or simulator boots, ≥ 10 GB free on the SSD (D-33; was 40 GB).
 import fs from 'node:fs';
 import path from 'node:path';
 import {ANDROID_PACKAGE_ALLOWLIST} from '../../packages/contracts/src/android.ts';
@@ -17,7 +17,7 @@ export const SYNTHETIC_LANES = ['local', 'qa-clone'] as const;
 export const REFUSED_LANES = ['staging-live', 'staging', 'production'] as const;
 
 export const MIN_FREE_RAM_BYTES = 6 * 1024 ** 3;
-export const MIN_FREE_DISK_BYTES = 40 * 1000 ** 3;
+export const MIN_FREE_DISK_BYTES = 10 * 1000 ** 3;
 
 export const FIXTURE_PORT = 18490;
 

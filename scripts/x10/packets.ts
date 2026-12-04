@@ -151,7 +151,7 @@ export async function preflight(c: Ctx): Promise<{ok: boolean}> {
   });
   await run.check('host.disk', `≥ ${GB(MIN_FREE_DISK_BYTES)} free on the SSD`, undefined, () => {
     const free = freeDiskBytes();
-    return free >= MIN_FREE_DISK_BYTES ? {status: 'PASS', reason: 'ok', detail: GB(free) + ' free'} : BLOCK('disk-low', 'free SSD space to ≥ 40 GB (move cold archives to the HDD)', GB(free) + ' free');
+    return free >= MIN_FREE_DISK_BYTES ? {status: 'PASS', reason: 'ok', detail: GB(free) + ' free'} : BLOCK('disk-low', 'free SSD space to ≥ 10 GB (D-33; move cold archives to the HDD)', GB(free) + ' free');
   });
 
   // Devices.

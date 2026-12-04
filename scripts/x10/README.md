@@ -90,7 +90,7 @@ device. P0–P3, P5 and P8 use the first chosen device, P6 uses all of them, and
 
 | # | Packet | What it runs | Time |
 |---|---|---|---|
-| 0 | `preflight --expect-sha $SHA` | host, commit, tools, doctor, devices, grants, floors (≥ 40 GB SSD, ≥ 6 GiB RAM before a virtual device), capabilities | 1–2 min |
+| 0 | `preflight --expect-sha $SHA` | host, commit, tools, doctor, devices, grants, floors (≥ 10 GB SSD (D-33), ≥ 6 GiB RAM before a virtual device), capabilities | 1–2 min |
 | 1 | `P0 --expect-sha $SHA` | first fixture build (shared by later packets of the same commit), then two m9-baseline runs with the same seed | 20–30 min |
 | 2 | `P1 --expect-sha $SHA` | status-bar crop, error screen (planted vs clean), sign-in failure → `blocked`, no argument-route jumps, screenshot/route pairing | 25–40 min |
 | 3 | `P8 --expect-sha $SHA` | bridge extensions with the new pin, crash classifier on a clean run and on the diagnostic build (crash, freeze), one learning on/off pair | 25–35 min |
