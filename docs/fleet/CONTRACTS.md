@@ -114,7 +114,7 @@ and uses Tailscale's built-in `tests` section to assert every allow **and** ever
 |---|---|---|
 | `group:owner` (owner's devices) | everything below; SSH to fleet nodes | — |
 | `group:developers` | `ta-dashboard` only | everything else |
-| `tag:contabo` | `tag:gcp-obs` (OTLP, Sentry ingest, read-only query ports); `tag:gcp-load` control port only (`load-control`) | `tag:mac-worker` (all ports), every other `tag:gcp-load` port |
+| `tag:contabo` | `tag:gcp-obs` (OTLP, Sentry ingest, read-only query ports); `tag:gcp-load` control port only (`load-control`); `tag:mac-worker` SSH (22) only (D-34) | every other `tag:mac-worker` port, every other `tag:gcp-load` port |
 | `tag:mac-worker` | `ta-api`, `qa-clone-tailnet`, `tag:gcp-obs` OTLP | Contabo SSH, Postgres, OpenBao, SeaweedFS, `tag:gcp-load` |
 | `tag:gcp-obs` | `ta-webhook` only | `tag:mac-worker`, every other Contabo port |
 | `tag:gcp-load` | `qa-clone-tailnet`, `tag:gcp-obs` metrics write | `ta-api`, `ta-webhook`, `tag:mac-worker`, every other Contabo port |
@@ -128,7 +128,7 @@ Because Tailscale rules work per host and port, each Contabo service gets its **
 `tailscale serve`. Endpoint registry (logical name → value). Configs and code always use the logical name's
 value from here, never a raw IP. The Contabo node is `contabo.tail27ad8b.ts.net` (the owner renamed it on 2026-11-28; the name from K0.1, `vmi3696173…`, no longer resolves). Two placeholders
 are left on purpose, because those machines do not exist yet: `<gcp-obs-node>` (filled in W5) and `<runner>`
-(one per load run, W8). No fleet service listens on the Mac, so its node name is not part of this registry.
+(one per load run, W8). No fleet service listens on the Mac. Since D-34 its SSH (Remote Login, key-only for the lead's key, `from=` tailnet addresses) is reached only by `contabo`, by node name `glonepas-mac-mini`; it is not a service, so it is not part of this registry.
 
 | Logical name | Value | Backed by |
 |---|---|---|

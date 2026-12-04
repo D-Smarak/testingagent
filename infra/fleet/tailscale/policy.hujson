@@ -44,6 +44,9 @@
 		{"action": "accept", "src": ["tag:mac-worker"], "proto": "tcp", "dst": ["tag:contabo:443,9443"]},
 		{"action": "accept", "src": ["tag:mac-worker"], "proto": "tcp", "dst": ["tag:gcp-obs:4317,4318"]},
 
+		// Lead to Mac: SSH only (D-34, D-36). The key is held by the contabo agent and restricted to tailnet sources.
+		{"action": "accept", "src": ["tag:contabo"], "proto": "tcp", "dst": ["tag:mac-worker:22"]},
+
 		// Telemetry VM: the Sentry webhook only.
 		{"action": "accept", "src": ["tag:gcp-obs"], "proto": "tcp", "dst": ["tag:contabo:8446"]},
 
@@ -88,15 +91,15 @@
 			"accept": ["tag:contabo:22", "tag:contabo:443", "tag:mac-worker:22", "tag:gcp-obs:3000"],
 		},
 		{
-			// Contabo: gcp-obs telemetry and the load-control port; never the Mac, never another runner port.
+			// Contabo: gcp-obs telemetry, the load-control port and SSH to the Mac (D-34); no other Mac port, never another runner port.
 			"src":    "tag:contabo",
 			"proto":  "tcp",
 			"accept": [
 				"tag:gcp-obs:443", "tag:gcp-obs:3000", "tag:gcp-obs:4317", "tag:gcp-obs:4318",
-				"tag:gcp-load:6565",
+				"tag:gcp-load:6565", "tag:mac-worker:22",
 			],
 			"deny": [
-				"tag:mac-worker:22", "tag:mac-worker:443", "tag:mac-worker:5037", "tag:mac-worker:9443",
+				"tag:mac-worker:443", "tag:mac-worker:5037", "tag:mac-worker:9443",
 				"tag:gcp-load:22", "tag:gcp-load:443", "tag:gcp-load:9443",
 				"tag:gcp-obs:22",
 			],
