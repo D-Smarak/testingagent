@@ -22,3 +22,12 @@ If the AVD's grant is no longer on the coordinator, grant `internal.testingagent
 
 ## Done when
 The file is in `.state/fleet/inbox/` on mac-lab. The results come in this same PR.
+
+## Update 2026-12-04T07:40Z: please send the grants file again
+The first file arrived at 07:27Z. A second mac-lab session (stale, still on the 71ed631 plan) moved it, then deleted it during its cleanup. It also stopped the AVD and reinstalled the worker. No device was driven.
+- Ignore that session's packet runs at 071ed631-mismatch (P3 072708Z-3438, P5 072709Z-85a2, P6 072711Z-65d4) and its bundle `packets-bundle-20261204T072713Z` (sha 045806e9…).
+- Also ignore my own empty bundle `992a407b…`.
+- Its two comments on PR #36 (06:52Z and 07:10Z) are superseded by this handoff and PR #43.
+- That session has stood down. The worker is stopped again and the AVD is booted.
+
+**Please Taildrop `ta-device-list.json` once more.** The 6-hour time box starts when P3 starts.
