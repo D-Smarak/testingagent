@@ -10,6 +10,12 @@ ta_root="$(cd "$qa_here/../../.." && pwd)"
 export QA_SRC="${QA_SRC:-/home/ta-svc/qa-src}"
 export QA_CONFIG_DIR="${QA_CONFIG_DIR:-$HOME/.config/nepolive-qa}"
 export TESTINGAGENT_CONTAINER_ENGINE=podman
+# Rootless Podman runs healthchecks through systemd user timers; without the session bus (for example under
+# `sudo -u ta-svc`) no timer is created and every healthcheck stays "starting" forever, so compose waits.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "$XDG_RUNTIME_DIR/bus" ]]; then
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+fi
 QA_PROJECT=nepolive-qa
 QA_ORIGIN=https://localhost:9443
 QA_MAILPIT=http://127.0.0.1:19825
