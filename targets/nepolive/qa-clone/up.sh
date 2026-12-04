@@ -7,6 +7,15 @@
 #        -> wait for health -> MinIO buckets -> migration check -> synthetic superadmin. Prints names, never values.
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 
+# Healthcheck driver (see healthcheck-driver.sh): installed and started once as a systemd user unit.
+unit_dir="$HOME/.config/systemd/user"
+if ! systemctl --user is-active --quiet nepolive-qa-healthcheck.service; then
+  mkdir -p "$unit_dir"
+  install -m 644 "$qa_here/systemd/nepolive-qa-healthcheck.service" "$unit_dir/"
+  systemctl --user daemon-reload
+  systemctl --user enable --now nepolive-qa-healthcheck.service
+fi
+
 rebuild=0
 for arg in "$@"; do
   case "$arg" in
