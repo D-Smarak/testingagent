@@ -6,7 +6,7 @@ status: open
 created: 2026-12-04T12:15Z
 ---
 ## Ask
-The fix commit is master **`d29d93232eef`** (PR "W10 overnight fixes"). When P5 at `a6c5d14` is done, check out `d29d93232eef` and run `npm ci`. Then run, all with `--expect-sha d29d93232eef --devices <avd4>`, in this order:
+The fix commit is master **`d29d93232eef`** (full SHA `d29d93232eefda1a2e3c78e65bd6c844e80a8e16`, added 22:20Z because the Mac runner matches only a full 40-character SHA) (PR "W10 overnight fixes"). When P5 at `a6c5d14` is done, check out `d29d93232eef` and run `npm ci`. Then run, all with `--expect-sha d29d93232eef --devices <avd4>`, in this order:
 
 `P0`, `P1`, `P8`, `P3` (5 seeds; **three arms now**: off, on and `learner-tiered`, about 1 h 45 min), then `P2`. If there is time, `P9`. P4 stays BLOCKED `one-device`.
 
