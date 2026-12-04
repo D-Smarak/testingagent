@@ -277,3 +277,14 @@ export function bugReportText(b: {title: string; screen: string; area: string; s
     'Steps to reproduce:', ...b.steps.map((s, i) => `${i + 1}. ${s}`), ...(b.notes ? ['', b.notes] : []),
   ].join('\n'));
 }
+
+/* ---------- connection state: stay quiet unless the link has been down for a while ---------- */
+
+export const CONNECTION_GRACE_MS = 10_000;
+
+/** 'ok' = connected (a tiny dot); 'blip' = reconnecting for under 10 s (show nothing); 'down' = lost for over 10 s (show a notice). */
+export function connectionState(connected: boolean, downSince: number | null, now: number): 'ok' | 'blip' | 'down' {
+  if (connected) return 'ok';
+  if (downSince == null) return 'blip';
+  return now - downSince > CONNECTION_GRACE_MS ? 'down' : 'blip';
+}

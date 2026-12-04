@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   redactForShare, confidenceOf, bugBucket, plainTitle, screenName, featureAreaOf, plainStep, plainSteps, buildRunMap, routeCoverage,
-  groupShotsByScreen, routeFromShotName, paginate, parseHash, routeHash, bugReportText, deviceName,
+  groupShotsByScreen, routeFromShotName, paginate, parseHash, routeHash, bugReportText, deviceName, connectionState,
 } from '../../apps/dashboard/src/plain.ts';
 
 test('redactForShare hides emails, phones, tokens, secrets but keeps dates', () => {
@@ -120,4 +120,12 @@ test('hash routes round-trip and reject bad ids', () => {
 test('bug report text is redacted', () => {
   const t = bugReportText({title: 'Cannot pay', screen: 'Cart', area: 'Shop', steps: ['Open Cart', 'Email jo@x.org'], confidence: 'Confirmed', device: 'Pixel 7', when: 'today'});
   assert.ok(t.includes('1. Open Cart') && !t.includes('jo@x.org'));
+});
+
+test('connection notice stays quiet for the first 10 seconds', () => {
+  assert.equal(connectionState(true, null, 0), 'ok');
+  assert.equal(connectionState(false, null, 5), 'blip');
+  assert.equal(connectionState(false, 1000, 9000), 'blip');
+  assert.equal(connectionState(false, 1000, 11001), 'down');
+  assert.equal(connectionState(true, 1000, 99999), 'ok');
 });

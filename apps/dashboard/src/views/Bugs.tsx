@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {api} from '../api.ts';
-import {Empty, LazyImg, TechToggle, BackBar, when, GalleryLightbox} from '../friendly.tsx';
+import {Empty, LazyImg, TechToggle, BackBar, when, GalleryLightbox, Sheet, useTechMode} from '../friendly.tsx';
 import {bugBucket, confidenceOf, deviceName, featureAreaOf, paginate, plainSteps, plainTitle, screenName, bugReportText, routeFromShotName} from '../plain.ts';
 import {CopyButton} from '../components.tsx';
 
@@ -15,11 +15,6 @@ export const loadIncident = (id: string) => {
   if (!detailCache.has(id)) detailCache.set(id, api('/incidents/' + id).catch(e => { detailCache.delete(id); throw e; }));
   return detailCache.get(id)!;
 };
-
-export function useTechMode(): [boolean, (v: boolean) => void] {
-  const [on, setOn] = useState(() => { try { return localStorage.getItem('ta_tech') === '1'; } catch { return false; } });
-  return [on, v => { setOn(v); try { localStorage.setItem('ta_tech', v ? '1' : '0'); } catch { /* ignore */ } }];
-}
 
 const TONE: Record<string, string> = {bad: 'fr-pill-bad', warn: 'fr-pill-warn', info: 'fr-pill-info', muted: ''};
 
@@ -57,8 +52,8 @@ function BugCard({inc, tech, featureMap, devices, onZoom}: {inc: any; tech: bool
   const steps = plainSteps(inc, detail?.decisionCards?.[0]);
   const title = plainTitle(inc);
   return (
-    <article className="fr-card" ref={ref}>
-      <LazyImg src={shot} alt={`Screenshot for: ${title}`} onClick={shot ? () => onZoom(shot, title) : undefined} />
+    <article className="fr-card fr-card-compact" ref={ref}>
+      <LazyImg className="fr-card-thumb" src={shot} alt={`Screenshot for: ${title}`} onClick={shot ? () => onZoom(shot, title) : undefined} />
       <div className="fr-card-body">
         <div className="fr-card-top">
           <ConfidencePill inc={inc} />
@@ -66,16 +61,11 @@ function BugCard({inc, tech, featureMap, devices, onZoom}: {inc: any; tech: bool
         </div>
         <h3 className="fr-card-title"><a href={`#bug/${inc.id}`}>{title}</a></h3>
         <div className="fr-meta">
-          <span>Screen: <b>{screenName(inc.location)}</b></span>
-          <span>Area: <b>{featureAreaOf(inc.location, featureMap)}</b></span>
-          <span>Device: <b>{deviceName(inc, detail?.sourceJob, devices)}</b></span>
+          <span><b>{screenName(inc.location)}</b> · {featureAreaOf(inc.location, featureMap)}</span>
+          <span>{deviceName(inc, detail?.sourceJob, devices)}</span>
         </div>
-        <ol className="fr-steps">{steps.slice(0, 4).map((s, i) => <li key={i}>{s}</li>)}{steps.length > 4 && <li className="fr-muted">…and {steps.length - 4} more</li>}</ol>
+        <ol className="fr-steps fr-steps-card">{steps.slice(0, 3).map((s, i) => <li key={i}>{s}</li>)}{steps.length > 3 && <li className="fr-muted">…and {steps.length - 3} more</li>}</ol>
         {tech && <TechFacts inc={inc} />}
-        <div className="fr-actions">
-          <a className="fr-btn fr-btn-primary" href={`#bug/${inc.id}`}>See details</a>
-          <a className="fr-btn" href={`#report/bug/${inc.id}`}>Share report</a>
-        </div>
       </div>
     </article>
   );
@@ -89,7 +79,8 @@ export function Bugs({data, projectName}: {data: any; projectName: string}) {
   const [device, setDevice] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
-  const [tech, setTech] = useTechMode();
+  const [tech] = useTechMode();
+  const [filterOpen, setFilterOpen] = useState(false);
   const [zoom, setZoom] = useState<number | null>(null);
   const incidents: any[] = useMemo(() => (data.incidents ?? []).filter((i: any) => !project || i.project_id === project.id), [data.incidents, project?.id]);
   const rows = useMemo(() => incidents.map(i => ({i, bucket: bugBucket(i), area: featureAreaOf(i.location, featureMap), device: deviceName(i, undefined, data.devices)})), [incidents, featureMap, data.devices]);
@@ -100,6 +91,7 @@ export function Bugs({data, projectName}: {data: any; projectName: string}) {
     && (!q || plainTitle(r.i).toLowerCase().includes(q.toLowerCase()) || screenName(r.i.location).toLowerCase().includes(q.toLowerCase())))
     .sort((a, b) => String(b.i.last_seen_at ?? b.i.updated_at).localeCompare(String(a.i.last_seen_at ?? a.i.updated_at)));
   const pg = paginate(shown, page, PAGE);
+  const activeFilters = [area, device, q].filter(Boolean).length;
   useEffect(() => setPage(0), [bucket, area, device, q]);
   useEffect(() => sessionStorage.setItem('ta_bug_bucket', bucket), [bucket]);
   const [zoomItems, setZoomItems] = useState<{url: string; caption: string}[]>([]);
@@ -110,22 +102,26 @@ export function Bugs({data, projectName}: {data: any; projectName: string}) {
       <header className="fr-head">
         <div>
           <h1 className="fr-h1">Bugs</h1>
-          <p className="fr-sub">Problems the app testers found. Tap a bug to see how to see it yourself.</p>
+          <p className="fr-sub">Problems the testers found. Tap one to see how to spot it yourself.</p>
         </div>
-        <label className="fr-switch"><input type="checkbox" checked={tech} onChange={e => setTech(e.target.checked)} /> <span>Technical details</span></label>
       </header>
 
       <div className="fr-seg" role="tablist" aria-label="Bug status">
-        {([['all', 'All open'], ['new', 'New'], ['confirmed', 'Confirmed'], ['closed', 'Closed']] as const).map(([k, label]) => (
+        {([['all', 'Open'], ['new', 'New'], ['confirmed', 'Confirmed'], ['closed', 'Closed']] as const).map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={bucket === k} className={bucket === k ? 'on' : ''} onClick={() => setBucket(k)}>{label} <span className="fr-count">{count(k)}</span></button>
         ))}
       </div>
 
-      <div className="fr-filters">
-        <input className="fr-input" type="search" placeholder="Search bugs" aria-label="Search bugs" value={q} onChange={e => setQ(e.target.value)} />
-        <select className="fr-input" aria-label="Feature area" value={area} onChange={e => setArea(e.target.value)}><option value="">All areas</option>{areas.map(a => <option key={a}>{a}</option>)}</select>
-        <select className="fr-input" aria-label="Device" value={device} onChange={e => setDevice(e.target.value)}><option value="">All devices</option>{devices.map(a => <option key={a}>{a}</option>)}</select>
+      <div className="fr-filterbar">
+        <button type="button" className="fr-btn" onClick={() => setFilterOpen(true)} aria-haspopup="dialog">Filter{activeFilters ? ` · ${activeFilters}` : ''}</button>
+        {activeFilters > 0 && <button type="button" className="fr-link" onClick={() => { setArea(''); setDevice(''); setQ(''); }}>Clear</button>}
+        <span className="fr-muted fr-filtercount">{shown.length} bug{shown.length === 1 ? '' : 's'}</span>
       </div>
+      <Sheet open={filterOpen} title="Filter bugs" onClose={() => setFilterOpen(false)}>
+        <label className="fr-field">Search<input className="fr-input" type="search" placeholder="Words in the bug title or screen" aria-label="Search bugs" value={q} onChange={e => setQ(e.target.value)} /></label>
+        <label className="fr-field">Feature area<select className="fr-input" aria-label="Feature area" value={area} onChange={e => setArea(e.target.value)}><option value="">All areas</option>{areas.map(a => <option key={a}>{a}</option>)}</select></label>
+        <label className="fr-field">Device<select className="fr-input" aria-label="Device" value={device} onChange={e => setDevice(e.target.value)}><option value="">All devices</option>{devices.map(a => <option key={a}>{a}</option>)}</select></label>
+      </Sheet>
 
       {!shown.length && (rows.length
         ? <Empty title="No bugs match" body="Try a different filter or clear the search." action={<button type="button" className="fr-btn" onClick={() => { setArea(''); setDevice(''); setQ(''); setBucket('all'); }}>Clear filters</button>} />
