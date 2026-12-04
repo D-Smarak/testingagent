@@ -99,11 +99,20 @@ export function stepRewardV2(ledger: RewardLedger, step: number, o: StepOutcomeV
 /** Compile-time check that the ledger satisfies the explorer seam. */
 export const rewardLedgerAsSink = (ledger: RewardLedger): RewardSink => ledger;
 
+/** The extractor's fallback label for a control with no text (`button@(232,1228)`, explore-graph.ts). */
+const POSITIONAL_LABEL = /^[a-z]+@\(-?\d+,-?\d+\)$/i;
+
 /** Abstract key for a concrete step: stable across builds, data and coordinates. */
 export function abstractActionKey(route: string, step: ExploreStepAction, action?: Pick<ExploreAction, 'kind' | 'label' | 'hint' | 'identifier'>): string {
   const r = normalizeRoute(route);
   if (step.kind === 'tap' || step.kind === 'type' || step.kind === 'long-press' || step.kind === 'double-tap') {
-    const text = normalizeTextForHash(action?.identifier || action?.label || action?.hint || step.label || '').split(' ').slice(0, 4).join(' ');
+    const raw = action?.identifier || action?.label || action?.hint || step.label || '';
+    // A control with no text has only its position: without it every unlabeled icon on a route (e.g. all bottom-nav
+    // tabs before their semantics load) shares one key, so one dead icon poisons the rest. Use the same 40 px
+    // bucket as the graph's control key (`pos_x_y`).
+    const text = !raw || POSITIONAL_LABEL.test(raw.trim())
+      ? `pos_${Math.round(step.center[0] / 40)}_${Math.round(step.center[1] / 40)}`
+      : normalizeTextForHash(raw).split(' ').slice(0, 4).join(' ');
     return `${r}|${step.kind}|${action?.kind ?? 'tap'}|${text}`;
   }
   if (step.kind === 'scroll' || step.kind === 'swipe') return `${r}|${step.kind}|${step.direction}`;

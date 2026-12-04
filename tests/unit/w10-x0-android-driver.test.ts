@@ -69,3 +69,15 @@ test('X0.3: a vanished pid after an action becomes an app-crash defect from the 
   assert.equal(res.defects?.[0]?.signature, 'crash-after-tap-Pay');
   assert.equal(driver.stats.appCrashes, 1);
 });
+
+test('the relaunch action is a real restart, not a re-front of the running task (P3 1204 no-op relaunch loop)', async () => {
+  const broker = new FakeBroker({['shell pidof ' + dev]: {code: 0, stdout: '4321\n'}});
+  const driver = new AndroidExploreDriver(broker, {pkg: dev, observeMode: 'batched', isEmulator: false, denyRegex: /logout/i,
+    deepLinks: {schemes: ['nepolive'], hosts: ['app']}});
+  const launches: boolean[] = [];
+  driver.launchAndWait = async (forceRestart = false) => { launches.push(forceRestart); };
+  const res = await driver.act({kind: 'relaunch'}, undefined);
+  assert.equal(res.performed, true);
+  assert.deepEqual(launches, [true], 'force-stop + clear task, as relaunch() does');
+  assert.deepEqual(res.defects, [], 'the pid change of a deliberate restart is not a crash');
+});
