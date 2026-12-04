@@ -15,10 +15,11 @@ import {
   adbDevices, availableMemory, deviceGrants, freeDiskBytes, gitDirty, gitSha, loopbackTls, portFree, repoRoot, siteMarker, toolVersions, which, workerProcesses,
 } from './host.ts';
 import {
-  FIXTURE_ACCOUNTS, FIXTURE_PACKAGE, FIXTURE_PORT, FIXTURE_SCENARIO_ACCOUNTS, FIXTURE_WRONG_PASSWORD, MIN_FREE_DISK_BYTES, MIN_FREE_RAM_BYTES, NEPOLIVE_PACKAGES, bridgePins,
-  diagnosticLabel, diagnosticPlants, fixtureRoutes, hasDeviceGrant, laneRefusal, openPlants, packageRefusal, realismOnlyPlants, routeMatchesPattern, selectDevices, shaMatches,
-  type AdbDevice, type DeviceGrantRow,
+  FIXTURE_ACCOUNTS, FIXTURE_CREATOR_ACCOUNT, FIXTURE_PACKAGE, FIXTURE_PORT, FIXTURE_SCENARIO_ACCOUNTS, FIXTURE_WRONG_PASSWORD, MIN_FREE_DISK_BYTES, MIN_FREE_RAM_BYTES, NEPOLIVE_PACKAGES, bridgePins,
+  diagnosticLabel, diagnosticPlants, errorScreenTrigger, fixtureRoutes, hasDeviceGrant, laneRefusal, openPlants, packageRefusal, realismOnlyPlants, routeMatchesPattern, selectDevices, shaMatches,
+  type AdbDevice, type DeviceGrantRow, type ErrorScreenSetupStep, type ErrorScreenTrigger, type OpenPlant,
 } from './policy.ts';
+import {TECHNICAL_TEXT, detectTechnicalText} from '../../packages/worker/src/engines/flutter/checks/f07-technical-text.ts';
 
 export const PACKETS = ['preflight', 'P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'] as const;
 export type PacketName = typeof PACKETS[number];
@@ -305,6 +306,65 @@ export function p5H2Verdict(rows: readonly P5PlantRow[], seeds: number, openPlan
   };
 }
 
+// ---- P1 error-screen probe (pure parts, unit-tested) ------------------------------------------------------------
+
+export type ErrorScreenObservation = {route: string | null; labels: string[]; uiHealth?: {errorScreen?: boolean; rawErrorText?: string[]}};
+export type ErrorScreenReading = {flagged: boolean; findings: string[]};
+export type ErrorScreenProbe = (ErrorScreenReading & {route: string | null}) | {blocked: string};
+
+/**
+ * One screen read with the explorer's family-7 detector (error screen, raw exception, placeholder leak, untranslated
+ * key). `flagged`: a finding shows this plant's own ground-truth signal (`signal.pattern`; an error-screen plant
+ * without a pattern needs the error-screen finding). `findings`: every family-7 signature seen, for the clean side.
+ */
+export function errorScreenVerdict(p: OpenPlant, obs: ErrorScreenObservation): ErrorScreenReading {
+  const found = detectTechnicalText({route: obs.route, step: 0, labels: obs.labels ?? [], uiHealth: obs.uiHealth});
+  const pattern = p.signal?.pattern;
+  const mine = found.filter(f => (pattern ? f.message.includes(pattern) : f.signature.startsWith(`${TECHNICAL_TEXT}/error-screen@`)));
+  return {flagged: mine.length > 0, findings: found.map(f => f.signature)};
+}
+
+/** The P1 verdict: any family-7 finding on the clean build fails; a performed trigger whose plant is missed fails; a trigger that could not be performed is BLOCKED by name. */
+export function errorScreenCheckVerdict(ids: string[], triggers: ReturnType<typeof errorScreenTrigger>[], planted: Record<string, ErrorScreenProbe>, clean: Record<string, ErrorScreenProbe>) {
+  const read = (x: ErrorScreenProbe | undefined): x is ErrorScreenReading & {route: string | null} => !!x && !('blocked' in x);
+  const falseSignals = ids.filter(id => read(clean[id]) && (clean[id] as ErrorScreenReading).findings.length);
+  if (falseSignals.length) {
+    return {status: 'FAIL' as const, reason: 'false-signal-on-clean', detail: falseSignals.map(id => `${id}: ${(clean[id] as ErrorScreenReading).findings.join(', ')}`).join('; ').slice(0, 400)};
+  }
+  const blocked: string[] = [];
+  for (const t of triggers) if ('blocked' in t) blocked.push(`${t.plant} ${t.blocked}`);
+  for (const id of ids) {
+    if (triggers.some(t => t.plant === id && 'blocked' in t)) continue;
+    const why = [planted[id], clean[id]].map(x => (x && 'blocked' in x ? x.blocked : !x ? 'not probed' : '')).filter(Boolean);
+    if (why.length) blocked.push(`${id} ${why.join(' / ')}`);
+  }
+  const measured = ids.filter(id => read(planted[id]) && read(clean[id]));
+  const triggered = ids.filter(id => read(planted[id]));
+  const missed = triggered.filter(id => !(planted[id] as ErrorScreenReading).flagged);
+  if (missed.length) {
+    return {status: 'FAIL' as const, reason: 'not-detected-after-trigger',
+      detail: `${triggered.length - missed.length}/${triggered.length} triggered plants flagged; missed ${missed.map(id => `${id} (saw: ${(planted[id] as ErrorScreenReading).findings.join(', ') || 'nothing'})`).join('; ')}`.slice(0, 400)};
+  }
+  if (blocked.length) {
+    return BLOCK('trigger-not-performed', `the trigger of ${blocked.length} plant(s) could not be performed by the driver: ${blocked.join('; ')}`.slice(0, 400),
+      `${measured.length}/${ids.length} plants measured, all flagged; 0 false signals on clean`);
+  }
+  return {status: 'PASS' as const, reason: 'detected', detail: `${measured.length}/${ids.length} plants flagged after their trigger; 0 family-7 findings on the clean build`};
+}
+
+/** A trigger's backend step, done by the other bench account through the fixture API on loopback (stands in for device 2). */
+export async function fixtureSetupStep(b: Pick<Backend, 'port'>, step: ErrorScreenSetupStep) {
+  const call = async (pathName: string, body: object, token?: string) => {
+    const r = await fetch(`http://127.0.0.1:${b.port}${pathName}`, {method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+      headers: {'Content-Type': 'application/json', ...(token ? {Authorization: `Bearer ${token}`} : {})}});
+    const out: any = await r.json().catch(() => ({}));
+    if (!r.ok) throw Error(`${pathName} as ${step.as}: HTTP ${r.status} ${out?.error ?? ''}`.trim());
+    return out;
+  };
+  const {token} = await call('/api/auth/sign-in', FIXTURE_ACCOUNTS[step.as]);
+  if (step.kind === 'send-gift') await call('/api/gifts/send', {giftId: step.giftId, toUserId: step.toUserId}, token);
+}
+
 function nepoliveLaneCheck(c: Ctx, id: string, bar: string) {
   return c.run.check(id, `NepoLive half (${bar}) on a synthetic lane`, [bar], async () => {
     if (c.o.dryRun) return PLAN('needs a qa-clone forward (127.0.0.1:9443) or local stack (8443), a NepoLive .dev/.stg build job for that lane, and the device grant');
@@ -401,34 +461,47 @@ async function P1(c: Ctx) {
       } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
     }));
   });
-  // (b) error screen: planted build vs clean build on the same routes.
+  // (b) error screen: planted build vs clean build. Each plant's ground-truth trigger is performed (account, backend
+  // setup, route), then the screen is read with the explorer's own family-7 detector.
   await run.check('p1.error-screen', 'error-screen detection: planted routes flagged, clean build not', ['X0.2', 'B2'], async () => {
     if (!plants.length) return BLOCK('no-error-screen-plant', 'no open plant in the error-screens family');
-    const concrete = (r: string) => r.replace(/:[A-Za-z]+/g, '1');
-    const probe = async (apk: string, serverPlants: string) => withBackend(serverPlants, () => withDevice(c, d, async h => {
+    const triggers = plants.map(errorScreenTrigger);
+    const runnable = triggers.filter((t): t is ErrorScreenTrigger => !('blocked' in t));
+    const probe = async (apk: string, serverPlants: string) => withBackend(serverPlants, b => withDevice(c, d, async h => {
       const {installApk} = await import('./harness.ts');
       await installApk(h, apk);
-      await h.driver.clearPackage();
-      await h.driver.launchAndWait(true);
-      if (!(await signIn(h.driver, FIXTURE_ACCOUNTS.userA))) throw Error('fixture sign-in failed');
-      const out: Record<string, {errorScreen: boolean; rawErrorText: number; route: string | null}> = {};
-      for (const p of plants) {
-        await h.driver.navigate(concrete(p.route!));
-        const obs = await h.driver.observe();
-        const health = obs.uiHealth ?? (await h.driver.uiHealth?.()) ?? {};
-        out[p.id] = {errorScreen: !!health.errorScreen, rawErrorText: (health.rawErrorText ?? []).length, route: obs.route};
+      const out: Record<string, ErrorScreenProbe> = {};
+      for (const t of runnable) {
+        const plant = plants.find(p => p.id === t.plant)!;
+        await b.reset();
+        try { for (const step of t.setup) await fixtureSetupStep(b, step); } catch (e: any) {
+          out[t.plant] = {blocked: `setup-failed: ${String(e?.message ?? e).slice(0, 120)}`};
+          continue;
+        }
+        await h.driver.clearPackage();
+        await h.driver.launchAndWait(true);
+        const creds = t.signIn === 'creator' ? FIXTURE_CREATOR_ACCOUNT : FIXTURE_ACCOUNTS.userA;
+        if (!(await signIn(h.driver, creds))) { out[t.plant] = {blocked: `sign-in-failed as ${t.signIn}`}; continue; }
+        const nav = await h.driver.navigate(t.route);
+        if (!nav.navigated) { out[t.plant] = {blocked: `navigate-failed: ${nav.error ?? 'unknown'}`}; continue; }
+        // Let the screen load (route reached, no spinner); read it at least three times unless it shows a signal.
+        let obs: any;
+        let v = errorScreenVerdict(plant, {route: null, labels: []});
+        for (let i = 0; i < 10; i++) {
+          obs = await h.driver.observe();
+          v = errorScreenVerdict(plant, obs);
+          const settled = obs.route === t.route && !(obs.uiHealth?.spinners ?? 0);
+          if (settled && (v.flagged || v.findings.length || i >= 2)) break;
+          await delay(800);
+        }
+        out[t.plant] = obs?.route === t.route ? {...v, route: obs.route} : {blocked: `trigger-landed-elsewhere: ${obs?.route ?? 'unknown'} (wanted ${t.route})`};
       }
       return out;
     }));
-    const planted = await probe(build.apks.plants!, 'all');
-    const clean = await probe(build.apks.clean!, 'clean');
-    run.write('p1-error-screen.json', {planted, clean});
-    const flagged = (x: {errorScreen: boolean; rawErrorText: number}) => x.errorScreen || x.rawErrorText > 0;
-    const falseSignals = Object.entries(clean).filter(([, v]) => flagged(v)).map(([k]) => k);
-    const hits = Object.entries(planted).filter(([, v]) => flagged(v)).map(([k]) => k);
-    if (falseSignals.length) return {status: 'FAIL', reason: 'false-signal-on-clean', detail: `flagged on the clean build: ${falseSignals.join(', ')}`};
-    return hits.length ? {status: 'PASS', reason: 'detected', detail: `${hits.length}/${plants.length} planted routes flagged by direct navigation; 0 on clean`}
-      : {status: 'FAIL', reason: 'not-detected-on-direct-route', detail: `0/${plants.length} flagged; a plant may need its trigger action (see ground truth "trigger")`};
+    const planted = runnable.length ? await probe(build.apks.plants!, 'all') : {};
+    const clean = runnable.length ? await probe(build.apks.clean!, 'clean') : {};
+    run.write('p1-error-screen.json', {triggers, planted, clean});
+    return errorScreenCheckVerdict(plants.map(p => p.id), triggers, planted, clean);
   });
   // (c) sign-in failure with the backend down → blocked.
   await run.check('p1.signin-blocked', 'sign-in failed and no API traffic → blocked, never passed', ['X0.2'], () => withDevice(c, d, async h => {
