@@ -53,4 +53,8 @@ Bars were written here **before** any W10 data existed (plan, Appendix G); only 
   - P8 `p8.crash-real` FAIL: the crash classifier does not see an uncaught Dart error in a profile build's logcat. `p8.hang` BLOCKED: needs a fixture build that runs Dart on the Android main thread.
   - P4 FAIL: the 4 scenario scripts look up labels the fixture UI does not show.
   - The iOS simulator (…8307) ran 5 × 10 min but stayed on the sign-in screens (4 routes, 0 API calls): not comparable until the fixture sign-in lands for iOS. The iPhone 11 (…202E) has no device-to-host route to the fixture (`ios-physical.no-loopback-route`).
+- 2026-12-04, fix commit `d29d932` on the AVD …5554 (overnight queue, D-35; P5 at `a6c5d14` is scored in H1–H3 above):
+  - **P0 PASS** (`20261204T222211Z-29e8`): `p0.parity` identical, 64 steps over 11 routes. The text-entry fix closes the 03 Dec parity defect.
+  - **P1 FAIL, 23 checks passing and 1 failing** (`20261204T222537Z-7742`). `p1.error-screen` now flags 2 of 2 planted error screens after their trigger, with 0 on the clean build, so the 03 Dec defect is closed.
+  - `p1.signin-blocked` regressed (PASS on 03 Dec): the new learner taps "Sign in" twice, so with no backend reachable the two auth buttons became confirmed dead controls and the run was `failed` instead of `blocked`. Fixed in PR #72 (`bce75b5`, `failsRun`). P1 reruns at `bce75b5` after the queue.
 
