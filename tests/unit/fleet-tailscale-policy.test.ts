@@ -117,14 +117,14 @@ test('the allow/deny table of CONTRACTS.md section 5 is covered', () => {
   const tested = (src: string, kind: 'accept' | 'deny', target: string) =>
     policy.tests.some((t) => t.src === src && (t[kind] ?? []).includes(target));
   const allow: [string, string][] = [
-    ['tag:contabo', 'tag:gcp-obs:4317'], ['tag:contabo', 'tag:gcp-obs:443'], ['tag:contabo', 'tag:gcp-load:6565'],
+    ['tag:contabo', 'tag:gcp-obs:4317'], ['tag:contabo', 'tag:gcp-obs:443'], ['tag:contabo', 'tag:gcp-load:6565'], ['tag:contabo', 'tag:mac-worker:22'], // D-34
     ['tag:mac-worker', 'tag:contabo:443'], ['tag:mac-worker', 'tag:contabo:9443'], ['tag:mac-worker', 'tag:gcp-obs:4317'],
     ['tag:gcp-obs', 'tag:contabo:8446'],
     ['tag:gcp-load', 'tag:contabo:9443'], ['tag:gcp-load', 'tag:gcp-obs:4318'],
     ['group:owner', 'tag:contabo:22'], ['tag:fedora-lab', 'tag:contabo:22'],
   ];
   const deny: [string, string][] = [
-    ['tag:contabo', 'tag:mac-worker:22'], ['tag:contabo', 'tag:gcp-load:22'],
+    ['tag:contabo', 'tag:mac-worker:5037'], ['tag:contabo', 'tag:mac-worker:9443'], ['tag:contabo', 'tag:gcp-load:22'],
     ['tag:mac-worker', 'tag:contabo:22'], ['tag:mac-worker', 'tag:contabo:5432'], ['tag:mac-worker', 'tag:contabo:8200'],
     ['tag:mac-worker', 'tag:contabo:8333'], ['tag:mac-worker', 'tag:gcp-load:6565'],
     ['tag:gcp-obs', 'tag:mac-worker:22'], ['tag:gcp-obs', 'tag:contabo:443'], ['tag:gcp-obs', 'tag:contabo:9443'],
