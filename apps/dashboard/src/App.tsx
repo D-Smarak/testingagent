@@ -1,5 +1,10 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {api, humanEngine, v2Projects} from './api.ts';
+import {parseHash, routeHash, type Route} from './plain.ts';
+import {Bugs, BugDetail} from './views/Bugs.tsx';
+import {RunStory} from './views/RunStory.tsx';
+import {Gallery} from './views/Gallery.tsx';
+import {BugReport, RunReport} from './views/Report.tsx';
 import {useLiveEvents} from './live.ts';
 import {Badge, Modal, Severity} from './components.tsx';
 import {
@@ -48,6 +53,8 @@ import {Settings} from './views/Settings.tsx';
 import {DetailDrawer} from './views/DetailDrawer.tsx';
 
 export type TabId =
+  | 'Bugs'
+  | 'Gallery'
   | 'New'
   | 'Sessions'
   | 'Findings'
@@ -71,7 +78,7 @@ export type TabId =
   | 'Settings';
 
 const VALID_TABS: readonly TabId[] = [
-  'New', 'Sessions', 'Findings', 'Knowledge', 'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
+  'Bugs', 'Gallery', 'New', 'Sessions', 'Findings', 'Knowledge', 'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
   'Runs', 'Coverage', 'Matrix', 'Analytics', 'Experiments', 'Usage',
   'Devices', 'Schedules', 'Projects', 'Integrations', 'Settings',
 ];
@@ -84,9 +91,10 @@ type NavEntry = {
   badgeTone?: 'warn' | 'bad';
 };
 
+/** Bugs is the calm default home; deep links (#bug/<id>, #run/<id>, #report/...) open detail pages. */
 function initialTabFromHash(): TabId {
-  const hash = location.hash.replace(/^#/, '');
-  return (VALID_TABS as readonly string[]).includes(hash) ? (hash as TabId) : 'New';
+  const r = parseHash(location.hash, VALID_TABS, 'Bugs');
+  return r.kind === 'tab' ? (r.tab as TabId) : 'Bugs';
 }
 
 export function App() {
@@ -96,6 +104,21 @@ export function App() {
   const [busy, setBusy] = useState(false);
 
   const [tab, setTab] = useState<TabId>(initialTabFromHash);
+  const [detailRoute, setDetailRoute] = useState<Route | null>(() => {
+    const r = parseHash(location.hash, VALID_TABS, 'Bugs');
+    return r.kind === 'tab' ? null : r;
+  });
+  // The URL hash is the single source of truth for page + detail, so Back, Forward and shared links all work.
+  useEffect(() => {
+    const onHash = () => {
+      const r = parseHash(location.hash, VALID_TABS, 'Bugs');
+      if (r.kind === 'tab') { setDetailRoute(null); setTab(r.tab as TabId); } else setDetailRoute(r);
+      setMobileNavOpen(false);
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
   const [incidentsSubTab, setIncidentsSubTab] = useState<'list' | 'dossier' | 'export'>('list');
   const [coverageSubTab, setCoverageSubTab] = useState<'ledger' | 'matrix'>('ledger');
   const [selectedProject, setSelectedProject] = useState<string>(() => {
@@ -216,6 +239,7 @@ export function App() {
   }
 
   const openRun = (id: string) => {
+    if (/^[a-f0-9-]{36}$/.test(id)) { location.hash = routeHash({kind: 'run', id}); return; }
     void action(async () => {
       try {
         const res = await api('/jobs/' + id);
@@ -228,6 +252,7 @@ export function App() {
   };
 
   const openIncident = (id: string) => {
+    if (/^[a-f0-9-]{36}$/.test(id)) { location.hash = routeHash({kind: 'bug', id}); return; }
     void action(async () => {
       const res = await api('/incidents/' + id);
       setDrawer({kind: 'incident', data: res});
@@ -235,7 +260,7 @@ export function App() {
   };
 
   const go = (next: string) => {
-    const target = (VALID_TABS as readonly string[]).includes(next) ? (next as TabId) : 'New';
+    const target = (VALID_TABS as readonly string[]).includes(next) ? (next as TabId) : 'Bugs';
     if (target === 'Dossier') {
       setTab('Dossier');
     } else if (target === 'Matrix') {
@@ -247,10 +272,12 @@ export function App() {
     }
     setMobileNavOpen(false);
     setCmdOpen(false);
-    history.replaceState(null, '', '#' + target);
+    setDetailRoute(null);
+    if (location.hash !== '#' + target) history.pushState(null, '', '#' + target);
   };
 
   const openAgentExport = () => {
+    setDetailRoute(null);
     setTab('Incidents');
     setIncidentsSubTab('export');
     setMobileNavOpen(false);
@@ -261,9 +288,21 @@ export function App() {
   const openReplay = (jobId: string) => {
     setReplayJobId(jobId);
     setDrawer(null);
+    setDetailRoute(null);
     setTab('Replays');
     setMobileNavOpen(false);
     history.replaceState(null, '', '#Replays');
+  };
+
+  /** Run a finished test again as a brand-new run (old evidence stays), then follow it live on its run page. */
+  const rerun = async (jobId: string) => {
+    try {
+      const r = await api(`/jobs/${jobId}/reproduce`, {});
+      await refresh();
+      if (r?.jobId) location.hash = routeHash({kind: 'run', id: r.jobId});
+    } catch (e) {
+      setError('Could not start the run again: ' + String((e as Error).message ?? e));
+    }
   };
 
   // Sign-in screen (preserves exact accessible label & button text for automated checks)
@@ -318,12 +357,14 @@ export function App() {
 
   // Momentic-style primary navigation; everything else lives under "More" (collapsed by default).
   const primaryNav: NavEntry[] = [
-    {id: 'Sessions', label: 'Sessions', icon: <LayoutList size={16} />, badge: activeRunsCount || undefined, badgeTone: 'warn'},
-    {id: 'Findings', label: 'Findings', icon: <CircleDot size={16} />, badge: openIssuesCount || undefined, badgeTone: openIssuesCount > 0 ? 'bad' : undefined},
-    {id: 'Schedules', label: 'Schedules', icon: <IconClock size={16} />},
-    {id: 'Knowledge', label: 'Knowledge', icon: <BookOpen size={16} />},
+    {id: 'Bugs', label: 'Bugs', icon: <IconBug size={16} />, badge: openIssuesCount || undefined, badgeTone: openIssuesCount > 0 ? 'bad' : undefined},
+    {id: 'Sessions', label: 'Test runs', icon: <LayoutList size={16} />, badge: activeRunsCount || undefined, badgeTone: 'warn'},
+    {id: 'Gallery', label: 'Screens', icon: <IconFilm size={16} />},
   ];
   const moreNav: NavEntry[] = [
+    {id: 'Findings', label: 'Findings (table)', icon: <CircleDot size={16} />},
+    {id: 'Schedules', label: 'Schedules', icon: <IconClock size={16} />},
+    {id: 'Knowledge', label: 'Knowledge', icon: <BookOpen size={16} />},
     {id: 'Overview', label: 'Overview', icon: <IconHome size={16} />},
     {id: 'Replays', label: 'Replays', icon: <IconFilm size={16} />},
     {id: 'Kanban', label: 'Board', icon: <IconBoard size={16} />},
@@ -340,7 +381,7 @@ export function App() {
     {id: 'Projects', label: 'Projects', icon: <IconFolder size={16} />},
   ];
   const navGroups: {label: string; items: NavEntry[]}[] = [
-    {label: 'Main', items: [{id: 'New', label: 'New session', icon: <Plus size={16} />}, ...primaryNav]},
+    {label: 'Main', items: [{id: 'New', label: 'New test', icon: <Plus size={16} />}, ...primaryNav]},
     {label: 'More', items: moreNav},
     {label: 'Settings', items: [{id: 'Settings', label: 'Settings', icon: <IconSliders size={16} />}]},
   ];
@@ -384,14 +425,14 @@ export function App() {
         <nav className="sidebar-nav">
           <div className="sidebar-group">
             <button type="button" className={`nav-item nav-primary ${tab === 'New' ? 'active' : ''}`} aria-current={tab === 'New' ? 'page' : undefined} onClick={() => go('New')}>
-              <Plus size={16} /><span>New session</span>
+              <Plus size={16} /><span>New test</span>
             </button>
             {primaryNav.map(navButton)}
           </div>
 
           {recentSessions.length > 0 && (
             <div className="sidebar-group">
-              <div className="sidebar-group-label">Your sessions</div>
+              <div className="sidebar-group-label">Recent tests</div>
               {recentSessions.map((j: any) => (
                 <button key={j.id} type="button" className="nav-item nav-recent" title={describeSession(j)} onClick={() => openRun(j.id)}>
                   <span className={`status-dot ${j.status}`} aria-hidden />
@@ -412,7 +453,7 @@ export function App() {
                 return !v;
               });
             }}>
-              {moreOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />} More
+              {moreOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Advanced
             </button>
             {(moreOpen || moreNav.some(i => i.id === tab)) && moreNav.map(navButton)}
           </div>
@@ -477,15 +518,21 @@ export function App() {
             </div>
           )}
 
-          {tab === 'New' && (
+          {detailRoute?.kind === 'bug' && <BugDetail id={detailRoute.id} data={data} projectName={activeProject} onRerun={rerun} />}
+          {detailRoute?.kind === 'run' && <RunStory id={detailRoute.id} data={data} projectName={activeProject} onRetry={rerun} onLaunch={() => go('New')} openReplay={openReplay} />}
+          {detailRoute?.kind === 'report-bug' && <BugReport id={detailRoute.id} data={data} projectName={activeProject} />}
+          {detailRoute?.kind === 'report-run' && <RunReport id={detailRoute.id} data={data} projectName={activeProject} />}
+          {!detailRoute && tab === 'Bugs' && <Bugs data={data} projectName={activeProject} />}
+          {!detailRoute && tab === 'Gallery' && <Gallery data={data} projectName={activeProject} />}
+          {!detailRoute && tab === 'New' && (
             <NewSession data={data} projectName={activeProject} api={api}
               onStarted={ids => { void refresh(); if (ids.length) { go('Sessions'); openRun(ids[0]); } }} />
           )}
-          {tab === 'Sessions' && <Sessions data={data} projectName={activeProject} live={live} api={api} action={action} openRun={openRun} openReplay={openReplay} />}
-          {tab === 'Findings' && <Findings data={data} projectName={activeProject} api={api} openIncident={openIncident} openExport={openAgentExport} />}
-          {tab === 'Knowledge' && (activeProject ? <KnowledgePanel project={activeProject} api={api}
+          {!detailRoute && tab === 'Sessions' && <Sessions data={data} projectName={activeProject} live={live} api={api} action={action} openRun={openRun} openReplay={openReplay} />}
+          {!detailRoute && tab === 'Findings' && <Findings data={data} projectName={activeProject} api={api} openIncident={openIncident} openExport={openAgentExport} />}
+          {!detailRoute && tab === 'Knowledge' && (activeProject ? <KnowledgePanel project={activeProject} api={api}
             environments={(data.environments ?? []).filter((e: any) => e.project_id === activeProjectRow?.id && e.kind !== 'production').map((e: any) => e.name)} /> : null)}
-          {tab === 'Overview' && (
+          {!detailRoute && tab === 'Overview' && (
             <Overview
               data={data}
               projectName={activeProject}
@@ -498,7 +545,7 @@ export function App() {
               openReplay={openReplay}
             />
           )}
-          {tab === 'Replays' && (
+          {!detailRoute && tab === 'Replays' && (
             <ReplayInspector
               data={data}
               projectName={activeProject}
@@ -508,7 +555,7 @@ export function App() {
               initialJobId={replayJobId}
             />
           )}
-          {tab === 'Kanban' && (
+          {!detailRoute && tab === 'Kanban' && (
             <Kanban
               data={data}
               projectName={activeProject}
@@ -518,7 +565,7 @@ export function App() {
               openReplay={openReplay}
             />
           )}
-          {tab === 'Incidents' && (
+          {!detailRoute && tab === 'Incidents' && (
             <Incidents
               data={data}
               projectName={activeProject}
@@ -529,7 +576,7 @@ export function App() {
               initialTab={incidentsSubTab}
             />
           )}
-          {tab === 'Dossier' && (
+          {!detailRoute && tab === 'Dossier' && (
             <Dossier
               data={data}
               projectName={activeProject}
@@ -538,7 +585,7 @@ export function App() {
               openReplay={openReplay}
             />
           )}
-          {tab === 'BRD' && (
+          {!detailRoute && tab === 'BRD' && (
             <BrdTraceability
               data={data}
               projectName={activeProject}
@@ -547,7 +594,7 @@ export function App() {
               openIncident={openIncident}
             />
           )}
-          {tab === 'Runs' && (
+          {!detailRoute && tab === 'Runs' && (
             <Runs
               data={data}
               projectName={activeProject}
@@ -558,7 +605,7 @@ export function App() {
               api={api}
             />
           )}
-          {tab === 'Coverage' && (
+          {!detailRoute && tab === 'Coverage' && (
             <Coverage
               data={data}
               projectName={activeProject}
@@ -568,7 +615,7 @@ export function App() {
               initialTab={coverageSubTab}
             />
           )}
-          {tab === 'Matrix' && (
+          {!detailRoute && tab === 'Matrix' && (
             <Matrix
               data={data}
               projectName={activeProject}
@@ -576,7 +623,7 @@ export function App() {
               openRun={openRun}
             />
           )}
-          {tab === 'Analytics' && (
+          {!detailRoute && tab === 'Analytics' && (
             <Analytics
               data={data}
               projectName={activeProject}
@@ -586,10 +633,10 @@ export function App() {
               onNavigate={go}
             />
           )}
-          {tab === 'Devices' && <Devices data={data} action={action} api={api} />}
-          {tab === 'Schedules' && <Schedules api={api} action={action} lastEventAt={live.lastEventAt} project={activeProject || undefined}
+          {!detailRoute && tab === 'Devices' && <Devices data={data} action={action} api={api} />}
+          {!detailRoute && tab === 'Schedules' && <Schedules api={api} action={action} lastEventAt={live.lastEventAt} project={activeProject || undefined}
             environments={(data.environments ?? []).filter((e: any) => e.project_id === activeProjectRow?.id && e.kind !== 'production').map((e: any) => e.name)} />}
-          {tab === 'Projects' && (
+          {!detailRoute && tab === 'Projects' && (
             <Projects
               data={data}
               projectName={activeProject}
@@ -599,11 +646,19 @@ export function App() {
               busy={busy}
             />
           )}
-          {tab === 'Integrations' && <Integrations data={data} projectName={activeProject} />}
-          {tab === 'Experiments' && <Experiments api={api} projectName={activeProject} />}
-          {tab === 'Usage' && <Usage api={api} projectName={activeProject} />}
-          {tab === 'Settings' && <Settings data={data} action={action} api={api} projectName={activeProject} />}
+          {!detailRoute && tab === 'Integrations' && <Integrations data={data} projectName={activeProject} />}
+          {!detailRoute && tab === 'Experiments' && <Experiments api={api} projectName={activeProject} />}
+          {!detailRoute && tab === 'Usage' && <Usage api={api} projectName={activeProject} />}
+          {!detailRoute && tab === 'Settings' && <Settings data={data} action={action} api={api} projectName={activeProject} />}
         </main>
+        <nav className="fr-tabbar" aria-label="Quick navigation">
+          {[['Bugs', 'Bugs', '🐞'], ['Sessions', 'Runs', '▶'], ['Gallery', 'Screens', '▦'], ['New', 'New test', '+']].map(([id, label, glyph]) => (
+            <button key={id} type="button" className={!detailRoute && tab === id ? 'on' : ''} aria-current={!detailRoute && tab === id ? 'page' : undefined} onClick={() => go(id)}>
+              <span aria-hidden>{glyph}</span><span>{label}</span>
+            </button>
+          ))}
+          <button type="button" onClick={() => setMobileNavOpen(v => !v)} aria-label="More menu"><span aria-hidden>☰</span><span>More</span></button>
+        </nav>
       </div>
 
       {/* Global Slide-Over Detail Drawer (keeps scroll & page context intact!) */}
