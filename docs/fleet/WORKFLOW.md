@@ -266,6 +266,33 @@ has the devices (`mac-lab`) as one-command proof packets (`scripts/x10/packet.ts
 **G10 passes when** every bar in `W10_SCORECARD.md` is `met` with evidence, or the owner has changed it. Only the
 owner changes a bar.
 
+## W11 — Real bugs from the real staging server (D-36)
+
+Goal: a continuous, overnight, multi-device run of the real app (`.stg` build) against the real staging server,
+with human-like input, that files real NepoLive bugs every night, each reproduced from a clean start. W10's
+harness and checks are reused; W10's unmeasured parts (ranking levels, tuning loop, Intelligence Index) stay off.
+Rules: one piece at a time, each merged only with a before/after number from a device or the staging lane; other
+agents' runs are never interrupted; their findings are inputs.
+
+| ID | Task | Site | Done when |
+|---|---|---|---|
+| Y0.1 | Test accounts on staging (OD-16) registered as `staging-live` canary refs; staging health guard every 15 min with automatic stop. | contabo | guard stops a dry-run job on a simulated slowdown |
+| Y0.2 | Coordinator runtime upgraded from `167df80` to master; Mac worker paired; jobs reach the Mac with no session open. | contabo, mac-lab | one job queued on Contabo finishes on a Mac AVD unattended |
+| Y0.3 | `.stg` APK built on the Mac from the NepoLive source of record (no source change), installed on 2–3 AVDs. | mac-lab | app signs in to staging with a test account on every AVD |
+| Y1.1 | Overnight campaign engine: rotate accounts × feature areas × personas over all AVDs, human mode, 8 h; resume after any crash. | contabo | 3 nights in a row with ≥ 90% of slots finished or blocked with a named class |
+| Y1.2 | Reach: in-app input with frame settle (no fixed sleeps), argument routes, return-by-recipe and route unlocker wired. | contabo | routes per 10-min slot ≥ 3× the M9 baseline on staging, 5 seeds |
+| Y2.1 | Bug pipeline: every finding replayed 3 of 3 from a clean start, de-duplicated, ranked, with video/screens and steps; daily digest to the owner. | contabo | digest delivered 3 mornings in a row |
+| Y2.2 | Oracles on staging: business-rule properties, role × operation × ownership matrix, wallet/stock audit between test accounts, session/token lifecycle, WebSocket message authorization. | contabo | each oracle has a planted-defect score on `qa-clone` and 0 false alarms on 3 staging nights |
+| Y3.1 | Multi-device scenarios on real staging: chat delivery, follow counts, gifts and wallet, live room join/leave, cart and last item. | contabo, mac-lab | each passes or fails 3 of 3 on two AVDs |
+| Y3.2 | Realistic disturbances: Nepali and hostile text, network shaping, rotation, background/foreground, permission revoke, kill mid-write. | contabo | each case fired ≥ 20 times on staging with its outcome recorded |
+| Y4.1 | Observability: staging error and log signals joined to each finding (Sentry/Loki per W5), so a backend 500 links to the tap that caused it. | contabo, gcp-obs | ≥ 50% of server-side findings carry the server error |
+| Y4.2 | Model use: free models first; Claude (owner sign-in) when a free model is limited; cheaper Claude models for bulk triage, the top model only for planning and hard cases. | contabo | per-night token and model log in the digest |
+
+**G11 passes when** (owner may change any bar): 1) the campaign runs 7 nights unattended; 2) ≥ 100 distinct NepoLive
+bugs at E2 (3 of 3 clean replays) reported, with the owner's triage of a 30-bug sample showing ≥ 70% real;
+3) routes per slot ≥ 3× baseline; 4) 7 of the 10 known bugs re-detected; 5) no staging health stop caused by
+TestingAgent after the first week.
+
 ---
 
 ## The three loops (what "done" looks like)
