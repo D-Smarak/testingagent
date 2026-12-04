@@ -428,7 +428,7 @@ services:
   nepolive_messaging_beat:
     <<: *messaging
     container_name: nepolive_qa_messaging_beat
-    command: celery -A chat beat --loglevel=info --schedule /tmp/celerybeat-schedule
+    command: celery -A chat beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler  # creates the outbox PeriodicTask row the healthcheck reads
     tmpfs:
       - /tmp:size=64m,mode=1777
     depends_on: *messaging-deps
