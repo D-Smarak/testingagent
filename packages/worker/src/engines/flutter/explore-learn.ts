@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {normalizeRoute, normalizeTextForHash, type ExploreAction, type ExploreStepAction} from './explore-graph.ts';
+import {actionRole, normalizeRoute, normalizeTextForHash, type ExploreAction, type ExploreStepAction} from './explore-graph.ts';
 import {RewardLedger, type RewardObservation, type RewardRankLevel} from '../../../../contracts/src/reward.ts';
 import type {RewardSink} from './explore-driver.ts';
 
@@ -117,6 +117,24 @@ export function abstractActionKey(route: string, step: ExploreStepAction, action
   }
   if (step.kind === 'scroll' || step.kind === 'swipe') return `${r}|${step.kind}|${step.direction}`;
   return `${r}|${step.kind}`;
+}
+
+/** Columns × rows of the coarse screen grid the tiered key uses instead of label text. */
+export const TIERED_GRID = {cols: 4, rows: 8} as const;
+
+/**
+ * Key for the opt-in `learning: 'tiered'` mode: route × step kind × control kind × rule role × coarse screen cell, with
+ * no label text. Content labels (post titles, user names, tags) made every list item an unseen key carrying the
+ * optimistic prior, which pulled the plain learner into content graphs (P3 1204); here the n-th post card on a route
+ * is one key whatever it says. Non-control steps (scroll, back, relaunch...) keep the plain key.
+ */
+export function tieredActionKey(route: string, step: ExploreStepAction, action: Pick<ExploreAction, 'kind' | 'value' | 'center' | 'label'> | undefined, screen: {width: number; height: number}): string {
+  if (!(step.kind === 'tap' || step.kind === 'type' || step.kind === 'long-press' || step.kind === 'double-tap')) return abstractActionKey(route, step);
+  const [x, y] = action?.center ?? step.center;
+  const col = Math.min(TIERED_GRID.cols - 1, Math.max(0, Math.floor((x / Math.max(1, screen.width)) * TIERED_GRID.cols)));
+  const row = Math.min(TIERED_GRID.rows - 1, Math.max(0, Math.floor((y / Math.max(1, screen.height)) * TIERED_GRID.rows)));
+  const role = action ? actionRole(action, screen.height) : 'unknown';
+  return `${normalizeRoute(route)}|${step.kind}|${action?.kind ?? 'tap'}|${role}|c${col}r${row}`;
 }
 
 type Stat = {n: number; mean: number; last: number};
