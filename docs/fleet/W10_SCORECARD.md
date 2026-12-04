@@ -57,4 +57,9 @@ Bars were written here **before** any W10 data existed (plan, Appendix G); only 
   - **P0 PASS** (`20261204T222211Z-29e8`): `p0.parity` identical, 64 steps over 11 routes. The text-entry fix closes the 03 Dec parity defect.
   - **P1 FAIL, 23 checks passing and 1 failing** (`20261204T222537Z-7742`). `p1.error-screen` now flags 2 of 2 planted error screens after their trigger, with 0 on the clean build, so the 03 Dec defect is closed.
   - `p1.signin-blocked` regressed (PASS on 03 Dec): the new learner taps "Sign in" twice, so with no backend reachable the two auth buttons became confirmed dead controls and the run was `failed` instead of `blocked`. Fixed in PR #72 (`bce75b5`, `failsRun`). P1 reruns at `bce75b5` after the queue.
+  - **P8 BLOCKED, 25 checks passing and 2 blocked** (`20261204T223321Z-3f3c`):
+    - `p8.crash-real` now classifies the real crash as "Dart unhandled exception (Bad state)" and `p8.crash-clean` finds none, so the 03 Dec defect is closed.
+    - `p8.learning` (one pair): learning off gave 66 states and 18 routes, learning on gave 79 states and 17 routes.
+    - `p8.hang` is BLOCKED `no-system-anr`: it needs a fixture build that runs Dart on the Android main thread.
+    - `p8.nepolive` is BLOCKED `nepolive-lane-missing`. `contabo` set up M4.2 (the `qa-clone` forward on the Mac, PR #74) at 22:52Z, so P8 reruns after the queue.
 
