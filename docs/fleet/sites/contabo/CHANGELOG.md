@@ -133,3 +133,30 @@ Under D-35 (owner, 2026-12-04: "do whatever you can … without asking me"). Thi
   - Coordinator log: "Applied database migrations: 12, 13, 14, 15, 16, 17"; `/health` 200; restart count 0.
   - The local worker heartbeats again (11:37:45Z).
   - Staging after the change: 6 URLs, 180 requests, 0 non-2xx, medians 49–76 ms, p95 105–295 ms. That is within the baseline taken at 11:36Z (medians 55–72 ms, p95 187–375 ms).
+
+## 2026-12-04 — K3.1 / F3.1 — `qa-clone` brought up as `ta-svc`, tailnet TCP 9443, environment registered
+
+- **What:**
+  - Built and started the `nepolive-qa` Compose project (`targets/nepolive/qa-clone/up.sh`) as `ta-svc` in rootless Podman, from source SHAs server `2127acb8421a`, chat `1434c0522397`, messaging `8d1f6d17829a`, admin `4b3a8cf6eae3` and infra `7130ed18e1c9`.
+  - Added `unqualified-search-registries = ["docker.io"]` to `ta-svc`'s `~/.config/containers/registries.conf`, so the short base-image names in the NepoLive Dockerfiles resolve.
+  - Installed the `ta-svc` user unit `nepolive-qa-healthcheck.service`: Podman 4.9.3 creates no healthcheck timers for containers made through its API.
+  - Ran `tailscale serve --bg --tcp 9443 tcp://127.0.0.1:9443`: tailnet only, no Funnel.
+  - Added environment `qa-clone` (kind `qa`, class 0, `hostSite: contabo`, TLS pin `cb8d60f1…`) to `targets/nepolive/project.json`.
+- **Why:** K3.1 and F3.1. The clone is the Class 0 QA lane, so full QA no longer needs `staging-live`.
+- **Bring-up fixes to the recipe:** PR #52 (CMD-SHELL checks, `$(hostname)`), #53 (healthcheck driver), #54 (messaging beat on the DatabaseScheduler) and #55 (beat check timeout of 30 s, measured at 12.7 s).
+- **Blast radius:**
+  - Inside the `ta-svc` cgroup ceiling of 8 CPU and 20 GiB.
+  - Listeners on `127.0.0.1:9443` and `127.0.0.1:19825` only.
+  - App containers have no route out; `status.sh` checks this.
+  - Staging was not touched.
+- **Rollback:**
+  - `sudo -u ta-svc -H targets/nepolive/qa-clone/down.sh`
+  - `sudo tailscale serve --tcp=9443 off`
+  - `systemctl --user disable --now nepolive-qa-healthcheck.service`, as `ta-svc`
+- **Result:**
+  - `status.sh` reports `qa-clone: healthy`: every service ok, both ports on 127.0.0.1, TLS pin matches, no egress.
+  - From the Mac over the tailnet: same pin, `/nginx-health` 200.
+  - Staging baseline after: 6 URLs, 0 non-2xx.
+  - **Not yet done:**
+    - synthetic `qa-clone` accounts in OpenBao (the `accounts` block is empty);
+    - a `fixtures.restore` script.
