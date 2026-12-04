@@ -1,0 +1,478 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "w11-live-join-leave-counts",
+  "title": "user1 and user2 join then leave host1's live room: host1's audience count goes 0, 1, 2, 1, 0 and never off by one",
+  "feature": "live-reels-games",
+  "source": "w11-y3.1#live-counts",
+  "lanes": [
+    "staging-live"
+  ],
+  "requires": [
+    "staging-test-accounts",
+    "streaming-path",
+    "live-topic-fashion",
+    "host1-full-name-contains-host1",
+    "no-other-viewers-in-the-room"
+  ],
+  "roles": [
+    {
+      "id": "host1",
+      "platform": "android",
+      "account": "host1",
+      "device": "any"
+    },
+    {
+      "id": "user1",
+      "platform": "android",
+      "account": "user1",
+      "device": "any"
+    },
+    {
+      "id": "user2",
+      "platform": "android",
+      "account": "user2",
+      "device": "any"
+    }
+  ],
+  "steps": {
+    "host1": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/create-live-stream"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Start Live",
+          "route": "/create-live-stream"
+        },
+        "timeoutMs": 45000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Give your live a title"
+          },
+          "text": "TA W11 room"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Fashion"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Start Live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "End live"
+        },
+        "timeoutMs": 45000,
+        "id": "h-live"
+      },
+      {
+        "kind": "barrier",
+        "name": "room-open",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Online audience"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Online Audience("
+        },
+        "timeoutMs": 45000,
+        "id": "h-sheet"
+      },
+      {
+        "kind": "captureUi",
+        "name": "h-n0",
+        "pattern": "Online Audience\\((\\d+)\\)",
+        "timeoutMs": 10000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Online Audience(1)"
+        },
+        "timeoutMs": 45000,
+        "id": "h-sees-1"
+      },
+      {
+        "kind": "captureUi",
+        "name": "h-n1",
+        "pattern": "Online Audience\\((\\d+)\\)",
+        "timeoutMs": 10000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Online Audience(2)"
+        },
+        "timeoutMs": 45000,
+        "id": "h-sees-2"
+      },
+      {
+        "kind": "captureUi",
+        "name": "h-n2",
+        "pattern": "Online Audience\\((\\d+)\\)",
+        "timeoutMs": 10000
+      },
+      {
+        "kind": "barrier",
+        "name": "both-in",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "barrier",
+        "name": "u1-out",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Online Audience(1)"
+        },
+        "timeoutMs": 45000,
+        "id": "h-sees-1-again"
+      },
+      {
+        "kind": "captureUi",
+        "name": "h-n3",
+        "pattern": "Online Audience\\((\\d+)\\)",
+        "timeoutMs": 10000
+      },
+      {
+        "kind": "barrier",
+        "name": "u2-out",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Online Audience(0)"
+        },
+        "timeoutMs": 45000,
+        "id": "h-sees-0-again"
+      },
+      {
+        "kind": "captureUi",
+        "name": "h-n4",
+        "pattern": "Online Audience\\((\\d+)\\)",
+        "timeoutMs": 10000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "press",
+          "key": "Back"
+        },
+        "timeoutMs": 5000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "End live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "YES"
+          }
+        },
+        "timeoutMs": 9000
+      }
+    ],
+    "user1": [
+      {
+        "kind": "barrier",
+        "name": "room-open",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/live-streams-home"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Explore"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "host1"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Leave live"
+        },
+        "timeoutMs": 45000,
+        "id": "u1-joined"
+      },
+      {
+        "kind": "barrier",
+        "name": "both-in",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Leave live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Leave"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "barrier",
+        "name": "u1-out",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "barrier",
+        "name": "u2-out",
+        "timeoutMs": 90000
+      }
+    ],
+    "user2": [
+      {
+        "kind": "barrier",
+        "name": "room-open",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "user1",
+          "step": "u1-joined"
+        },
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/live-streams-home"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Explore"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "host1"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Leave live"
+        },
+        "timeoutMs": 45000,
+        "id": "u2-joined"
+      },
+      {
+        "kind": "barrier",
+        "name": "both-in",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "barrier",
+        "name": "u1-out",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Leave live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Leave"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "barrier",
+        "name": "u2-out",
+        "timeoutMs": 90000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [
+      {
+        "id": "h-sees-user1-join",
+        "after": {
+          "role": "user1",
+          "step": "u1-joined"
+        },
+        "observer": "host1",
+        "sees": {
+          "text": "Online Audience(1)"
+        },
+        "withinMs": 30000
+      },
+      {
+        "id": "h-sees-user2-join",
+        "after": {
+          "role": "user2",
+          "step": "u2-joined"
+        },
+        "observer": "host1",
+        "sees": {
+          "text": "Online Audience(2)"
+        },
+        "withinMs": 30000
+      }
+    ],
+    "backend": []
+  },
+  "checks": [
+    {
+      "kind": "conservation",
+      "id": "join-one",
+      "terms": [
+        {
+          "before": "h-n0",
+          "after": "h-n1",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": 1
+    },
+    {
+      "kind": "conservation",
+      "id": "join-two",
+      "terms": [
+        {
+          "before": "h-n1",
+          "after": "h-n2",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": 1
+    },
+    {
+      "kind": "conservation",
+      "id": "leave-one",
+      "terms": [
+        {
+          "before": "h-n2",
+          "after": "h-n3",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": -1
+    },
+    {
+      "kind": "conservation",
+      "id": "leave-two",
+      "terms": [
+        {
+          "before": "h-n3",
+          "after": "h-n4",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": -1
+    },
+    {
+      "kind": "nonNegative",
+      "id": "audience-never-negative",
+      "roles": [
+        "host1"
+      ],
+      "pattern": "Online Audience\\((-?\\d+)\\)",
+      "captures": [
+        "h-n4"
+      ]
+    }
+  ]
+}

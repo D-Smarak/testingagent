@@ -119,6 +119,40 @@
         "requireCanaryAccounts": false
       },
       "healthPath": "/nginx-health"
+    },
+    {
+      "name": "staging-live",
+      "kind": "staging",
+      "origin": "https://dev.nepolive.com",
+      "dataClass": 1,
+      "tls": {
+        "allowSelfSigned": false
+      },
+      "logs": {
+        "kind": "none"
+      },
+      "forbiddenExternalHosts": [],
+      "accounts": {
+        "user1": "bao:testingagent/targets/nepolive/staging-live/accounts/user1",
+        "user2": "bao:testingagent/targets/nepolive/staging-live/accounts/user2",
+        "host1": "bao:testingagent/targets/nepolive/staging-live/accounts/host1",
+        "host2": "bao:testingagent/targets/nepolive/staging-live/accounts/host2",
+        "seller1": "bao:testingagent/targets/nepolive/staging-live/accounts/seller1",
+        "seller2": "bao:testingagent/targets/nepolive/staging-live/accounts/seller2"
+      },
+      "safety": {
+        "allowMutatingHttp": false,
+        "allowFuzz": false,
+        "allowRace": false,
+        "allowLoad": false,
+        "allowFaultInjection": false,
+        "allowClearState": false,
+        "allowedRepairPolicies": [
+          "report"
+        ],
+        "maxRequestsPerMinute": 60,
+        "requireCanaryAccounts": false
+      }
     }
   ],
   "targets": [
@@ -761,6 +795,27 @@
             "brdCitation": "Owner Decision (PLAN.md \u00a72.6) \u2014 delayed sent echo must never downgrade delivered or clear read"
           }
         ]
+      }
+    },
+    {
+      "kind": "flutter",
+      "id": "nepolive-android-stg",
+      "environment": "staging-live",
+      "repo": "nepolive-flutter",
+      "sdkVersion": "3.41.8",
+      "androidPlatforms": [
+        "android-arm64"
+      ],
+      "flavors": {
+        "stg": {
+          "packageName": "com.nepolive.nepo_live.stg",
+          "entrypoint": "lib/main_stg.dart"
+        }
+      },
+      "explorer": {
+        "enabled": false,
+        "maxSteps": 20,
+        "maxMinutes": 5
       }
     }
   ],

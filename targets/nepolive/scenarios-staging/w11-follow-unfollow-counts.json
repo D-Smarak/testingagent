@@ -1,0 +1,834 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "w11-follow-unfollow-counts",
+  "title": "host1 follows then unfollows user1 from the live audience sheet: user1's own Followers count and host1's view of it move together, +1 then -1",
+  "feature": "live-reels-games",
+  "source": "w11-y3.1#follow",
+  "lanes": [
+    "staging-live"
+  ],
+  "requires": [
+    "staging-test-accounts",
+    "streaming-path",
+    "ta-w11-host1-not-following-user1",
+    "live-topic-fashion",
+    "host1-full-name-contains-host1",
+    "usernames-equal-account-names"
+  ],
+  "roles": [
+    {
+      "id": "host1",
+      "platform": "android",
+      "account": "host1",
+      "device": "any"
+    },
+    {
+      "id": "user1",
+      "platform": "android",
+      "account": "user1",
+      "device": "any"
+    }
+  ],
+  "steps": {
+    "host1": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/user-search-screen"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Search people"
+          },
+          "text": "{{secret:user1.username}}"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "@ta_w11_user1",
+          "route": "/user-search-screen"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "@ta_w11_user1"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Followers",
+          "route": "/profile*"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "captureUi",
+        "name": "h-sees-0",
+        "pattern": "(\\d[\\d,]*)\\s+Followers",
+        "timeoutMs": 10000,
+        "route": "/profile*"
+      },
+      {
+        "kind": "barrier",
+        "name": "counted-0",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/create-live-stream"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Start Live",
+          "route": "/create-live-stream"
+        },
+        "timeoutMs": 45000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Give your live a title"
+          },
+          "text": "TA W11 room"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Fashion"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Start Live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "End live"
+        },
+        "timeoutMs": 45000,
+        "id": "h-live-follow"
+      },
+      {
+        "kind": "barrier",
+        "name": "live-follow-open",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "user1",
+          "step": "u-joined-follow"
+        },
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Online audience"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Online Audience(1)"
+        },
+        "timeoutMs": 45000,
+        "id": "h-sees-viewer-follow"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Follow"
+          }
+        },
+        "timeoutMs": 9000,
+        "id": "h-follow"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Unfollow"
+        },
+        "timeoutMs": 30000,
+        "id": "h-label-follow"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "press",
+          "key": "Back"
+        },
+        "timeoutMs": 5000
+      },
+      {
+        "kind": "barrier",
+        "name": "user-left-follow",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "End live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "YES"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "barrier",
+        "name": "follow-done",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/user-search-screen"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Search people"
+          },
+          "text": "{{secret:user1.username}}"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "@ta_w11_user1",
+          "route": "/user-search-screen"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "@ta_w11_user1"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Followers",
+          "route": "/profile*"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "captureUi",
+        "name": "h-sees-1",
+        "pattern": "(\\d[\\d,]*)\\s+Followers",
+        "timeoutMs": 10000,
+        "route": "/profile*"
+      },
+      {
+        "kind": "barrier",
+        "name": "counted-1",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/create-live-stream"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Start Live",
+          "route": "/create-live-stream"
+        },
+        "timeoutMs": 45000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Give your live a title"
+          },
+          "text": "TA W11 room"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Fashion"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Start Live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "End live"
+        },
+        "timeoutMs": 45000,
+        "id": "h-live-unfollow"
+      },
+      {
+        "kind": "barrier",
+        "name": "live-unfollow-open",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "user1",
+          "step": "u-joined-unfollow"
+        },
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Online audience"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Online Audience(1)"
+        },
+        "timeoutMs": 45000,
+        "id": "h-sees-viewer-unfollow"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Unfollow"
+          }
+        },
+        "timeoutMs": 9000,
+        "id": "h-unfollow"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Follow"
+        },
+        "timeoutMs": 30000,
+        "id": "h-label-unfollow"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "press",
+          "key": "Back"
+        },
+        "timeoutMs": 5000
+      },
+      {
+        "kind": "barrier",
+        "name": "user-left-unfollow",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "End live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "YES"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "barrier",
+        "name": "unfollow-done",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/user-search-screen"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Search people"
+          },
+          "text": "{{secret:user1.username}}"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "@ta_w11_user1",
+          "route": "/user-search-screen"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "@ta_w11_user1"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Followers",
+          "route": "/profile*"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "captureUi",
+        "name": "h-sees-2",
+        "pattern": "(\\d[\\d,]*)\\s+Followers",
+        "timeoutMs": 10000,
+        "route": "/profile*"
+      },
+      {
+        "kind": "barrier",
+        "name": "counted-2",
+        "timeoutMs": 60000
+      }
+    ],
+    "user1": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Followers",
+          "route": "/self-profile"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "captureUi",
+        "name": "u-followers-0",
+        "pattern": "(\\d[\\d,]*)\\s+Followers",
+        "timeoutMs": 10000,
+        "route": "/self-profile"
+      },
+      {
+        "kind": "barrier",
+        "name": "counted-0",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "barrier",
+        "name": "live-follow-open",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/live-streams-home"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Explore"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "host1"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Leave live"
+        },
+        "timeoutMs": 45000,
+        "id": "u-joined-follow"
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "host1",
+          "step": "h-label-follow"
+        },
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Leave live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Leave"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "barrier",
+        "name": "user-left-follow",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "barrier",
+        "name": "follow-done",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Followers",
+          "route": "/self-profile"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "captureUi",
+        "name": "u-followers-1",
+        "pattern": "(\\d[\\d,]*)\\s+Followers",
+        "timeoutMs": 10000,
+        "route": "/self-profile"
+      },
+      {
+        "kind": "barrier",
+        "name": "counted-1",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "barrier",
+        "name": "live-unfollow-open",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/live-streams-home"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Explore"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "host1"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Leave live"
+        },
+        "timeoutMs": 45000,
+        "id": "u-joined-unfollow"
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "host1",
+          "step": "h-label-unfollow"
+        },
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Leave live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Leave"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "barrier",
+        "name": "user-left-unfollow",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "barrier",
+        "name": "unfollow-done",
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Followers",
+          "route": "/self-profile"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "captureUi",
+        "name": "u-followers-2",
+        "pattern": "(\\d[\\d,]*)\\s+Followers",
+        "timeoutMs": 10000,
+        "route": "/self-profile"
+      },
+      {
+        "kind": "barrier",
+        "name": "counted-2",
+        "timeoutMs": 60000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [],
+    "backend": []
+  },
+  "checks": [
+    {
+      "kind": "conservation",
+      "id": "u-gains-one",
+      "terms": [
+        {
+          "before": "u-followers-0",
+          "after": "u-followers-1",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": 1
+    },
+    {
+      "kind": "conservation",
+      "id": "h-sees-the-gain",
+      "terms": [
+        {
+          "before": "h-sees-0",
+          "after": "h-sees-1",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": 1
+    },
+    {
+      "kind": "conservation",
+      "id": "both-devices-agree-on-follow",
+      "terms": [
+        {
+          "before": "u-followers-0",
+          "after": "u-followers-1",
+          "coefficient": 1
+        },
+        {
+          "before": "h-sees-0",
+          "after": "h-sees-1",
+          "coefficient": -1
+        }
+      ],
+      "expectedSum": 0
+    },
+    {
+      "kind": "conservation",
+      "id": "u-loses-one",
+      "terms": [
+        {
+          "before": "u-followers-1",
+          "after": "u-followers-2",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": -1
+    },
+    {
+      "kind": "conservation",
+      "id": "h-sees-the-loss",
+      "terms": [
+        {
+          "before": "h-sees-1",
+          "after": "h-sees-2",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": -1
+    },
+    {
+      "kind": "conservation",
+      "id": "both-devices-agree-on-unfollow",
+      "terms": [
+        {
+          "before": "u-followers-1",
+          "after": "u-followers-2",
+          "coefficient": 1
+        },
+        {
+          "before": "h-sees-1",
+          "after": "h-sees-2",
+          "coefficient": -1
+        }
+      ],
+      "expectedSum": 0
+    },
+    {
+      "kind": "nonNegative",
+      "id": "followers-never-negative",
+      "pattern": "(-?\\d[\\d,]*)\\s+Followers",
+      "captures": [
+        "u-followers-2",
+        "h-sees-2"
+      ]
+    }
+  ]
+}

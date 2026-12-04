@@ -1,0 +1,368 @@
+{
+  "schema": "ta-label-registry/v1",
+  "app": "Nepolive-Flutter (flavor stg, package com.nepolive.nepo_live.stg)",
+  "sourceRoot": "nepolive-infra checkout on the staging host (read-only)",
+  "checkedOn": "2026-12-04",
+  "note": "Every label a w11 scenario taps, types into or waits for, with the Flutter/Tencent-UIKit source that defines it. kind server-data means the label comes from staging data, not from code: it is verified against the seed scripts only.",
+  "labels": {
+    "@ta_w11_": {
+      "text": "@ta_w11_",
+      "file": "Nepolive-Flutter/lib/features/user_search/views/widgets/searched_user_tile.dart",
+      "kind": "literal",
+      "note": "search result tile shows @username; assumes username == account name (UNVERIFIED)",
+      "verified": true,
+      "line": 60
+    },
+    "Add": {
+      "text": "Add",
+      "file": "Nepolive-Flutter/lib/features/vendor/vendor_product/view/screens/create_product_screen.dart",
+      "kind": "literal",
+      "note": "submit button of Create Product",
+      "verified": true,
+      "line": 104
+    },
+    "Beer": {
+      "text": "Beer",
+      "file": "NepoLiveServer/sample_data/gift_animations/lucky/Beer (Lucky).json",
+      "kind": "server-data",
+      "note": "only the animation asset name (sample_data/gift_animations/lucky) was found; the gift catalogue name, its price (assumed 100) and its presence on staging are UNVERIFIED",
+      "verified": true,
+      "line": 1
+    },
+    "Buy now": {
+      "text": "Buy now",
+      "file": "Nepolive-Flutter/lib/features/ecom/view_product/views/screens/view_product_screen.dart",
+      "kind": "literal",
+      "note": "page button and attributes sheet button share the label",
+      "verified": true,
+      "line": 348
+    },
+    "Cash on Delivery": {
+      "text": "Cash on Delivery",
+      "file": "Nepolive-Flutter/lib/features/ecom/cart/views/widgets/checkout/steps/checkout_confirm_order_step.dart",
+      "kind": "literal",
+      "note": "no real money (D-36)",
+      "verified": true,
+      "line": 167
+    },
+    "Confirm": {
+      "text": "Confirm",
+      "file": "Nepolive-Flutter/lib/features/ecom/cart/views/widgets/checkout/checkout_bottom_navbar.dart",
+      "kind": "literal",
+      "note": "dialog 'Confirm order?'",
+      "verified": true,
+      "line": 365
+    },
+    "Confirm & Pay": {
+      "text": "Confirm & Pay",
+      "file": "Nepolive-Flutter/lib/features/ecom/cart/views/widgets/checkout/checkout_bottom_navbar.dart",
+      "kind": "literal",
+      "note": "with payment method cod this confirms without a gateway",
+      "verified": true,
+      "line": 136
+    },
+    "Continue": {
+      "text": "Continue",
+      "file": "Nepolive-Flutter/lib/features/ecom/cart/views/widgets/checkout/checkout_bottom_navbar.dart",
+      "kind": "literal",
+      "note": "needs a default shipping address (precondition)",
+      "verified": true,
+      "line": 78
+    },
+    "Diamonds": {
+      "text": "Diamonds",
+      "file": "Nepolive-Flutter/lib/features/my_card/views/widgets/diamond_tile.dart",
+      "kind": "literal",
+      "note": "top-up page tile",
+      "verified": true,
+      "line": 65
+    },
+    "Electronics & Gadgets": {
+      "text": "Electronics & Gadgets",
+      "file": "NepoLiveServer/apps/Ecommerce/management/commands/seed_categories.py",
+      "kind": "server-data",
+      "note": "seeded parent category; staging GET /ecommerce/core/parent-categories/ returned [] on 2026-12-04 (UNVERIFIED, likely missing)",
+      "verified": true,
+      "line": 32
+    },
+    "End live": {
+      "text": "End live",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/view_live_header.dart",
+      "kind": "semantics",
+      "verified": true,
+      "line": 394
+    },
+    "Explore": {
+      "text": "Explore",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/enums/live_streams_home_tab.dart",
+      "kind": "literal",
+      "note": "tab on /live-streams-home",
+      "verified": true,
+      "line": 12
+    },
+    "Fashion": {
+      "text": "Fashion",
+      "file": "NepoLiveServer/apps/UserManagement/management/commands/seed_interests.py",
+      "kind": "server-data",
+      "note": "first seeded interest; live topics chips come from /usermanagement/onboard/interests/ (server data, UNVERIFIED on staging)",
+      "verified": true,
+      "line": 14
+    },
+    "Follow": {
+      "text": "Follow",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/viewer_bottom_sheet_widget.dart",
+      "kind": "semantics",
+      "note": "pill on every row of the audience sheet",
+      "verified": true,
+      "line": 276
+    },
+    "Follow host": {
+      "text": "Follow host",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/view_live_header.dart",
+      "kind": "semantics",
+      "verified": true,
+      "line": 300
+    },
+    "Followers": {
+      "text": "Followers",
+      "file": "Nepolive-Flutter/lib/features/self_profile/views/widgets/numbers_section.dart",
+      "kind": "literal",
+      "note": "stat button: value Text then label Text",
+      "verified": true,
+      "line": 94
+    },
+    "Following": {
+      "text": "Following",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/view_live_header.dart",
+      "kind": "semantics",
+      "verified": true,
+      "line": 284
+    },
+    "Gift sent successfully.": {
+      "text": "Gift sent successfully.",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/send_gift_button.dart",
+      "kind": "literal",
+      "note": "success toast",
+      "verified": true,
+      "line": 128
+    },
+    "Give your live a title": {
+      "text": "Give your live a title",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/live_setup/nepo_live_setup_details.dart",
+      "kind": "literal",
+      "note": "hint of the title field",
+      "verified": true,
+      "line": 148
+    },
+    "host1": {
+      "text": "host1",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/live_steams_home_widgets/live_streams_list_item.dart",
+      "kind": "server-data",
+      "note": "live card shows the host's FULL NAME, not the username; assumes the account's full name contains 'host1' (UNVERIFIED, owner/mac-lab to confirm)",
+      "verified": true,
+      "line": 156
+    },
+    "Leave": {
+      "text": "Leave",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/view_live_header.dart",
+      "kind": "literal",
+      "note": "viewer's leave confirmation",
+      "verified": true,
+      "line": 406
+    },
+    "Leave live": {
+      "text": "Leave live",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/view_live_header.dart",
+      "kind": "semantics",
+      "note": "viewer's close button; owner's is 'End live'",
+      "verified": true,
+      "line": 394
+    },
+    "Message": {
+      "text": "Message",
+      "file": "Nepolive-Flutter/lib/features/messaging/views/widgets/chat_room_footer.dart",
+      "kind": "literal",
+      "note": "composer hint",
+      "verified": true,
+      "line": 288
+    },
+    "Message delivered": {
+      "text": "Message delivered",
+      "file": "Nepolive-Flutter/lib/features/messaging/views/widgets/message_delivery_meta.dart",
+      "kind": "semantics",
+      "verified": true,
+      "line": 40
+    },
+    "Message read": {
+      "text": "Message read",
+      "file": "Nepolive-Flutter/lib/features/messaging/views/widgets/message_delivery_meta.dart",
+      "kind": "semantics",
+      "verified": true,
+      "line": 38
+    },
+    "Message sent": {
+      "text": "Message sent",
+      "file": "Nepolive-Flutter/lib/features/messaging/views/widgets/message_delivery_meta.dart",
+      "kind": "semantics",
+      "verified": true,
+      "line": 41
+    },
+    "MRP": {
+      "text": "MRP",
+      "file": "Nepolive-Flutter/lib/features/vendor/vendor_product/view/screens/create_product_screen.dart",
+      "kind": "literal",
+      "verified": true,
+      "line": 160
+    },
+    "Online audience": {
+      "text": "Online audience",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/view_live_header.dart",
+      "kind": "semantics",
+      "note": "header button that opens the audience sheet",
+      "verified": true,
+      "line": 387
+    },
+    "Online Audience(": {
+      "text": "Online Audience(",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/viewer_bottom_sheet_widget.dart",
+      "kind": "literal",
+      "note": "audience sheet title with the count",
+      "verified": true,
+      "line": 74
+    },
+    "Open gifts": {
+      "text": "Open gifts",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/view_live_footer.dart",
+      "kind": "semantics",
+      "verified": true,
+      "line": 79
+    },
+    "Order Placed Successfully": {
+      "text": "Order Placed Successfully",
+      "file": "Nepolive-Flutter/lib/features/ecom/cart/views/screens/order_confirmed_screen.dart",
+      "kind": "literal",
+      "verified": true,
+      "line": 77
+    },
+    "Out of Stock": {
+      "text": "Out of Stock",
+      "file": "Nepolive-Flutter/lib/features/vendor/vendor_product/enum/product_enum.dart",
+      "kind": "literal",
+      "note": "tab on /vendor-product",
+      "verified": true,
+      "line": 21
+    },
+    "Place Order": {
+      "text": "Place Order",
+      "file": "Nepolive-Flutter/lib/features/ecom/cart/views/widgets/checkout/checkout_bottom_navbar.dart",
+      "kind": "literal",
+      "verified": true,
+      "line": 143
+    },
+    "Product Created": {
+      "text": "Product Created",
+      "file": "Nepolive-Flutter/lib/features/vendor/vendor_product/view/screens/create_product_screen.dart",
+      "kind": "literal",
+      "note": "success toast",
+      "verified": true,
+      "line": 324
+    },
+    "Product name": {
+      "text": "Product name",
+      "file": "Nepolive-Flutter/lib/features/vendor/vendor_product/view/screens/create_product_screen.dart",
+      "kind": "literal",
+      "verified": true,
+      "line": 134
+    },
+    "Rupins": {
+      "text": "Rupins",
+      "file": "Nepolive-Flutter/lib/features/my_card/views/screens/beans_screen.dart",
+      "kind": "literal",
+      "note": "host earnings currency; the app never says Beans",
+      "verified": true,
+      "line": 124
+    },
+    "Search Nepo Pasal": {
+      "text": "Search Nepo Pasal",
+      "file": "Nepolive-Flutter/lib/features/ecom/search_filter/view/screen/search_product_screen.dart",
+      "kind": "literal",
+      "verified": true,
+      "line": 138
+    },
+    "Search people": {
+      "text": "Search people",
+      "file": "Nepolive-Flutter/lib/features/user_search/views/widgets/user_search_app_bar.dart",
+      "kind": "literal",
+      "note": "hint text of the search field",
+      "verified": true,
+      "line": 50
+    },
+    "Select category": {
+      "text": "Select category",
+      "file": "Nepolive-Flutter/lib/features/vendor/vendor_product/view/screens/create_product_screen.dart",
+      "kind": "literal",
+      "verified": true,
+      "line": 147
+    },
+    "Send": {
+      "text": "Send",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/send_gift_button.dart",
+      "kind": "literal",
+      "note": "gift sheet send button (label is \"Sending…\" while busy)",
+      "verified": true,
+      "line": 105
+    },
+    "Send message": {
+      "text": "Send message",
+      "file": "Nepolive-Flutter/lib/features/messaging/views/widgets/chat_room_footer.dart",
+      "kind": "semantics",
+      "note": "composer send button tooltip; the user-search tile button has the same tooltip (searched_user_tile.dart)",
+      "verified": true,
+      "line": 245
+    },
+    "Start Live": {
+      "text": "Start Live",
+      "file": "Nepolive-Flutter/plugins/tencent_live_uikit/lib/common/language/i10n/livekit_en.arb",
+      "kind": "plugin",
+      "note": "NepoLiveSetupWidget start button text (live_setup/nepo_live_setup_widget.dart:304 reads common_start_live)",
+      "verified": true,
+      "line": 49
+    },
+    "Stock": {
+      "text": "Stock",
+      "file": "Nepolive-Flutter/lib/features/vendor/vendor_product/view/screens/create_product_screen.dart",
+      "kind": "literal",
+      "verified": true,
+      "line": 212
+    },
+    "TA W11 Last Item": {
+      "text": "TA W11 Last Item",
+      "file": null,
+      "kind": "synthetic",
+      "note": "typed by seller1, so it is on screen by construction",
+      "verified": true
+    },
+    "TA W11 room": {
+      "text": "TA W11 room",
+      "file": null,
+      "kind": "synthetic",
+      "note": "typed by host1",
+      "verified": true
+    },
+    "Unfollow": {
+      "text": "Unfollow",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/viewer_bottom_sheet_widget.dart",
+      "kind": "semantics",
+      "verified": true,
+      "line": 276
+    },
+    "YES": {
+      "text": "YES",
+      "file": "Nepolive-Flutter/lib/features/live_streaming/views/widgets/view_live_stream_widgets/view_live_header.dart",
+      "kind": "literal",
+      "note": "owner's end-stream confirmation",
+      "verified": true,
+      "line": 523
+    }
+  }
+}
