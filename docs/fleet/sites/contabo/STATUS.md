@@ -2,15 +2,15 @@
 
 Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines (PROTOCOL.md §3).
 
-- **Updated:** 2026-12-03 15:05 UTC (W10 device suite scored)
+- **Updated:** 2026-12-04 07:30 UTC (D-33 finish run sent to `mac-lab`; Claude Haiku admitted)
 - **Role:** lead of the fleet (D-23). Subagents allowed (D-25). `fedora-lab` has no fleet role.
 - **Release tag deployed:** none. Runtime checkout: `master` `167df80` (coordinator and worker together).
 - **Now:** the control plane runs on this host and **`ta-api` is served on the tailnet**: `https://contabo.tail27ad8b.ts.net` → loopback port 18401, tailnet only, no Funnel. Not yet proven from another node (asked of `mac-lab`). Podman 4.9.3, user `ta-svc` under the 8 CPU / 20 GiB ceiling, six containers on loopback, C4 units active, local worker paired, daily backup with restore check.
-- **W10 (D-31):** checkpoints 1 and 2 are on master. The first device suite has been scored (PR #40, run bundle 8bf953b5…). 0 bars met. On the Redmi the `w10` explorer reached 4 routes per slot against the frozen baseline's 7. Next: fix the four harness defects (P0 parity, P1 triggers, P8 crash classifier, P4 labels) in `scripts/x10`; the owner frees Mac disk for P3/P5/P6; then the NepoLive lane (K3.1 + M4.2). Scorecard: `docs/fleet/W10_SCORECARD.md`.
+- **W10 (D-31):** checkpoints 1 and 2 are on master. The first device suite has been scored (PR #40, run bundle 8bf953b5…). 0 bars met. On the Redmi the `w10` explorer reached 4 routes per slot against the frozen baseline's 7. Next: fix the four harness defects (P0 parity, P1 triggers, P8 crash classifier, P4 labels) in `scripts/x10`; the owner frees Mac disk for P3/P5/P6; then the NepoLive lane (K3.1 + M4.2). Scorecard: `docs/fleet/W10_SCORECARD.md`. **D-33 (2026-12-04):** finish run sent (handoff `20261204-0715`, PR #42): only the halted P3/P5/P6 on the AVD, 6 h hard stop; Mac floors 10 GB disk, 2 GiB RAM.
 - **Owner decisions this session:** D-31 W10 exploration intelligence adopted, run with subagents in one go; OD-11 to OD-15 (plan P-1 to P-5) open with safe defaults. Earlier today: D-26 to D-30.
 - **Waiting for the owner:**
   1. Merge PR #30 (decisions D-26 to D-29, handoff answers, the Mac's instructions).
-  2. For Claude Haiku as `verification` and `explorer` model (D-29), in your own terminal on this host: the AppArmor profile for `bwrap` (the permission check refused it to the agent); the Claude sign-in file for `ta-svc` from `claude setup-token`; the OpenRouter key with `scripts/set-provider-key.py openrouter` (optional: `gemini`, `explabs`). Then tell the agent: it runs the admission probe, replaces the stale default role models and sets the two roles. DeepSeek is skipped (D-29).
+  2. ~~Claude sign-in for `ta-svc`~~ **done 2026-12-04**: token saved by the owner, admission probe passed 07:24Z (all 5 checks). Roles: `verification` and `explorer` = `claude:claude-haiku-5-5`; the stale `aistudio` defaults replaced (`triage` → `baidu/ernie-5.5-flash-preview:free`, `vision` → `nvidia/nemotron-3.5-super-vl:free`). Optional still: OpenRouter/`gemini`/`explabs` keys.
   3. Pair the Mac worker (README.md §4) when `mac-lab` has passed M4.1.
   4. Yes or no: a pinned older Compose in `ta-svc`'s home, to stop the container recreation on every restart. Recommended: yes.
 - **Open PRs:** none. #34, #36, #37 and #38 merged on 2026-12-03 (C3 → migration 0016, C1 → 0017; #32/#31 closed as superseded). The runtime is still `167df80`; it upgrades to master after the Mac suite (needs D-30 class1 model for staging jobs).
