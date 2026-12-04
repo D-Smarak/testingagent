@@ -1,7 +1,7 @@
 // W10 X8.1 — is the fixture backend reachable from the phone for one explore slot?
 //
 // Why: P2 run 20261203T114340Z-c88a lost the phone → backend path (`adb reverse tcp:18490`) in the middle of a
-// slot (m9-baseline seed 3, ~12:52: /home, /home/notifications and /discover turned into "Retry" panels). Every later
+// slot (m9-baseline seed 3, ~12:52: the home feed, notifications and discover routes turned into "Retry" panels). Every later
 // slot, whatever its arm, typed the credentials, tapped "Sign in" and stayed on /sign-in: the request never reached
 // the backend, the app's error text is not a control so the state hash did not change, and the bootstrap recorded
 // `bootstrapSucceeded=false`. Those 8 slots then counted as 4-route results in the arm medians (2 m9-baseline,
