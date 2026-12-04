@@ -115,3 +115,21 @@ The owner installed the three provider keys and the sandbox profile ("all keys a
   - OpenRouter: 10 free models in the catalog; 7 pass the live probe (1 of 3 with an image). Golden suite: `particle-ai/particle-1` 10 of 10, `baidu/ernie-5.5-flash-preview` 9 of 10; four others did not complete.
   - Google AI Studio: enabled, free-tier attestation passed (a paid-only model is refused with 429). ExpLabs: enabled with the three model IDs recorded in `docs/RADAR.md`.
   - Roles saved: `explorer` → `claude:claude-haiku-5-5` (falls back to the gateway until the probe passes); `verification` stays on a free model until then.
+
+## 2026-12-04 — runtime to `master` `880e891` (W10 coordinator), fixture project registered
+
+Under D-35 (owner, 2026-12-04: "do whatever you can … without asking me"). This upgrade had been waiting on the owner since 2026-12-03.
+
+- **What:**
+  1. Staging baseline before the change, at 11:36Z.
+  2. `bin/testingagent backup --restore-check`, 11:36Z: snapshot, integrity and restore `true`; off-site `false`, as before.
+  3. The runtime checkout fast-forwarded from `167df80` to `880e891`. The two local edits from the bootstrap (`compose.yaml`, `tools.lock.json`) are untouched, and there is no dependency change.
+  4. `scripts/linux-service.sh restart` as `ta-svc`.
+  5. `bin/testingagent project add --file targets/ta-bench-mobile/project.json`.
+- **Why:** the coordinator gets the W10 routes, C3 lanes and data classes (migration 0016) and C1 developer tokens (0017). This unblocks cross-worker scenarios, iOS roles, and W10 data on the dashboard.
+- **Blast radius:** `ta-svc` only. The six TestingAgent containers were recreated (known Podman 4.9.3 defect), and their volumes were kept.
+- **Rollback:** `git checkout 167df80` in the runtime checkout, then restore the 11:36Z snapshot. Migrations 0012–0017 are additive.
+- **Result:**
+  - Coordinator log: "Applied database migrations: 12, 13, 14, 15, 16, 17"; `/health` 200; restart count 0.
+  - The local worker heartbeats again (11:37:45Z).
+  - Staging after the change: 6 URLs, 180 requests, 0 non-2xx, medians 49–76 ms, p95 105–295 ms. That is within the baseline taken at 11:36Z (medians 55–72 ms, p95 187–375 ms).
