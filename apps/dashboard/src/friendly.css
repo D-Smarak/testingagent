@@ -133,3 +133,68 @@
   .fr-report { border: 0; padding: 0; }
   .fr-hero, .fr-shotgrid .fr-thumb { break-inside: avoid; }
 }
+
+/* ---- polish pass: compact cards, filter sheet, quiet connection, display sheet, legacy views ---- */
+.fr-card-compact { display: grid; grid-template-columns: 112px 1fr; align-items: stretch; position: relative; }
+.fr-card-compact .fr-card-thumb { aspect-ratio: auto; max-height: none; height: 100%; min-height: 148px; border-radius: 0; }
+.fr-card-compact .fr-card-body { padding: 14px 16px; gap: 6px; min-width: 0; }
+.fr-card-compact .fr-card-title { font-size: 18px; }
+.fr-card-compact .fr-card-title a::after { content: ""; position: absolute; inset: 0; }
+.fr-card-compact .fr-thumb-btn { position: relative; z-index: 1; }
+.fr-steps-card { font-size: 15px; color: var(--ink-secondary); }
+.fr-steps-card li { margin: 2px 0; }
+.fr-card-compact .fr-facts { font-size: 13px; position: relative; z-index: 1; }
+.fr-grid { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; }
+@media (max-width: 720px) { .fr-grid { grid-template-columns: 1fr; } }
+@media (min-width: 900px) { .fr-card-compact { grid-template-columns: 180px 1fr; } .fr-card-compact .fr-card-thumb { min-height: 180px; } }
+
+.fr-filterbar { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; }
+.fr-filtercount { margin-left: auto; }
+.fr-link { background: none; border: 0; color: var(--accent); font: inherit; font-size: 16px; min-height: 44px; padding: 0 6px; cursor: pointer; font-weight: 600; }
+.fr-field { display: flex; flex-direction: column; gap: 6px; font-size: 15px; font-weight: 600; color: var(--ink-secondary); margin-bottom: 14px; }
+.fr-field .fr-input { font-weight: 400; color: var(--ink); }
+
+.fr-seg { overflow: visible; gap: 2px; padding: 3px; }
+.fr-seg button { flex: 1 1 0; min-width: 0; padding: 0 4px; font-size: 15px; white-space: nowrap; }
+@media (max-width: 480px) { .fr-seg .fr-count { display: none; } }
+
+.fr-sheet-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 90; display: flex; align-items: flex-end; justify-content: center; }
+.fr-sheet { background: var(--bg-elev); width: 100%; max-width: 520px; border-radius: 20px 20px 0 0; padding: 8px 20px calc(20px + env(safe-area-inset-bottom)); box-shadow: var(--shadow-lg); max-height: 85vh; overflow: auto; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif; color: var(--ink); }
+.fr-sheet-grab { width: 40px; height: 5px; border-radius: 3px; background: var(--border-strong); margin: 4px auto 8px; }
+.fr-sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.fr-sheet-head h2 { font-size: 22px; margin: 0; }
+@media (min-width: 721px) { .fr-sheet-backdrop { align-items: center; } .fr-sheet { border-radius: 20px; } .fr-sheet-grab { display: none; } }
+.fr-switchrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid var(--border); min-height: 56px; cursor: pointer; }
+.fr-switchrow small { display: block; color: var(--ink-secondary); font-size: 14px; margin-top: 2px; }
+.fr-switchrow input[role=switch] { appearance: none; flex: 0 0 auto; width: 52px; height: 32px; border-radius: 16px; background: var(--border-strong); position: relative; cursor: pointer; transition: background .15s; }
+.fr-switchrow input[role=switch]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 28px; height: 28px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .15s; }
+.fr-switchrow input[role=switch]:checked { background: var(--ok); }
+.fr-switchrow input[role=switch]:checked::after { transform: translateX(20px); }
+.fr-switchrow input[role=switch]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.fr-gear { min-width: 44px; min-height: 44px; }
+.conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; margin-left: 4px; opacity: .8; }
+
+.fr-techbar { margin: 18px 0 0; padding: 14px 16px; background: var(--bg-subtle); border-radius: 14px; font-size: 15px; }
+.fr-techbar-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.fr-techbar-field { flex: 1 1 240px; margin: 0; }
+
+.fr-legacy { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif; font-size: 16px; line-height: 1.5; }
+.fr-legacy h1 { font-size: clamp(24px, 4vw, 30px) !important; letter-spacing: -0.02em; font-weight: 700; }
+.fr-legacy .btn, .fr-legacy select, .fr-legacy input:not([type=checkbox]):not([type=radio]), .fr-legacy .filter-chip { min-height: 44px; font-size: 16px; border-radius: 12px; }
+.fr-legacy .btn-xs, .fr-legacy .btn-sm { padding-left: 14px; padding-right: 14px; }
+.fr-legacy .card { border-radius: 16px; }
+.fr-legacy .data-table th { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-secondary); }
+.fr-legacy .data-table td { padding-top: 14px; padding-bottom: 14px; }
+.fr-legacy :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 720px) {
+  .fr-legacy .card { overflow-x: visible !important; }
+  .fr-legacy table.data-table, .fr-legacy table.data-table tbody, .fr-legacy table.data-table tr, .fr-legacy table.data-table td { display: block; width: 100%; }
+  .fr-legacy table.data-table thead { position: absolute; left: -9999px; }
+  .fr-legacy table.data-table tr { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .fr-legacy table.data-table td { padding: 3px 0 !important; max-width: none !important; border: 0 !important; }
+  .fr-legacy table.data-table td[data-label]::before { content: attr(data-label) ": "; color: var(--ink-secondary); font-size: 13px; font-weight: 600; }
+  .fr-legacy table.data-table td:first-child::before { display: none; }
+  .fr-legacy table.data-table td:first-child { font-weight: 600; font-size: 17px; }
+  .fr-legacy .filter-chip { flex: 1 1 calc(50% - 8px); min-width: 0; }
+  .fr-legacy .filter-chip select { min-width: 0; max-width: 100%; }
+}

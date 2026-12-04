@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {api, humanEngine, v2Projects} from './api.ts';
-import {parseHash, routeHash, type Route} from './plain.ts';
+import {connectionState, parseHash, routeHash, type Route} from './plain.ts';
+import {Sheet, useTechMode} from './friendly.tsx';
 import {Bugs, BugDetail} from './views/Bugs.tsx';
 import {RunStory} from './views/RunStory.tsx';
 import {Gallery} from './views/Gallery.tsx';
@@ -18,14 +19,12 @@ import {
   IconHome,
   IconLayers,
   IconMenu,
-  IconMoon,
   IconPhone,
   IconPlug,
   IconSearch,
   IconShield,
   IconSliders,
   IconSparkles,
-  IconSun,
   IconTerminal,
 } from './icons.tsx';
 import {Overview} from './views/Overview.tsx';
@@ -177,6 +176,19 @@ export function App() {
   }, [refresh]);
 
   const live = useLiveEvents(Boolean(data), refresh);
+  // Connection: quiet green dot when fine; a notice only if the link has been down for over 10 s.
+  const [downSince, setDownSince] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (live.connected) { setDownSince(null); return; }
+    setDownSince(d => d ?? Date.now());
+    const t = setInterval(() => setNow(Date.now()), 2000);
+    return () => clearInterval(t);
+  }, [live.connected]);
+  const conn = connectionState(live.connected, downSince, now);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const [techOn, setTechOn] = useTechMode();
+  const mainRef = React.useRef<HTMLElement>(null);
 
   // Pick default v2 project once overview arrives
   const projects = useMemo(() => v2Projects(data?.projects ?? []), [data?.projects]);
@@ -224,6 +236,21 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Older table views: copy each header into its cells so rows can stack as labelled cards on phones (CSS only shows them there).
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const label = () => el.querySelectorAll('table').forEach(t => {
+      const heads = [...t.querySelectorAll('thead th')].map(h => (h.textContent ?? '').trim());
+      if (!heads.length) return;
+      t.querySelectorAll('tbody tr').forEach(r => [...r.children].forEach((c, i) => { if (heads[i] && c.getAttribute('data-label') !== heads[i]) c.setAttribute('data-label', heads[i]); }));
+    });
+    label();
+    const mo = new MutationObserver(label);
+    mo.observe(el, {childList: true, subtree: true});
+    return () => mo.disconnect();
+  }, [tab, Boolean(data)]);
 
   async function action(fn: () => Promise<any>, opts?: {rethrow?: boolean}) {
     setBusy(true);
@@ -483,13 +510,8 @@ export function App() {
               <IconMenu size={18} />
             </button>
 
-            <div
-              className={`live-pill ${live.connected ? 'on' : 'off'}`}
-              title={live.lastEventAt ? 'Last event ' + new Date(live.lastEventAt).toLocaleTimeString() : 'Live event stream'}
-            >
-              <span className="live-dot" />
-              <span>{live.connected ? 'Live' : 'Reconnecting'}</span>
-            </div>
+            {conn === 'ok' && <span className="conn-dot" role="img" aria-label="Live updates on" title="Live updates on" />}
+            {conn === 'down' && <div className="live-pill off" role="status"><span className="live-dot" /><span>Connection lost, retrying</span></div>}
           </div>
 
           <div className="topbar-right">
@@ -498,19 +520,13 @@ export function App() {
               <span>Jump</span>
               <span className="kbd-hint">⌘K</span>
             </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon"
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
-              onClick={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
-            >
-              {theme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
+            <button type="button" className="btn btn-ghost btn-icon fr-gear" aria-label="Display settings" title="Display settings" onClick={() => setDisplayOpen(true)}>
+              <IconSliders size={18} />
             </button>
           </div>
         </header>
 
-        <main className="content-area">
+        <main className={`content-area ${(detailRoute || tab === 'Bugs' || tab === 'Gallery') ? '' : 'fr-legacy'}`} ref={mainRef}>
           {error && (
             <div className="alert alert-error" role="alert" style={{marginBottom: 14}}>
               <div style={{flex: 1}}>{error}</div>
@@ -675,6 +691,13 @@ export function App() {
           openReplay={openReplay}
         />
       )}
+
+      <Sheet open={displayOpen} title="Display" onClose={() => setDisplayOpen(false)}>
+        <label className="fr-switchrow"><span><b>Technical details</b><small>Show severity, evidence levels, signatures and run tools for QA engineers.</small></span>
+          <input type="checkbox" role="switch" checked={techOn} onChange={e => setTechOn(e.target.checked)} /></label>
+        <label className="fr-switchrow"><span><b>Dark theme</b><small>Easier on the eyes at night.</small></span>
+          <input type="checkbox" role="switch" checked={theme === 'dark'} onChange={e => setTheme(e.target.checked ? 'dark' : 'light')} /></label>
+      </Sheet>
 
       {/* Quick Jump Command Palette (Cmd+K) */}
       <Modal

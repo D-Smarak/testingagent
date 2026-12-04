@@ -1,5 +1,38 @@
 import React, {useEffect, useRef, useState} from 'react';
 
+const TECH_EVENT = 'ta-tech-change';
+const readTech = () => { try { return localStorage.getItem('ta_tech') === '1'; } catch { return false; } };
+/** "Technical details" preference shared by every view; flipping it anywhere updates every open view. */
+export function useTechMode(): [boolean, (v: boolean) => void] {
+  const [on, setOn] = useState(readTech);
+  useEffect(() => {
+    const h = () => setOn(readTech());
+    window.addEventListener(TECH_EVENT, h);
+    return () => window.removeEventListener(TECH_EVENT, h);
+  }, []);
+  return [on, v => { try { localStorage.setItem('ta_tech', v ? '1' : '0'); } catch { /* ignore */ } setOn(v); window.dispatchEvent(new Event(TECH_EVENT)); }];
+}
+
+/** Bottom sheet on phones, centred card on desktop. Close with the button, backdrop or Escape. */
+export function Sheet({open, title, onClose, children}: {open: boolean; title: string; onClose: () => void; children: React.ReactNode}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div className="fr-sheet-backdrop" onClick={onClose}>
+      <div className="fr-sheet" role="dialog" aria-modal="true" aria-label={title} onClick={e => e.stopPropagation()}>
+        <div className="fr-sheet-grab" aria-hidden />
+        <div className="fr-sheet-head"><h2>{title}</h2><button type="button" className="fr-btn fr-btn-primary" onClick={onClose}>Done</button></div>
+        <div className="fr-sheet-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 /** Small shared pieces for the friendly views: back link, lazy image, lightbox with arrows, empty state, technical toggle. */
 
 export function BackBar({label = 'Back', title, right}: {label?: string; title?: string; right?: React.ReactNode}) {
@@ -70,10 +103,10 @@ export function Empty({title, body, action}: {title: string; body: string; actio
 
 /** Progressive disclosure: technical detail is one tap away and remembered. */
 export function TechToggle({children, label = 'Technical details'}: {children: React.ReactNode; label?: string}) {
-  const [open, setOpen] = useState(() => { try { return localStorage.getItem('ta_tech') === '1'; } catch { return false; } });
+  const [open, setOpen] = useTechMode();
   return (
     <section className="fr-tech">
-      <button type="button" className="fr-tech-toggle" aria-expanded={open} onClick={() => { setOpen(!open); try { localStorage.setItem('ta_tech', open ? '0' : '1'); } catch { /* ignore */ } }}>
+      <button type="button" className="fr-tech-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span aria-hidden>{open ? '▾' : '▸'}</span> {label}
       </button>
       {open && <div className="fr-tech-body">{children}</div>}

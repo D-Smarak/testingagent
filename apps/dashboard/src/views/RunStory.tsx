@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {api, fmtDuration, humanEngine} from '../api.ts';
-import {BackBar, Empty, GalleryLightbox, LazyImg, TechToggle, when} from '../friendly.tsx';
+import {BackBar, Empty, GalleryLightbox, LazyImg, TechToggle, useTechMode, when} from '../friendly.tsx';
 import {buildRunMap, plainTitle, routeCoverage, screenName, type RunMap} from '../plain.ts';
 import {describeSession} from './Sessions.tsx';
 
@@ -69,6 +69,7 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
   const [cmp, setCmp] = useState('');
   const [cmpReplay, setCmpReplay] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [tech] = useTechMode();
 
   const load = () => api('/jobs/' + id).then(setJob).catch(e => setErr(e.message));
   useEffect(() => { setJob(null); setReplay(null); setErr(''); void load(); api(`/jobs/${id}/replay`).then(setReplay).catch(() => setReplay({}));
@@ -114,6 +115,22 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
         <button type="button" className="fr-btn" onClick={onLaunch}>Start a different test</button>
       </div>
 
+      {tech && (
+        <section className="fr-techbar" aria-label="Technical run tools">
+          <div className="fr-techbar-row">
+            <label className="fr-field fr-techbar-field">Compare with
+              <select className="fr-input" aria-label="Compare with" value={cmp} onChange={e => setCmp(e.target.value)}>
+                <option value="">Choose a run…</option>{others.map((j: any) => <option key={j.id} value={j.id}>{when(j.created_at)} · {j.status} · {j.id.slice(0, 8)}</option>)}
+              </select>
+            </label>
+            <button type="button" className="fr-btn" onClick={() => openReplay(id)}>Replay inspector</button>
+            <button type="button" className="fr-btn" disabled={busy || active} onClick={async () => { setBusy(true); try { await onRetry(id); } finally { setBusy(false); } }}>Re-run, same settings</button>
+          </div>
+          {cmp && !cmpReplay && <p className="fr-muted" role="status">Loading the other run…</p>}
+          {cmp && cmpReplay && <div><p><b>Only in this run:</b> {cmpOnlyA.map(n => n.label).join(', ') || 'nothing'}</p><p><b>Only in the other run:</b> {cmpOnlyB.map(n => n.label).join(', ') || 'nothing'}</p><p className="fr-muted">Screens: {map.nodes.length} here, {cmpMap.nodes.length} there.</p></div>}
+        </section>
+      )}
+
       <section>
         <h2 className="fr-h2">Problems found {found.length ? `(${found.length})` : ''}</h2>
         {found.length ? <ul className="fr-list">{found.map(b => <li key={b.id}><a href={`#bug/${b.id}`}>{plainTitle(b)}</a><span className="fr-muted"> · {screenName(b.location)}</span></li>)}</ul>
@@ -153,12 +170,6 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
 
       <TechToggle>
         <dl className="fr-facts"><dt>Test type</dt><dd>{humanEngine(job.engine)} <code>{job.engine}</code></dd><dt>Run id</dt><dd><code>{job.id}</code></dd><dt>Device</dt><dd><code>{job.device_id ?? '—'}</code></dd><dt>Events</dt><dd>{job.events?.length ?? 0}</dd><dt>Evidence files</dt><dd>{job.artifacts?.length ?? 0}</dd></dl>
-        <h3 className="fr-h3">Compare with another run</h3>
-        <select className="fr-input" aria-label="Compare with" value={cmp} onChange={e => setCmp(e.target.value)}>
-          <option value="">Choose a run…</option>{others.map((j: any) => <option key={j.id} value={j.id}>{when(j.created_at)} · {j.status} · {j.id.slice(0, 8)}</option>)}
-        </select>
-        {cmp && cmpReplay && <div><p>Only in this run: {cmpOnlyA.map(n => n.label).join(', ') || 'nothing'}</p><p>Only in the other run: {cmpOnlyB.map(n => n.label).join(', ') || 'nothing'}</p><p className="fr-muted">Screens: {map.nodes.length} here vs {cmpMap.nodes.length} there.</p></div>}
-        <p><button type="button" className="fr-btn" onClick={() => openReplay(id)}>Open the full replay inspector</button></p>
         <details><summary>Raw data (JSON)</summary><pre className="fr-pre">{JSON.stringify({...job, events: undefined, artifacts: undefined, input: job.input, result: job.result}, null, 2).slice(0, 20000)}</pre></details>
       </TechToggle>
       <GalleryLightbox items={lightItems} index={zoom} onIndex={setZoom} onClose={() => setZoom(null)} />
