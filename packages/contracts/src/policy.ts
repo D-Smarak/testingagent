@@ -11,16 +11,38 @@ export type PolicyRequest = {
    * Never the job's own claim. Omitted: the environment kind's class.
    */
   dataClass?: DataClass;
+  /**
+   * D-36: every account the job signs in with is a canary/test account ref (`testAccountsOnly(environment.config.accounts)`).
+   * Derived by the coordinator and re-derived by the worker, never the job's claim. Omitted: false (fail closed).
+   * Required for every device and mutating engine on a `staging` lane.
+   */
+  testAccountsOnly?: boolean;
 };
 export type ExecutionSettings = {productionEnabled: boolean};
 export type PolicyDecision = {allowed: true} | {allowed: false; code: string; reason: string};
 
-/** The `staging-live` ceiling (CONTRACTS.md §4): observe traffic is read-only, ≤ 60 req/min, canary accounts only. */
+/**
+ * The `staging-live` ceiling (CONTRACTS.md §4 plus the W11 amendment, D-36): canary/test accounts only, ≤ 120 req/min per
+ * device, ≤ 600 req/min for the whole fleet (`STAGING_FLEET_MAX_REQUESTS_PER_MINUTE`, enforced by the coordinator's
+ * staging health gate). Fuzz, race, load, fault injection and clearState stay off; mutating HTTP follows the
+ * environment's own flag (a declared `false` stays `false`).
+ */
 export const STAGING_CEILING = {
-  maxRequestsPerMinute: 60,
+  maxRequestsPerMinute: 120,
   requireCanaryAccounts: true,
   allowedRepairPolicies: ['report'] as const,
 };
+
+export const STAGING_FLEET_MAX_REQUESTS_PER_MINUTE = 600;
+
+/** Canary/test account refs (OD-16): an OpenBao ref under `targets/` with a `canary` or `test` path segment. */
+const TEST_ACCOUNT_REF = /^bao:testingagent\/targets\/(?:[a-z0-9_-]+\/)*(?:canary|test)(?:[/_-][a-z0-9_/-]*)?$/;
+export const isTestAccountRef = (ref: unknown): boolean => typeof ref === 'string' && TEST_ACCOUNT_REF.test(ref);
+/** True only when the environment declares at least one account and every one is a canary/test ref. */
+export function testAccountsOnly(accounts: unknown): boolean {
+  const refs = accounts && typeof accounts === 'object' ? Object.values(accounts as Record<string, unknown>) : [];
+  return refs.length > 0 && refs.every(isTestAccountRef);
+}
 
 /** The effective policy never exceeds the production (or staging) ceiling, whatever was stored. */
 export function effectivePolicy(kind: EnvironmentKind, declared: SafetyPolicy): SafetyPolicy {
@@ -28,7 +50,7 @@ export function effectivePolicy(kind: EnvironmentKind, declared: SafetyPolicy): 
   const ceiling = kind === 'production' ? PRODUCTION_CEILING : STAGING_CEILING;
   return {
     ...declared,
-    allowMutatingHttp: false,
+    allowMutatingHttp: kind === 'staging' ? declared.allowMutatingHttp : false,
     allowFuzz: false,
     allowRace: false,
     allowLoad: false,
@@ -53,7 +75,14 @@ type LaneCell = 'allow' | 'flags' | 'deny' | readonly Engine[];
 export const LANE_MATRIX: Readonly<Record<'local' | 'qa' | 'staging', Readonly<Record<EnginePolicyClass, LaneCell>>>> = {
   local: {observe: 'allow', mutating: 'allow', destructive: 'flags', device: 'allow', source: 'allow', model: 'allow'},
   qa: {observe: 'allow', mutating: 'allow', destructive: 'flags', device: 'allow', source: ['flutter-build'], model: 'allow'},
-  staging: {observe: 'allow', mutating: 'deny', destructive: 'deny', device: ['mobile-flow'], source: ['flutter-build'], model: ['diagnose']},
+  staging: {
+    observe: 'allow',
+    // W11 amendment (D-36): test accounts only (checked in decide()).
+    mutating: ['api-authz', 'api-coverage', 'ws-scenario', 'session-web', 'repro-gate'],
+    destructive: 'deny',
+    device: ['mobile-explore', 'mobile-flow', 'mobile-scenario', 'session-mobile', 'repro-gate-mobile', 'install'],
+    source: ['flutter-build'], model: ['diagnose'],
+  },
 };
 /** A Class 1 job may run only these model engines (CONTRACTS.md §4 model row: "`diagnose` only, as a Class 1 job"). */
 export const CLASS1_MODEL_ENGINES: readonly Engine[] = ['diagnose'];
@@ -70,7 +99,7 @@ export function decide(kind: EnvironmentKind, declared: SafetyPolicy, request: P
   const synthetic = isLoopbackKind(kind);
   if (request.engine === 'investigate' && (!synthetic || request.mutatingHttp || request.clearState))
     return deny('investigation-scope', 'Investigations require a local environment and read-only probes');
-  if (request.engine === 'ws-scenario' && (!synthetic || !policy.allowMutatingHttp))
+  if (request.engine === 'ws-scenario' && ((!synthetic && kind !== 'staging') || !policy.allowMutatingHttp))
     return deny('websocket-scenario-scope', 'WebSocket scenarios require an approved mutating local environment');
   if (request.engine === 'android-profile' && (!synthetic || request.clearState))
     return deny('android-profile-scope', 'Android profiling requires a local granted device');
@@ -81,16 +110,23 @@ export function decide(kind: EnvironmentKind, declared: SafetyPolicy, request: P
     return deny('lane-engine-blocked', `Only ${cell.join(', ')} of the ${cls} engines may run in a ${kind} environment`);
   if (cls === 'model' && maxDataClass(request.dataClass, dataClassOf(kind)) === 1 && !CLASS1_MODEL_ENGINES.includes(request.engine))
     return deny('class1-model-engine', `A Class 1 (live data) job may run only ${CLASS1_MODEL_ENGINES.join(', ')} among the model engines`);
-  // staging-live device cell: only a scripted canary mobile-flow that keeps the app state (the staging ceiling
-  // also forces allowClearState=false and requireCanaryAccounts=true).
-  if (kind === 'staging' && cls === 'device' && request.clearState)
-    return deny('staging-device-scope', 'A staging mobile-flow must set clearState=false and use canary accounts');
+  // staging-live (D-36): device and mutating engines sign in with canary/test accounts only, and device engines keep
+  // the app state (the staging ceiling also forces allowClearState=false).
+  if (kind === 'staging' && (cls === 'device' || cls === 'mutating')) {
+    if (!request.testAccountsOnly)
+      return deny('staging-test-accounts-required', `Engine ${request.engine} runs on staging only with canary/test accounts`);
+    if (cls === 'device' && request.clearState)
+      return deny('staging-device-scope', 'A staging device job must set clearState=false and use canary accounts');
+  }
   if (cls === 'destructive') {
     const flag = {'api-fuzz': policy.allowFuzz, 'api-race': policy.allowRace, load: policy.allowLoad, 'fault-injection': policy.allowFaultInjection}[request.engine as string];
     if (!flag) return deny('destructive-engine-blocked', `Engine ${request.engine} is not permitted in a ${kind} environment`);
   }
   if (cls === 'mutating' && kind === 'production')
     return deny('mutating-engine-blocked', `Engine ${request.engine} may mutate data and is not permitted in production`);
+  // Mutating HTTP on staging only from a mutating-class engine with test accounts (observe and device engines stay read-only on the wire).
+  if (kind === 'staging' && request.mutatingHttp && !(cls === 'mutating' && request.testAccountsOnly))
+    return deny('mutating-http-blocked', 'Mutating HTTP on staging is limited to mutating engines using test accounts');
   if (request.mutatingHttp && !policy.allowMutatingHttp) return deny('mutating-http-blocked', 'Mutating HTTP is not permitted in this environment');
   if (request.clearState && !policy.allowClearState) return deny('clear-state-blocked', 'clearState is not permitted in this environment');
   if (request.repairPolicy && !policy.allowedRepairPolicies.includes(request.repairPolicy))
