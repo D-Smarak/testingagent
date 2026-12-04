@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {planScenarioJob, scenarioLaneDecision, type EngineResult, type ScenarioRole, type SessionCommand} from '../../../../contracts/src/index.ts';
+import {planScenarioJob, scenarioLaneDecision, testAccountsOnly, type EngineResult, type ScenarioRole, type SessionCommand} from '../../../../contracts/src/index.ts';
 import type {LeaseGuard} from '../../lease.ts';
 import {api, evidence, evidenceDir} from '../../runtime.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
@@ -73,7 +73,7 @@ export async function runScenarioJob(job: any, signal?: AbortSignal, ctx?: Engin
   try { plan = planScenarioJob(job.input, job.device_id, envName); } catch (e: any) {
     return {blocked: blocked(`Invalid mobile-scenario input: ${String(e?.message ?? e).slice(0, 400)}`, {policyBlocked: true, errorClass: 'scenario-invalid'})};
   }
-  const lane = scenarioLaneDecision(plan.scenario, {name: envName, kind: job.environment?.kind ?? 'local'});
+  const lane = scenarioLaneDecision(plan.scenario, {name: envName, kind: job.environment?.kind ?? 'local'}, {testAccountsOnly: testAccountsOnly(job.environment?.config?.accounts), clearState: job.input?.clearState === true});
   if (!lane.allowed) return {blocked: blocked(lane.reason, {policyBlocked: true, errorClass: lane.code})};
   if (plan.input.clearState && !job.environment?.safety?.allowClearState) {
     return {blocked: blocked('clearState is disabled by environment policy', {policyBlocked: true, errorClass: 'clear-state-disabled'})};

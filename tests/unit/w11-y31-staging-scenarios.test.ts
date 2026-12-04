@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {parseProject, validateScenario, scenarioLaneDecision, type Scenario} from '../../packages/contracts/src/index.ts';
+import {parseProject, validateScenario, scenarioLaneDecision, isTestAccountRef, testAccountsOnly, type Scenario} from '../../packages/contracts/src/index.ts';
 
 /** W11 Y3.1: the five NepoLive staging scenarios are valid, role-named, secret-free and backed by a label registry. */
 
@@ -58,12 +58,16 @@ test('Y3.1: staging-live is a scenario lane and the target project declares it w
   assert.equal(env.kind, 'staging');
   assert.equal(env.origin, 'https://dev.nepolive.com');
   assert.deepEqual(Object.keys(env.accounts).sort(), ['host1', 'host2', 'seller1', 'seller2', 'user1', 'user2']);
-  for (const ref of Object.values<string>(env.accounts)) assert.match(ref, /^bao:testingagent\/targets\//);
+  for (const ref of Object.values<string>(env.accounts)) {
+    assert.match(ref, /^bao:testingagent\/targets\//);
+    assert.equal(isTestAccountRef(ref), true, `${ref} must be a canary/test ref (D-36)`);
+  }
+  assert.equal(testAccountsOnly(env.accounts), true);
   const tgt = project.targets.find((t: any) => t.id === 'nepolive-android-stg');
   assert.equal(tgt.flavors.stg.packageName, 'com.nepolive.nepo_live.stg');
   const s = validateScenario(raws[0].raw);
   assert.ok(s.ok);
-  const dec: any = scenarioLaneDecision(s.scenario, env);
+  const dec: any = scenarioLaneDecision(s.scenario, env, {testAccountsOnly: testAccountsOnly(env.accounts), clearState: false});
   assert.equal(dec.lane, 'staging-live');
 });
 

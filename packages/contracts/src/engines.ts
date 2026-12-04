@@ -53,7 +53,7 @@ export const ENGINE_POLICY = {
   'repro-gate': 'mutating',
   'repro-gate-mobile': 'device',
   // W10 X5.2 multi-device scenarios: one job leases N granted devices (sorted, all or nothing) and drives a scenario
-  // across them, same safety class as mobile-explore; synthetic lanes only (scenarioLaneDecision, scenario.ts).
+  // across them, same safety class as mobile-explore; synthetic lanes, or staging-live with test accounts (scenarioLaneDecision, scenario.ts).
   'mobile-scenario': 'device',
 } as const;
 
