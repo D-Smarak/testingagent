@@ -276,7 +276,7 @@ services:
       rabbitmq:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "celery -A Nepolive.celery_app inspect ping -d celery@$$HOSTNAME --timeout 10 >/dev/null"]
+      test: ["CMD-SHELL", "celery -A Nepolive.celery_app inspect ping -d celery@$$(hostname) --timeout 10 >/dev/null"]
       interval: 60s
       timeout: 30s
       retries: 3
@@ -292,7 +292,7 @@ services:
     depends_on: *server-deps
     healthcheck:
       <<: *pid1-check
-      test: ["CMD", "python", "-c", "assert b'beat' in open('/proc/1/cmdline','rb').read()"]
+      test: ["CMD-SHELL", "python -c \"assert b'beat' in open('/proc/1/cmdline','rb').read()\""]
     cpus: 0.25
     mem_limit: 384m
     pids_limit: 64
@@ -304,7 +304,7 @@ services:
     depends_on: *server-deps
     healthcheck:
       <<: *pid1-check
-      test: ["CMD", "python", "-c", "assert b'user_data_consumer' in open('/proc/1/cmdline','rb').read()"]
+      test: ["CMD-SHELL", "python -c \"assert b'user_data_consumer' in open('/proc/1/cmdline','rb').read()\""]
     cpus: 0.5
     mem_limit: 384m
     pids_limit: 128
@@ -383,7 +383,7 @@ services:
       rabbitmq:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "celery -A chat inspect ping -d celery@$$HOSTNAME --timeout 10 >/dev/null"]
+      test: ["CMD-SHELL", "celery -A chat inspect ping -d celery@$$(hostname) --timeout 10 >/dev/null"]
       interval: 60s
       timeout: 30s
       retries: 3
@@ -401,7 +401,7 @@ services:
     depends_on: *messaging-deps
     stop_grace_period: 65s
     healthcheck:
-      test: ["CMD-SHELL", "celery -A chat inspect ping -d celery@$$HOSTNAME --timeout 10 >/dev/null"]
+      test: ["CMD-SHELL", "celery -A chat inspect ping -d celery@$$(hostname) --timeout 10 >/dev/null"]
       interval: 60s
       timeout: 30s
       retries: 3
@@ -420,7 +420,7 @@ services:
     stop_grace_period: 30s
     healthcheck:
       <<: *pid1-check
-      test: ["CMD", "python", "-c", "assert b'consume_durable_events' in open('/proc/1/cmdline','rb').read()"]
+      test: ["CMD-SHELL", "python -c \"assert b'consume_durable_events' in open('/proc/1/cmdline','rb').read()\""]
     cpus: 0.25
     mem_limit: 256m
     pids_limit: 64
@@ -428,13 +428,13 @@ services:
   nepolive_messaging_beat:
     <<: *messaging
     container_name: nepolive_qa_messaging_beat
-    command: celery -A chat beat --loglevel=info
+    command: celery -A chat beat --loglevel=info --schedule /tmp/celerybeat-schedule
     tmpfs:
       - /tmp:size=64m,mode=1777
     depends_on: *messaging-deps
     healthcheck:
       # Staging's own check: the outbox publisher task must have run in the last 5 minutes after warm-up.
-      test: ["CMD", "python", "-c", "import os, signal, time, psutil; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings'); import django; django.setup(); from django.utils import timezone; from django_celery_beat.models import PeriodicTask; task = PeriodicTask.objects.get(name='publish-messaging-outbox', enabled=True); warming = time.time() - psutil.Process(1).create_time() < 300; stale = not warming and (task.last_run_at is None or (timezone.now() - task.last_run_at).total_seconds() >= 300); os.kill(1, signal.SIGKILL) if stale else None; assert not stale"]
+      test: ["CMD-SHELL", "python -c \"import os, signal, time, psutil; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings'); import django; django.setup(); from django.utils import timezone; from django_celery_beat.models import PeriodicTask; task = PeriodicTask.objects.get(name='publish-messaging-outbox', enabled=True); warming = time.time() - psutil.Process(1).create_time() < 300; stale = not warming and (task.last_run_at is None or (timezone.now() - task.last_run_at).total_seconds() >= 300); os.kill(1, signal.SIGKILL) if stale else None; assert not stale\""]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -488,7 +488,7 @@ services:
     restart: unless-stopped
     healthcheck:
       <<: *pid1-check
-      test: ["CMD", "python", "-c", "assert b'start_consumer' in open('/proc/1/cmdline','rb').read()"]
+      test: ["CMD-SHELL", "python -c \"assert b'start_consumer' in open('/proc/1/cmdline','rb').read()\""]
     cpus: 0.25
     mem_limit: 256m
     pids_limit: 64
