@@ -224,10 +224,13 @@ export function scenarioLaneOf(env: {name: string; kind: string}): ScenarioAnyLa
 }
 
 /** Coordinator and worker admission: the environment must be synthetic and listed in the scenario's lanes. */
-export function scenarioLaneDecision(scenario: Pick<Scenario, 'lanes'>, env: {name: string; kind: string}): {allowed: true; lane: ScenarioAnyLane} | {allowed: false; code: string; reason: string} {
+export function scenarioLaneDecision(scenario: Pick<Scenario, 'lanes'>, env: {name: string; kind: string}, ctx: {testAccountsOnly?: boolean; clearState?: boolean} = {}): {allowed: true; lane: ScenarioAnyLane} | {allowed: false; code: string; reason: string} {
   const lane = scenarioLaneOf(env);
   if (!lane) return {allowed: false, code: 'scenario-lane-not-synthetic', reason: `Multi-device scenarios run on synthetic lanes only (local, qa-clone) or the W11 staging-live lane; ${env.name} (${env.kind}) is not one`};
   if (!scenario.lanes.includes(lane)) return {allowed: false, code: 'scenario-lane-not-listed', reason: `Scenario does not list lane ${lane}`};
+  // D-36: on staging-live a scenario signs in with canary/test accounts only and keeps the app state (fail closed when unknown).
+  if (lane === SCENARIO_STAGING_LANE && (ctx.testAccountsOnly !== true || ctx.clearState === true))
+    return {allowed: false, code: 'scenario-staging-scope', reason: 'A staging-live scenario requires canary/test accounts only and clearState=false (D-36)'};
   return {allowed: true, lane};
 }
 

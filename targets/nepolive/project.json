@@ -133,12 +133,12 @@
       },
       "forbiddenExternalHosts": [],
       "accounts": {
-        "user1": "bao:testingagent/targets/nepolive/staging-live/accounts/user1",
-        "user2": "bao:testingagent/targets/nepolive/staging-live/accounts/user2",
-        "host1": "bao:testingagent/targets/nepolive/staging-live/accounts/host1",
-        "host2": "bao:testingagent/targets/nepolive/staging-live/accounts/host2",
-        "seller1": "bao:testingagent/targets/nepolive/staging-live/accounts/seller1",
-        "seller2": "bao:testingagent/targets/nepolive/staging-live/accounts/seller2"
+        "user1": "bao:testingagent/targets/nepolive/test-user1",
+        "user2": "bao:testingagent/targets/nepolive/test-user2",
+        "host1": "bao:testingagent/targets/nepolive/test-host1",
+        "host2": "bao:testingagent/targets/nepolive/test-host2",
+        "seller1": "bao:testingagent/targets/nepolive/test-seller1",
+        "seller2": "bao:testingagent/targets/nepolive/test-seller2"
       },
       "safety": {
         "allowMutatingHttp": false,

@@ -74,7 +74,7 @@ export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: En
   if (engine === 'mobile-scenario') {
     const v = validateScenario((input as any)?.scenario);
     if (!v.ok) return {allowed: false, code: 'scenario-invalid', reason: `Invalid scenario: ${v.errors.slice(0, 3).map(e => `${e.path}: ${e.message}`).join('; ')}`};
-    const lane = scenarioLaneDecision(v.scenario, env);
+    const lane = scenarioLaneDecision(v.scenario, env, {testAccountsOnly: testAccountsOnly(env.config?.accounts), clearState: (input as any)?.clearState === true});
     if (!lane.allowed) return {allowed: false, code: lane.code, reason: lane.reason};
   }
   return decision;

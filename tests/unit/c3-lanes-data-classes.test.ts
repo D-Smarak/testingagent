@@ -381,10 +381,11 @@ test('C3 × W10: kind qa (qa-clone) is a synthetic lane for the world graph, sce
   assert.deepEqual(scenarioLaneDecision({lanes: ['local', 'qa-clone']}, {name: 'qa-clone', kind: 'qa'}), {allowed: true, lane: 'qa-clone'});
   assert.equal(scenarioLaneDecision({lanes: ['local']}, {name: 'qa-clone', kind: 'qa'}).allowed, false, 'a lane the scenario does not list');
   assert.equal(scenarioLaneDecision({lanes: ['local', 'qa-clone']}, {name: 'staging-live', kind: 'staging'}).allowed, false, 'staging-live must be listed by the scenario');
-  assert.equal(scenarioLaneDecision({lanes: ['staging-live']}, {name: 'staging-live', kind: 'staging'}).allowed, true);
+  assert.equal(scenarioLaneDecision({lanes: ['staging-live']}, {name: 'staging-live', kind: 'staging'}, {testAccountsOnly: true, clearState: false}).allowed, true, 'D-36: listed lane with test accounts');
+  assert.equal(scenarioLaneDecision({lanes: ['staging-live']}, {name: 'staging-live', kind: 'staging'}).allowed, false, 'no test-account context: fail closed');
   // The lane matrix already lets a qa environment run the device engine a scenario needs; staging refuses it.
   assert.equal(code(decide('qa', permissive, {engine: 'mobile-scenario' as Engine}, off)), 'allowed');
-  // D-36: the matrix lets staging run it with test accounts; the scenario lane gate (scenarioLaneDecision) above still refuses staging.
+  // D-36: the matrix lets staging run it with test accounts; the scenario lane gate (scenarioLaneDecision) above admits it with test accounts and clearState=false.
   assert.equal(code(decide('staging', permissive, {engine: 'mobile-scenario' as Engine}, off)), 'staging-test-accounts-required');
   // Campaigns: the environment gate accepts kind qa (the next query is reached) and refuses staging/production with 403.
   const reached = Error('past the lane gate');

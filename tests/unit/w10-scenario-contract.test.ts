@@ -113,7 +113,13 @@ test('X5.1/X5.5 lanes: staging and production are rejected; local, qa-clone and 
   const s = parseScenario(base());
   assert.deepEqual(scenarioLaneDecision(s, {name: 'qa-clone', kind: 'local'}), {allowed: true, lane: 'qa-clone'});
   assert.equal(scenarioLaneDecision(s, {name: 'staging-live', kind: 'staging'}).allowed, false, 'staging-live not listed by this scenario');
-  assert.deepEqual(scenarioLaneDecision({lanes: ['staging-live']}, {name: 'staging-live', kind: 'staging'}), {allowed: true, lane: 'staging-live'});
+  const stg = {name: 'staging-live', kind: 'staging'};
+  // D-36: staging-live needs test accounts and clearState=false; fail closed when the context is missing.
+  assert.deepEqual(scenarioLaneDecision({lanes: ['staging-live']}, stg, {testAccountsOnly: true, clearState: false}), {allowed: true, lane: 'staging-live'});
+  assert.deepEqual(scenarioLaneDecision({lanes: ['staging-live']}, stg, {testAccountsOnly: true}), {allowed: true, lane: 'staging-live'});
+  for (const ctx of [undefined, {}, {testAccountsOnly: false}, {testAccountsOnly: true, clearState: true}])
+    assert.equal((scenarioLaneDecision({lanes: ['staging-live']}, stg, ctx as any) as any).code, 'scenario-staging-scope');
+  assert.equal(scenarioLaneDecision({lanes: ['staging-live']}, {name: 'staging-live', kind: 'production'}, {testAccountsOnly: true}).allowed, false);
   assert.equal(scenarioLaneDecision({lanes: ['staging-live']}, {name: 'prod', kind: 'production'}).allowed, false);
   assert.equal(scenarioLaneDecision({lanes: ['local']}, {name: 'qa-clone', kind: 'local'}).allowed, false, 'a lane the scenario does not list');
 });
