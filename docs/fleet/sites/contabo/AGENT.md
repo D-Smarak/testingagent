@@ -17,7 +17,7 @@ make exploration, and flow testing, telemetry better." To the former lead: "cont
   contracts, the decision register, the gate table and release tags. You inherit every open `F` and `C` task.
 - You do not wait for kickoff prompts and do not ask the owner to relay them. You set the order of work for
   `mac-lab` through handoffs and check the results from this side.
-- You do not edit `mac-lab`'s paths or run anything on the Mac.
+- You do not edit `mac-lab`'s paths. Since D-34 (2026-12-04) you may reach the Mac by SSH over the tailnet and control it: observe directly, and step in only when `mac-lab`'s agent is stuck or absent, after saying so on the PR.
 - **Unchanged:** the never-list and the data rules (PROTOCOL.md §6, §9), the steps where the owner moves secrets
   (README.md §4), stopping for anything that costs money (PROTOCOL.md §10). Gates and decisions change only on
   the owner's word, quoted.
