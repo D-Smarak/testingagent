@@ -11,14 +11,16 @@ import type {PacketRun} from './evidence.ts';
 import {last4, sha256File} from './evidence.ts';
 import {detectCapabilities, type Capabilities} from './capabilities.ts';
 import {buildFixture, startBackend, type Backend, type FixtureBuild} from './fixture.ts';
+import {diagnoseSlot, envSummary, slotMetric, SLOT_ATTEMPTS, type SlotRowEnv} from './slot-env.ts';
 import {
   adbDevices, availableMemory, deviceGrants, freeDiskBytes, gitDirty, gitSha, loopbackTls, portFree, repoRoot, siteMarker, toolVersions, which, workerProcesses,
 } from './host.ts';
 import {
-  FIXTURE_ACCOUNTS, FIXTURE_PACKAGE, FIXTURE_PORT, FIXTURE_SCENARIO_ACCOUNTS, FIXTURE_WRONG_PASSWORD, MIN_FREE_DISK_BYTES, MIN_FREE_RAM_BYTES, NEPOLIVE_PACKAGES, bridgePins,
-  diagnosticLabel, diagnosticPlants, fixtureRoutes, hasDeviceGrant, laneRefusal, openPlants, packageRefusal, realismOnlyPlants, routeMatchesPattern, selectDevices, shaMatches,
-  type AdbDevice, type DeviceGrantRow,
+  FIXTURE_ACCOUNTS, FIXTURE_CREATOR_ACCOUNT, FIXTURE_PACKAGE, FIXTURE_PORT, FIXTURE_SCENARIO_ACCOUNTS, FIXTURE_WRONG_PASSWORD, MIN_FREE_DISK_BYTES, MIN_FREE_RAM_BYTES, NEPOLIVE_PACKAGES, bridgePins,
+  diagnosticLabel, diagnosticPlants, errorScreenTrigger, fixtureRoutes, hasDeviceGrant, laneRefusal, openPlants, packageRefusal, realismOnlyPlants, routeMatchesPattern, selectDevices, shaMatches,
+  type AdbDevice, type DeviceGrantRow, type ErrorScreenSetupStep, type ErrorScreenTrigger, type OpenPlant,
 } from './policy.ts';
+import {TECHNICAL_TEXT, detectTechnicalText} from '../../packages/worker/src/engines/flutter/checks/f07-technical-text.ts';
 
 export const PACKETS = ['preflight', 'P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'] as const;
 export type PacketName = typeof PACKETS[number];
@@ -305,6 +307,65 @@ export function p5H2Verdict(rows: readonly P5PlantRow[], seeds: number, openPlan
   };
 }
 
+// ---- P1 error-screen probe (pure parts, unit-tested) ------------------------------------------------------------
+
+export type ErrorScreenObservation = {route: string | null; labels: string[]; uiHealth?: {errorScreen?: boolean; rawErrorText?: string[]}};
+export type ErrorScreenReading = {flagged: boolean; findings: string[]};
+export type ErrorScreenProbe = (ErrorScreenReading & {route: string | null}) | {blocked: string};
+
+/**
+ * One screen read with the explorer's family-7 detector (error screen, raw exception, placeholder leak, untranslated
+ * key). `flagged`: a finding shows this plant's own ground-truth signal (`signal.pattern`; an error-screen plant
+ * without a pattern needs the error-screen finding). `findings`: every family-7 signature seen, for the clean side.
+ */
+export function errorScreenVerdict(p: OpenPlant, obs: ErrorScreenObservation): ErrorScreenReading {
+  const found = detectTechnicalText({route: obs.route, step: 0, labels: obs.labels ?? [], uiHealth: obs.uiHealth});
+  const pattern = p.signal?.pattern;
+  const mine = found.filter(f => (pattern ? f.message.includes(pattern) : f.signature.startsWith(`${TECHNICAL_TEXT}/error-screen@`)));
+  return {flagged: mine.length > 0, findings: found.map(f => f.signature)};
+}
+
+/** The P1 verdict: any family-7 finding on the clean build fails; a performed trigger whose plant is missed fails; a trigger that could not be performed is BLOCKED by name. */
+export function errorScreenCheckVerdict(ids: string[], triggers: ReturnType<typeof errorScreenTrigger>[], planted: Record<string, ErrorScreenProbe>, clean: Record<string, ErrorScreenProbe>) {
+  const read = (x: ErrorScreenProbe | undefined): x is ErrorScreenReading & {route: string | null} => !!x && !('blocked' in x);
+  const falseSignals = ids.filter(id => read(clean[id]) && (clean[id] as ErrorScreenReading).findings.length);
+  if (falseSignals.length) {
+    return {status: 'FAIL' as const, reason: 'false-signal-on-clean', detail: falseSignals.map(id => `${id}: ${(clean[id] as ErrorScreenReading).findings.join(', ')}`).join('; ').slice(0, 400)};
+  }
+  const blocked: string[] = [];
+  for (const t of triggers) if ('blocked' in t) blocked.push(`${t.plant} ${t.blocked}`);
+  for (const id of ids) {
+    if (triggers.some(t => t.plant === id && 'blocked' in t)) continue;
+    const why = [planted[id], clean[id]].map(x => (x && 'blocked' in x ? x.blocked : !x ? 'not probed' : '')).filter(Boolean);
+    if (why.length) blocked.push(`${id} ${why.join(' / ')}`);
+  }
+  const measured = ids.filter(id => read(planted[id]) && read(clean[id]));
+  const triggered = ids.filter(id => read(planted[id]));
+  const missed = triggered.filter(id => !(planted[id] as ErrorScreenReading).flagged);
+  if (missed.length) {
+    return {status: 'FAIL' as const, reason: 'not-detected-after-trigger',
+      detail: `${triggered.length - missed.length}/${triggered.length} triggered plants flagged; missed ${missed.map(id => `${id} (saw: ${(planted[id] as ErrorScreenReading).findings.join(', ') || 'nothing'})`).join('; ')}`.slice(0, 400)};
+  }
+  if (blocked.length) {
+    return BLOCK('trigger-not-performed', `the trigger of ${blocked.length} plant(s) could not be performed by the driver: ${blocked.join('; ')}`.slice(0, 400),
+      `${measured.length}/${ids.length} plants measured, all flagged; 0 false signals on clean`);
+  }
+  return {status: 'PASS' as const, reason: 'detected', detail: `${measured.length}/${ids.length} plants flagged after their trigger; 0 family-7 findings on the clean build`};
+}
+
+/** A trigger's backend step, done by the other bench account through the fixture API on loopback (stands in for device 2). */
+export async function fixtureSetupStep(b: Pick<Backend, 'port'>, step: ErrorScreenSetupStep) {
+  const call = async (pathName: string, body: object, token?: string) => {
+    const r = await fetch(`http://127.0.0.1:${b.port}${pathName}`, {method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+      headers: {'Content-Type': 'application/json', ...(token ? {Authorization: `Bearer ${token}`} : {})}});
+    const out: any = await r.json().catch(() => ({}));
+    if (!r.ok) throw Error(`${pathName} as ${step.as}: HTTP ${r.status} ${out?.error ?? ''}`.trim());
+    return out;
+  };
+  const {token} = await call('/api/auth/sign-in', FIXTURE_ACCOUNTS[step.as]);
+  if (step.kind === 'send-gift') await call('/api/gifts/send', {giftId: step.giftId, toUserId: step.toUserId}, token);
+}
+
 function nepoliveLaneCheck(c: Ctx, id: string, bar: string) {
   return c.run.check(id, `NepoLive half (${bar}) on a synthetic lane`, [bar], async () => {
     if (c.o.dryRun) return PLAN('needs a qa-clone forward (127.0.0.1:9443) or local stack (8443), a NepoLive .dev/.stg build job for that lane, and the device grant');
@@ -320,6 +381,34 @@ function nepoliveLaneCheck(c: Ctx, id: string, bar: string) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Packets
 // ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * S1 parity key: who chose the step, the route it started on, the action, and the route it reached. The step's `changed`
+ * flag is left out on purpose: it is `route || stateId || imeShown` differing, and `stateId` hashes the keyboard
+ * visibility and the visible control list at observation time, so on a phone it depends on IME animation and list
+ * loading timing ("modulo timing"). A real state divergence still shows: m9-baseline picks its next action from the
+ * state, so a different state yields a different action or route one step later, which this key compares.
+ */
+export function parityKey(t: {source: string; from: string; action: string; to: string}) {
+  return `${t.source}|${t.from}|${t.action}|${t.to}`;
+}
+
+type ParityRun = {trace: {source: string; from: string; action: string; to: string}[]; bootstrapSucceeded: boolean; tapRoutes: string[]};
+
+/** P0 `p0.parity` verdict over two same-seed runs. A run whose sign-in bootstrap failed did not explore the app, so it fails first, by name. */
+export function p0ParityVerdict(runs: readonly ParityRun[]): {status: 'PASS' | 'FAIL'; reason: string; detail?: string} {
+  const [r1, r2] = runs;
+  const failedBoot = runs.map((r, i) => r.bootstrapSucceeded ? null : `run-${i + 1}`).filter(Boolean);
+  if (failedBoot.length) {
+    return {status: 'FAIL', reason: failedBoot.length === runs.length ? 'bootstrap-failed' : 'bootstrap-diverged',
+      detail: `sign-in bootstrap did not leave the auth screens in ${failedBoot.join(' and ')}; parity is measured on the explored app, so the traces are not compared (see run-N/explore-trace.json: inputAccepted / foregroundLost on the bootstrap steps)`};
+  }
+  const [a, b] = [r1, r2].map(r => r.trace.map(parityKey));
+  const n = Math.max(a.length, b.length);
+  const first = Array.from({length: n}).findIndex((_, i) => a[i] !== b[i]);
+  return first === -1 ? {status: 'PASS', reason: 'identical', detail: `${a.length} steps, ${r1.tapRoutes.length} routes`}
+    : {status: 'FAIL', reason: 'trace-diverged', detail: `first divergence at step ${first + 1}: "${a[first] ?? '∅'}" vs "${b[first] ?? '∅'}" (${a.length} / ${b.length} steps)`};
+}
 
 async function P0(c: Ctx) {
   const {run, o} = c;
@@ -342,17 +431,11 @@ async function P0(c: Ctx) {
       run.write(`run-${i}/outcome.json`, {...r, trace: undefined, rec: undefined});
     }
   }), {frozenClock: true});
-  await run.check('p0.parity', 'same seed twice → identical step traces (modulo timing)', ['S1'], () => {
-    const [a, b2] = runs.map(r => r.trace.map((t: any) => `${t.source}|${t.from}|${t.action}|${t.to}|${t.changed}`));
-    const n = Math.max(a.length, b2.length);
-    const first = Array.from({length: n}).findIndex((_, i) => a[i] !== b2[i]);
-    return first === -1 ? {status: 'PASS', reason: 'identical', detail: `${a.length} steps, ${runs[0].tapRoutes.length} routes`}
-      : {status: 'FAIL', reason: 'trace-diverged', detail: `first divergence at step ${first + 1}: "${a[first] ?? '∅'}" vs "${b2[first] ?? '∅'}" (${a.length} / ${b2.length} steps)`};
-  });
+  await run.check('p0.parity', 'same seed twice → identical step traces (modulo timing)', ['S1'], () => p0ParityVerdict(runs));
   await run.check('p0.pre-split', 'compare with a pre-split run', undefined, () => {
     if (!o.baselineTrace) return {status: 'SKIP', reason: 'no-baseline-trace', detail: 'optional: --baseline-trace <run-1/trace.json from a pre-split commit>'};
-    const old = JSON.parse(fs.readFileSync(o.baselineTrace, 'utf8')).map((t: any) => `${t.source}|${t.from}|${t.action}|${t.to}|${t.changed}`);
-    const cur = runs[0].trace.map((t: any) => `${t.source}|${t.from}|${t.action}|${t.to}|${t.changed}`);
+    const old = JSON.parse(fs.readFileSync(o.baselineTrace, 'utf8')).map(parityKey);
+    const cur = runs[0].trace.map(parityKey);
     const same = old.length === cur.length && old.every((x: string, i: number) => x === cur[i]);
     return same ? {status: 'PASS', reason: 'identical-to-pre-split'} : {status: 'FAIL', reason: 'differs-from-pre-split', detail: `${old.length} vs ${cur.length} steps`};
   });
@@ -401,34 +484,47 @@ async function P1(c: Ctx) {
       } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
     }));
   });
-  // (b) error screen: planted build vs clean build on the same routes.
+  // (b) error screen: planted build vs clean build. Each plant's ground-truth trigger is performed (account, backend
+  // setup, route), then the screen is read with the explorer's own family-7 detector.
   await run.check('p1.error-screen', 'error-screen detection: planted routes flagged, clean build not', ['X0.2', 'B2'], async () => {
     if (!plants.length) return BLOCK('no-error-screen-plant', 'no open plant in the error-screens family');
-    const concrete = (r: string) => r.replace(/:[A-Za-z]+/g, '1');
-    const probe = async (apk: string, serverPlants: string) => withBackend(serverPlants, () => withDevice(c, d, async h => {
+    const triggers = plants.map(errorScreenTrigger);
+    const runnable = triggers.filter((t): t is ErrorScreenTrigger => !('blocked' in t));
+    const probe = async (apk: string, serverPlants: string) => withBackend(serverPlants, b => withDevice(c, d, async h => {
       const {installApk} = await import('./harness.ts');
       await installApk(h, apk);
-      await h.driver.clearPackage();
-      await h.driver.launchAndWait(true);
-      if (!(await signIn(h.driver, FIXTURE_ACCOUNTS.userA))) throw Error('fixture sign-in failed');
-      const out: Record<string, {errorScreen: boolean; rawErrorText: number; route: string | null}> = {};
-      for (const p of plants) {
-        await h.driver.navigate(concrete(p.route!));
-        const obs = await h.driver.observe();
-        const health = obs.uiHealth ?? (await h.driver.uiHealth?.()) ?? {};
-        out[p.id] = {errorScreen: !!health.errorScreen, rawErrorText: (health.rawErrorText ?? []).length, route: obs.route};
+      const out: Record<string, ErrorScreenProbe> = {};
+      for (const t of runnable) {
+        const plant = plants.find(p => p.id === t.plant)!;
+        await b.reset();
+        try { for (const step of t.setup) await fixtureSetupStep(b, step); } catch (e: any) {
+          out[t.plant] = {blocked: `setup-failed: ${String(e?.message ?? e).slice(0, 120)}`};
+          continue;
+        }
+        await h.driver.clearPackage();
+        await h.driver.launchAndWait(true);
+        const creds = t.signIn === 'creator' ? FIXTURE_CREATOR_ACCOUNT : FIXTURE_ACCOUNTS.userA;
+        if (!(await signIn(h.driver, creds))) { out[t.plant] = {blocked: `sign-in-failed as ${t.signIn}`}; continue; }
+        const nav = await h.driver.navigate(t.route);
+        if (!nav.navigated) { out[t.plant] = {blocked: `navigate-failed: ${nav.error ?? 'unknown'}`}; continue; }
+        // Let the screen load (route reached, no spinner); read it at least three times unless it shows a signal.
+        let obs: any;
+        let v = errorScreenVerdict(plant, {route: null, labels: []});
+        for (let i = 0; i < 10; i++) {
+          obs = await h.driver.observe();
+          v = errorScreenVerdict(plant, obs);
+          const settled = obs.route === t.route && !(obs.uiHealth?.spinners ?? 0);
+          if (settled && (v.flagged || v.findings.length || i >= 2)) break;
+          await delay(800);
+        }
+        out[t.plant] = obs?.route === t.route ? {...v, route: obs.route} : {blocked: `trigger-landed-elsewhere: ${obs?.route ?? 'unknown'} (wanted ${t.route})`};
       }
       return out;
     }));
-    const planted = await probe(build.apks.plants!, 'all');
-    const clean = await probe(build.apks.clean!, 'clean');
-    run.write('p1-error-screen.json', {planted, clean});
-    const flagged = (x: {errorScreen: boolean; rawErrorText: number}) => x.errorScreen || x.rawErrorText > 0;
-    const falseSignals = Object.entries(clean).filter(([, v]) => flagged(v)).map(([k]) => k);
-    const hits = Object.entries(planted).filter(([, v]) => flagged(v)).map(([k]) => k);
-    if (falseSignals.length) return {status: 'FAIL', reason: 'false-signal-on-clean', detail: `flagged on the clean build: ${falseSignals.join(', ')}`};
-    return hits.length ? {status: 'PASS', reason: 'detected', detail: `${hits.length}/${plants.length} planted routes flagged by direct navigation; 0 on clean`}
-      : {status: 'FAIL', reason: 'not-detected-on-direct-route', detail: `0/${plants.length} flagged; a plant may need its trigger action (see ground truth "trigger")`};
+    const planted = runnable.length ? await probe(build.apks.plants!, 'all') : {};
+    const clean = runnable.length ? await probe(build.apks.clean!, 'clean') : {};
+    run.write('p1-error-screen.json', {triggers, planted, clean});
+    return errorScreenCheckVerdict(plants.map(p => p.id), triggers, planted, clean);
   });
   // (c) sign-in failure with the backend down → blocked.
   await run.check('p1.signin-blocked', 'sign-in failed and no API traffic → blocked, never passed', ['X0.2'], () => withDevice(c, d, async h => {
@@ -459,23 +555,51 @@ async function P1(c: Ctx) {
   });
 }
 
-/** Alternate arms seed by seed (ABAB) on one device, same build and day. */
+/**
+ * Alternate arms seed by seed (ABAB) on one device, same build and day. Each slot first checks the phone → backend
+ * path (`ensureFixtureReverse`) and counts the backend's API requests across the run. A slot the environment broke
+ * (`slot-env.ts`: reverse mapping lost, or a sign-in that never reached the backend) is retried once after the mapping
+ * is rebound; if it fails again it is excluded from the interval by name. The broken attempt's evidence is kept.
+ */
 async function armsRun(c: Ctx, build: FixtureBuild, arms: {name: string; over: Record<string, unknown>}[], minutes: number) {
-  const {exploreOnce} = await import('./harness.ts');
-  const results: Record<string, {seed: number; routes: number; states: number; status: string; ms: number; tapRoutes: string[]; findings?: unknown[]; cards?: unknown[]}[]> = Object.fromEntries(arms.map(a => [a.name, []]));
+  const {exploreOnce, ensureFixtureReverse, fixtureReversePresent} = await import('./harness.ts');
+  type Row = {seed: number; routes: number; states: number; status: string; ms: number; tapRoutes: string[]; findings?: unknown[]; cards?: unknown[]; env?: SlotRowEnv};
+  const results: Record<string, Row[]> = Object.fromEntries(arms.map(a => [a.name, []]));
+  const apiCount = async (b: Backend): Promise<number | null> => {
+    try { const n = (await b.control('/__stats'))?.api; return Number.isFinite(n) ? n : null; } catch { return null; }
+  };
   await withBackend('clean', async b => withDevice(c, c.devices[0], async h => {
     for (let i = 0; i < c.o.seeds; i++) {
       const seed = c.o.seedStart + i;
       for (const a of (i % 2 ? [...arms].reverse() : arms)) {
-        await b.reset({plants: 'clean'});
+        const dir = path.join(c.run.dir, a.name, `seed-${seed}`);
+        const env: SlotRowEnv = {bootstrapSucceeded: false, envReason: null, apiRequests: null, reverseRestored: 0, retriedAfter: [], routesObserved: 0};
+        let row: Row | undefined;
         try {
-          const r = await exploreOnce(h, exploreOpts(c, {apk: build.apks.clean, seed, maxMinutes: minutes, outDir: path.join(c.run.dir, a.name, `seed-${seed}`), ...a.over}));
-          results[a.name].push({seed, routes: r.tapRoutes.length, states: r.states, status: r.status, ms: r.ms, tapRoutes: r.tapRoutes, findings: r.findings, cards: r.evidence?.cards});
-          c.run.write(`${a.name}/seed-${seed}/outcome.json`, {...r, trace: undefined, rec: undefined});
+          for (let attempt = 1; attempt <= SLOT_ATTEMPTS; attempt++) {
+            if ((await ensureFixtureReverse(h, {rebind: attempt > 1})).restored) env.reverseRestored++;
+            await b.reset({plants: 'clean'});
+            const apiBefore = await apiCount(b);
+            const opts = exploreOpts(c, {apk: build.apks.clean, seed, maxMinutes: minutes, outDir: dir, ...a.over});
+            const r = await exploreOnce(h, opts);
+            const verdict = diagnoseSlot({authenticate: opts.authenticate !== false, bootstrapSucceeded: r.bootstrapSucceeded,
+              apiBefore, apiAfter: await apiCount(b), reverseAfter: await fixtureReversePresent(h)});
+            Object.assign(env, {bootstrapSucceeded: r.bootstrapSucceeded, envReason: verdict.reason, apiRequests: verdict.apiRequests, routesObserved: r.tapRoutes.length});
+            c.run.write(`${a.name}/seed-${seed}/outcome.json`, {...r, trace: undefined, rec: undefined, env});
+            if (verdict.environmentFailed && attempt < SLOT_ATTEMPTS) {
+              env.retriedAfter.push(verdict.reason!);
+              fs.renameSync(dir, `${dir}-attempt-${attempt}-${verdict.reason}`);
+              continue;
+            }
+            row = {seed, ...slotMetric({routes: r.tapRoutes.length, states: r.states, status: r.status}, verdict), ms: r.ms, tapRoutes: r.tapRoutes,
+              findings: r.findings, cards: r.evidence?.cards, env};
+            break;
+          }
         } catch (e: any) {
           // One failed slot is recorded and excluded from the interval (the pairing then drops that seed); it never ends the packet.
-          results[a.name].push({seed, routes: NaN, states: NaN, status: 'error: ' + String(e?.message ?? e).slice(0, 160), ms: 0, tapRoutes: []});
+          row = {seed, routes: NaN, states: NaN, status: 'error: ' + String(e?.message ?? e).slice(0, 160), ms: 0, tapRoutes: [], env};
         }
+        results[a.name].push(row!);
         c.run.write('arms.json', results);
       }
     }
@@ -506,17 +630,18 @@ async function P2(c: Ctx) {
     run.add({id: 'p2.fixture', title: 'fixture routes, w10 vs m9-baseline', bars: ['R1'], ...BLOCK('w10-not-wired', 'see p2.w10-wired')});
   } else {
     const res = await armsRun(c, build, P2_ARMS, o.slotMinutes);
-    run.write('p2-rows.json', Object.entries(res).flatMap(([arm, rows]) => rows.map(r => ({platform: 'android', arm, seed: r.seed, routes: r.routes, states: r.states, status: r.status, ms: r.ms}))));
+    run.write('p2-rows.json', Object.entries(res).flatMap(([arm, rows]) => rows.map(r => ({platform: 'android', arm, seed: r.seed, routes: r.routes, states: r.states, status: r.status, ms: r.ms, ...(r.env ? {env: r.env} : {})}))));
+    const envNote = envSummary(res);
     await run.check('p2.fixture', 'fixture routes, w10 vs m9-baseline (reported, R1-style)', ['R1'], async () => {
       const {ratioOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
       const ok = (arm: string) => res[arm].filter(r => Number.isFinite(r.routes));
       const w = ok('w10').map(r => ({seed: r.seed, value: r.routes})), b = ok('m9-baseline').map(r => ({seed: r.seed, value: r.routes}));
       if (!w.length || !b.length) return {status: 'FAIL', reason: 'no-completed-slots', detail: JSON.stringify(res).slice(0, 300)};
       const ci = ratioOfMediansCI(w, b);
-      const union = new Set(res['w10'].flatMap(r => r.tapRoutes));
+      const union = new Set(ok('w10').flatMap(r => r.tapRoutes));
       const stats = {w10: {median: median(w.map(x => x.value)), shareOfRoutes: (median(w.map(x => x.value)) ?? 0) / total}, baseline: {median: median(b.map(x => x.value))}, ratio: ci, w10UnionRoutes: union.size, total};
       run.write('p2-stats.json', stats);
-      return {status: 'PASS', reason: 'measured', data: stats, detail: `${w.length}+${b.length} completed slots; median routes w10 ${stats.w10.median} vs baseline ${stats.baseline.median} of ${total}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]; w10 union ${union.size}. A ${o.slotMinutes}-minute slot is not the R1 bar (90% within 60 device-minutes).`};
+      return {status: 'PASS', reason: 'measured', data: stats, detail: `${w.length}+${b.length} completed slots; median routes w10 ${stats.w10.median} vs baseline ${stats.baseline.median} of ${total}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]; w10 union ${union.size}. A ${o.slotMinutes}-minute slot is not the R1 bar (90% within 60 device-minutes).${envNote ? ` Slots: ${envNote}.` : ''}`};
     });
     // Pre-registered third arm (W10_SCORECARD.md, checkpoint 1): w10 with the opt-in levels L2 + L3, against w10.
     await run.check('p2.fixture-l2l3', 'fixture routes, w10+L2L3 vs w10 (pre-registered opt-in arm; I2 fixture half)', ['I2'], async () => {
@@ -526,7 +651,7 @@ async function P2(c: Ctx) {
       if (!l.length || !w.length) return {status: 'FAIL', reason: 'no-completed-slots', detail: 'w10+L2L3 or w10 has no completed slot'};
       const ci = ratioOfMediansCI(l, w);
       run.write('p2-l2l3-stats.json', {l2l3: median(l.map(x => x.value)), w10: median(w.map(x => x.value)), ratio: ci});
-      return {status: 'PASS', reason: 'measured', data: ci, detail: `median routes w10+L2L3 ${median(l.map(x => x.value))} vs w10 ${median(w.map(x => x.value))}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]. Reported whatever it shows; L2/L3 stay opt-in unless the interval excludes 1.`};
+      return {status: 'PASS', reason: 'measured', data: ci, detail: `median routes w10+L2L3 ${median(l.map(x => x.value))} vs w10 ${median(w.map(x => x.value))}; ratio ${ci.point?.toFixed(2)} [${ci.lo.toFixed(2)}, ${ci.hi.toFixed(2)}]. Reported whatever it shows; L2/L3 stay opt-in unless the interval excludes 1.${envNote ? ` Slots: ${envNote}.` : ''}`};
     });
     // Frozen Suite C matcher over the arms' findings. The build is clean, so every scored finding is a false alarm (B2-style).
     // Levels are real (W10 X4.2): E1 = seen with a screenshot or log, E2 = replayed 3 of 3 on clean restores.
@@ -632,28 +757,41 @@ async function iosArmsRows(c: Ctx, prefix: string, arms: {name: string; over: Re
   });
 }
 
+/** P3 arms: off, the plain learner (`learning: true`) and the opt-in tiered learner; each learning arm has its own store. */
+export const P3_ARMS = (store: string): {name: string; over: Record<string, unknown>}[] => [
+  {name: 'learner-off', over: {learning: false}},
+  {name: 'learner-on', over: {learning: true, targetId: store}},
+  {name: 'learner-tiered', over: {learning: 'tiered', targetId: store}},
+];
+
 async function P3(c: Ctx) {
   const {run, o} = c;
   const minutes = Math.min(o.slotMinutes, 6);
-  run.plan.push(`learner off vs on (cfg.learning), m9-baseline profile, device 1, ${o.seeds} seeds per arm, ${minutes}-minute slots; the on arm keeps one fresh learner store across its seeds; difference of medians (states, routes) with a paired 95% interval, reported whatever it shows`);
+  run.plan.push(`learner off vs on vs tiered (cfg.learning false / true / 'tiered'), m9-baseline profile, device 1, ${o.seeds} seeds per arm, ${minutes}-minute slots; each learning arm keeps its own fresh learner store across its seeds; difference of medians (states, routes) against learner-off with a paired 95% interval, reported whatever it shows`);
   const build = await fixture(c, {plants: false});
   if (o.dryRun) {
     run.add({id: 'p3.fixture', title: `learner on/off on the fixture, ${o.seeds} seeds per arm`, bars: ['I6'], ...PLAN('direct harness on device 1')});
+    run.add({id: 'p3.tiered', title: `tiered learner vs off on the fixture, ${o.seeds} seeds per arm`, bars: ['I6'], ...PLAN('direct harness on device 1, same slots as p3.fixture')});
     await nepoliveLaneCheck(c, 'p3.nepolive', 'I6');
     return;
   }
   if (!build) return;
   const store = `x10-p3-${run.id}`;
-  const res = await armsRun(c, build, [{name: 'learner-off', over: {learning: false}}, {name: 'learner-on', over: {learning: true, targetId: store}}], minutes);
-  await run.check('p3.fixture', 'learner on/off on the fixture (interval reported whatever it shows)', ['I6'], async () => {
-    const {differenceOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
-    const s = (arm: string, k: 'states' | 'routes') => res[arm].filter(r => Number.isFinite(r[k])).map(r => ({seed: r.seed, value: r[k]}));
-    if (!s('learner-on', 'states').length || !s('learner-off', 'states').length) return {status: 'FAIL', reason: 'no-completed-slots', detail: JSON.stringify(res).slice(0, 300)};
-    const states = differenceOfMediansCI(s('learner-on', 'states'), s('learner-off', 'states'));
-    const routes = differenceOfMediansCI(s('learner-on', 'routes'), s('learner-off', 'routes'));
-    run.write('p3-stats.json', {states, routes, store: `.state/learn/${store}-android.json`});
-    return {status: 'PASS', reason: 'measured', detail: `states Δ ${states.point} [${states.lo}, ${states.hi}]; routes Δ ${routes.point} [${routes.lo}, ${routes.hi}] (fixture; I6 itself names NepoLive)`};
+  const res = await armsRun(c, build, P3_ARMS(store), minutes);
+  const {differenceOfMediansCI} = await import('../../packages/contracts/src/experiment-stats.ts');
+  const s = (arm: string, k: 'states' | 'routes') => res[arm].filter(r => Number.isFinite(r[k])).map(r => ({seed: r.seed, value: r[k]}));
+  const vsOff = (arm: string) => ({states: differenceOfMediansCI(s(arm, 'states'), s('learner-off', 'states')), routes: differenceOfMediansCI(s(arm, 'routes'), s('learner-off', 'routes'))});
+  const stats: Record<string, unknown> = {store: `.state/learn/${store}-android.json`, tieredStore: `.state/learn/${store}-tiered-android.json`};
+  const armCheck = (id: string, arm: string, title: string) => run.check(id, title, ['I6'], async () => {
+    if (!s(arm, 'states').length || !s('learner-off', 'states').length) return {status: 'FAIL', reason: 'no-completed-slots', detail: JSON.stringify(res).slice(0, 300)};
+    const {states, routes} = vsOff(arm);
+    if (arm === 'learner-on') Object.assign(stats, {states, routes});
+    else stats[arm] = {states, routes};
+    run.write('p3-stats.json', stats);
+    return {status: 'PASS', reason: 'measured', detail: `${arm} vs learner-off: states Δ ${states.point} [${states.lo}, ${states.hi}]; routes Δ ${routes.point} [${routes.lo}, ${routes.hi}] (fixture; I6 itself names NepoLive)${envSummary(res) ? `. Slots: ${envSummary(res)}` : ''}`};
   });
+  await armCheck('p3.fixture', 'learner-on', 'learner on/off on the fixture (interval reported whatever it shows)');
+  await armCheck('p3.tiered', 'learner-tiered', 'tiered learner vs off on the fixture (interval reported whatever it shows)');
   await nepoliveLaneCheck(c, 'p3.nepolive', 'I6');
 }
 

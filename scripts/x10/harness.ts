@@ -39,8 +39,10 @@ export type DeviceHandle = {
   isEmulator: boolean;
   broker: any;
   driver: any;
-  /** Reverse mapping added by the harness (removed on close). */
+  /** Reverse mapping added (or restored) by the harness (removed on close). */
   addedReverse: boolean;
+  /** Fixture port mapped through `adb reverse`. */
+  port?: number;
   close(): Promise<void>;
 };
 
@@ -62,13 +64,42 @@ export async function openDevice(d: AdbDevice, pkg: string, signal?: AbortSignal
     if ((await driver.reverseAdd(portSpec)).code) throw Error('adb reverse for the fixture port failed');
     addedReverse = true;
   }
-  return {
-    serial: d.serial, pkg, isEmulator, broker, driver, addedReverse,
+  const h: DeviceHandle = {
+    serial: d.serial, pkg, isEmulator, broker, driver, addedReverse, port,
     close: async () => {
       await driver.close({removeForward: true}).catch(() => undefined);
-      if (addedReverse) await driver.reverseRemove(portSpec).catch(() => undefined);
+      if (h.addedReverse) await driver.reverseRemove(portSpec).catch(() => undefined);
     },
   };
+  return h;
+}
+
+/**
+ * Before a slot: make sure the phone still reaches the fixture backend through `adb reverse` (P2 run
+ * 20261203T114340Z-c88a lost the mapping mid-packet and every later slot failed its sign-in). Re-adds the mapping when
+ * it is gone; with `rebind` (after a slot whose sign-in never reached the backend) it removes and re-adds this exact
+ * port mapping. Only `tcp:<port> tcp:<port>` is touched, through the broker allowlist. A restored mapping is then
+ * removed on close like one the harness added at open.
+ */
+export async function ensureFixtureReverse(h: DeviceHandle, opts: {rebind?: boolean} = {}): Promise<{present: boolean; restored: boolean}> {
+  const {reverseMapped} = await import('./slot-env.ts');
+  const port = h.port ?? FIXTURE_PORT;
+  const portSpec = 'tcp:' + port;
+  const list = await h.driver.reverseList();
+  if (list.code) throw Error('Could not inspect Android reverse mappings');
+  const present = reverseMapped(list.stdout, port);
+  if (present && !opts.rebind) return {present: true, restored: false};
+  if (present) await h.driver.reverseRemove(portSpec).catch(() => undefined);
+  if ((await h.driver.reverseAdd(portSpec)).code) throw Error('adb reverse for the fixture port could not be restored');
+  h.addedReverse = true;
+  return {present, restored: true};
+}
+
+/** After a slot: is the fixture port still mapped? `null` when the list could not be read. */
+export async function fixtureReversePresent(h: DeviceHandle): Promise<boolean | null> {
+  const {reverseMapped} = await import('./slot-env.ts');
+  const list = await h.driver.reverseList().catch(() => ({code: 1, stdout: ''}));
+  return list.code ? null : reverseMapped(list.stdout, h.port ?? FIXTURE_PORT);
 }
 
 export async function installApk(h: DeviceHandle, apk: string) {
@@ -125,7 +156,7 @@ export type ExploreOptions = {
   seed: number;
   maxSteps: number;
   maxMinutes: number;
-  learning: boolean;
+  learning: boolean | 'tiered';
   /** W10 ranking levels to switch on (opt-in; I2 on the gym rejected all five as defaults). */
   rankLevels?: ('L0' | 'L1' | 'L2' | 'L3' | 'L4')[];
   /** `w10` only: human input model (default fast mode, persona careful). */

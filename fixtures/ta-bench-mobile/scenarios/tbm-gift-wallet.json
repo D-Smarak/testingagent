@@ -45,7 +45,7 @@
       {
         "kind": "captureUi",
         "name": "a-balance-before",
-        "pattern": "^रु (-?[\\d,]+)$",
+        "pattern": "(?:^|\\n)रु (-?[\\d,]+)(?:\\n|$)",
         "route": "/me/wallet"
       },
       {
@@ -129,7 +129,7 @@
       {
         "kind": "captureUi",
         "name": "a-balance-after",
-        "pattern": "^रु (-?[\\d,]+)$",
+        "pattern": "(?:^|\\n)रु (-?[\\d,]+)(?:\\n|$)",
         "route": "/me/wallet"
       },
       {
@@ -157,7 +157,7 @@
       {
         "kind": "captureUi",
         "name": "b-balance-before",
-        "pattern": "^रु (-?[\\d,]+)$",
+        "pattern": "(?:^|\\n)रु (-?[\\d,]+)(?:\\n|$)",
         "route": "/me/wallet"
       },
       {
@@ -205,7 +205,7 @@
       {
         "kind": "captureUi",
         "name": "b-balance-after",
-        "pattern": "^रु (-?[\\d,]+)$",
+        "pattern": "(?:^|\\n)रु (-?[\\d,]+)(?:\\n|$)",
         "route": "/me/wallet"
       },
       {
@@ -300,7 +300,7 @@
     {
       "kind": "nonNegative",
       "id": "balances-non-negative",
-      "pattern": "^रु (-?[\\d,]+)$",
+      "pattern": "(?:^|\\n)रु (-?[\\d,]+)(?:\\n|$)",
       "route": "/me/wallet",
       "captures": [
         "a-balance-after",

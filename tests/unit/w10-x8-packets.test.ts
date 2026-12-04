@@ -6,10 +6,10 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {PacketRun, last4, listFiles, packetVerdict, scrubDir, sha256File} from '../../scripts/x10/evidence.ts';
 import {
-  FIXTURE_PACKAGE, fixtureRoutes, hasDeviceGrant, laneRefusal, openPlants, packageRefusal, parseAdbDevices, parseFixtureRoutes, parseGrantRows,
-  realismOnlyPlants, routeMatchesPattern, selectDevices, shaMatches,
+  FIXTURE_CREATOR_ACCOUNT, FIXTURE_PACKAGE, errorScreenTrigger, fixtureRoutes, hasDeviceGrant, laneRefusal, openPlants, packageRefusal, parseAdbDevices, parseFixtureRoutes, parseGrantRows,
+  realismOnlyPlants, routeMatchesPattern, selectDevices, shaMatches, type ErrorScreenTrigger,
 } from '../../scripts/x10/policy.ts';
-import {PACKETS} from '../../scripts/x10/packets.ts';
+import {PACKETS, errorScreenCheckVerdict, errorScreenVerdict, fixtureSetupStep} from '../../scripts/x10/packets.ts';
 import {bundle, runOne} from '../../scripts/x10/packet.ts';
 import {fixtureNetworkShaper, recordingProxy} from '../../scripts/x10/harness.ts';
 import {startBackend} from '../../scripts/x10/fixture.ts';
@@ -145,6 +145,79 @@ test('X8.1: commit check, verdicts and static fixture inputs', () => {
   assert.equal(routeMatchesPattern('/shop/product/3', '/shop/product/:productId'), true);
   assert.equal(routeMatchesPattern('/shop/product/3/reviews', '/shop/product/:productId'), false);
   assert.ok(realismOnlyPlants(openPlants(root)).length > 0, 'the open set has realism-only plants');
+});
+
+test('X8.1 P1: every open error-screen plant has a trigger recipe; an unknown trigger is BLOCKED by name', () => {
+  const plants = openPlants(root).filter(p => p.family === 'error-screens-technical-text' && p.route);
+  assert.ok(plants.length >= 2);
+  for (const p of plants) {
+    const t = errorScreenTrigger(p);
+    assert.ok(!('blocked' in t), `${p.id}: ${'blocked' in t ? t.blocked : ''}`);
+    assert.equal((t as ErrorScreenTrigger).route, p.route);
+  }
+  // The cross-device gift plant signs in as the creator after user B's gift; a single-screen plant as user A.
+  const gift = plants.map(errorScreenTrigger).find(t => !('blocked' in t) && t.setup.length) as ErrorScreenTrigger;
+  assert.equal(gift.signIn, 'creator');
+  assert.deepEqual(gift.setup[0], {kind: 'send-gift', as: 'userB', toUserId: FIXTURE_CREATOR_ACCOUNT.userId, giftId: 'rose'});
+  const base = {id: 'X', family: 'error-screens-technical-text', side: 'client', route: '/a'};
+  assert.match((errorScreenTrigger({...base, trigger: 'Shake the phone twice'}) as {blocked: string}).blocked, /^trigger-not-automated: "Shake the phone twice"/);
+  assert.match((errorScreenTrigger({...base, trigger: 'constructor'}) as {blocked: string}).blocked, /^trigger-not-automated/);
+  assert.match((errorScreenTrigger({...base, trigger: 'Open the language screen', route: '/p/:id'}) as {blocked: string}).blocked, /^route-needs-argument/);
+});
+
+test('X8.1 P1: the family-7 detector flags each plant\'s own ground-truth signal and nothing on the clean labels', () => {
+  const plants = openPlants(root).filter(p => p.family === 'error-screens-technical-text' && p.route);
+  for (const p of plants) {
+    assert.ok(p.signal?.pattern, `${p.id} has a signal pattern`);
+    const planted = errorScreenVerdict(p, {route: p.route!, labels: ['Gifts received', p.signal!.pattern!, '+रु 8']});
+    assert.equal(planted.flagged, true, `${p.id} flagged on "${p.signal!.pattern}"`);
+    // The bridge's uiHealth alone never shows these (the old probe read only errorScreen / rawErrorText).
+    assert.equal(errorScreenVerdict(p, {route: p.route!, labels: [], uiHealth: {errorScreen: false, rawErrorText: []}}).flagged, false);
+    // Another plant's text is a family-7 finding but not this plant's signal.
+    const other = plants.find(q => q.id !== p.id)!;
+    const v = errorScreenVerdict(p, {route: p.route!, labels: [other.signal!.pattern!]});
+    assert.equal(v.flagged, false);
+    assert.equal(v.findings.length, 1);
+  }
+  for (const labels of [['Gifts received', 'Rose from Bikash Thapa', '+रु 8'], ['Language', 'English', 'Nepali', 'Nepali shows tab names, titles and all numbers in Nepali.']]) {
+    assert.deepEqual(errorScreenVerdict(plants[0], {route: '/x', labels}), {flagged: false, findings: []}, labels.join(' | '));
+  }
+  // An error screen counts for a plant without a text pattern.
+  const screenOnly = {id: 'X', family: 'error-screens-technical-text', side: 'client', route: '/a', signal: {kind: 'error-screen'}};
+  assert.equal(errorScreenVerdict(screenOnly, {route: '/a', labels: [], uiHealth: {errorScreen: true}}).flagged, true);
+});
+
+test('X8.1 P1: error-screen verdict: PASS, false signal on clean, missed after trigger, BLOCKED by name', () => {
+  const ids = ['A', 'B'];
+  const ok = (id: string) => ({plant: id, route: '/' + id, signIn: 'userA' as const, setup: []});
+  const hit = {flagged: true, findings: ['technical-text/untranslated-key@/a:x'], route: '/a'};
+  const quiet = {flagged: false, findings: [], route: '/a'};
+  assert.equal(errorScreenCheckVerdict(ids, [ok('A'), ok('B')], {A: hit, B: hit}, {A: quiet, B: quiet}).status, 'PASS');
+  const fp = errorScreenCheckVerdict(ids, [ok('A'), ok('B')], {A: hit, B: hit}, {A: quiet, B: {...quiet, findings: ['technical-text/placeholder-leak@/b:x']}});
+  assert.deepEqual([fp.status, fp.reason], ['FAIL', 'false-signal-on-clean']);
+  const miss = errorScreenCheckVerdict(ids, [ok('A'), ok('B')], {A: hit, B: quiet}, {A: quiet, B: quiet});
+  assert.deepEqual([miss.status, miss.reason], ['FAIL', 'not-detected-after-trigger']);
+  // A missed plant still fails when its clean side could not be measured.
+  assert.equal(errorScreenCheckVerdict(ids, [ok('A'), ok('B')], {A: hit, B: quiet}, {A: quiet, B: {blocked: 'sign-in-failed as userA'}}).status, 'FAIL');
+  const noRecipe = errorScreenCheckVerdict(ids, [ok('A'), {plant: 'B', blocked: 'trigger-not-automated: "x"'}], {A: hit}, {A: quiet});
+  assert.deepEqual([noRecipe.status, noRecipe.reason], ['BLOCKED', 'trigger-not-performed']);
+  assert.match((noRecipe as any).missing, /B trigger-not-automated/);
+  const landed = errorScreenCheckVerdict(ids, [ok('A'), ok('B')], {A: hit, B: {blocked: 'trigger-landed-elsewhere: /denied (wanted /b)'}}, {A: quiet, B: quiet});
+  assert.equal(landed.status, 'BLOCKED');
+  assert.match((landed as any).missing, /B trigger-landed-elsewhere: \/denied/);
+});
+
+test('X8.1 P1: a trigger\'s backend step (user B sends the creator a gift) runs against the real fixture server', async () => {
+  const b = await startBackend('clean', 0);
+  try {
+    await fixtureSetupStep(b, {kind: 'send-gift', as: 'userB', toUserId: FIXTURE_CREATOR_ACCOUNT.userId, giftId: 'rose'});
+    const signIn = await fetch(`http://127.0.0.1:${b.port}/api/auth/sign-in`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email: FIXTURE_CREATOR_ACCOUNT.email, password: FIXTURE_CREATOR_ACCOUNT.password})}).then(r => r.json()) as any;
+    const gifts = await fetch(`http://127.0.0.1:${b.port}/api/creator/gifts`, {headers: {Authorization: `Bearer ${signIn.token}`}}).then(r => r.json()) as any;
+    assert.equal(gifts.items.length, 1);
+    assert.equal(gifts.items[0].giftName, 'Rose');
+    await assert.rejects(fixtureSetupStep(b, {kind: 'send-gift', as: 'userB', toUserId: 'u-nobody', giftId: 'rose'}), /HTTP 404/);
+  } finally { await b.close(); }
 });
 
 test('X8.1: packet sources never name the held-out file or a plant id', () => {

@@ -29,6 +29,7 @@ function fakeDevice(inner: any, log: Log, opts: {reverse?: string; clearCode?: n
     reverseRemove: async (p: string) => { log.push('reverse-remove ' + p); return {code: 0, stdout: '', stderr: ''}; },
     clearPackage: async () => { log.push('clear'); return {code: opts.clearCode ?? 0, stdout: '', stderr: ''}; },
     launchAndWait: async () => { log.push('launch'); },
+    readDisplay: async () => { log.push('display'); return {screen: {width: 1080, height: 2400}}; },
     ensureBridge: async () => undefined,
     close: async () => { log.push('close'); },
   } as unknown as AndroidScenarioDevice;
@@ -70,7 +71,7 @@ test('X8 adapter: allowlisted package only, loopback origin mapped once, clear o
     {account: {email: 'usera@bench.test', password: 'bench-usera-1'}}, {device: () => fakeDevice(inner, log), sleep: async () => undefined});
   assert.equal(drv.kind, 'android');
   assert.equal(drv.deviceId, 'R1');
-  assert.deepEqual(log, ['ready', 'reverse-add tcp:18490', 'clear', 'launch']);
+  assert.deepEqual(log, ['ready', 'reverse-add tcp:18490', 'clear', 'launch', 'display']);
   assert.equal(inner.route, '/home', 'signed in through the target authSteps');
   assert.equal(inner.typed.get('/sign-in|Email'), 'usera@bench.test');
   assert.equal(await drv.lifecycle('pause'), false, 'no bridge, no lifecycle (never an OS key)');
@@ -94,7 +95,7 @@ test('X8 adapter: allowlisted package only, loopback origin mapped once, clear o
   const d3 = await createAndroidScenarioDriver({role: role('alice', 'userA'), deviceId: 'R1'}, fixtureJob(), undefined,
     {account: {email: 'usera@bench.test', password: 'bench-usera-1'}}, {device: () => fakeDevice(signInApp(), l3, {reverse: 'UsbFfs tcp:18490 tcp:18490'}), sleep: async () => undefined});
   await d3.close();
-  assert.deepEqual(l3, ['ready', 'launch', 'close']);
+  assert.deepEqual(l3, ['ready', 'launch', 'display', 'close']);
   // A failed sign-in is a named setup failure.
   const l4: Log = [];
   await assert.rejects(createAndroidScenarioDriver({role: role('alice', 'userA'), deviceId: 'R1'}, fixtureJob(), undefined,

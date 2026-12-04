@@ -1,7 +1,8 @@
 /**
  * Family 7 — error screens and technical text: Flutter's error screen, raw exceptions, placeholder leaks ("null",
- * "undefined", "NaN", "[object Object]", "Instance of '…'"), untranslated localisation keys (`home.title`).
- * Plants: the error screen; "Hello, null"; `FormatException: …`; `home.title` shown as a label.
+ * "undefined", "NaN", "[object Object]", "Instance of '…'", unfilled template slots `{gift}` / `{{name}}` / `${name}`),
+ * untranslated localisation keys (`home.title`).
+ * Plants: the error screen; "Hello, null"; "{gift} from {sender}"; `FormatException: …`; `home.title` shown as a label.
  * Decoys: prose that uses the word ("Null and void"); a validation hint "Error: enter 6 digits"; domain names,
  * file names, versions and abbreviations (`shop.example.com`, `photo.jpg`, `v1.2.3`, `e.g.`).
  */
@@ -15,6 +16,8 @@ export type TechnicalTextInput = {route: string | null; step: number; labels: st
 const PLACEHOLDER_WHOLE = new Set(['null', 'undefined', 'NaN', '[object Object]', 'Infinity', '-Infinity']);
 /** Lower-case `null`/`undefined` (programmatic leaks are lower case) or `NaN` in an interpolation position. */
 const PLACEHOLDER_IN = /(?:^|[\s:,(=$/]|rs\.?\s?|npr\s?)(?:null|undefined|NaN)(?=$|[\s,.;:)!?/%])|\[object Object\]|\bInstance of '[^']+'/;
+/** An interpolation slot the app never filled: `{gift}`, `{{ name }}`, `${amount}` (ICU / mustache / Dart-style templates). */
+const TEMPLATE_SLOT = /\$\{\s*[A-Za-z_][\w.]*\s*\}|\{\{\s*[A-Za-z_][\w.]*\s*\}\}|\{[A-Za-z_][\w]*\}/;
 const RAW_EXCEPTION = [
   /\b[A-Z][A-Za-z]+(?:Exception|Error)\b\s*(?::|\()/,
   /\btype '[^']+' is not a subtype of type '[^']+'/,
@@ -46,7 +49,7 @@ export function detectTechnicalText(input: TechnicalTextInput): CheckFinding[] {
   for (const raw of input.labels) {
     const l = raw.trim();
     if (!l) continue;
-    if (PLACEHOLDER_WHOLE.has(l) || PLACEHOLDER_IN.test(l)) {
+    if (PLACEHOLDER_WHOLE.has(l) || PLACEHOLDER_IN.test(l) || TEMPLATE_SLOT.test(l)) {
       out.push(finding(TECHNICAL_TEXT, 'placeholder-leak', 'high', `Placeholder value leaked into the UI: "${l.slice(0, 80)}"`, route, step, l.slice(0, 80)));
       continue;
     }

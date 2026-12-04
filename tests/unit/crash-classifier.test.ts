@@ -187,3 +187,84 @@ test('crash-classifier: the widened explore crash-log query stays inside the Dev
   assert.throws(() => checkAdbCommand(['logcat', '-c'], PKG));
   assert.throws(() => checkAdbCommand(['logcat', '--pid=' + PID, '-d', '-b', 'main,system,crash'], PKG));
 });
+
+// ---- Real-device shapes (P8 p8.crash-real, 2026-12-03). The packet reads `logcat --pid=<pid> -d -v epoch -s flutter:V
+// AndroidRuntime:E`. liblog prints epoch seconds right-aligned in 19 characters (`%19lld`), so every line starts with
+// spaces; the classifier anchored on the first digit, parsed no pid from any epoch line and so said "none".
+const FIX_PID = '12873';
+const FIX_PKG = 'internal.testingagent.pilot';
+
+// Profile (AOT) build, TBM-X01: `Future.delayed(Duration.zero, () => throw StateError(...))` with no zone or
+// PlatformDispatcher handler. The engine logs it from the 1.ui thread; AOT traces carry a "*** ***" header block.
+const PROFILE_EPOCH_UNHANDLED = `--------- beginning of main
+         1764760418.204 12873 12873 I flutter : TA_ROUTE /me/settings/about
+         1764760421.377 12873 12904 E flutter : [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: Bad state: TA diagnostic uncaught error
+         1764760421.377 12873 12904 E flutter : *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+         1764760421.377 12873 12904 E flutter : pid: 12873, tid: 12904, name 1.ui
+         1764760421.377 12873 12904 E flutter : os: android arch: arm64 comp: yes sim: no
+         1764760421.377 12873 12904 E flutter : isolate_dso_base: 7b2c400000, vm_dso_base: 7b2c400000
+         1764760421.377 12873 12904 E flutter :     #00 abs 0000007b2c6a1f3c virt 00000000002a1f3c _kDartIsolateSnapshotInstructions+0x1d1f3c
+`;
+
+// Profile build with a symbolic stack under the same engine line.
+const PROFILE_EPOCH_SYMBOLIC = `         1764760421.377 12873 12904 E flutter : [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: Bad state: TA diagnostic uncaught error
+         1764760421.377 12873 12904 E flutter : #0      AboutScreen.build.<anonymous closure>.<anonymous closure> (package:ta_bench_mobile/screens/settings.dart)
+         1764760421.377 12873 12904 E flutter : #1      _rootRun (dart:async/zone.dart)
+`;
+
+// Debug (JIT) build, default threadtime format.
+const DEBUG_THREADTIME_UNHANDLED = `12-03 11:13:41.377 12873 12904 E flutter : [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: Bad state: TA diagnostic uncaught error
+12-03 11:13:41.377 12873 12904 E flutter : #0      AboutScreen.build.<anonymous closure>.<anonymous closure> (package:ta_bench_mobile/screens/settings.dart:207:83)
+12-03 11:13:41.377 12873 12904 E flutter : #1      new Future.delayed.<anonymous closure> (dart:async/future.dart:419:42)
+`;
+
+// A clean profile run of the same packet: route prints only.
+const PROFILE_EPOCH_CLEAN = `--------- beginning of main
+         1764760300.010 12873 12873 I flutter : TA_ROUTE /home
+         1764760301.512 12873 12873 I flutter : TA_ROUTE /me/settings
+         1764760302.001 12873 12873 I flutter : TA_ROUTE /me/settings/about
+`;
+
+test('crash-classifier: epoch lines keep their pid despite the 19-character right-aligned seconds', () => {
+  const l = parseLogcatLine('         1764760421.377 12873 12904 E flutter : [ERROR:x] Unhandled Exception: Bad state: y');
+  assert.deepEqual({pid: l.pid, tag: l.tag}, {pid: FIX_PID, tag: 'flutter'});
+  assert.equal(parseLogcatLine('  12-03 11:13:41.377 12873 12904 E flutter : x').pid, FIX_PID);
+  assert.equal(parseLogcatLine('   E/flutter (12873): x').pid, FIX_PID);
+});
+
+test('crash-classifier: profile build, epoch format, uncaught Dart error → flutter-unhandled for the app pid', () => {
+  for (const logcat of [PROFILE_EPOCH_UNHANDLED, PROFILE_EPOCH_SYMBOLIC]) {
+    const v = classifyCrash({logcat, packageName: FIX_PKG, pid: FIX_PID});
+    assert.equal(v.kind, 'flutter-unhandled');
+    assert.equal(v.reason, 'Dart unhandled exception (Bad state)');
+    assert.equal(v.excerpt.length, 1);
+    assert.ok(v.excerpt[0].includes('dart_vm_initializer.cc'));
+    assert.ok(isAppCrashKind(v.kind));
+  }
+  // Fail-closed attribution: another pid, or no pid at all, is not the app's.
+  assert.equal(classifyCrash({logcat: PROFILE_EPOCH_UNHANDLED, packageName: FIX_PKG, pid: '999'}).kind, 'none');
+  assert.equal(classifyCrash({logcat: PROFILE_EPOCH_UNHANDLED, packageName: FIX_PKG}).kind, 'none');
+  // The AOT trace header ("pid: N, tid: M, name 1.ui") is not read as a native tombstone, even when the process died.
+  assert.equal(classifyCrash({logcat: PROFILE_EPOCH_UNHANDLED, packageName: FIX_PKG, pid: '999', processDied: true}).kind, 'process-death-unknown');
+});
+
+test('crash-classifier: debug build, threadtime format, uncaught Dart error → flutter-unhandled', () => {
+  const v = classifyCrash({logcat: DEBUG_THREADTIME_UNHANDLED, packageName: FIX_PKG, pid: FIX_PID});
+  assert.equal(v.kind, 'flutter-unhandled');
+  assert.equal(v.reason, 'Dart unhandled exception (Bad state)');
+  assert.equal(classifyCrash({logcat: DEBUG_THREADTIME_UNHANDLED, packageName: FIX_PKG, pid: '999'}).kind, 'none');
+});
+
+test('crash-classifier: a clean profile run in epoch format stays none (p8.crash-clean)', () => {
+  assert.equal(classifyCrash({logcat: PROFILE_EPOCH_CLEAN, packageName: FIX_PKG, pid: FIX_PID}).kind, 'none');
+  // Another process's uncaught error in the same dump does not make the clean run crash.
+  const other = PROFILE_EPOCH_SYMBOLIC.replaceAll(' 12873 12904 ', ' 20001 20002 ');
+  assert.equal(classifyCrash({logcat: PROFILE_EPOCH_CLEAN + other, packageName: FIX_PKG, pid: FIX_PID}).kind, 'none');
+});
+
+test('crash-classifier: epoch-format Java crash and native signal from the app pid are still classified', () => {
+  const java = JAVA_CRASH.split('\n').map(l => l.replace(/^11-28 10:15:02\.101/, '         1764324902.101')).join('\n');
+  assert.equal(classifyCrash({logcat: java, packageName: PKG, pid: PID}).kind, 'java-crash');
+  const native = '         1764325211.500  4321  4377 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 4377 (1.ui), pid 4321 (epo_live.dev)';
+  assert.equal(classifyCrash({logcat: native, packageName: PKG, pid: PID}).kind, 'native-crash');
+});

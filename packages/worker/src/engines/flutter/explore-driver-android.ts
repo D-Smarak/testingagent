@@ -197,6 +197,26 @@ export class AndroidExploreDriver implements ExploreDriver {
     }
   }
 
+  /**
+   * Wait (bounded) until the broker's own input gate passes: the granted package is the only resumed app AND owns the
+   * focused window. Device run 2026-12-03 (P0, Xiaomi 23021RAAEG): right after launch the first `input tap` was refused
+   * for a moment although the app stayed in the foreground, so one of two same-seed runs typed no email and its sign-in
+   * failed. This only waits; it never relaxes a check, and a caller retries through `broker.adb`, which re-checks.
+   */
+  async waitForInputFocus(ms = 2000) {
+    const end = Date.now() + ms;
+    for (;;) {
+      try {
+        await this.broker.assertForeground();
+        await this.broker.assertFocusedWindow();
+        return true;
+      } catch (err: any) {
+        if (!err?.policyBlocked || Date.now() >= end) return false;
+        await delay(300, undefined, {signal: this.signal});
+      }
+    }
+  }
+
   async ensureBridge(timeoutMs = 15_000): Promise<FlutterBridge | undefined> {
     const pid = await this.refreshPids();
     if (!pid) return undefined;
@@ -349,6 +369,17 @@ export class AndroidExploreDriver implements ExploreDriver {
     let foregroundLost = false;
     const pidBefore = await this.refreshPids();
     const shoot = (label: string, meta: Parameters<EvidenceShooter>[1]) => this.evidenceShooter?.(label, meta) ?? Promise.resolve(undefined);
+    // An input the gate refused did not run. If the focus settles to the granted app within the bound, run it once more
+    // (through the same gate); otherwise the refusal stands and is reported as before (fail closed).
+    const gated = async <T>(fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await fn();
+      } catch (err: any) {
+        if (!err?.policyBlocked || err?.deviceCommandRefused || !(await this.waitForInputFocus())) throw err;
+        return fn();
+      }
+    };
+    const input = (args: string[]) => gated(() => this.broker.adb(args));
 
     const safeSwipe = async (direction: 'DOWN' | 'UP') => {
       // Swipe geometry only needs the current IME band; the bridge reports it in one RPC (dumpsys is the fallback).
@@ -359,7 +390,7 @@ export class AndroidExploreDriver implements ExploreDriver {
       const bottom = Math.max(top + 80, Math.round(bottomLimit));
       const x = Math.round(screen.width / 2);
       const [y1, y2] = direction === 'UP' ? [top, bottom] : [bottom, top];
-      await this.broker.adb(['shell', 'input', 'swipe', ...[x, y1, x, y2].map(String), '350']);
+      await input(['shell', 'input', 'swipe', ...[x, y1, x, y2].map(String), '350']);
     };
 
     const checkKeyboardOcclusion = async (route: string) => {
@@ -380,24 +411,24 @@ export class AndroidExploreDriver implements ExploreDriver {
     let kbShown: boolean | undefined;
     try {
       if (action.kind === 'tap') {
-        await this.broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
+        await input(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
         await delay(750, undefined, {signal});
         if (target?.kind === 'textField') kbShown = await checkKeyboardOcclusion(beforeRoute);
       } else if (action.kind === 'double-tap') {
-        await this.broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
+        await input(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
         await delay(120, undefined, {signal});
         await this.broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]).catch(() => undefined);
         await delay(800, undefined, {signal});
       } else if (action.kind === 'long-press') {
         const [cx, cy] = action.center;
-        await this.broker.adb(['shell', 'input', 'swipe', String(cx), String(cy), String(cx), String(cy), '750']);
+        await input(['shell', 'input', 'swipe', String(cx), String(cy), String(cx), String(cy), '750']);
         await delay(800, undefined, {signal});
       } else if (action.kind === 'type') {
-        await this.broker.adb(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
+        await input(['shell', 'input', 'tap', String(action.center[0]), String(action.center[1])]);
         await delay(500, undefined, {signal});
         kbShown = await checkKeyboardOcclusion(beforeRoute);
         if (ADB_TEXT.test(action.text)) {
-          await this.broker.inputText(action.text);
+          await gated(() => this.broker.inputText(action.text));
           inputVia = 'os';
           inputAccepted = true;
         } else {
@@ -423,11 +454,11 @@ export class AndroidExploreDriver implements ExploreDriver {
         const leftX = Math.round(screen.width * 0.16);
         const rightX = Math.round(screen.width * 0.84);
         const [x1, x2] = action.direction === 'LEFT' ? [rightX, leftX] : [leftX, rightX];
-        await this.broker.adb(['shell', 'input', 'swipe', String(x1), String(y), String(x2), String(y), '350']);
+        await input(['shell', 'input', 'swipe', String(x1), String(y), String(x2), String(y), '350']);
         await delay(650, undefined, {signal});
       } else if (action.kind === 'pull-to-refresh') {
         const ptr = pullToRefreshCoords(screen);
-        await this.broker.adb(['shell', 'input', 'swipe', String(ptr.x), String(ptr.y1), String(ptr.x), String(ptr.y2), ptr.durationMs]);
+        await input(['shell', 'input', 'swipe', String(ptr.x), String(ptr.y1), String(ptr.x), String(ptr.y2), ptr.durationMs]);
         await delay(1100, undefined, {signal});
       } else if (action.kind === 'ime-submit') {
         const keycode = action.key === 'SEARCH' ? 'KEYCODE_SEARCH' : 'KEYCODE_ENTER';
@@ -454,7 +485,9 @@ export class AndroidExploreDriver implements ExploreDriver {
           await delay(1400, undefined, {signal});
         }
       } else if (action.kind === 'relaunch') {
-        await this.launchAndWait();
+        // A real restart (force-stop + clear task), as `relaunch()` and the replay's `launchApp` do. Without it `am start`
+        // only re-fronts the running task on the same screen, and the stall rule relaunches in a no-op loop (P3 1204).
+        await this.launchAndWait(true);
       }
     } catch (err: any) {
       if (err?.policyBlocked) {

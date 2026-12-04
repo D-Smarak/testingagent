@@ -82,6 +82,11 @@ export type GraphNode = {
   visits: number;
   imeShown: boolean;
   actionKeys: string[];
+  /**
+   * Control keys of the latest observation of this state only. `actionKeys` is the union over all visits (including
+   * controls seen only after a scroll), so BFS uses this one: a frontier it cannot see on arrival is not a frontier.
+   */
+  visibleActionKeys?: string[];
   triedActionKeys: Set<string>;
   scrolledDown: boolean;
   screenshotRef?: string;
@@ -462,16 +467,26 @@ export function ruleTextForField(action: ExploreAction, opts: {email?: string; p
   return {text: samples[opts.step % samples.length]};
 }
 
-/** Priority score for rule-based action selection (lower is higher priority). */
-function actionPriority(a: ExploreAction, screenHeight: number, triedOnRoute: Set<string>): number {
-  const alreadyOnRoute = triedOnRoute.has(a.controlKey) ? 100 : 0;
+/** Minimum rule steps between two stall relaunches (the value `explore-ios.ts` used). */
+export const RELAUNCH_COOLDOWN_STEPS = 12;
+
+/** Rule-policy role of a control: the class `actionPriority` ranks by (without the tried-on-route penalty). */
+export type ActionRole = 'field' | 'nav' | 'cta' | 'button' | 'tap' | 'other';
+const ROLE_PRIORITY: Record<ActionRole, number> = {field: 10, nav: 15, cta: 20, button: 30, tap: 40, other: 50};
+
+export function actionRole(a: Pick<ExploreAction, 'kind' | 'value' | 'center' | 'label'>, screenHeight: number): ActionRole {
   // Unfilled text fields and clear navigation/CTA buttons come first; bottom nav tabs are high-value for breadth.
-  if (a.kind === 'textField' && !a.value) return alreadyOnRoute + 10;
-  if (a.center[1] > screenHeight * 0.85) return alreadyOnRoute + 15; // bottom navigation tabs
-  if (/skip|next|continue|apply|sign in|login|shop|store|cart|checkout|vip|search|profile|explore|home|chat|message|order|wallet|reel/i.test(a.label)) return alreadyOnRoute + 20;
-  if (a.kind === 'button') return alreadyOnRoute + 30;
-  if (a.kind === 'tap') return alreadyOnRoute + 40;
-  return alreadyOnRoute + 50;
+  if (a.kind === 'textField' && !a.value) return 'field';
+  if (a.center[1] > screenHeight * 0.85) return 'nav'; // bottom navigation tabs
+  if (/skip|next|continue|apply|sign in|login|shop|store|cart|checkout|vip|search|profile|explore|home|chat|message|order|wallet|reel/i.test(a.label)) return 'cta';
+  if (a.kind === 'button') return 'button';
+  if (a.kind === 'tap') return 'tap';
+  return 'other';
+}
+
+/** Priority score for rule-based action selection (lower is higher priority). */
+export function actionPriority(a: ExploreAction, screenHeight: number, triedOnRoute: Set<string>): number {
+  return (triedOnRoute.has(a.controlKey) ? 100 : 0) + ROLE_PRIORITY[actionRole(a, screenHeight)];
 }
 
 /**
@@ -488,6 +503,8 @@ export class ScreenGraph {
   readonly deadCandidates = new Map<string, {route: string; stateId: string; controlKey: string; label: string; tapCount: number; step: number}>();
   stepsSinceNewState = 0;
   stepsSinceNewRoute = 0;
+  /** Step of the last stall relaunch the rule policy issued (cooldown, as `explore-ios.ts` did on its own). */
+  lastRelaunchStep = -Infinity;
 
   observe(route: string, stateId: string, actions: ExploreAction[], imeShown: boolean, step: number): {isNewState: boolean; isNewRoute: boolean; node: GraphNode} {
     const normRoute = normalizeRoute(route);
@@ -506,6 +523,7 @@ export class ScreenGraph {
         visits: 1,
         imeShown,
         actionKeys: actions.map(a => a.controlKey),
+        visibleActionKeys: actions.map(a => a.controlKey),
         triedActionKeys: new Set<string>(),
         scrolledDown: false,
         sampleLabels: actions.slice(0, 12).map(a => a.label),
@@ -515,6 +533,7 @@ export class ScreenGraph {
     } else {
       node.visits++;
       node.actionKeys = [...new Set([...node.actionKeys, ...actions.map(a => a.controlKey)])];
+      node.visibleActionKeys = actions.map(a => a.controlKey);
       this.stepsSinceNewState++;
     }
     if (!this.routeTried.has(normRoute)) this.routeTried.set(normRoute, new Set());
@@ -563,7 +582,7 @@ export class ScreenGraph {
     while (queue.length) {
       const cur = queue.shift()!;
       const node = this.states.get(cur.state);
-      if (cur.state !== fromState && node && node.actionKeys.some(k => !node.triedActionKeys.has(k))) {
+      if (cur.state !== fromState && node && (node.visibleActionKeys ?? node.actionKeys).some(k => !node.triedActionKeys.has(k))) {
         return cur.firstActionKey;
       }
       for (const edge of this.edges) {
@@ -642,7 +661,16 @@ export class ScreenGraph {
     }
 
     // Backtrack up navigation stack (avoid endless back loops by falling back to relaunch if deeply stuck).
+    // A stall relaunch resets the stall count and starts a cooldown, so a relaunch that does not help cannot repeat
+    // every step (P3 1204: 44-91 back-to-back relaunches per slot). While cooling down, the last-resort moves (back,
+    // relaunch) become a scroll up, as on iOS: Back on the start screen right after a restart only leaves the app or
+    // trips the no-navigation-trap invariant (a false signal).
+    if (opts.step - this.lastRelaunchStep < RELAUNCH_COOLDOWN_STEPS) {
+      return {action: {kind: 'scroll', direction: 'UP'}, reason: 'Rule recovery: relaunch cooling down; scroll up'};
+    }
     if (this.stepsSinceNewState >= 8) {
+      this.lastRelaunchStep = opts.step;
+      this.stepsSinceNewState = 0;
       return {action: {kind: 'relaunch'}, reason: 'Rule recovery: relaunch app after extended stall'};
     }
     return {action: {kind: 'back', count: 1}, reason: 'Rule backtrack: return to previous screen'};

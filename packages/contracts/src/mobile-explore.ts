@@ -198,8 +198,11 @@ export const flutterExplorerConfigSchema = z.object({
   missions: z.array(mobileMissionSchema).max(20).default([]),
   /** M8: Declarative Bombadil-style monotonic status progression rules checked across trace transitions. */
   monotonicRules: z.array(monotonicStatusRuleSchema).max(16).default([]),
-  /** C6: re-rank rule-policy fallback actions with the persistent reward learner (`explore-learn.ts`). Off by default. */
-  learning: z.boolean().default(false),
+  /**
+   * C6: re-rank rule-policy fallback actions with the persistent reward learner (`explore-learn.ts`). Off by default.
+   * `'tiered'` (opt-in, P3): overrides stay inside the rule pick's priority tier and keys carry no label text.
+   */
+  learning: z.union([z.boolean(), z.literal('tiered')]).default(false),
   /** W10 X0.1: explorer profile (`m9-baseline` when absent). A job's `explorerProfile` input overrides it. */
   profile: explorerProfileSchema.optional(),
   /** W10 X7: ranking levels the `w10` profile turns on (default: every level the I2 measurement kept). Ignored by `m9-baseline`. */

@@ -32,7 +32,7 @@ const DEFAULT_AUTH_PREFIXES = ['/splash', '/onboarding', '/welcome', '/sign-in',
 
 /** What the adapter needs from a device driver (the real `AndroidExploreDriver`, or a fake in unit tests). */
 export type AndroidScenarioDevice = Pick<AndroidExploreDriver, 'deviceId' | 'observe' | 'act' | 'screenshot' | 'saveScreenshot' | 'navigate' | 'relaunch' |
-  'ready' | 'reverseList' | 'reverseAdd' | 'reverseRemove' | 'clearPackage' | 'launchAndWait' | 'ensureBridge' | 'close'> & {uiHealth?: AndroidExploreDriver['uiHealth']};
+  'ready' | 'reverseList' | 'reverseAdd' | 'reverseRemove' | 'clearPackage' | 'launchAndWait' | 'ensureBridge' | 'close' | 'readDisplay'> & {uiHealth?: AndroidExploreDriver['uiHealth']};
 
 export type AndroidScenarioDeps = {
   /** Test seam: build the device driver (default: `new AndroidExploreDriver(new DeviceBroker(serial, pkg, guard, signal), …)`). */
@@ -198,6 +198,10 @@ export async function createAndroidScenarioDriver(binding: {role: ScenarioRole; 
       if ((await device.clearPackage()).code) throw Error('Could not clear the granted package');
     }
     await device.launchAndWait(true);
+    // Action geometry comes from the real display, as in the explore setup. Without it the driver keeps its 720x1280
+    // default and drops every control whose centre lies outside that box: on a 1080x2400 phone (P4, 2026-12-03) the
+    // "Add to cart" button and the thread composer were on screen and in the labels, yet "No control labelled …".
+    await device.readDisplay();
     const steps = cfg?.authSteps ?? [];
     const creds: Creds = ctx.account ?? {};
     if (steps.length) {

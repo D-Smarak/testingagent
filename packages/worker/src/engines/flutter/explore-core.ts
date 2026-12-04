@@ -30,6 +30,7 @@ import type {CheckFinding, DriverActResult, DriverObservation, ExploreDriver, Ex
 import {runFastCheckWalk, type WalkerSnapshot} from './explore-fastcheck.ts';
 import {
   ScreenGraph,
+  actionPriority,
   normalizeRoute,
   routePatternMatches,
   type DoubledLabelFinding,
@@ -41,7 +42,7 @@ import {
   type UnlabeledInteractiveFinding,
   ruleTextForField,
 } from './explore-graph.ts';
-import {abstractActionKey, ActionValueLearner, LearnStore, stepReward} from './explore-learn.ts';
+import {abstractActionKey, ActionValueLearner, LearnStore, stepReward, tieredActionKey} from './explore-learn.ts';
 import {M7Explore, parseM7Input, systemOnePlan} from './explore-m7.ts';
 import {DecisionCardCollector, type StepTimingRecord, type UiHealthSnapshotEntry, type VisitedRouteSnapshot} from './explore-oracles.ts';
 import {shotRoute, stepsToScreen} from './explore-report.ts';
@@ -550,7 +551,9 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
   const {ranker} = o.plugins;
 
   // C6 reward learner (opt-in): shared with the iOS companion explorer; persisted per target and platform.
-  const learnStore = cfg.learning ? new LearnStore(path.join(state, 'learn', `${String(o.targetId ?? 'target').replace(/[^A-Za-z0-9_-]/g, '_')}-android.json`)) : undefined;
+  const learnStore = cfg.learning ? new LearnStore(path.join(state, 'learn', `${String(o.targetId ?? 'target').replace(/[^A-Za-z0-9_-]/g, '_')}${cfg.learning === 'tiered' ? '-tiered' : ''}-android.json`)) : undefined;
+  // `tiered` (opt-in): overrides stay inside the rule pick's priority tier and keys carry no label text (see `learnerOptions`).
+  const learnTiered = cfg.learning === 'tiered';
   const learner = learnStore ? new ActionValueLearner(learnStore) : undefined;
   /** L2 ranker over the live candidates (identity in `m9-baseline`). */
   const ranked = (snap: WalkerSnapshot) => o.profile === 'm9-baseline'
@@ -942,18 +945,12 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
         chosen = {action: rulePick.action, reason: rulePick.reason, source: 'rule'};
         if (o.profile !== 'm9-baseline') chosen = w10Pick(cur, chosen);
         if (learner) {
-          // Candidates: the rule pick plus every untried, enabled, non-text control on this screen.
-          const node = graph.states.get(cur.stateId);
-          const options: {action: ExploreStepAction; reason: string; control?: ExploreAction}[] = [{action: rulePick.action, reason: rulePick.reason,
-            control: 'actionId' in rulePick.action ? cur.actions.find(a => a.id === (rulePick.action as {actionId: string}).actionId) : undefined}];
-          for (const a of cur.actions) {
-            if (!a.enabled || a.kind === 'textField' || node?.triedActionKeys.has(a.controlKey)) continue;
-            if ('actionId' in rulePick.action && rulePick.action.actionId === a.id) continue;
-            options.push({action: {kind: 'tap', actionId: a.id, label: a.label, center: a.center, selector: a.selector}, reason: `Learned: tap "${a.label}"`, control: a});
-          }
-          const rankedOptions = learner.rank(options, opt => abstractActionKey(cur.route, opt.action, opt.control));
+          const ruleControl = 'actionId' in rulePick.action ? cur.actions.find(a => a.id === (rulePick.action as {actionId: string}).actionId) : undefined;
+          const {options, keyOf} = learnerOptions({tiered: learnTiered, route: cur.route, actions: cur.actions, rulePick, ruleControl,
+            tried: graph.states.get(cur.stateId)?.triedActionKeys, triedOnRoute: graph.routeTried.get(normalizeRoute(cur.route)), screen});
+          const rankedOptions = learner.rank(options, keyOf);
           if (rankedOptions.best && rankedOptions.best !== options[0]) chosen = {action: rankedOptions.best.action, reason: rankedOptions.best.reason, source: 'rule'};
-          learnKey = abstractActionKey(cur.route, chosen.action, rankedOptions.best?.control);
+          learnKey = learnTiered ? keyOf(rankedOptions.best ?? options[0]) : abstractActionKey(cur.route, chosen.action, rankedOptions.best?.control);
         }
       }
 
@@ -981,4 +978,33 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
   s.finishReward();
   return {unauthPrePassExecuted, bootstrapStepsExecuted, bootstrapEndStep, bootstrapSucceeded, exploreStartStep, fastCheckSummary, aiPlanner, m7,
     ...(o.startRoute || o.fence ? {frontier: {startRoute: o.startRoute ?? null, startReached, fenced: fenceRegions.length > 0, fenceReturns: fenceReturnsLog.length, fenceLifted, returns: fenceReturnsLog.slice(0, 200)}} : {})};
+}
+
+type LearnerOption = {action: ExploreStepAction; reason: string; control?: ExploreAction};
+
+/**
+ * C6 learner candidates for one rule step: the rule pick first, then every untried, enabled, non-text control.
+ * `tiered` (opt-in `learning: 'tiered'`): only a rule pick that taps an untried control can be overridden, only by a
+ * control of the same rule priority (role and tried-on-route), and keys are `tieredActionKey` (no label text). The
+ * plain mode (`learning: true`) is unchanged.
+ */
+export function learnerOptions(o: {tiered: boolean; route: string; actions: ExploreAction[]; rulePick: {action: ExploreStepAction; reason: string}; ruleControl?: ExploreAction;
+  tried?: Set<string>; triedOnRoute?: Set<string>; screen: ScreenSize}): {options: LearnerOption[]; keyOf: (opt: LearnerOption) => string} {
+  const options: LearnerOption[] = [{action: o.rulePick.action, reason: o.rulePick.reason, control: o.ruleControl}];
+  const routeDone = o.triedOnRoute ?? new Set<string>();
+  const tier = o.tiered
+    ? (o.rulePick.action.kind === 'tap' && o.ruleControl && !o.tried?.has(o.ruleControl.controlKey) ? actionPriority(o.ruleControl, o.screen.height, routeDone) : undefined)
+    : undefined;
+  if (!o.tiered || tier !== undefined) {
+    for (const a of o.actions) {
+      if (!a.enabled || a.kind === 'textField' || o.tried?.has(a.controlKey)) continue;
+      if ('actionId' in o.rulePick.action && o.rulePick.action.actionId === a.id) continue;
+      if (o.tiered && actionPriority(a, o.screen.height, routeDone) !== tier) continue;
+      options.push({action: {kind: 'tap', actionId: a.id, label: a.label, center: a.center, selector: a.selector}, reason: `Learned: tap "${a.label}"`, control: a});
+    }
+  }
+  const keyOf = o.tiered
+    ? (opt: LearnerOption) => tieredActionKey(o.route, opt.action, opt.control, o.screen)
+    : (opt: LearnerOption) => abstractActionKey(o.route, opt.action, opt.control);
+  return {options, keyOf};
 }
