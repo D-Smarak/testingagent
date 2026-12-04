@@ -1,0 +1,11 @@
+[Unit]
+Description=qa-clone healthcheck driver (Podman 4.9 creates no healthcheck timers for API-created containers)
+
+[Service]
+ExecStart=%h/testingagent/targets/nepolive/qa-clone/healthcheck-driver.sh
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=default.target
