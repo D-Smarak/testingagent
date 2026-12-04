@@ -217,10 +217,14 @@ test('F7 technical-text plant: error screen, "null" leak, raw exception, untrans
   assert.deepEqual(kinds(detectTechnicalText({route: '/p', step: 1, labels: ["type 'Null' is not a subtype of type 'String'"] })), ['raw-exception']);
   assert.deepEqual(kinds(detectTechnicalText({route: '/p', step: 1, labels: ['home.title'] })), ['untranslated-key']);
   assert.deepEqual(kinds(detectTechnicalText({route: '/p', step: 1, labels: ['wallet.topUp.button'] })), ['untranslated-key']);
+  // TBM-13: an interpolation the app never filled.
+  for (const l of ['{gift} from {sender}', 'Hello, {{ name }}', 'Paid ${amount}'])
+    assert.deepEqual(kinds(detectTechnicalText({route: '/p', step: 1, labels: [l]})), ['placeholder-leak'], l);
 });
 test('F7 technical-text clean + decoys: prose word, validation "Error:", domains, files, versions, abbreviations', () => {
   assert.deepEqual(detectTechnicalText({route: '/p', step: 1, labels: ['Welcome', 'Balance Rs. 1,200']}), []);
-  for (const l of ['Null and void: a guide', 'Error: enter 6 digits', 'shop.example.com', 'photo.jpg', 'v1.2.3', 'e.g.', 'www.example.np', 'Nullable fields', 'Ram Sharma'])
+  for (const l of ['Null and void: a guide', 'Error: enter 6 digits', 'shop.example.com', 'photo.jpg', 'v1.2.3', 'e.g.', 'www.example.np', 'Nullable fields', 'Ram Sharma',
+    'Rose from Bikash Thapa', 'बिकाश थापा बाट Rose', 'Smile :-}', '{ }', 'Set {1, 2, 3}'])
     assert.deepEqual(detectTechnicalText({route: '/p', step: 1, labels: [l]}), [], l);
   assert.equal(isUntranslatedKey('settings.privacy'), true);
   assert.equal(isUntranslatedKey('Settings'), false);

@@ -2,6 +2,8 @@
  * Pure classifier for "why did the app process die?" from a raw logcat dump.
  *
  * Input is logcat text in any of the formats the DeviceBroker allows (`threadtime` default, `epoch`, `time`, `brief`).
+ * `-v epoch` right-aligns the seconds in a 19-character field (liblog `%19lld`), so its lines start with spaces: every
+ * format is matched after leading whitespace.
  * Attribution is fail-closed: a crash or ANR is only charged to the app when the log line names the app package
  * (or one of its `pkg:<proc>` subprocesses) or carries the app pid. Other apps' crashes and ANRs are ignored.
  */
@@ -31,9 +33,9 @@ const LINE_MAX_CHARS = 300;
 
 type LogLine = {raw: string; pid?: string; tag: string; msg: string};
 
-const THREADTIME = /^\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+(?:\S+\s+)?(\d+)\s+\d+\s+[VDIWEFS]\s+(.*?)\s*:\s(.*)$/;
-const EPOCH = /^\d+\.\d+\s+(?:\S+\s+)?(\d+)\s+\d+\s+[VDIWEFS]\s+(.*?)\s*:\s(.*)$/;
-const BRIEF = /^(?:\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+)?[VDIWEFS]\/(.+?)\(\s*(\d+)\):\s?(.*)$/;
+const THREADTIME = /^\s*\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+(?:\S+\s+)?(\d+)\s+\d+\s+[VDIWEFS]\s+(.*?)\s*:\s(.*)$/;
+const EPOCH = /^\s*\d+\.\d+\s+(?:\S+\s+)?(\d+)\s+\d+\s+[VDIWEFS]\s+(.*?)\s*:\s(.*)$/;
+const BRIEF = /^\s*(?:\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+)?[VDIWEFS]\/(.+?)\(\s*(\d+)\):\s?(.*)$/;
 
 export function parseLogcatLine(raw: string): LogLine {
   const line = raw.replace(/\r$/, '');
@@ -115,10 +117,14 @@ export function classifyCrash(input: ClassifyCrashInput): CrashVerdict {
   const sigquit = lines.filter(l => ownPid(l.pid) && /reacting to signal 3\b|Wrote stack traces to tombstoned/i.test(l.msg));
   if (sigquit.length) return verdict('anr', 'Application Not Responding (app dumped stack traces on SIGQUIT)', sigquit);
 
-  // 4. Dart unhandled exception from the app's own Flutter engine.
+  // 4. Dart unhandled exception from the app's own Flutter engine. Debug, profile and release builds all print it through
+  //    the engine log (tag `flutter`, error level): `[ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled
+  //    Exception: Bad state: …`, one logcat line per message line. Charged to the app by pid only.
   for (const l of lines) {
     if (!ownPid(l.pid) || !/Unhandled Exception/.test(l.msg)) continue;
-    const type = /Unhandled Exception:\s*([A-Za-z_$][\w$<>]*)/.exec(l.msg)?.[1];
+    // The error's type: `FormatException`, or a short `toString()` prefix such as `Bad state` (StateError).
+    const type = /Unhandled Exception:\s*([A-Za-z_$][\w$<>]*(?: [a-z][\w]*){0,3})(?=:)/.exec(l.msg)?.[1]
+      ?? /Unhandled Exception:\s*([A-Za-z_$][\w$<>]*)/.exec(l.msg)?.[1];
     return verdict('flutter-unhandled', `Dart unhandled exception${type ? ` (${type})` : ''}`, [l]);
   }
 

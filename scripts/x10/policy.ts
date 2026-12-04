@@ -122,7 +122,8 @@ export function routeMatchesPattern(route: string, pattern: string): boolean {
   return a.length === b.length && b.every((seg, i) => seg.startsWith(':') ? a[i].length > 0 : seg === a[i]);
 }
 
-export type OpenPlant = {id: string; family: string; side: string; route?: string; realismCase?: {number: number; name: string} | null; crossDevice?: boolean; switch?: Record<string, string>};
+export type OpenPlant = {id: string; family: string; side: string; route?: string; realismCase?: {number: number; name: string} | null; crossDevice?: boolean; switch?: Record<string, string>;
+  trigger?: string; signal?: {kind: string; pattern?: string}};
 
 /** Open ground truth only (`ground-truth.json`). The held-out file is never opened by a packet. */
 export function openPlants(repoRoot: string): OpenPlant[] {
@@ -145,6 +146,32 @@ export const FIXTURE_SCENARIO_ACCOUNTS = Object.freeze({
   userA: {...FIXTURE_ACCOUNTS.userA, phone: '9800000001'},
   userB: {...FIXTURE_ACCOUNTS.userB, phone: '9800000002'},
 });
+
+/** The bench creator (`requirements.md` §1, user id `u-creator` in ta-bench-social). Synthetic, not a secret. */
+export const FIXTURE_CREATOR_ACCOUNT = Object.freeze({email: 'creator@bench.test', password: 'bench-creator-1', userId: 'u-creator'});
+
+/**
+ * How the P1 error-screen probe performs a plant's ground-truth `trigger` with the single-device driver: which bench
+ * account signs in on the phone, and which backend steps another account does first (through the fixture API on
+ * loopback, standing in for the second device). Keyed by the exact trigger text of the open ground truth (never by
+ * plant id): a trigger that is new or edited has no recipe and becomes BLOCKED until a recipe is added here.
+ */
+export type ErrorScreenSetupStep = {kind: 'send-gift'; as: 'userB'; toUserId: string; giftId: string};
+export type ErrorScreenTrigger = {plant: string; route: string; signIn: 'userA' | 'creator'; setup: ErrorScreenSetupStep[]};
+export const ERROR_SCREEN_TRIGGER_RECIPES: Readonly<Record<string, {signIn: ErrorScreenTrigger['signIn']; setup: ErrorScreenSetupStep[]}>> = Object.freeze({
+  'User B sends the creator a gift; the creator opens Gifts received': {signIn: 'creator',
+    setup: [{kind: 'send-gift', as: 'userB', toUserId: FIXTURE_CREATOR_ACCOUNT.userId, giftId: 'rose'}]},
+  'Open the language screen': {signIn: 'userA', setup: []},
+});
+
+/** The driver steps for a plant's trigger, or a named reason it cannot be performed (→ BLOCKED, never FAIL). */
+export function errorScreenTrigger(p: OpenPlant): ErrorScreenTrigger | {plant: string; blocked: string} {
+  if (!p.route) return {plant: p.id, blocked: 'no-route'};
+  if (p.route.includes(':')) return {plant: p.id, blocked: `route-needs-argument ${p.route}`};
+  const t = p.trigger && Object.hasOwn(ERROR_SCREEN_TRIGGER_RECIPES, p.trigger) ? ERROR_SCREEN_TRIGGER_RECIPES[p.trigger] : undefined;
+  if (!t) return {plant: p.id, blocked: `trigger-not-automated: "${(p.trigger ?? '').slice(0, 120)}"`};
+  return {plant: p.id, route: p.route, signIn: t.signIn, setup: t.setup};
+}
 
 export type DiagnosticPlant = {id: string; route: string; trigger: string; switch?: Record<string, string>; expect?: {classifier?: string; freezeMs?: number}};
 
