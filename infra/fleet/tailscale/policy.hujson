@@ -44,7 +44,7 @@
 		{"action": "accept", "src": ["tag:mac-worker"], "proto": "tcp", "dst": ["tag:contabo:443,9443"]},
 		{"action": "accept", "src": ["tag:mac-worker"], "proto": "tcp", "dst": ["tag:gcp-obs:4317,4318"]},
 
-		// Lead to Mac: SSH only (D-34, D-36). The key is held by the contabo agent and restricted to tailnet sources.
+		// Lead to Mac: SSH only (D-34, D-37). The key is held by the contabo agent and restricted to tailnet sources.
 		{"action": "accept", "src": ["tag:contabo"], "proto": "tcp", "dst": ["tag:mac-worker:22"]},
 
 		// Telemetry VM: the Sentry webhook only.

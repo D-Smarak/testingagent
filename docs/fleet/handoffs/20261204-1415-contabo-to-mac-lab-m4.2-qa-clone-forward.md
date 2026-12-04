@@ -25,4 +25,4 @@ created: 2026-12-04T14:15Z
 - **Your reply:** a short handoff to contabo with the plist path and both outputs (no secrets).
 
 ## Next (not now)
-M4.4 (Android on `qa-clone`: dev flavor with `TA_ORIGIN=https://localhost:9443`) follows once M4.2 is done. Per D-35/D-36 it runs on the AVD, with `adb reverse tcp:9443 tcp:9443`.
+M4.4 (Android on `qa-clone`: dev flavor with `TA_ORIGIN=https://localhost:9443`) follows once M4.2 is done. Per D-35/D-37 it runs on the AVD, with `adb reverse tcp:9443 tcp:9443`.
