@@ -1,0 +1,587 @@
+# qa-clone (Zone A2, docs/fleet/CONTRACTS.md sections 2-3): a synthetic copy of NepoLive staging.
+# Compose project `nepolive-qa`, rootless Podman 4.9.3 under `ta-svc` with the docker-compose v2 provider.
+# Service definitions follow nepolive-infra/docker-compose.dev.yaml at the staging SHA of record, with these changes:
+#   - configuration comes only from $QA_CONFIG_DIR (gen-config.py: random internal credentials, inert providers);
+#     no NepoLive .env file and no OPS_SECRETS_DIR file (push keys, Apple key, htpasswd) is ever referenced;
+#   - every app container sits on `qa_internal`, which has no route out (internal network): even a provider call
+#     that slipped through cannot leave the host. Only nginx and Mailpit also join `qa_edge`, to publish a port;
+#   - the only published ports are 127.0.0.1:9443 (nginx TLS) and 127.0.0.1:19825 (Mailpit UI);
+#   - fresh named volumes `nepolive-qa_*`, smaller memory limits and CPU limits per service;
+#   - built images are named `nepolive-qa-*` and are built by up.sh (build-images.py), never pulled.
+# Use through up.sh / down.sh / status.sh / reset.sh; they set QA_SRC and QA_CONFIG_DIR.
+name: nepolive-qa
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-labels: &labels
+  io.testingagent.lane: qa-clone
+  io.testingagent.data-class: "0"
+
+x-server: &server
+  image: nepolive-qa-server:qa
+  pull_policy: never
+  build:
+    context: ${QA_SRC:-/home/ta-svc/qa-src}/server
+    dockerfile: Dockerfile
+  env_file:
+    - ${QA_CONFIG_DIR:?run through up.sh}/server.env
+  environment:
+    DJANGO_SETTINGS_MODULE: Nepolive.settings
+    PYTHONUNBUFFERED: "1"
+  restart: on-failure:5
+  logging: *logging
+  labels: *labels
+  networks:
+    - qa_internal
+
+x-messaging: &messaging
+  image: nepolive-qa-messaging:qa
+  pull_policy: never
+  build:
+    context: ${QA_SRC:-/home/ta-svc/qa-src}/messaging
+    dockerfile: Dockerfile
+  env_file:
+    - ${QA_CONFIG_DIR:?run through up.sh}/messaging.env
+  environment:
+    DJANGO_SETTINGS_MODULE: config.settings
+    PYTHONUNBUFFERED: "1"
+  restart: on-failure:5
+  read_only: true
+  logging: *logging
+  labels: *labels
+  networks:
+    - qa_internal
+
+x-chat: &chat
+  image: nepolive-qa-chat:qa
+  pull_policy: never
+  build:
+    context: ${QA_SRC:-/home/ta-svc/qa-src}/chat
+    dockerfile: Dockerfile
+  env_file:
+    - ${QA_CONFIG_DIR:?run through up.sh}/chat.env
+  environment:
+    DJANGO_SETTINGS_MODULE: livechat.settings
+    PYTHONUNBUFFERED: "1"
+  volumes:
+    - chat_data:/var/lib/nepolive-chat
+  restart: on-failure:5
+  logging: *logging
+  labels: *labels
+
+# Liveness for long-running consumers that have no endpoint: PID 1 is still the expected program.
+x-pid1: &pid1-check
+  interval: 30s
+  timeout: 10s
+  retries: 3
+  start_period: 60s
+
+networks:
+  qa_internal:
+    name: nepolive-qa_internal
+    # No egress for app containers. Set QA_INTERNAL_NETWORK=false only to debug a networking fault, never for runs.
+    internal: ${QA_INTERNAL_NETWORK:-true}
+  qa_edge:
+    name: nepolive-qa_edge
+
+volumes:
+  postgres_data:
+    name: nepolive-qa_postgres_data
+  redis_data:
+    name: nepolive-qa_redis_data
+  rabbitmq_data:
+    name: nepolive-qa_rabbitmq_data
+  minio_data:
+    name: nepolive-qa_minio_data
+  server_logs:
+    name: nepolive-qa_server_logs
+  messaging_static:
+    name: nepolive-qa_messaging_static
+  messaging_media:
+    name: nepolive-qa_messaging_media
+  chat_data:
+    name: nepolive-qa_chat_data
+
+services:
+  # ---------------------------------------------------------------------------------------------------------------
+  # Datastores (not published: reach them with `podman exec`)
+  # ---------------------------------------------------------------------------------------------------------------
+  postgres:
+    image: docker.io/library/postgres:16-alpine
+    container_name: nepolive_qa_postgres
+    env_file:
+      - ${QA_CONFIG_DIR:?run through up.sh}/postgres.env
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # Creates private_message and livechat_db beside nepolive_db (staging's own init script, read-only).
+      - ${QA_SRC:-/home/ta-svc/qa-src}/infra/scripts/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: on-failure:5
+    cpus: 1.0
+    mem_limit: 1g
+    pids_limit: 512
+    logging: *logging
+    labels: *labels
+    networks:
+      - qa_internal
+
+  redis:
+    # No password, as on staging: the chat and messaging channel layers take only REDIS_HOST/REDIS_PORT.
+    image: docker.io/library/redis:7-alpine
+    container_name: nepolive_qa_redis
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: on-failure:5
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 128
+    logging: *logging
+    labels: *labels
+    networks:
+      - qa_internal
+
+  rabbitmq:
+    image: docker.io/library/rabbitmq:3.13-management-alpine
+    container_name: nepolive_qa_rabbitmq
+    hostname: nepolive-qa-rabbitmq
+    env_file:
+      - ${QA_CONFIG_DIR:?run through up.sh}/rabbitmq.env
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ${QA_SRC:-/home/ta-svc/qa-src}/infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    restart: on-failure:5
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 512
+    logging: *logging
+    labels: *labels
+    networks:
+      - qa_internal
+
+  minio:
+    # Built by up.sh from the same pinned MinIO sources as staging (nepolive-infra/scripts/build-minio.sh).
+    image: nepolive-qa-minio:7aac2a2-77f82e1
+    pull_policy: never
+    container_name: nepolive_qa_minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    env_file:
+      - ${QA_CONFIG_DIR:?run through up.sh}/minio.env
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+    restart: on-failure:5
+    cpus: 0.5
+    mem_limit: 384m
+    pids_limit: 256
+    logging: *logging
+    labels: *labels
+    networks:
+      - qa_internal
+
+  mailpit:
+    # Every email the stack sends lands here (SMTP mailpit:1025 inside the stack; UI on loopback only).
+    image: docker.io/axllent/mailpit:latest
+    container_name: nepolive_qa_mailpit
+    environment:
+      MP_MAX_MESSAGES: "5000"
+    ports:
+      - "127.0.0.1:19825:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: on-failure:5
+    cpus: 0.25
+    mem_limit: 128m
+    pids_limit: 64
+    logging: *logging
+    labels: *labels
+    networks:
+      - qa_internal
+      - qa_edge
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # NepoLiveServer: REST API, Celery worker and beat, user-data consumer
+  # ---------------------------------------------------------------------------------------------------------------
+  nepolive_api:
+    <<: *server
+    container_name: nepolive_qa_api
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+      python manage.py collectstatic --noinput &&
+      gunicorn Nepolive.wsgi:application --bind 0.0.0.0:8000 --workers 3 --threads 2 --timeout 120
+      --max-requests 300 --max-requests-jitter 50"
+    volumes:
+      - server_logs:/app/logs
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8000/schema/"]
+      interval: 30s
+      timeout: 20s
+      retries: 5
+      # A fresh database applies the complete schema before gunicorn starts.
+      start_period: 600s
+    cpus: 2.0
+    mem_limit: 2g
+    pids_limit: 512
+    networks:
+      qa_internal:
+        aliases:
+          - nepolive-api
+
+  nepolive_celery_worker:
+    <<: *server
+    container_name: nepolive_qa_celery_worker
+    command: celery -A Nepolive.celery_app worker --loglevel=info --concurrency=2 --max-tasks-per-child=100
+    depends_on: &server-deps
+      nepolive_api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A Nepolive.celery_app inspect ping -d celery@$$HOSTNAME --timeout 10 >/dev/null"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 120s
+    cpus: 1.0
+    mem_limit: 768m
+    pids_limit: 256
+
+  nepolive_celery_beat:
+    <<: *server
+    container_name: nepolive_qa_celery_beat
+    command: celery -A Nepolive.celery_app beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    depends_on: *server-deps
+    healthcheck:
+      <<: *pid1-check
+      test: ["CMD", "python", "-c", "assert b'beat' in open('/proc/1/cmdline','rb').read()"]
+    cpus: 0.25
+    mem_limit: 384m
+    pids_limit: 64
+
+  nepolive_user_data_consumer:
+    <<: *server
+    container_name: nepolive_qa_user_data_consumer
+    command: python -u -m Nepolive.services.user_data_consumer
+    depends_on: *server-deps
+    healthcheck:
+      <<: *pid1-check
+      test: ["CMD", "python", "-c", "assert b'user_data_consumer' in open('/proc/1/cmdline','rb').read()"]
+    cpus: 0.5
+    mem_limit: 384m
+    pids_limit: 128
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # Nepolive-Private-Messaging (ASGI): every container the 1:1 chat, media and call-signalling flows need
+  # ---------------------------------------------------------------------------------------------------------------
+  nepolive_messaging_migrate:
+    <<: *messaging
+    container_name: nepolive_qa_messaging_migrate
+    command: python manage.py migrate_locked
+    restart: "no"
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    depends_on:
+      postgres:
+        condition: service_healthy
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 64
+
+  nepolive_messaging:
+    <<: *messaging
+    container_name: nepolive_qa_messaging
+    command: daphne --ping-interval 30 --ping-timeout 30 -b 0.0.0.0 -p 8000 config.asgi:application
+    volumes:
+      - messaging_static:/app/staticfiles
+      - messaging_media:/app/media
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    expose:
+      - "8000"
+    depends_on:
+      nepolive_messaging_migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import socket; s=socket.create_connection(('127.0.0.1',8000),3); s.close()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    stop_grace_period: 45s
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    cpus: 1.0
+    mem_limit: 512m
+    pids_limit: 256
+    networks:
+      qa_internal:
+        aliases:
+          - nepolive-messaging
+
+  nepolive_messaging_celery:
+    <<: *messaging
+    container_name: nepolive_qa_messaging_celery
+    command: celery -A chat worker --loglevel=info --concurrency=2 --max-tasks-per-child=100
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    depends_on: &messaging-deps
+      nepolive_messaging_migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A chat inspect ping -d celery@$$HOSTNAME --timeout 10 >/dev/null"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 120s
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 128
+
+  nepolive_messaging_outbox:
+    <<: *messaging
+    container_name: nepolive_qa_messaging_outbox
+    command: celery -A chat worker --loglevel=info --queues=messaging-outbox --concurrency=1 --max-tasks-per-child=100
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    depends_on: *messaging-deps
+    stop_grace_period: 65s
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A chat inspect ping -d celery@$$HOSTNAME --timeout 10 >/dev/null"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 120s
+    cpus: 0.25
+    mem_limit: 256m
+    pids_limit: 64
+
+  nepolive_messaging_event_consumer:
+    <<: *messaging
+    container_name: nepolive_qa_messaging_event_consumer
+    command: python manage.py consume_durable_events
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    depends_on: *messaging-deps
+    stop_grace_period: 30s
+    healthcheck:
+      <<: *pid1-check
+      test: ["CMD", "python", "-c", "assert b'consume_durable_events' in open('/proc/1/cmdline','rb').read()"]
+    cpus: 0.25
+    mem_limit: 256m
+    pids_limit: 64
+
+  nepolive_messaging_beat:
+    <<: *messaging
+    container_name: nepolive_qa_messaging_beat
+    command: celery -A chat beat --loglevel=info
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    depends_on: *messaging-deps
+    healthcheck:
+      # Staging's own check: the outbox publisher task must have run in the last 5 minutes after warm-up.
+      test: ["CMD", "python", "-c", "import os, signal, time, psutil; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings'); import django; django.setup(); from django.utils import timezone; from django_celery_beat.models import PeriodicTask; task = PeriodicTask.objects.get(name='publish-messaging-outbox', enabled=True); warming = time.time() - psutil.Process(1).create_time() < 300; stale = not warming and (task.last_run_at is None or (timezone.now() - task.last_run_at).total_seconds() >= 300); os.kill(1, signal.SIGKILL) if stale else None; assert not stale"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    cpus: 0.25
+    mem_limit: 256m
+    pids_limit: 64
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # Nepo-Live-Chat (ASGI WebSocket chat; Event Live state in SQLite on its own volume, as on staging)
+  # ---------------------------------------------------------------------------------------------------------------
+  nepolive_chat:
+    <<: *chat
+    container_name: nepolive_qa_chat
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             daphne -b 0.0.0.0 -p 8000 livechat.asgi:application"
+    expose:
+      - "8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import socket; s=socket.create_connection(('127.0.0.1',8000),3); s.close()\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 128
+    networks:
+      qa_internal:
+        aliases:
+          - nepolive-chat
+
+  nepolive_chat_events:
+    <<: *chat
+    container_name: nepolive_qa_chat_events
+    # Relays Event invalidations and stream lifecycle to rooms/discovery (ordinary chat/gifts stay excluded).
+    command: python manage.py start_consumer --event-live-only --stream-lifecycle
+    depends_on:
+      nepolive_chat:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      <<: *pid1-check
+      test: ["CMD", "python", "-c", "assert b'start_consumer' in open('/proc/1/cmdline','rb').read()"]
+    cpus: 0.25
+    mem_limit: 256m
+    pids_limit: 64
+    networks:
+      qa_internal:
+        aliases:
+          - nepolive-chat-events
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # NepoLive-Admin SPA at /superadmin/ (optional: `up.sh --admin`)
+  # ---------------------------------------------------------------------------------------------------------------
+  nepolive_admin:
+    image: nepolive-qa-admin:qa
+    pull_policy: never
+    profiles: ["admin"]
+    build:
+      context: ${QA_SRC:-/home/ta-svc/qa-src}/admin
+      dockerfile: Dockerfile
+      args:
+        VITE_BASE_PATH: /superadmin/
+        VITE_API_URL: /
+    container_name: nepolive_qa_admin
+    expose:
+      - "80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/admin-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: on-failure:5
+    cpus: 0.25
+    mem_limit: 128m
+    pids_limit: 64
+    logging: *logging
+    labels: *labels
+    networks:
+      qa_internal:
+        aliases:
+          - nepolive-admin
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # nginx: staging's image and template; TLS with the TestingAgent localhost certificate on 127.0.0.1:9443 only
+  # ---------------------------------------------------------------------------------------------------------------
+  nginx:
+    image: nepolive-qa-nginx:qa
+    pull_policy: never
+    build:
+      context: ${QA_SRC:-/home/ta-svc/qa-src}/infra/nginx
+      dockerfile: Dockerfile
+    container_name: nepolive_qa_nginx
+    ports:
+      - "127.0.0.1:9443:443"
+    volumes:
+      # Staging's dev.conf, copied by `gen-config.py render-nginx` (admin upstream closed unless --admin).
+      - ${QA_CONFIG_DIR:?run through up.sh}/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${QA_SRC:-/home/ta-svc/qa-src}/infra/nginx/deeplink:/usr/share/nginx/deeplink:ro
+      - ${QA_CONFIG_DIR:?run through up.sh}/tls:/etc/nginx/qa-tls:ro
+      # The image requires a basic-auth file for the code vhost; this one holds no valid hash (nobody can log in).
+      - ${QA_CONFIG_DIR:?run through up.sh}/nginx/bichitras.htpasswd:/etc/nginx/bichitras.htpasswd:ro
+      - messaging_static:/app/staticfiles:ro
+      - messaging_media:/app/media:ro
+    environment:
+      PUBLIC_HOST: localhost
+      APP_HOST: app.localhost
+      ADMIN_HOST: admin.localhost
+      CODE_HOST: code.qa-clone.invalid
+      # Staging proxies its code vhost to T3 on the host gateway. Here it points at a closed port inside nginx.
+      T3_GATEWAY: 127.0.0.1
+      NGINX_TLS_CERTIFICATE: /etc/nginx/qa-tls/fullchain.pem
+      NGINX_TLS_CERTIFICATE_KEY: /etc/nginx/qa-tls/privkey.pem
+    depends_on:
+      - nepolive_api
+      - nepolive_messaging
+      - nepolive_chat
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/nginx-health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: on-failure:5
+    stop_grace_period: 30s
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    cpus: 0.5
+    # Staging's nginx.conf sizes 2 workers x 8192 connections for 256 MiB; keep that.
+    mem_limit: 256m
+    pids_limit: 128
+    logging: *logging
+    labels: *labels
+    networks:
+      - qa_internal
+      - qa_edge
