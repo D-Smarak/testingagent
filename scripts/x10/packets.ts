@@ -321,6 +321,34 @@ function nepoliveLaneCheck(c: Ctx, id: string, bar: string) {
 // Packets
 // ---------------------------------------------------------------------------------------------------------------------
 
+/**
+ * S1 parity key: who chose the step, the route it started on, the action, and the route it reached. The step's `changed`
+ * flag is left out on purpose: it is `route || stateId || imeShown` differing, and `stateId` hashes the keyboard
+ * visibility and the visible control list at observation time, so on a phone it depends on IME animation and list
+ * loading timing ("modulo timing"). A real state divergence still shows: m9-baseline picks its next action from the
+ * state, so a different state yields a different action or route one step later, which this key compares.
+ */
+export function parityKey(t: {source: string; from: string; action: string; to: string}) {
+  return `${t.source}|${t.from}|${t.action}|${t.to}`;
+}
+
+type ParityRun = {trace: {source: string; from: string; action: string; to: string}[]; bootstrapSucceeded: boolean; tapRoutes: string[]};
+
+/** P0 `p0.parity` verdict over two same-seed runs. A run whose sign-in bootstrap failed did not explore the app, so it fails first, by name. */
+export function p0ParityVerdict(runs: readonly ParityRun[]): {status: 'PASS' | 'FAIL'; reason: string; detail?: string} {
+  const [r1, r2] = runs;
+  const failedBoot = runs.map((r, i) => r.bootstrapSucceeded ? null : `run-${i + 1}`).filter(Boolean);
+  if (failedBoot.length) {
+    return {status: 'FAIL', reason: failedBoot.length === runs.length ? 'bootstrap-failed' : 'bootstrap-diverged',
+      detail: `sign-in bootstrap did not leave the auth screens in ${failedBoot.join(' and ')}; parity is measured on the explored app, so the traces are not compared (see run-N/explore-trace.json: inputAccepted / foregroundLost on the bootstrap steps)`};
+  }
+  const [a, b] = [r1, r2].map(r => r.trace.map(parityKey));
+  const n = Math.max(a.length, b.length);
+  const first = Array.from({length: n}).findIndex((_, i) => a[i] !== b[i]);
+  return first === -1 ? {status: 'PASS', reason: 'identical', detail: `${a.length} steps, ${r1.tapRoutes.length} routes`}
+    : {status: 'FAIL', reason: 'trace-diverged', detail: `first divergence at step ${first + 1}: "${a[first] ?? '∅'}" vs "${b[first] ?? '∅'}" (${a.length} / ${b.length} steps)`};
+}
+
 async function P0(c: Ctx) {
   const {run, o} = c;
   run.plan.push(`Two m9-baseline runs on device 1, seed ${o.seedStart}, ${Math.min(o.steps, 60)} steps, clean build, backend reset and frozen clock before each; compare step traces modulo timing`);
@@ -342,17 +370,11 @@ async function P0(c: Ctx) {
       run.write(`run-${i}/outcome.json`, {...r, trace: undefined, rec: undefined});
     }
   }), {frozenClock: true});
-  await run.check('p0.parity', 'same seed twice → identical step traces (modulo timing)', ['S1'], () => {
-    const [a, b2] = runs.map(r => r.trace.map((t: any) => `${t.source}|${t.from}|${t.action}|${t.to}|${t.changed}`));
-    const n = Math.max(a.length, b2.length);
-    const first = Array.from({length: n}).findIndex((_, i) => a[i] !== b2[i]);
-    return first === -1 ? {status: 'PASS', reason: 'identical', detail: `${a.length} steps, ${runs[0].tapRoutes.length} routes`}
-      : {status: 'FAIL', reason: 'trace-diverged', detail: `first divergence at step ${first + 1}: "${a[first] ?? '∅'}" vs "${b2[first] ?? '∅'}" (${a.length} / ${b2.length} steps)`};
-  });
+  await run.check('p0.parity', 'same seed twice → identical step traces (modulo timing)', ['S1'], () => p0ParityVerdict(runs));
   await run.check('p0.pre-split', 'compare with a pre-split run', undefined, () => {
     if (!o.baselineTrace) return {status: 'SKIP', reason: 'no-baseline-trace', detail: 'optional: --baseline-trace <run-1/trace.json from a pre-split commit>'};
-    const old = JSON.parse(fs.readFileSync(o.baselineTrace, 'utf8')).map((t: any) => `${t.source}|${t.from}|${t.action}|${t.to}|${t.changed}`);
-    const cur = runs[0].trace.map((t: any) => `${t.source}|${t.from}|${t.action}|${t.to}|${t.changed}`);
+    const old = JSON.parse(fs.readFileSync(o.baselineTrace, 'utf8')).map(parityKey);
+    const cur = runs[0].trace.map(parityKey);
     const same = old.length === cur.length && old.every((x: string, i: number) => x === cur[i]);
     return same ? {status: 'PASS', reason: 'identical-to-pre-split'} : {status: 'FAIL', reason: 'differs-from-pre-split', detail: `${old.length} vs ${cur.length} steps`};
   });
