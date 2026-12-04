@@ -126,6 +126,7 @@ function defaultExplorerConfig(): FlutterExplorerConfig {
     missions: [],
     monotonicRules: [],
     learning: false,
+    returnByRecipe: false,
   };
 }
 export async function mobileExploreRun(job: any, signal: AbortSignal | undefined, ctx: EngineContext, sessionSecrets?: SessionSecretSet) {

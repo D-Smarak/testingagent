@@ -47,6 +47,9 @@ import {M7Explore, parseM7Input, systemOnePlan} from './explore-m7.ts';
 import {DecisionCardCollector, type StepTimingRecord, type UiHealthSnapshotEntry, type VisitedRouteSnapshot} from './explore-oracles.ts';
 import {shotRoute, stepsToScreen} from './explore-report.ts';
 import {captureTargetMemorySnapshot, sliceTargetMemory} from './memory-reflect.ts';
+import type {NavGraph} from '../../../../contracts/src/route-unlockers.ts';
+import {planRouteUnlockers} from '../../../../contracts/src/route-unlockers.ts';
+import {annotateStep, buildRecipes, replayRecipe, type AddressedRecord} from './world-recipes.ts';
 import {frontierHop, l1KeyFor, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
 import {RealismScheduler, realismDeviceFor, realismOff, realismSleepFor, resolveRealismConfig, withLifecycle, type RealismLoopSummary} from './explore-realism.ts';
 import type {RealismDevice, RealismEnv} from './realism/index.ts';
@@ -101,6 +104,8 @@ export type ExploreCoreOptions = {
    * Main loop only (`rule` and `ai` arms; `fast-check` walks unfenced).
    */
   fence?: {regions: readonly string[]; maxReturns?: number};
+  /** W11 Y1.2: the app's navigation graph (from its Dart sources), for the route-unlocker fallback of `explorer.returnByRecipe`. */
+  navGraph?: NavGraph;
   /**
    * W10 X6.4: what realism cases may use on this device (`explorer.realism` turns them on; `m9-baseline` never).
    * Without a device context the scheduler stays off (fail-closed), except on the simulated gym.
@@ -159,8 +164,10 @@ export function createExploreSession(o: ExploreCoreOptions) {
     stopExploration: false,
     memory: {startMiB: memStartMiB, minMiB: memStartMiB},
     /** W10 plug-in accounting (all zero in `m9-baseline`). */
-    w10: {rewardTotal: 0, newCells: 0, checkFindings: 0, apiOps: 0, novelShots: 0, modelCalls: 0, l1Hops: 0, l2Overrides: 0, l3Inputs: 0,
+    w10: {rewardTotal: 0, newCells: 0, checkFindings: 0, apiOps: 0, novelShots: 0, modelCalls: 0, l1Hops: 0, l2Overrides: 0, l3Inputs: 0, recipeReturns: 0, recipeReturnFails: 0,
       summary: undefined as RewardSummary | undefined},
+    /** W11 Y1.2: addressed copy of the trace (only with `explorer.returnByRecipe` on the `w10` profile), the source of the recipes. */
+    addressed: [] as AddressedRecord[],
     /** W10: the trace index the current action will get (reward events of one step share it). */
     rewardStep: 0,
     /** W10: ranking keys of the step in flight (passed on every reward event when the sink credits the ranker). */
@@ -486,7 +493,7 @@ export function createExploreSession(o: ExploreCoreOptions) {
 
     s.graph.recordTransition(before.stateId, after.stateId, before.route, actionKey, label, action.kind, changed, s.trace.length);
     const inputVia = res.inputVia === 'os' ? 'adb' as const : res.inputVia === 'bridge' ? 'bridge' as const : undefined;
-    s.trace.push({
+    const rec: ExploreStepRecord = {
       step: s.trace.length + 1,
       at: new Date().toISOString(),
       source,
@@ -504,7 +511,12 @@ export function createExploreSession(o: ExploreCoreOptions) {
       keyboardShown: res.keyboardShown ?? after.imeShown,
       foregroundLost: res.foregroundLost || undefined,
       defects: defects.length ? defects : undefined,
-    });
+    };
+    s.trace.push(rec);
+    if (o.profile === 'w10' && o.cfg.returnByRecipe) {
+      s.addressed.push(annotateStep(rec, before.actions, o.screen, {route: after.route, actions: after.actions},
+        action.kind === 'type' && action.isSecret ? {role: 'userA', field: 'password'} : undefined));
+    }
     // M9: live per-step progress over SSE (fire-and-forget; never blocks or fails the step).
     stepEvent(job, {index: s.trace.length - 1, phase: 'explore', route: after.route, source: String(source).slice(0, 40),
       action: `${action.kind}${'label' in action && action.label ? ' ' + String(action.label).slice(0, 120) : ''}`,
@@ -737,6 +749,67 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
     return {action, reason, source: chosen.source};
   };
 
+  /**
+   * W11 Y1.2 return by recipe (`w10` profile, `explorer.returnByRecipe`): when the rule walker stalls or would relaunch,
+   * go to the frontier cell with the most untried actions that has a recipe (replayed from a clean relaunch, no model
+   * call); with none, to the nearest known opener of a route the nav graph says is still unreached. One `recipe` trace
+   * record per return. Returns the observation to continue from, or undefined when nothing was done.
+   */
+  const rbrCfg = o.profile === 'w10' && cfg.returnByRecipe
+    ? {stallSteps: 15, maxReturns: 40, ...(typeof cfg.returnByRecipe === 'object' ? cfg.returnByRecipe : {})}
+    : undefined;
+  let lastReturnStep = -Infinity;
+  const failedCells = new Set<string>();
+  const unlockTried = new Set<string>();
+  const tryReturn = async (cur: ExploreSnapshot, trigger: 'stall' | 'relaunch'): Promise<ExploreSnapshot | undefined> => {
+    if (!rbrCfg || s.w10.recipeReturns >= rbrCfg.maxReturns || !s.addressed.length) return undefined;
+    if (trigger === 'stall' && !(graph.stepsSinceNewState >= rbrCfg.stallSteps && trace.length - lastReturnStep >= rbrCfg.stallSteps)) return undefined;
+    const startState = s.addressed[0].fromState;
+    const {recipes} = buildRecipes(s.addressed, {startState});
+    const byState = new Map(recipes.filter(r => r.addressed).map(r => [r.stateId, r]));
+    // The launch state is reached by the relaunch alone.
+    const reachable = (stateId: string) => stateId === startState || byState.has(stateId);
+    // (a) the frontier cell with the most untried actions (earliest seen, then id, on ties) that a recipe can reach.
+    const frontier = [...graph.states.values()]
+      .filter(n => n.stateId !== cur.stateId && !failedCells.has(n.stateId) && reachable(n.stateId))
+      .map(n => ({n, untried: n.actionKeys.filter(k => !n.triedActionKeys.has(k)).length}))
+      .filter(c => c.untried > 0)
+      .sort((a, b) => b.untried - a.untried || a.n.firstSeenStep - b.n.firstSeenStep || a.n.stateId.localeCompare(b.n.stateId));
+    let goal: {stateId: string; route: string; why: string} | undefined;
+    if (frontier.length) {
+      goal = {stateId: frontier[0].n.stateId, route: frontier[0].n.route, why: `frontier ${frontier[0].n.route} (${frontier[0].untried} untried)`};
+    } else if (o.navGraph) {
+      // (c) no recipe-reachable frontier: the nearest known opener of a route not reached yet.
+      const known = [...graph.states.values()].filter(n => reachable(n.stateId))
+        .map(n => ({stateId: n.stateId, route: n.route, recipeLength: n.stateId === startState ? 0 : byState.get(n.stateId)!.steps.length}));
+      const plan = planRouteUnlockers(o.navGraph, known, {reached: [...graph.routes]})
+        .find(p => p.opener && p.opener.stateId !== cur.stateId && !unlockTried.has(p.route) && !failedCells.has(p.opener.stateId));
+      if (plan?.opener) {
+        unlockTried.add(plan.route);
+        goal = {stateId: plan.opener.stateId, route: plan.opener.route, why: `opener ${plan.opener.route} of unreached ${plan.route}`};
+      }
+    }
+    if (!goal) return undefined;
+    lastReturnStep = trace.length;
+    const recipe = byState.get(goal.stateId);
+    let ok: boolean;
+    if (goal.stateId === startState) { await s.driver.relaunch(signal); ok = true; }
+    else {
+      const rep = await replayRecipe(s.driver, {addressed: recipe!.addressed}, {signal, secret: async ref => (ref.field === 'password' ? creds.password : undefined)});
+      ok = rep.ok;
+    }
+    const after = await observe();
+    if (ok) s.w10.recipeReturns++; else { s.w10.recipeReturnFails++; failedCells.add(goal.stateId); }
+    const steps = recipe?.steps ?? [];
+    trace.push({
+      step: trace.length + 1, at: new Date().toISOString(), source: 'recipe', fromRoute: cur.route, fromState: cur.stateId,
+      action: {kind: 'relaunch'}, toRoute: after.route, toState: after.stateId, changed: after.stateId !== cur.stateId,
+      reason: `[return-by-recipe ${trigger}] ${ok ? 'replayed' : 'failed replaying'} ${steps.length} steps to ${goal.why}`.slice(0, 220),
+      recipe: {route: goal.route, steps, ok},
+    });
+    return after;
+  };
+
   // Main exploration loop per arm (`rule`, `fast-check`, or `ai`).
   // Hermes frozen-snapshot pattern: capture target MEMORY.md once before the loop so prompt prefixes stay cacheable.
   const targetMemorySnapshot = captureTargetMemorySnapshot(cfg.memoryFile);
@@ -929,6 +1002,11 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
         }
       }
 
+      if (!chosen && rbrCfg) {
+        const back = await tryReturn(cur, 'stall');
+        if (back) { cur = back; aiQueue.length = 0; continue; }
+      }
+
       if (!chosen) {
         const rulePick = graph.pickRuleAction({
           stateId: cur.stateId,
@@ -942,6 +1020,10 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
           seedLinks: cfg.seedLinks,
           triedLinks,
         });
+        if (rbrCfg && rulePick.action.kind === 'relaunch') {
+          const back = await tryReturn(cur, 'relaunch');
+          if (back) { cur = back; aiQueue.length = 0; continue; }
+        }
         chosen = {action: rulePick.action, reason: rulePick.reason, source: 'rule'};
         if (o.profile !== 'm9-baseline') chosen = w10Pick(cur, chosen);
         if (learner) {

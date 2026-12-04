@@ -59,7 +59,7 @@ export function pullToRefreshCoords(screen: {width: number; height: number}): {x
 export type ExploreStepRecord = {
   step: number;
   at: string;
-  source: 'bootstrap' | 'rule' | 'fast-check' | 'ai' | 'recovery';
+  source: 'bootstrap' | 'rule' | 'fast-check' | 'ai' | 'recovery' | 'recipe';
   fromRoute: string;
   fromState: string;
   action: ExploreStepAction;
@@ -73,6 +73,8 @@ export type ExploreStepRecord = {
   foregroundLost?: boolean;
   apiRequestsDelta?: number;
   defects?: string[];
+  /** W11 Y1.2: a `recipe` record is a relaunch plus these steps, replayed without a model call (not one record per step). */
+  recipe?: {route: string | null; steps: ExploreStepAction[]; ok: boolean};
 };
 
 export type GraphNode = {

@@ -205,6 +205,16 @@ export const flutterExplorerConfigSchema = z.object({
   learning: z.union([z.boolean(), z.literal('tiered')]).default(false),
   /** W10 X0.1: explorer profile (`m9-baseline` when absent). A job's `explorerProfile` input overrides it. */
   profile: explorerProfileSchema.optional(),
+  /**
+   * W11 Y1.2: return by recipe (`w10` profile only; `m9-baseline` ignores it). When the rule walker stalls (no new state for
+   * `stallSteps` steps, default 15) or would relaunch, it heads for the frontier cell with the most untried actions by
+   * replaying that cell's recipe from a clean relaunch (no model call), else (with a nav graph) for the nearest opener of an
+   * unreached route. `true` = the defaults. Off by default.
+   */
+  returnByRecipe: z.union([z.boolean(), z.object({
+    stallSteps: z.number().int().min(1).max(200).default(15),
+    maxReturns: z.number().int().min(1).max(500).default(40),
+  })]).default(false),
   /** W10 X7: ranking levels the `w10` profile turns on (default: every level the I2 measurement kept). Ignored by `m9-baseline`. */
   rankLevels: z.array(z.enum(['L0', 'L1', 'L2', 'L3', 'L4'])).max(5).optional(),
   /** W10 X6/X7: human input model of the `w10` profile (default fast mode, `careful` persona). Ignored by `m9-baseline`. */
