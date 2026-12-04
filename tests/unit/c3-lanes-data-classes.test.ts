@@ -11,8 +11,11 @@ import {
   effectivePolicy,
   environmentSchema,
   maxDataClass,
+  STAGING_FLEET_MAX_REQUESTS_PER_MINUTE,
+  isTestAccountRef,
   safetyPolicySchema,
   subscriptionAllowedForClass,
+  testAccountsOnly,
   type Engine,
 } from '../../packages/contracts/src/index.ts';
 import {decisionRequest, gateway, gatewayDataClass, modelRequest} from '../../apps/coordinator/src/models.ts';
@@ -87,18 +90,65 @@ test('C3 matrix refused cells, qa source: repair and command are refused even wi
   }
 });
 
-test('C3 matrix refused cells, staging mutating: every mutating engine is refused whatever the flags say', () => {
-  for (const engine of of('mutating')) assert.equal(code(decide('staging', permissive, {engine}, off)), engine === 'ws-scenario' ? 'websocket-scenario-scope' : 'lane-engine-blocked', engine);
+const STAGING_MUTATING: Engine[] = ['api-authz', 'api-coverage', 'ws-scenario', 'session-web', 'repro-gate'];
+const STAGING_DEVICE: Engine[] = ['mobile-explore', 'mobile-flow', 'mobile-scenario', 'session-mobile', 'repro-gate-mobile', 'install'];
+const tester = {testAccountsOnly: true, clearState: false};
+
+// D-36 (W11 amendment, CONTRACTS.md §4): this replaces the earlier "every mutating engine is refused on staging" assertion.
+test('D-36 staging mutating: the five amended engines run with test accounts only; refused without', () => {
+  assert.deepEqual(of('mutating').sort(), [...STAGING_MUTATING].sort(), 'the amendment covers every mutating engine');
+  for (const engine of STAGING_MUTATING) {
+    assert.equal(decide('staging', permissive, {engine, ...tester}, off).allowed, true, `${engine} with test accounts`);
+    assert.equal(code(decide('staging', permissive, {engine}, off)), 'staging-test-accounts-required', `${engine} without`);
+    assert.equal(code(decide('staging', permissive, {engine, testAccountsOnly: false}, off)), 'staging-test-accounts-required', engine);
+  }
+  // A declared mutatingHttp=false stays false on staging; ws-scenario also needs the environment's own flag.
+  const strict = safetyPolicySchema.parse({});
+  assert.equal(code(decide('staging', strict, {engine: 'api-authz', mutatingHttp: true, ...tester}, off)), 'mutating-http-blocked');
+  assert.equal(code(decide('staging', strict, {engine: 'ws-scenario', ...tester}, off)), 'websocket-scenario-scope');
+  assert.equal(decide('staging', permissive, {engine: 'ws-scenario', ...tester}, off).allowed, true);
 });
 
-test('C3 matrix refused cells, staging destructive: never, even with every flag on', () => {
+test('D-36 staging destructive: never, even with every flag on and test accounts', () => {
+  for (const engine of of('destructive')) {
+    assert.equal(code(decide('staging', permissive, {engine}, off)), 'lane-engine-blocked', engine);
+    assert.equal(code(decide('staging', permissive, {engine, ...tester}, off)), 'lane-engine-blocked', engine);
+  }
+});
+
+test('D-36 staging device: the six amended engines run with test accounts and kept app state; the rest stay refused', () => {
+  for (const engine of STAGING_DEVICE) {
+    assert.equal(decide('staging', permissive, {engine, ...tester}, off).allowed, true, `${engine} with test accounts`);
+    assert.equal(code(decide('staging', permissive, {engine, clearState: false}, off)), 'staging-test-accounts-required', `${engine} without`);
+    assert.equal(code(decide('staging', permissive, {engine, testAccountsOnly: true, clearState: true}, off)), 'staging-device-scope', `${engine} clearState`);
+  }
+  for (const engine of of('device').filter(e => !STAGING_DEVICE.includes(e)))
+    assert.equal(code(decide('staging', permissive, {engine, ...tester}, off)), engine === 'android-profile' ? 'android-profile-scope' : 'lane-engine-blocked', engine);
+  assert.equal(code(decide('staging', permissive, {engine: 'android-profile', ...tester}, off)), 'android-profile-scope');
+});
+
+test('D-36 production stays refused for device, mutating and destructive engines (productionEnabled=false and true)', () => {
+  for (const engine of [...STAGING_DEVICE, ...STAGING_MUTATING, ...of('destructive')]) {
+    assert.equal(code(decide('production', permissive, {engine, ...tester}, off)), 'production-execution-disabled', engine);
+    // Production is unchanged by D-36: with execution enabled the existing ceiling still refuses mutating and destructive engines.
+    if (ENGINE_POLICY[engine] !== 'device') assert.equal(decide('production', permissive, {engine, ...tester}, {productionEnabled: true}).allowed, false, engine);
+  }
+});
+
+test('D-36 test account refs: only canary/test refs count, and an empty or mixed set does not', () => {
+  const ref = (p: string) => `bao:testingagent/targets/${p}`;
+  assert.equal(isTestAccountRef(ref('nepolive/staging/canary-usera')), true);
+  assert.equal(isTestAccountRef(ref('nepolive/test/admin')), true);
+  assert.equal(isTestAccountRef(ref('nepolive/staging/test_userb')), true);
+  for (const bad of [ref('nepolive/staging/userA'), ref('nepolive/staging/tester-prod'), ref('nepolive/staging/contest'), 'bao:testingagent/other/canary', 'canary', '', undefined, 7]) assert.equal(isTestAccountRef(bad), false, String(bad));
+  assert.equal(testAccountsOnly({userA: ref('x/canary-a'), userB: ref('x/test-b')}), true);
+  assert.equal(testAccountsOnly({userA: ref('x/canary-a'), admin: ref('x/admin')}), false);
+  assert.equal(testAccountsOnly({}), false);
+  assert.equal(testAccountsOnly(undefined), false);
+});
+
+test('C3 matrix refused cells, staging destructive (flags)', () => {
   for (const engine of of('destructive')) assert.equal(code(decide('staging', permissive, {engine}, off)), 'lane-engine-blocked', engine);
-});
-
-test('C3 matrix refused cells, staging device: only a mobile-flow that keeps app state', () => {
-  for (const engine of of('device').filter(e => e !== 'mobile-flow')) assert.equal(code(decide('staging', permissive, {engine}, off)), engine === 'android-profile' ? 'android-profile-scope' : 'lane-engine-blocked', engine);
-  assert.equal(decide('staging', permissive, {engine: 'mobile-flow', clearState: false}, off).allowed, true);
-  assert.equal(code(decide('staging', permissive, {engine: 'mobile-flow', clearState: true}, off)), 'staging-device-scope');
 });
 
 test('C3 matrix refused cells, staging source: only flutter-build', () => {
@@ -116,13 +166,19 @@ test('C3 matrix refused cells, staging model: diagnose only, as a Class 1 job', 
   assert.deepEqual(CLASS1_MODEL_ENGINES, ['diagnose']);
 });
 
-test('C3 matrix, staging observe: allowed read-only, with the staging ceiling (≤ 60 req/min, canary accounts)', () => {
+test('C3 matrix, staging observe: allowed read-only, with the staging ceiling (D-36: ≤ 120 req/min per device, canary accounts)', () => {
   for (const engine of of('observe')) assert.equal(decide('staging', permissive, {engine}, off).allowed, true, engine);
   assert.equal(code(decide('staging', permissive, {engine: 'web', mutatingHttp: true}, off)), 'mutating-http-blocked');
   const eff = effectivePolicy('staging', permissive);
-  assert.equal(eff.maxRequestsPerMinute, 60);
+  assert.equal(eff.maxRequestsPerMinute, 120);
+  assert.equal(STAGING_FLEET_MAX_REQUESTS_PER_MINUTE, 600);
+  assert.equal(effectivePolicy('staging', safetyPolicySchema.parse({maxRequestsPerMinute: 600})).maxRequestsPerMinute, 120);
   assert.equal(eff.requireCanaryAccounts, true);
-  for (const key of ['allowMutatingHttp', 'allowFuzz', 'allowRace', 'allowLoad', 'allowFaultInjection', 'allowClearState'] as const) assert.equal(eff[key], false, key);
+  assert.equal(eff.allowMutatingHttp, true, 'staging keeps the declared flag (D-36)');
+  assert.equal(effectivePolicy('staging', safetyPolicySchema.parse({})).allowMutatingHttp, false);
+  assert.equal(effectivePolicy('production', permissive).allowMutatingHttp, false);
+  assert.equal(effectivePolicy('production', permissive).maxRequestsPerMinute, 60);
+  for (const key of ['allowFuzz', 'allowRace', 'allowLoad', 'allowFaultInjection', 'allowClearState'] as const) assert.equal(eff[key], false, key);
   assert.deepEqual(eff.allowedRepairPolicies, ['report']);
   // A stricter declared rate stays; local and qa keep their declared policy untouched.
   assert.equal(effectivePolicy('staging', safetyPolicySchema.parse({maxRequestsPerMinute: 10})).maxRequestsPerMinute, 10);
@@ -131,7 +187,7 @@ test('C3 matrix, staging observe: allowed read-only, with the staging ceiling (�
 });
 
 test('C3 matrix as data matches the contract table (the staging column is fixed)', () => {
-  assert.deepEqual(LANE_MATRIX.staging, {observe: 'allow', mutating: 'deny', destructive: 'deny', device: ['mobile-flow'], source: ['flutter-build'], model: ['diagnose']});
+  assert.deepEqual(LANE_MATRIX.staging, {observe: 'allow', mutating: STAGING_MUTATING, destructive: 'deny', device: STAGING_DEVICE, source: ['flutter-build'], model: ['diagnose']});
   assert.deepEqual(LANE_MATRIX.qa.source, ['flutter-build']);
 });
 
@@ -328,7 +384,8 @@ test('C3 × W10: kind qa (qa-clone) is a synthetic lane for the world graph, sce
   assert.equal(scenarioLaneDecision({lanes: ['staging-live']}, {name: 'staging-live', kind: 'staging'}).allowed, true);
   // The lane matrix already lets a qa environment run the device engine a scenario needs; staging refuses it.
   assert.equal(code(decide('qa', permissive, {engine: 'mobile-scenario' as Engine}, off)), 'allowed');
-  assert.equal(code(decide('staging', permissive, {engine: 'mobile-scenario' as Engine}, off)), 'lane-engine-blocked');
+  // D-36: the matrix lets staging run it with test accounts; the scenario lane gate (scenarioLaneDecision) above still refuses staging.
+  assert.equal(code(decide('staging', permissive, {engine: 'mobile-scenario' as Engine}, off)), 'staging-test-accounts-required');
   // Campaigns: the environment gate accepts kind qa (the next query is reached) and refuses staging/production with 403.
   const reached = Error('past the lane gate');
   const fakeDb = (kind: string) => {

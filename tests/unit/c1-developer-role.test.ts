@@ -341,14 +341,15 @@ test('C1 on top of C3: staging gets the C3 matrix first and the developer observ
     assert.equal(web.body.data_class, 1, 'the data class label is visible to the developer');
     const before = db.jobs.length;
     // C3 refuses these first (matrix / staging ceiling), whatever the token.
-    for (const [engine, input, code] of [['api-authz', {}, 'lane-engine-blocked'], ['api-fuzz', {}, 'lane-engine-blocked'], ['web', {routes: ['/'], mutatingHttp: true}, 'mutating-http-blocked'],
+    for (const [engine, input, code] of [['api-authz', {}, 'staging-test-accounts-required'], ['api-fuzz', {}, 'lane-engine-blocked'], ['web', {routes: ['/'], mutatingHttp: true}, 'mutating-http-blocked'],
       ['ux-review', {}, 'lane-engine-blocked']] as const) {
       const r = await start(engine, input);
       assert.equal(r.status, 403, engine);
       assert.equal(r.body.code, code, `${engine}: C3 decides first`);
     }
-    // C3 allows these on staging (mobile-flow canary, diagnose as Class 1); the developer limit refuses them.
-    for (const engine of ['mobile-flow', 'diagnose']) {
+    // C3 allows these on staging (diagnose as Class 1); the developer limit refuses them. (mobile-flow now also needs
+    // test accounts under D-36, so it is refused earlier here: this fixture has none.)
+    for (const engine of ['diagnose']) {
       const r = await start(engine, engine === 'mobile-flow' ? {clearState: false} : {});
       assert.equal(r.status, 403, engine);
       assert.equal(r.body.code, 'developer-observe-only', `${engine}: developer limit applies second`);

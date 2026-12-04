@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import {dataClassOf, decide, decideObserveOnly, LEGACY_LOCAL_ENVIRONMENT, maxDataClass, safetyPolicySchema, scenarioLaneDecision, validateScenario, type DataClass, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
+import {dataClassOf, decide, testAccountsOnly, decideObserveOnly, LEGACY_LOCAL_ENVIRONMENT, maxDataClass, safetyPolicySchema, scenarioLaneDecision, validateScenario, type DataClass, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
 import {executionSettings} from '../db/settings.ts';
 
 type Querier = pg.Pool | pg.PoolClient;
@@ -65,6 +65,7 @@ export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: En
       clearState,
       mutatingHttp: input.mutatingHttp === true,
       dataClass: maxDataClass(env.dataClass, dataClass),
+      testAccountsOnly: testAccountsOnly(env.config?.accounts),
     },
     await executionSettings(q),
   );
