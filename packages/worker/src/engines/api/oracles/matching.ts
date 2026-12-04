@@ -2,7 +2,7 @@
  * W11 Y2.2 oracle matching logic. Pure functions only (no network, no clock): every verdict the oracles reach is decided
  * here so it can be unit-tested against planted defects and against clean behaviour.
  */
-import {assertionSchema, type Assertion} from '../../../packages/contracts/src/index.ts';
+import {assertionSchema, type Assertion} from '../../../../../contracts/src/index.ts';
 
 export type Severity = 'P0' | 'P1' | 'P2' | 'P3';
 export type Verdict = 'pass' | 'fail' | 'inconclusive';

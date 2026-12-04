@@ -1,15 +1,30 @@
 import fs from 'node:fs';
 import {RateLimiter, redact, summarize} from './matching.ts';
+import {guardRequest} from './guard.ts';
 
 export type Account = {role: 'user' | 'host' | 'seller'; username: string; email: string; password: string; id: number; diamonds?: number; rupins?: number};
 export type Session = {account: Account; access: string; refresh: string};
 export type Res = {status: number; json: any; text: string; ms: number};
 
-/** Test accounts are read at runtime only and never copied anywhere. */
+/**
+ * Script mode only (`scripts/w11/run-oracles.ts`): the accounts file is read at runtime and never copied anywhere.
+ * The worker engine never reads it; it builds accounts from the environment's account refs.
+ */
 export function loadAccounts(file: string): Account[] {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!Array.isArray(raw) || raw.length < 6) throw new Error('expected the 6 W11 test accounts');
   return raw as Account[];
+}
+
+export const ORACLE_ROLES = ['user1', 'user2', 'host1', 'host2', 'seller1', 'seller2'] as const;
+
+/** Accounts from credentials resolved through the broker: environment role -> {email, password, id?}. */
+export function accountsFromCredentials(found: Record<string, Record<string, string>>): Account[] {
+  return ORACLE_ROLES.map(role => {
+    const c = found[role];
+    if (!c?.email || !c?.password) throw new Error(`account ${role} has no email/password`);
+    return {role: role.replace(/\d+$/, '') as Account['role'], username: `ta_w11_${role}`, email: c.email, password: c.password, id: Number(c.id) || 0};
+  });
 }
 
 /** Keep every credential that was ever loaded out of reports. */
@@ -19,13 +34,42 @@ export const secretsOf = (accounts: Account[], extra: string[] = []) => [...acco
  * One shared HTTP client: every call goes through a ≤ `perMinute` limiter (W11 rule: 120/min per device) and is recorded as a
  * redacted trace line, so a finding can quote the exact request it came from.
  */
+export const MAX_PER_MINUTE = 100;
+export const MAX_CONCURRENCY = 5;
+type CallOpts = {token?: string; body?: unknown; form?: Record<string, string>; headers?: Record<string, string>};
+
 export class Http {
   readonly trace: string[] = [];
+  /** Calls the request guard refused (reported, never sent). */
+  readonly refused: string[] = [];
   private readonly limiter: RateLimiter;
+  private inFlight = 0;
+  private readonly waiting: Array<() => void> = [];
   requests = 0;
-  constructor(readonly base: string, private readonly secrets: string[], perMinute = 100) { this.limiter = new RateLimiter(perMinute); }
+  /** Rate is capped at 100/min and concurrency at 5 whatever the caller asks for. */
+  constructor(readonly base: string, private readonly secrets: string[], perMinute = MAX_PER_MINUTE, private readonly hooks: {signal?: AbortSignal; beforeCall?: () => void} = {}) {
+    this.limiter = new RateLimiter(Math.max(1, Math.min(MAX_PER_MINUTE, perMinute)));
+  }
 
-  async call(method: string, path: string, opts: {token?: string; body?: unknown; form?: Record<string, string>; headers?: Record<string, string>} = {}): Promise<Res> {
+  private async slot<T>(run: () => Promise<T>): Promise<T> {
+    while (this.inFlight >= MAX_CONCURRENCY) await new Promise<void>(r => this.waiting.push(r));
+    this.inFlight++;
+    try { return await run(); } finally { this.inFlight--; this.waiting.shift()?.(); }
+  }
+
+  async call(method: string, path: string, opts: CallOpts = {}): Promise<Res> {
+    const verdict = guardRequest(method, path);
+    if (!verdict.ok) {
+      this.refused.push(`${verdict.code}: ${verdict.reason}`);
+      this.trace.push(`${method} ${path} -> refused by guard (${verdict.code})`);
+      return {status: 0, json: undefined, text: `refused by request guard: ${verdict.code}`, ms: 0};
+    }
+    return this.slot(() => this.send(method, path, opts));
+  }
+
+  private async send(method: string, path: string, opts: CallOpts): Promise<Res> {
+    this.hooks.signal?.throwIfAborted();
+    this.hooks.beforeCall?.();
     const wait = this.limiter.delayFor(Date.now());
     if (wait > 0) await new Promise(r => setTimeout(r, wait));
     const headers: Record<string, string> = {...(opts.headers ?? {})};
@@ -37,7 +81,7 @@ export class Http {
     this.requests++;
     let res: Res;
     try {
-      const r = await fetch(this.base + path, {method, headers, body, signal: AbortSignal.timeout(20_000)});
+      const r = await fetch(this.base + path, {method, headers, body, signal: this.hooks.signal ? AbortSignal.any([this.hooks.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000)});
       const text = await r.text();
       let json: any; try { json = JSON.parse(text); } catch { json = undefined; }
       res = {status: r.status, json, text, ms: Date.now() - t0};
@@ -59,6 +103,11 @@ export async function signIn(http: Http, account: Account): Promise<Session> {
   const r = await http.call('POST', '/api/v1/usermanagement/auth/signin/', {body: {method: 'email', email: account.email, password: account.password}});
   const access = r.json?.tokens?.access ?? r.json?.access, refresh = r.json?.tokens?.refresh ?? r.json?.refresh;
   if (r.status !== 200 || !access) throw new Error(`sign-in failed for ${account.username}: ${r.status}`);
+  if (!account.id) {
+    let claim: unknown;
+    try { claim = JSON.parse(Buffer.from(String(access).split('.')[1], 'base64url').toString('utf8')).user_id; } catch { /* not a JWT */ }
+    account.id = Number(r.json?.user?.id ?? r.json?.data?.user?.id ?? r.json?.user_id ?? claim) || 0;
+  }
   return {account, access, refresh};
 }
 

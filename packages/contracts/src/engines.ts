@@ -22,6 +22,8 @@ export const ENGINE_POLICY = {
   'api-contract': 'observe',
   'api-authz': 'mutating',
   'api-coverage': 'mutating',
+  // W11: the Y2.2 API oracles (authz matrix, wallet conservation, session lifecycle, chat WebSocket authz) as a worker job.
+  'api-oracles': 'mutating',
   'ws-auth': 'observe',
   'ws-scenario': 'mutating',
   'infra-security': 'observe',

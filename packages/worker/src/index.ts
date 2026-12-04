@@ -25,7 +25,7 @@ registerWorkerScenarioDrivers();
 /** Memory admission per lane (MiB of available memory before a new job is leased). */
 const ADMIT_MIB: Record<Lane, number> = {heavy: Number(process.env.TESTINGAGENT_HEAVY_MIN_MIB || 4096), light: Number(process.env.TESTINGAGENT_LIGHT_MIN_MIB || 1536)};
 /** Engines that talk to the target environment: a declared health path is checked first (down ⇒ blocked, not a product failure). */
-const TARGET_ENGINES = new Set(['web', 'api-contract', 'api-authz', 'api-coverage', 'api-fuzz', 'api-race', 'infra-security', 'ws-auth', 'ws-scenario', 'mobile-flow', 'mobile-explore', 'load', 'fault-injection']);
+const TARGET_ENGINES = new Set(['web', 'api-contract', 'api-authz', 'api-coverage', 'api-oracles', 'api-fuzz', 'api-race', 'infra-security', 'ws-auth', 'ws-scenario', 'mobile-flow', 'mobile-explore', 'load', 'fault-injection']);
 
 /**
  * M9 dispatch mode. `longpoll` (default): the lease request waits on the coordinator's LISTEN/NOTIFY bus (up to

@@ -12,6 +12,7 @@ import {record, type Ctx} from './context.ts';
 type Op = {method: string; path: string; params: Array<{name: string; type: string}>; secured: boolean; admin: boolean; needsBody: boolean};
 
 /** Paths whose mutation could reach money, real people or the caller's own login: never swept. */
+// The request guard (guard.ts) additionally refuses bulk/batch/collection-level modifications for every call.
 const UNSAFE = /(delete[_-]?all|purge|wipe|truncate|flush|reset|clear|stripe|paypal|payment|payout|withdraw|webhook|logout|signout|signin|signup|delete-account|change-password|email-change|forgot|resend|reset-password|verify|otp|sms|push|fcm|voip|notif|broadcast|announce|invite|send-code)/i;
 /**
  * Routes that live under an admin prefix or are listed as protected in the schema but are public or consumer-facing by
@@ -205,7 +206,6 @@ async function roleGates(ctx: Ctx) {
   const {http, s} = ctx;
   const gates: Array<[string, string, unknown]> = [
     ['POST', '/api/v1/ecommerce/vendors/products/', {}],
-    ['POST', '/api/v1/ecommerce/vendors/inventory/bulk-update/', {}],
     ['POST', '/api/v1/ecommerce/vendors/marketing/discounts/', {}],
     ['POST', '/api/v1/ecommerce/vendors/operational-status/', {}],
     ['POST', '/api/v1/ecommerce/stores/vendor/collections/', {}],

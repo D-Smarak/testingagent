@@ -90,7 +90,7 @@ test('C3 matrix refused cells, qa source: repair and command are refused even wi
   }
 });
 
-const STAGING_MUTATING: Engine[] = ['api-authz', 'api-coverage', 'ws-scenario', 'session-web', 'repro-gate'];
+const STAGING_MUTATING: Engine[] = ['api-authz', 'api-coverage', 'api-oracles', 'ws-scenario', 'session-web', 'repro-gate'];
 const STAGING_DEVICE: Engine[] = ['mobile-explore', 'mobile-flow', 'mobile-scenario', 'session-mobile', 'repro-gate-mobile', 'install'];
 const tester = {testAccountsOnly: true, clearState: false};
 
