@@ -25,7 +25,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CONFIG_DIR = Path(os.environ.get('QA_CONFIG_DIR') or Path.home() / '.config/nepolive-qa')
-QA_SRC = Path(os.environ.get('QA_SRC') or '/home/ta-svc/qa-src')
+QA_SRC = Path(os.environ.get('QA_SRC') or Path.home() / 'qa-src')
 ORIGIN = 'https://localhost:9443'
 # A closed port inside each container: a provider URL that can never connect (the app network has no egress either).
 BLACKHOLE = 'http://127.0.0.1:9/qa-clone-inert'
