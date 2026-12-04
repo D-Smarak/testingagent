@@ -1,0 +1,208 @@
+import React, {useEffect, useMemo, useState} from 'react';
+import {api} from '../api.ts';
+import {Empty, LazyImg, TechToggle, BackBar, when, GalleryLightbox} from '../friendly.tsx';
+import {bugBucket, confidenceOf, deviceName, featureAreaOf, paginate, plainSteps, plainTitle, screenName, bugReportText, routeFromShotName} from '../plain.ts';
+import {CopyButton} from '../components.tsx';
+
+/**
+ * Bugs: the calm home for non-technical bug finders. Each bug is a card in everyday words (title, screenshot, screen,
+ * numbered steps, how sure we are, device, time). Severity, evidence levels and signatures sit behind "Technical details".
+ */
+
+const PAGE = 12;
+const detailCache = new Map<string, Promise<any>>();
+export const loadIncident = (id: string) => {
+  if (!detailCache.has(id)) detailCache.set(id, api('/incidents/' + id).catch(e => { detailCache.delete(id); throw e; }));
+  return detailCache.get(id)!;
+};
+
+export function useTechMode(): [boolean, (v: boolean) => void] {
+  const [on, setOn] = useState(() => { try { return localStorage.getItem('ta_tech') === '1'; } catch { return false; } });
+  return [on, v => { setOn(v); try { localStorage.setItem('ta_tech', v ? '1' : '0'); } catch { /* ignore */ } }];
+}
+
+const TONE: Record<string, string> = {bad: 'fr-pill-bad', warn: 'fr-pill-warn', info: 'fr-pill-info', muted: ''};
+
+export function ConfidencePill({inc}: {inc: any}) {
+  const c = confidenceOf(inc);
+  return <span className={`fr-pill ${TONE[c.tone]}`} title={c.detail}>{c.label}</span>;
+}
+
+function TechFacts({inc}: {inc: any}) {
+  return (
+    <dl className="fr-facts">
+      <dt>Severity</dt><dd>{inc.severity ?? '—'}</dd>
+      <dt>Evidence level</dt><dd>{typeof inc.evidence_level === 'number' ? `E${inc.evidence_level}` : 'not ranked'}</dd>
+      <dt>Times seen</dt><dd>{inc.occurrence_count ?? 1}</dd>
+      <dt>Defect class</dt><dd>{inc.defect_class ?? '—'}</dd>
+      <dt>Signature</dt><dd><code>{inc.signature ?? inc.fingerprint ?? '—'}</code></dd>
+      <dt>Route</dt><dd><code>{inc.location ?? '—'}</code></dd>
+      <dt>Incident id</dt><dd><code>{inc.id}</code></dd>
+    </dl>
+  );
+}
+
+function BugCard({inc, tech, featureMap, devices, onZoom}: {inc: any; tech: boolean; featureMap: any[]; devices: any[]; onZoom: (url: string, caption: string) => void}) {
+  const [detail, setDetail] = useState<any>(null);
+  const [seen, setSeen] = useState(false);
+  const ref = React.useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!ref.current || typeof IntersectionObserver === 'undefined') { setSeen(true); return; }
+    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { setSeen(true); io.disconnect(); } }, {rootMargin: '300px'});
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, []);
+  useEffect(() => { if (seen) loadIncident(inc.id).then(setDetail).catch(() => undefined); }, [seen, inc.id]);
+  const shot = detail?.primaryScreenshot?.url ?? null;
+  const steps = plainSteps(inc, detail?.decisionCards?.[0]);
+  const title = plainTitle(inc);
+  return (
+    <article className="fr-card" ref={ref}>
+      <LazyImg src={shot} alt={`Screenshot for: ${title}`} onClick={shot ? () => onZoom(shot, title) : undefined} />
+      <div className="fr-card-body">
+        <div className="fr-card-top">
+          <ConfidencePill inc={inc} />
+          <span className="fr-muted">{when(inc.last_seen_at ?? inc.updated_at)}</span>
+        </div>
+        <h3 className="fr-card-title"><a href={`#bug/${inc.id}`}>{title}</a></h3>
+        <div className="fr-meta">
+          <span>Screen: <b>{screenName(inc.location)}</b></span>
+          <span>Area: <b>{featureAreaOf(inc.location, featureMap)}</b></span>
+          <span>Device: <b>{deviceName(inc, detail?.sourceJob, devices)}</b></span>
+        </div>
+        <ol className="fr-steps">{steps.slice(0, 4).map((s, i) => <li key={i}>{s}</li>)}{steps.length > 4 && <li className="fr-muted">…and {steps.length - 4} more</li>}</ol>
+        {tech && <TechFacts inc={inc} />}
+        <div className="fr-actions">
+          <a className="fr-btn fr-btn-primary" href={`#bug/${inc.id}`}>See details</a>
+          <a className="fr-btn" href={`#report/bug/${inc.id}`}>Share report</a>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function Bugs({data, projectName}: {data: any; projectName: string}) {
+  const project = (data.projects ?? []).find((p: any) => p.name === projectName);
+  const featureMap: any[] = Array.isArray(project?.config?.featureMap) ? project.config.featureMap : [];
+  const [bucket, setBucket] = useState<'all' | 'new' | 'confirmed' | 'closed'>(() => (sessionStorage.getItem('ta_bug_bucket') as any) || 'all');
+  const [area, setArea] = useState('');
+  const [device, setDevice] = useState('');
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(0);
+  const [tech, setTech] = useTechMode();
+  const [zoom, setZoom] = useState<number | null>(null);
+  const incidents: any[] = useMemo(() => (data.incidents ?? []).filter((i: any) => !project || i.project_id === project.id), [data.incidents, project?.id]);
+  const rows = useMemo(() => incidents.map(i => ({i, bucket: bugBucket(i), area: featureAreaOf(i.location, featureMap), device: deviceName(i, undefined, data.devices)})), [incidents, featureMap, data.devices]);
+  const areas = [...new Set(rows.map(r => r.area))].sort();
+  const devices = [...new Set(rows.map(r => r.device))].sort();
+  const count = (b: string) => rows.filter(r => (b === 'all' ? r.bucket !== 'closed' : r.bucket === b)).length;
+  const shown = rows.filter(r => (bucket === 'all' ? r.bucket !== 'closed' : r.bucket === bucket) && (!area || r.area === area) && (!device || r.device === device)
+    && (!q || plainTitle(r.i).toLowerCase().includes(q.toLowerCase()) || screenName(r.i.location).toLowerCase().includes(q.toLowerCase())))
+    .sort((a, b) => String(b.i.last_seen_at ?? b.i.updated_at).localeCompare(String(a.i.last_seen_at ?? a.i.updated_at)));
+  const pg = paginate(shown, page, PAGE);
+  useEffect(() => setPage(0), [bucket, area, device, q]);
+  useEffect(() => sessionStorage.setItem('ta_bug_bucket', bucket), [bucket]);
+  const [zoomItems, setZoomItems] = useState<{url: string; caption: string}[]>([]);
+  const openZoom = (url: string, caption: string) => { setZoomItems([{url, caption}]); setZoom(0); };
+
+  return (
+    <div className="fr-page">
+      <header className="fr-head">
+        <div>
+          <h1 className="fr-h1">Bugs</h1>
+          <p className="fr-sub">Problems the app testers found. Tap a bug to see how to see it yourself.</p>
+        </div>
+        <label className="fr-switch"><input type="checkbox" checked={tech} onChange={e => setTech(e.target.checked)} /> <span>Technical details</span></label>
+      </header>
+
+      <div className="fr-seg" role="tablist" aria-label="Bug status">
+        {([['all', 'All open'], ['new', 'New'], ['confirmed', 'Confirmed'], ['closed', 'Closed']] as const).map(([k, label]) => (
+          <button key={k} type="button" role="tab" aria-selected={bucket === k} className={bucket === k ? 'on' : ''} onClick={() => setBucket(k)}>{label} <span className="fr-count">{count(k)}</span></button>
+        ))}
+      </div>
+
+      <div className="fr-filters">
+        <input className="fr-input" type="search" placeholder="Search bugs" aria-label="Search bugs" value={q} onChange={e => setQ(e.target.value)} />
+        <select className="fr-input" aria-label="Feature area" value={area} onChange={e => setArea(e.target.value)}><option value="">All areas</option>{areas.map(a => <option key={a}>{a}</option>)}</select>
+        <select className="fr-input" aria-label="Device" value={device} onChange={e => setDevice(e.target.value)}><option value="">All devices</option>{devices.map(a => <option key={a}>{a}</option>)}</select>
+      </div>
+
+      {!shown.length && (rows.length
+        ? <Empty title="No bugs match" body="Try a different filter or clear the search." action={<button type="button" className="fr-btn" onClick={() => { setArea(''); setDevice(''); setQ(''); setBucket('all'); }}>Clear filters</button>} />
+        : <Empty title="No bugs yet" body="When a test finds a problem it shows up here with a picture and steps. Start a test to look for bugs." action={<a className="fr-btn fr-btn-primary" href="#New">Start a test</a>} />)}
+
+      <div className="fr-grid">
+        {pg.items.map(r => <BugCard key={r.i.id} inc={r.i} tech={tech} featureMap={featureMap} devices={data.devices ?? []} onZoom={openZoom} />)}
+      </div>
+
+      {pg.pages > 1 && (
+        <nav className="fr-pager" aria-label="Pages">
+          <button type="button" className="fr-btn" disabled={pg.page === 0} onClick={() => setPage(pg.page - 1)}>‹ Newer</button>
+          <span>Page {pg.page + 1} of {pg.pages}</span>
+          <button type="button" className="fr-btn" disabled={pg.page >= pg.pages - 1} onClick={() => setPage(pg.page + 1)}>Older ›</button>
+        </nav>
+      )}
+      <GalleryLightbox items={zoomItems} index={zoom} onIndex={setZoom} onClose={() => setZoom(null)} />
+    </div>
+  );
+}
+
+/** One bug, full page: plain story first, technical details and raw data one tap deeper. */
+export function BugDetail({id, data, projectName, onRerun}: {id: string; data: any; projectName: string; onRerun: (jobId: string) => void}) {
+  const [inc, setInc] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const [zoom, setZoom] = useState<number | null>(null);
+  const project = (data.projects ?? []).find((p: any) => p.name === projectName);
+  const featureMap: any[] = Array.isArray(project?.config?.featureMap) ? project.config.featureMap : [];
+  useEffect(() => { setInc(null); loadIncident(id).then(setInc).catch(e => setErr(e.message)); }, [id]);
+  if (err) return <div className="fr-page"><BackBar label="Bugs" /><Empty title="Could not open this bug" body={err} action={<a className="fr-btn" href="#Bugs">Back to bugs</a>} /></div>;
+  if (!inc) return <div className="fr-page"><BackBar label="Bugs" /><p className="fr-muted" role="status">Loading…</p></div>;
+  const title = plainTitle(inc);
+  const card = inc.decisionCards?.[0];
+  const steps = plainSteps(inc, card);
+  const imgs: any[] = (inc.artifacts ?? []).filter((a: any) => a.status === 'available' && (a.mime?.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(a.name ?? ''))).slice(0, 12);
+  const items = imgs.map(a => ({url: `/api/v1/artifacts/${a.id}`, caption: screenName(routeFromShotName(a.name, inc.location ? [inc.location] : []))}));
+  const conf = confidenceOf(inc);
+  const text = bugReportText({title, screen: screenName(inc.location), area: featureAreaOf(inc.location, featureMap), steps, confidence: `${conf.label} (${conf.detail})`, device: deviceName(inc, inc.sourceJob, data.devices), when: when(inc.last_seen_at ?? inc.updated_at)});
+  const diag = (inc.diagnoses ?? []).find((d: any) => d.status === 'grounded');
+  return (
+    <div className="fr-page">
+      <BackBar label="Bugs" right={<a className="fr-btn" href={`#report/bug/${inc.id}`}>Share report</a>} />
+      <h1 className="fr-h1">{title}</h1>
+      <div className="fr-card-top"><ConfidencePill inc={inc} /><span className="fr-muted">{conf.detail} · Found {when(inc.last_seen_at ?? inc.updated_at)}</span></div>
+      <div className="fr-detail">
+        <section>
+          {inc.primaryScreenshot && <LazyImg className="fr-hero" src={inc.primaryScreenshot.url} alt={`Screenshot: ${title}`} onClick={() => { const i = items.findIndex(x => x.url === inc.primaryScreenshot.url); setZoom(i >= 0 ? i : 0); }} />}
+          {!inc.primaryScreenshot && <LazyImg className="fr-hero" src={null} alt="" />}
+        </section>
+        <section>
+          <h2 className="fr-h2">How to see it yourself</h2>
+          <ol className="fr-steps fr-steps-big">{steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+          <dl className="fr-facts">
+            <dt>Screen</dt><dd>{screenName(inc.location)}</dd>
+            <dt>Area</dt><dd>{featureAreaOf(inc.location, featureMap)}</dd>
+            <dt>Device</dt><dd>{deviceName(inc, inc.sourceJob, data.devices)}</dd>
+          </dl>
+          {card?.summary && <p>{card.summary}</p>}
+          <div className="fr-actions">
+            <CopyButton text={text} label="Copy as text" />
+            {inc.sourceJob?.id && <a className="fr-btn" href={`#run/${inc.sourceJob.id}`}>See the test run</a>}
+          </div>
+        </section>
+      </div>
+      {items.length > 1 && (
+        <section><h2 className="fr-h2">More pictures</h2>
+          <div className="fr-strip">{items.map((it, i) => <LazyImg key={it.url} src={it.url} alt={it.caption} onClick={() => setZoom(i)} />)}</div></section>
+      )}
+      <TechToggle>
+        <TechFacts inc={inc} />
+        {diag && <><h3 className="fr-h3">Likely cause</h3><p>{diag.summary}</p>{diag.rootCause && <p><b>Root cause:</b> {diag.rootCause}</p>}{diag.suggestedFix && <p><b>Suggested fix:</b> {diag.suggestedFix}</p>}</>}
+        <h3 className="fr-h3">Seen in {inc.occurrences?.length ?? 0} run(s)</h3>
+        <ul>{(inc.occurrences ?? []).slice(0, 10).map((o: any) => <li key={o.job_id + o.seen_at}><a href={`#run/${o.job_id}`}>{when(o.seen_at)}</a> <span className="fr-muted">{o.summary}</span></li>)}</ul>
+        {inc.sourceJob?.id && <button type="button" className="fr-btn" onClick={() => onRerun(inc.sourceJob.id)}>Re-run this check</button>}
+        <details><summary>Raw data (JSON)</summary><pre className="fr-pre">{JSON.stringify({...inc, artifacts: undefined}, null, 2).slice(0, 20000)}</pre></details>
+      </TechToggle>
+      <GalleryLightbox items={items} index={zoom} onIndex={setZoom} onClose={() => setZoom(null)} />
+    </div>
+  );
+}
