@@ -1,0 +1,570 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "w11-last-item-race",
+  "title": "seller1 lists an item with stock 1; user1 and user2 buy it at the same moment: exactly one order succeeds and stock ends at 0",
+  "feature": "cart-vat-checkout",
+  "source": "w11-y3.1#last-item",
+  "lanes": [
+    "staging-live"
+  ],
+  "requires": [
+    "staging-test-accounts",
+    "seller1-approved-vendor",
+    "staging-category-electronics-and-gadgets",
+    "buyers-default-shipping-address",
+    "unique-product-name-per-run"
+  ],
+  "roles": [
+    {
+      "id": "seller1",
+      "platform": "android",
+      "account": "seller1",
+      "device": "any"
+    },
+    {
+      "id": "user1",
+      "platform": "android",
+      "account": "user1",
+      "device": "any"
+    },
+    {
+      "id": "user2",
+      "platform": "android",
+      "account": "user2",
+      "device": "any"
+    }
+  ],
+  "steps": {
+    "seller1": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/create-product"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Product name"
+          },
+          "text": "TA W11 Last Item"
+        },
+        "timeoutMs": 9000,
+        "note": "Fixed name: earlier sold-out copies from past runs stay searchable (no per-run nonce in the scenario contract)"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Select category"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Electronics & Gadgets"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "MRP"
+          },
+          "text": "100"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Stock"
+          },
+          "text": "1"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Add"
+          }
+        },
+        "timeoutMs": 9000,
+        "id": "s-add"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Product Created"
+        },
+        "timeoutMs": 45000,
+        "id": "s-listed"
+      },
+      {
+        "kind": "barrier",
+        "name": "listed",
+        "timeoutMs": 90000,
+        "roles": [
+          "seller1",
+          "user1",
+          "user2"
+        ]
+      },
+      {
+        "kind": "barrier",
+        "name": "sold",
+        "timeoutMs": 90000,
+        "roles": [
+          "seller1",
+          "user1",
+          "user2"
+        ]
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/vendor-product"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Out of Stock"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA W11 Last Item"
+        },
+        "timeoutMs": 30000,
+        "id": "s-sees-sold-out"
+      }
+    ],
+    "user1": [
+      {
+        "kind": "barrier",
+        "name": "listed",
+        "timeoutMs": 90000,
+        "roles": [
+          "seller1",
+          "user1",
+          "user2"
+        ]
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/search-product"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Search Nepo Pasal"
+          },
+          "text": "TA W11 Last Item"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "press",
+          "key": "Enter"
+        },
+        "timeoutMs": 5000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA W11 Last Item",
+          "route": "/search-result*"
+        },
+        "timeoutMs": 45000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA W11 Last Item"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Buy now"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "barrier",
+        "name": "at-product",
+        "timeoutMs": 90000,
+        "roles": [
+          "user1",
+          "user2"
+        ]
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Buy now"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Buy now"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Continue"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Place Order"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Cash on Delivery"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "barrier",
+        "name": "race-start",
+        "timeoutMs": 90000,
+        "roles": [
+          "user1",
+          "user2"
+        ]
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Place Order"
+          }
+        },
+        "timeoutMs": 9000,
+        "id": "u1-place"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Confirm & Pay"
+        },
+        "timeoutMs": 30000,
+        "optional": true,
+        "note": "The loser may never get these controls (the server refuses it first), so the steps after the race are optional"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Confirm & Pay"
+          }
+        },
+        "timeoutMs": 9000,
+        "optional": true
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Confirm"
+          }
+        },
+        "timeoutMs": 9000,
+        "optional": true,
+        "id": "u1-buy"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 8000
+        },
+        "timeoutMs": 10000
+      },
+      {
+        "kind": "barrier",
+        "name": "sold",
+        "timeoutMs": 90000,
+        "roles": [
+          "seller1",
+          "user1",
+          "user2"
+        ]
+      }
+    ],
+    "user2": [
+      {
+        "kind": "barrier",
+        "name": "listed",
+        "timeoutMs": 90000,
+        "roles": [
+          "seller1",
+          "user1",
+          "user2"
+        ]
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/search-product"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Search Nepo Pasal"
+          },
+          "text": "TA W11 Last Item"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "press",
+          "key": "Enter"
+        },
+        "timeoutMs": 5000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA W11 Last Item",
+          "route": "/search-result*"
+        },
+        "timeoutMs": 45000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "TA W11 Last Item"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Buy now"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "barrier",
+        "name": "at-product",
+        "timeoutMs": 90000,
+        "roles": [
+          "user1",
+          "user2"
+        ]
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Buy now"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Buy now"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Continue"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Place Order"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Cash on Delivery"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "barrier",
+        "name": "race-start",
+        "timeoutMs": 90000,
+        "roles": [
+          "user1",
+          "user2"
+        ]
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Place Order"
+          }
+        },
+        "timeoutMs": 9000,
+        "id": "u2-place"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Confirm & Pay"
+        },
+        "timeoutMs": 30000,
+        "optional": true,
+        "note": "The loser may never get these controls (the server refuses it first), so the steps after the race are optional"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Confirm & Pay"
+          }
+        },
+        "timeoutMs": 9000,
+        "optional": true
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Confirm"
+          }
+        },
+        "timeoutMs": 9000,
+        "optional": true,
+        "id": "u2-buy"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 8000
+        },
+        "timeoutMs": 10000
+      },
+      {
+        "kind": "barrier",
+        "name": "sold",
+        "timeoutMs": 90000,
+        "roles": [
+          "seller1",
+          "user1",
+          "user2"
+        ]
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [],
+    "backend": []
+  },
+  "checks": [
+    {
+      "kind": "singleWinner",
+      "id": "one-winner",
+      "buyers": [
+        {
+          "role": "user1",
+          "step": "u1-buy"
+        },
+        {
+          "role": "user2",
+          "step": "u2-buy"
+        }
+      ],
+      "successText": "Order Placed Successfully",
+      "withinMs": 45000
+    }
+  ]
+}

@@ -96,8 +96,10 @@ test('X5.1 timeouts over the 30-minute slot are refused, per step and along the 
   assert.ok(codes(slot).includes('slot-limit'));
 });
 
-test('X5.1/X5.5 lanes: staging-live, staging and production are rejected; only local and qa-clone run', () => {
-  for (const lane of ['staging-live', 'production', 'staging']) {
+test('X5.1/X5.5 lanes: staging and production are rejected; local, qa-clone and (W11, D-36) staging-live run', () => {
+  const ok = base(); ok.lanes = ['staging-live'];
+  assert.equal(validateScenario(ok).ok, true, 'W11: staging-live is a scenario lane');
+  for (const lane of ['production', 'staging', 'prod']) {
     const s = base(); s.lanes = ['local', lane];
     const v = validateScenario(s);
     assert.ok(!v.ok && v.errors.some(e => e.code === 'lane-not-synthetic' && e.message.includes(lane)), lane);
@@ -105,11 +107,14 @@ test('X5.1/X5.5 lanes: staging-live, staging and production are rejected; only l
   assert.equal(scenarioLaneOf({name: 'qa-clone', kind: 'local'}), 'qa-clone');
   assert.equal(scenarioLaneOf({name: 'local', kind: 'local'}), 'local');
   assert.equal(scenarioLaneOf({name: 'staging-live', kind: 'local'}), null, 'a staging name is never synthetic, whatever its kind');
-  assert.equal(scenarioLaneOf({name: 'staging-live', kind: 'staging'}), null);
+  assert.equal(scenarioLaneOf({name: 'staging-live', kind: 'staging'}), 'staging-live', 'W11 (D-36): the staging-live environment is its own lane');
+  assert.equal(scenarioLaneOf({name: 'staging-other', kind: 'staging'}), null, 'only the environment named staging-live');
   assert.equal(scenarioLaneOf({name: 'prod', kind: 'production'}), null);
   const s = parseScenario(base());
   assert.deepEqual(scenarioLaneDecision(s, {name: 'qa-clone', kind: 'local'}), {allowed: true, lane: 'qa-clone'});
-  assert.equal(scenarioLaneDecision(s, {name: 'staging-live', kind: 'staging'}).allowed, false);
+  assert.equal(scenarioLaneDecision(s, {name: 'staging-live', kind: 'staging'}).allowed, false, 'staging-live not listed by this scenario');
+  assert.deepEqual(scenarioLaneDecision({lanes: ['staging-live']}, {name: 'staging-live', kind: 'staging'}), {allowed: true, lane: 'staging-live'});
+  assert.equal(scenarioLaneDecision({lanes: ['staging-live']}, {name: 'prod', kind: 'production'}).allowed, false);
   assert.equal(scenarioLaneDecision({lanes: ['local']}, {name: 'qa-clone', kind: 'local'}).allowed, false, 'a lane the scenario does not list');
 });
 
@@ -144,8 +149,8 @@ test('X5.2 job plan: every role bound once, anchor among the devices, sorted lea
   assert.throws(() => planScenarioJob({scenario, devices: [{role: 'userA', deviceId: 'R1'}, {role: 'userB', deviceId: 'R2'}]}, 'R3'), /job device must be one of/);
   assert.throws(() => planScenarioJob({scenario, devices: [{role: 'userA', deviceId: 'R1'}], remote: [{role: 'userB', surface: 'mobile', deviceId: 'R2'}]}, 'R1'), /use cross-worker/);
   assert.throws(() => planScenarioJob({scenario, mode: 'cross-worker', devices: [{role: 'userA', deviceId: 'R1'}], remote: [{role: 'userB', surface: 'mobile'}]}, 'R1'), /needs a deviceId/);
-  const bad = base(); bad.lanes = ['staging-live'];
-  assert.throws(() => planScenarioJob({scenario: bad, devices: [{role: 'userA', deviceId: 'R1'}, {role: 'userB', deviceId: 'R2'}]}, 'R1'), /not synthetic/);
+  const bad = base(); bad.lanes = ['production'];
+  assert.throws(() => planScenarioJob({scenario: bad, devices: [{role: 'userA', deviceId: 'R1'}, {role: 'userB', deviceId: 'R2'}]}, 'R1'), /not allowed/);
 });
 
 test('X5.2 cross-worker: child specs per remote role; a command reaches only the orchestrator’s own running child session', () => {

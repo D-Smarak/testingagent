@@ -13,8 +13,9 @@ import {routePrefixScore} from './target-knowledge.ts';
  * (`sessionStepSchema`), so a step proven in a developer session can be spliced into a scenario unchanged.
  *
  * Rules that do not move (fail closed in `validateScenario`):
- *  - Messaging between accounts runs on synthetic lanes only (`local`, `qa-clone`); `staging-live`, `staging` and
- *    `production` are refused, whatever the file says (plan §5 X5, decision P-3 default).
+ *  - Messaging between accounts runs on synthetic lanes (`local`, `qa-clone`) and, since W11 (decision D-36, CONTRACTS §4
+ *    amendment), on `staging-live` with the TestingAgent test accounts only. `staging` (any other name) and `production`
+ *    are refused, whatever the file says.
  *  - No model-driven step (`aiAction`): scenarios are deterministic; only checks decide.
  *  - Typed text is synthetic: it starts with `TA ` or `TA-` unless it is a `{{secret:…}}` reference.
  *  - The whole scenario fits one slot (30 minutes), counted along its longest happens-before path.
@@ -31,6 +32,10 @@ export type ScenarioPlatform = typeof SCENARIO_PLATFORMS[number];
 /** The only lanes on which accounts may message each other (synthetic data, CONTRACTS §3). */
 export const SCENARIO_SYNTHETIC_LANES = ['local', 'qa-clone'] as const;
 export type ScenarioLane = typeof SCENARIO_SYNTHETIC_LANES[number];
+/** W11 (D-36): the one non-synthetic lane scenarios may name. Only an environment `staging-live` of kind `staging` is it. */
+export const SCENARIO_STAGING_LANE = 'staging-live' as const;
+export const SCENARIO_LANES = [...SCENARIO_SYNTHETIC_LANES, SCENARIO_STAGING_LANE] as const;
+export type ScenarioAnyLane = typeof SCENARIO_LANES[number];
 /** Time budget a step gets when it declares no timeout (used for the slot check along the critical path). */
 export const SCENARIO_DEFAULT_STEP_BUDGET_MS = {ui: 30_000, lifecycle: 15_000, captureUi: 10_000, captureBackend: 10_000} as const;
 
@@ -57,14 +62,19 @@ export const scenarioStepRefSchema = z.strictObject({role: z.string().regex(ROLE
 export type ScenarioStepRef = z.infer<typeof scenarioStepRefSchema>;
 
 const stepBase = {id: z.string().regex(ID).optional(), note: z.string().max(240).optional()};
+/**
+ * W11 (Y3.1): an `optional` ui or waitFor step that fails or times out is recorded as skipped and the role goes on. It is for the
+ * loser of a race (the control the winner taps never appears for it); a run abort and an unsupported step still fail the run.
+ */
+const optionalStep = {optional: z.boolean().default(false)};
 
 export const scenarioStepSchema = z.discriminatedUnion('kind', [
   /** One flow v2 / session step (goto, tap, type, press, scroll, wait, assertVisible). */
-  z.strictObject({...stepBase, kind: z.literal('ui'), step: sessionStepSchema, timeoutMs: timeoutMs.optional()}),
+  z.strictObject({...stepBase, ...optionalStep, kind: z.literal('ui'), step: sessionStepSchema, timeoutMs: timeoutMs.optional()}),
   /** Every participating role (default: all) reaches this named point before any continues. */
   z.strictObject({...stepBase, kind: z.literal('barrier'), name: z.string().regex(ID), roles: z.array(z.string().regex(ROLE_ID)).min(2).max(SCENARIO_MAX_ROLES).optional(), timeoutMs}),
   /** Poll this role's own screen until it shows (or stops showing) something. */
-  z.strictObject({...stepBase, kind: z.literal('waitFor'), sees: scenarioSeesSchema, timeoutMs}),
+  z.strictObject({...stepBase, ...optionalStep, kind: z.literal('waitFor'), sees: scenarioSeesSchema, timeoutMs}),
   /** Wait until another role has finished one of its steps (an explicit happens-before edge). */
   z.strictObject({...stepBase, kind: z.literal('waitStep'), after: scenarioStepRefSchema, timeoutMs}),
   /** In-app lifecycle signal through the driver (realism class A/B); never a device-wide setting. */
@@ -147,7 +157,7 @@ export const scenarioSchema = z.strictObject({
   source: z.string().max(80).optional(),
   /** Set when this scenario stands in for a plan scenario the app cannot run. */
   replaces: z.strictObject({source: z.string().max(80), reason: z.string().min(10).max(400)}).optional(),
-  /** Lanes the scenario may run on. Only synthetic lanes are accepted by the validator. */
+  /** Lanes the scenario may run on: `local`, `qa-clone`, or (W11, D-36) `staging-live`. The validator refuses any other. */
   lanes: z.array(z.string().min(1).max(40)).min(1).max(4),
   /** Preconditions the lane must provide (seeded data, a streaming path …); documented, checked by the runner. */
   requires: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,60}$/)).max(8).default([]),
@@ -200,10 +210,12 @@ function compiles(pattern: string, groups: 0 | 1): boolean {
 export const isSyntheticScenarioLane = (lane: string): lane is ScenarioLane => (SCENARIO_SYNTHETIC_LANES as readonly string[]).includes(lane);
 
 /**
- * The scenario lane of a resolved environment, or null when it is not synthetic. `qa-clone` and `local` are kind
+ * The scenario lane of a resolved environment, or null when it is not one. `staging-live` of kind `staging` is the W11
+ * lane (D-36); every other staging or production environment is null. `qa-clone` and `local` are kind
  * `local` environments (CONTRACTS §3); a `staging`/`production` kind, or an environment named `staging-live`, is never one.
  */
-export function scenarioLaneOf(env: {name: string; kind: string}): ScenarioLane | null {
+export function scenarioLaneOf(env: {name: string; kind: string}): ScenarioAnyLane | null {
+  if (env.kind === 'staging') return env.name === SCENARIO_STAGING_LANE ? SCENARIO_STAGING_LANE : null;
   // Task C3: `qa-clone` now has its own synthetic Class 0 kind `qa` (CONTRACTS §3); a `qa` environment is the qa-clone lane.
   if (env.kind === 'qa') return /^staging/i.test(env.name) || /prod/i.test(env.name) ? null : 'qa-clone';
   if (env.kind !== 'local') return null;
@@ -212,9 +224,9 @@ export function scenarioLaneOf(env: {name: string; kind: string}): ScenarioLane 
 }
 
 /** Coordinator and worker admission: the environment must be synthetic and listed in the scenario's lanes. */
-export function scenarioLaneDecision(scenario: Pick<Scenario, 'lanes'>, env: {name: string; kind: string}): {allowed: true; lane: ScenarioLane} | {allowed: false; code: string; reason: string} {
+export function scenarioLaneDecision(scenario: Pick<Scenario, 'lanes'>, env: {name: string; kind: string}): {allowed: true; lane: ScenarioAnyLane} | {allowed: false; code: string; reason: string} {
   const lane = scenarioLaneOf(env);
-  if (!lane) return {allowed: false, code: 'scenario-lane-not-synthetic', reason: `Multi-device scenarios run on synthetic lanes only (local, qa-clone); ${env.name} (${env.kind}) is not one`};
+  if (!lane) return {allowed: false, code: 'scenario-lane-not-synthetic', reason: `Multi-device scenarios run on synthetic lanes only (local, qa-clone) or the W11 staging-live lane; ${env.name} (${env.kind}) is not one`};
   if (!scenario.lanes.includes(lane)) return {allowed: false, code: 'scenario-lane-not-listed', reason: `Scenario does not list lane ${lane}`};
   return {allowed: true, lane};
 }
@@ -234,7 +246,7 @@ export function validateScenario(raw: unknown, opts: {slotLimitMs?: number} = {}
 
   // Lanes: synthetic only.
   s.lanes.forEach((lane, i) => {
-    if (!isSyntheticScenarioLane(lane)) err('lane-not-synthetic', `lanes.${i}`, `Lane ${lane} is not synthetic: messaging between accounts runs only on local or qa-clone`);
+    if (!isSyntheticScenarioLane(lane) && lane !== SCENARIO_STAGING_LANE) err('lane-not-synthetic', `lanes.${i}`, `Lane ${lane} is not allowed: messaging between accounts runs only on local, qa-clone or (W11) staging-live`);
   });
 
   // Roles.
@@ -268,8 +280,8 @@ export function validateScenario(raw: unknown, opts: {slotLimitMs?: number} = {}
       }
       if (step.kind === 'ui') {
         if (step.step.action === 'aiAction') err('ai-step-not-allowed', path, 'Scenarios are deterministic: aiAction steps are not allowed (only checks decide)');
-        if (step.step.action === 'type' && !step.step.secretRef && !SCENARIO_TYPED_TEXT.test(step.step.text) && !/^\{\{secret:[a-zA-Z][\w-]{0,40}\.(email|password|phone|username|identifier)\}\}$/.test(step.step.text))
-          err('typed-text-not-synthetic', `${path}.step.text`, 'Typed text must be synthetic (start with "TA " or "TA-") or a {{secret:<role>.<field>}} reference');
+        if (step.step.action === 'type' && !step.step.secretRef && !SCENARIO_TYPED_TEXT.test(step.step.text) && !/^\d{1,9}$/.test(step.step.text) && !/^\{\{secret:[a-zA-Z][\w-]{0,40}\.(email|password|phone|username|identifier)\}\}$/.test(step.step.text))
+          err('typed-text-not-synthetic', `${path}.step.text`, 'Typed text must be synthetic (start with "TA " or "TA-", or plain digits for a number field) or a {{secret:<role>.<field>}} reference');
       }
       if (step.kind === 'lifecycle' && platformOf.get(role) === 'web') err('platform-step', path, 'Lifecycle steps are for mobile roles only');
     });

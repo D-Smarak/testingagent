@@ -31,7 +31,11 @@ export const maxDataClass = (...classes: unknown[]): DataClass => (classes.some(
 
 /** OpenBao reference; the value is resolved by the coordinator only for an authorized job. */
 export const credentialRefSchema = z.string().regex(/^bao:testingagent\/targets\/[a-z0-9][a-z0-9/_-]{0,200}$/);
-export const accountRoleSchema = z.enum(['userA', 'userB', 'admin', 'creator', 'bruteforce']);
+/**
+ * Account roles of an environment. `staging-live` (W11, D-36) uses the six TestingAgent test accounts by role name,
+ * two per kind: plain user, host (streamer) and seller; their credentials are resolved at runtime, never written here.
+ */
+export const accountRoleSchema = z.enum(['userA', 'userB', 'admin', 'creator', 'bruteforce', 'user1', 'user2', 'host1', 'host2', 'seller1', 'seller2']);
 
 export const safetyPolicySchema = z.object({
   allowMutatingHttp: z.boolean().default(false),

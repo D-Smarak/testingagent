@@ -1,0 +1,424 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "w11-gift-live-wallet",
+  "title": "user1 sends host1 a gift in host1's live room: user1's Diamonds fall by the gift price and host1's Rupins rise by a share of it; neither goes negative",
+  "feature": "live-reels-games",
+  "source": "w11-y3.1#gift",
+  "lanes": [
+    "staging-live"
+  ],
+  "requires": [
+    "staging-test-accounts",
+    "streaming-path",
+    "live-topic-fashion",
+    "host1-full-name-contains-host1",
+    "seed-gift-lucky-beer-100",
+    "user1-diamonds-at-least-100"
+  ],
+  "roles": [
+    {
+      "id": "host1",
+      "platform": "android",
+      "account": "host1",
+      "device": "any"
+    },
+    {
+      "id": "user1",
+      "platform": "android",
+      "account": "user1",
+      "device": "any"
+    }
+  ],
+  "steps": {
+    "host1": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 2500
+        },
+        "timeoutMs": 4500
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/beans"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "captureUi",
+        "name": "h-rupins-before",
+        "pattern": "(?:^|\\s)(\\d[\\d,]*)\\s*$",
+        "timeoutMs": 10000,
+        "route": "/beans"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/create-live-stream"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Start Live",
+          "route": "/create-live-stream"
+        },
+        "timeoutMs": 45000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Give your live a title"
+          },
+          "text": "TA W11 room"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Fashion"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Start Live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "End live"
+        },
+        "timeoutMs": 45000,
+        "id": "h-live"
+      },
+      {
+        "kind": "barrier",
+        "name": "room-open",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "waitStep",
+        "after": {
+          "role": "user1",
+          "step": "u-gift"
+        },
+        "timeoutMs": 60000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 3000
+        },
+        "timeoutMs": 5000
+      },
+      {
+        "kind": "barrier",
+        "name": "user-left",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "End live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "YES"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 4000
+        },
+        "timeoutMs": 6000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 2500
+        },
+        "timeoutMs": 4500
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/beans"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "captureUi",
+        "name": "h-rupins-after",
+        "pattern": "(?:^|\\s)(\\d[\\d,]*)\\s*$",
+        "timeoutMs": 10000,
+        "route": "/beans"
+      }
+    ],
+    "user1": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 2500
+        },
+        "timeoutMs": 4500
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/top-up-diamond"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "captureUi",
+        "name": "u-diamonds-before",
+        "pattern": "(?:^|\\s)(\\d[\\d,]*)\\s*$",
+        "timeoutMs": 10000,
+        "route": "/top-up-diamond"
+      },
+      {
+        "kind": "barrier",
+        "name": "room-open",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/live-streams-home"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Explore"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "host1"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Leave live"
+        },
+        "timeoutMs": 45000,
+        "id": "u-joined"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Open gifts"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Beer"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send"
+          }
+        },
+        "timeoutMs": 9000,
+        "id": "u-gift"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Gift sent successfully."
+        },
+        "timeoutMs": 30000,
+        "id": "u-gift-ok"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Leave live"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Leave"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "barrier",
+        "name": "user-left",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 4000
+        },
+        "timeoutMs": 6000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/self-profile"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "wait",
+          "ms": 2500
+        },
+        "timeoutMs": 4500
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/top-up-diamond"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "captureUi",
+        "name": "u-diamonds-after",
+        "pattern": "(?:^|\\s)(\\d[\\d,]*)\\s*$",
+        "timeoutMs": 10000,
+        "route": "/top-up-diamond"
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [],
+    "backend": []
+  },
+  "checks": [
+    {
+      "kind": "conservation",
+      "id": "u-pays-price",
+      "terms": [
+        {
+          "before": "u-diamonds-before",
+          "after": "u-diamonds-after",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": -100
+    },
+    {
+      "kind": "conservation",
+      "id": "h-earns-a-share",
+      "terms": [
+        {
+          "before": "h-rupins-before",
+          "after": "h-rupins-after",
+          "coefficient": 1
+        }
+      ],
+      "expectedSum": 50.5,
+      "tolerance": 49.5
+    },
+    {
+      "kind": "nonNegative",
+      "id": "no-negative-balance",
+      "pattern": "(-?\\d[\\d,]*)\\s*$",
+      "captures": [
+        "u-diamonds-after",
+        "h-rupins-after"
+      ]
+    }
+  ]
+}

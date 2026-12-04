@@ -28,6 +28,8 @@ export type ScenarioTimelineEntry = {
   name?: string;
   value?: number | string | boolean | null;
   error?: string;
+  /** An `optional` step that did not complete and was skipped (W11). */
+  skipped?: boolean;
 };
 
 export type ScenarioTimelines = Record<string, ScenarioTimelineEntry[]>;

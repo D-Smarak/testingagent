@@ -1,0 +1,285 @@
+{
+  "schema": "ta-scenario/v1",
+  "id": "w11-chat-delivery-read",
+  "title": "user1 sends user2 two messages: user2 sees both once and in order, and user1 sees the read state",
+  "feature": "private-messaging",
+  "source": "w11-y3.1#chat",
+  "lanes": [
+    "staging-live"
+  ],
+  "requires": [
+    "staging-test-accounts",
+    "ta-w11-user1-user2-chat-accepted",
+    "usernames-equal-account-names"
+  ],
+  "roles": [
+    {
+      "id": "user1",
+      "platform": "android",
+      "account": "user1",
+      "device": "any"
+    },
+    {
+      "id": "user2",
+      "platform": "android",
+      "account": "user2",
+      "device": "any"
+    }
+  ],
+  "steps": {
+    "user1": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/user-search-screen"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Search people"
+          },
+          "text": "{{secret:user2.username}}"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Send message",
+          "route": "/user-search-screen"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send message"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Message",
+          "route": "/chat-room"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "barrier",
+        "name": "chat-open",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-W11-c1 hello"
+        },
+        "timeoutMs": 9000,
+        "note": "Fixed token: a re-run leaves earlier copies in the thread, so exactlyOnce is not asserted here"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send message"
+          }
+        },
+        "timeoutMs": 9000,
+        "id": "u1-send-1"
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Message"
+          },
+          "text": "TA-W11-c2 again"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send message"
+          }
+        },
+        "timeoutMs": 9000,
+        "id": "u1-send-2"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Message read",
+          "route": "/chat-room"
+        },
+        "timeoutMs": 45000,
+        "id": "u1-read",
+        "note": "A thread from an earlier run already shows read ticks; the monotonic check and the delivery window carry the proof"
+      },
+      {
+        "kind": "barrier",
+        "name": "chat-done",
+        "timeoutMs": 90000
+      }
+    ],
+    "user2": [
+      {
+        "kind": "ui",
+        "step": {
+          "action": "goto",
+          "route": "/user-search-screen"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "type",
+          "target": {
+            "text": "Search people"
+          },
+          "text": "{{secret:user1.username}}"
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Send message",
+          "route": "/user-search-screen"
+        },
+        "timeoutMs": 20000
+      },
+      {
+        "kind": "ui",
+        "step": {
+          "action": "tap",
+          "target": {
+            "text": "Send message"
+          }
+        },
+        "timeoutMs": 9000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "Message",
+          "route": "/chat-room"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "kind": "barrier",
+        "name": "chat-open",
+        "timeoutMs": 90000
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-W11-c1",
+          "route": "/chat-room"
+        },
+        "timeoutMs": 45000,
+        "id": "u2-got-1"
+      },
+      {
+        "kind": "waitFor",
+        "sees": {
+          "text": "TA-W11-c2",
+          "route": "/chat-room"
+        },
+        "timeoutMs": 45000,
+        "id": "u2-got-2"
+      },
+      {
+        "kind": "barrier",
+        "name": "chat-done",
+        "timeoutMs": 90000
+      }
+    ]
+  },
+  "expectations": {
+    "crossDevice": [
+      {
+        "id": "u2-sees-first",
+        "after": {
+          "role": "user1",
+          "step": "u1-send-1"
+        },
+        "observer": "user2",
+        "sees": {
+          "text": "TA-W11-c1",
+          "route": "/chat-room"
+        },
+        "withinMs": 20000
+      },
+      {
+        "id": "u2-sees-second",
+        "after": {
+          "role": "user1",
+          "step": "u1-send-2"
+        },
+        "observer": "user2",
+        "sees": {
+          "text": "TA-W11-c2",
+          "route": "/chat-room"
+        },
+        "withinMs": 20000
+      }
+    ],
+    "backend": []
+  },
+  "checks": [
+    {
+      "kind": "delivery",
+      "id": "dm-delivered",
+      "sender": "user1",
+      "receiver": "user2",
+      "tokenPattern": "TA-W11-c\\d",
+      "route": "/chat-room",
+      "withinMs": 20000
+    },
+    {
+      "kind": "order",
+      "id": "dm-order",
+      "sender": "user1",
+      "receiver": "user2",
+      "tokenPattern": "TA-W11-c\\d",
+      "route": "/chat-room"
+    },
+    {
+      "kind": "monotonic",
+      "id": "dm-status-forward",
+      "observer": "user1",
+      "rule": {
+        "id": "w11-dm-status",
+        "routePattern": "/chat-room",
+        "orderedStates": [
+          "sent",
+          "delivered",
+          "read"
+        ],
+        "severity": "P1",
+        "title": "Private message status never regresses (sent -> delivered -> read)",
+        "brdCitation": "PLAN.md 2.6 (MSG-MONOTONIC)"
+      }
+    }
+  ]
+}

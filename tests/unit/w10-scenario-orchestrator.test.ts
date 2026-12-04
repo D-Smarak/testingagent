@@ -178,12 +178,17 @@ test('X5.2 engine mobile-scenario: registered as device class on the heavy lane;
   const noDriver = await mobileScenario({id: 'j', device_id: 'R1', input, environment: {name: 'local', kind: 'local'}});
   assert.equal(noDriver.status, 'blocked');
   assert.equal((noDriver.details as any).errorClass, 'driver-unavailable');
-  for (const environment of [{name: 'staging-live', kind: 'staging'}, {name: 'staging-live', kind: 'local'}, {name: 'prod', kind: 'production'}]) {
+  for (const environment of [{name: 'staging-live', kind: 'local'}, {name: 'prod', kind: 'production'}]) {
     const r = await mobileScenario({id: 'j', device_id: 'R1', input, environment});
     assert.equal(r.status, 'blocked');
     assert.equal((r.details as any).policyBlocked, true, environment.name);
     assert.match(r.summary, /synthetic lanes only/);
   }
+  // W11 (D-36): staging-live is a lane, but only for a scenario that lists it (TWO_PEERS lists local only).
+  const notListed = await mobileScenario({id: 'j', device_id: 'R1', input, environment: {name: 'staging-live', kind: 'staging'}});
+  assert.equal(notListed.status, 'blocked');
+  assert.equal((notListed.details as any).policyBlocked, true);
+  assert.match(notListed.summary, /does not list lane staging-live/);
   const bad = await mobileScenario({id: 'j', device_id: 'R9', input, environment: {name: 'local', kind: 'local'}});
   assert.match(bad.summary, /job device must be one of the scenario devices/);
 });

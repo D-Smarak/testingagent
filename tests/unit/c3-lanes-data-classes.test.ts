@@ -320,10 +320,12 @@ test('C3 × W10: kind qa (qa-clone) is a synthetic lane for the world graph, sce
   assert.equal(scenarioLaneOf({name: 'qa-clone', kind: 'qa'}), 'qa-clone');
   assert.equal(scenarioLaneOf({name: 'staging-live', kind: 'qa'}), null);
   assert.equal(scenarioLaneOf({name: 'prod-copy', kind: 'qa'}), null);
-  assert.equal(scenarioLaneOf({name: 'staging-live', kind: 'staging'}), null);
+  assert.equal(scenarioLaneOf({name: 'staging-live', kind: 'staging'}), 'staging-live', 'W11 (D-36)');
+  assert.equal(scenarioLaneOf({name: 'prod', kind: 'production'}), null);
   assert.deepEqual(scenarioLaneDecision({lanes: ['local', 'qa-clone']}, {name: 'qa-clone', kind: 'qa'}), {allowed: true, lane: 'qa-clone'});
   assert.equal(scenarioLaneDecision({lanes: ['local']}, {name: 'qa-clone', kind: 'qa'}).allowed, false, 'a lane the scenario does not list');
-  assert.equal(scenarioLaneDecision({lanes: ['local', 'qa-clone']}, {name: 'staging-live', kind: 'staging'}).allowed, false);
+  assert.equal(scenarioLaneDecision({lanes: ['local', 'qa-clone']}, {name: 'staging-live', kind: 'staging'}).allowed, false, 'staging-live must be listed by the scenario');
+  assert.equal(scenarioLaneDecision({lanes: ['staging-live']}, {name: 'staging-live', kind: 'staging'}).allowed, true);
   // The lane matrix already lets a qa environment run the device engine a scenario needs; staging refuses it.
   assert.equal(code(decide('qa', permissive, {engine: 'mobile-scenario' as Engine}, off)), 'allowed');
   assert.equal(code(decide('staging', permissive, {engine: 'mobile-scenario' as Engine}, off)), 'lane-engine-blocked');

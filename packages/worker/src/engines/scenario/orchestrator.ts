@@ -196,7 +196,18 @@ export async function runScenario(scenario: Scenario, runners: Map<string, RoleR
 
   const progress = new Map(roleIds.map(r => [r, 0]));
 
+  /** W11: an `optional` ui/waitFor step that fails (not an abort, not an unsupported step) is recorded as skipped and the role goes on. */
   async function execStep(role: string, step: ScenarioStep, index: number): Promise<void> {
+    try {
+      await execStepInner(role, step, index);
+    } catch (e: any) {
+      const optional = (step.kind === 'ui' || step.kind === 'waitFor') && step.optional === true;
+      if (!optional || !(e instanceof StepFailure) || e.unsupported || signal.aborted || failure) throw e;
+      record({role, kind: 'step', stepId: step.id, stepIndex: index, action: step.kind === 'ui' ? step.step.action : 'waitFor', ok: true, skipped: true, error: e.message});
+    }
+  }
+
+  async function execStepInner(role: string, step: ScenarioStep, index: number): Promise<void> {
     const runner = runners.get(role)!;
     switch (step.kind) {
       case 'ui': {
