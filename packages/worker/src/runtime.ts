@@ -263,11 +263,17 @@ export async function upload(job: any, item: any) {
  * Stream an uploaded build (apk-import) from the coordinator to a local file. Fenced to the running job; the body is never
  * buffered. Returns the byte count; the caller verifies the sha256.
  */
+/**
+ * Upper bound for one build download. 2026-12-05: a 638 MB staging APK took 26.6 minutes from the coordinator to the Mac
+ * worker (about 0.3 MB/s on that path; cause not yet found), 3.4 minutes short of the former 30-minute bound.
+ */
+export const BUILD_DOWNLOAD_TIMEOUT_MS = 90 * 60_000;
+
 export async function downloadBuildUpload(job: any, destination: string, opts: {signal?: AbortSignal; maxBytes?: number} = {}) {
   const c = workerCredentials();
   const response = await undiciFetch(`${c.server}/api/v1/jobs/${job.id}/build-upload`, {
     headers: {Authorization: 'Bearer ' + c.token, 'x-job-fence': job.fence}, dispatcher: coordinatorAgent,
-    signal: opts.signal ? AbortSignal.any([AbortSignal.timeout(30 * 60_000), opts.signal]) : AbortSignal.timeout(30 * 60_000),
+    signal: opts.signal ? AbortSignal.any([AbortSignal.timeout(BUILD_DOWNLOAD_TIMEOUT_MS), opts.signal]) : AbortSignal.timeout(BUILD_DOWNLOAD_TIMEOUT_MS),
   });
   if (!response.ok || !response.body) throw Error(((await response.json().catch(() => ({}))) as any).error || 'Build download failed (' + response.status + ')');
   const limit = opts.maxBytes ?? Infinity;
