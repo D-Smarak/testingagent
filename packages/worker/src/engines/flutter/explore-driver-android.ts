@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {ADB_TEXT, PERMISSION_GROUPS, stagingTapRefusal, realControlTexts, stagingTextEntryRefusal} from '../../../../contracts/src/index.ts';
+import {ADB_TEXT, PERMISSION_GROUPS, stagingTapRefusal, realControlTexts, STAGING_CREDENTIAL_FIELD, stagingTextEntryRefusal} from '../../../../contracts/src/index.ts';
 import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import type {DeviceBroker} from '../../android/broker.ts';
 import {bounds, keyboardState, parseStatusBarPx, safeShotCropFilter, type Bounds} from '../../android/diagnostics.ts';
@@ -413,6 +413,12 @@ export class AndroidExploreDriver implements ExploreDriver {
       // may type the test account's credentials into a text field without a label; nothing else may.
       if (action.authStep && target?.kind === 'textField' && (target.unlabeled || !realControlTexts([target.label, target.hint, target.identifier]).length)) return undefined;
       if (target?.unlabeled) return 'Text entry into an unlabeled field is skipped on the staging lane';
+      // First night (2026-12-05): the explorer typed into the e-mail fields of the test account's own profile form. A saved
+      // change would break the account's sign-in and could mail a stranger, so only the sign-in steps type into such fields.
+      if (!action.authStep) {
+        const cred = realControlTexts([target?.label, target?.hint, target?.identifier, action.label]).find(t => STAGING_CREDENTIAL_FIELD.test(t));
+        if (cred) return `Text entry into a sign-in data field ("${cred.slice(0, 60)}") outside the sign-in steps is skipped on the staging lane`;
+      }
       return stagingTextEntryRefusal([target?.label, target?.hint, target?.identifier, action.label]);
     }
     if (action.kind === 'tap' || action.kind === 'double-tap' || action.kind === 'long-press') return stagingTapRefusal(target);
