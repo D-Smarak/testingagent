@@ -1,0 +1,16 @@
+#!/bin/bash
+# Owner-approved (option A, 2026-12-05): read-only staging container logs for one time window.
+# Installed root-owned 0755 at /usr/local/sbin/ta-staging-logs; callable by ta-svc only through
+# /etc/sudoers.d/ta-svc-staging-logs. No shell expansion of arguments; only `docker logs` is reachable.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[ "$#" -eq 3 ] || { echo "usage: ta-staging-logs <container> <since> <until>" >&2; exit 64; }
+container=$1 since=$2 until=$3
+case "$container" in
+  nepolive_api|nepolive_nginx|nepolive_chat|nepolive_chat_events|nepolive_messaging|nepolive_messaging_celery|\
+  nepolive_messaging_event_consumer|nepolive_messaging_outbox|nepolive_celery_worker|nepolive_user_data_consumer) ;;
+  *) echo "container not allowed" >&2; exit 65 ;;
+esac
+re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$'
+[[ $since =~ $re ]] && [[ $until =~ $re ]] || { echo "since/until must be RFC3339 UTC (…Z)" >&2; exit 65; }
+exec /usr/bin/docker logs --timestamps --since "$since" --until "$until" -- "$container"
