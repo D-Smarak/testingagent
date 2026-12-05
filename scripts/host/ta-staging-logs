@@ -1,5 +1,5 @@
 #!/bin/bash
-# Owner-approved (option A, 2026-12-05): read-only staging container logs for one time window.
+# Owner-approved (option A, 2026-12-05): read-only staging container logs for one time window of at most 2 hours.
 # Installed root-owned 0755 at /usr/local/sbin/ta-staging-logs; callable by ta-svc only through
 # /etc/sudoers.d/ta-svc-staging-logs. No shell expansion of arguments; only `docker logs` is reachable.
 set -euo pipefail
@@ -13,4 +13,6 @@ case "$container" in
 esac
 re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$'
 [[ $since =~ $re ]] && [[ $until =~ $re ]] || { echo "since/until must be RFC3339 UTC (…Z)" >&2; exit 65; }
-exec /usr/bin/docker logs --timestamps --since "$since" --until "$until" -- "$container"
+s=$(date -u -d "$since" +%s) u=$(date -u -d "$until" +%s) || { echo "bad time" >&2; exit 65; }
+[ "$s" -lt "$u" ] && [ $((u - s)) -le 7200 ] || { echo "window must have since < until and span at most 2 hours" >&2; exit 65; }
+exec /usr/bin/docker --config /root/.docker --host unix:///var/run/docker.sock logs --timestamps --since "$since" --until "$until" -- "$container"
