@@ -8,7 +8,7 @@ import {bounds, flutterErrorCounts, flutterFrameStats, frameStats, latestAndroid
 import {compileFlow} from '../../packages/worker/src/android/flow.ts';
 import {matrixOutcomes} from '../../packages/worker/src/engines/flutter/matrix.ts';
 import {flutterApkOutput} from '../../packages/worker/src/engines/flutter/build.ts';
-import {avdMemoryGate, parseAvdName} from '../../packages/worker/src/android/avd.ts';
+import {avdCreate, avdMaxRunning, avdMemoryGate, avdRunningRefusal, avdStart, avdStop, chooseAvdPort, parseAvdName} from '../../packages/worker/src/android/avd.ts';
 
 const dev = 'com.nepolive.nepo_live.dev';
 const yaml = (commands: string) => `appId: ${dev}\n---\n${commands}\n`;
@@ -35,8 +35,9 @@ test('the ADB emulator console name parses CRLF without accepting console errors
 test('the emulator floor cannot be lowered, rounded up, or disabled by bad configuration', () => {
   const mib = 1024 ** 2;
   for (const configured of [undefined, '', '1', '-100', 'invalid', 'Infinity'])
-    assert.deepEqual(avdMemoryGate(6144 * mib - 1, configured), {freeMiB: 6143, needMiB: 6144, allowed: false});
-  assert.equal(avdMemoryGate(6144 * mib).allowed, true);
+    assert.deepEqual(avdMemoryGate(2048 * mib - 1, configured), {freeMiB: 2047, needMiB: 2048, allowed: false});
+  assert.equal(avdMemoryGate(2048 * mib).allowed, true);
+  assert.equal(avdMemoryGate(2048 * mib, '1').allowed, true);
   assert.equal(avdMemoryGate(7000 * mib, '7000.1').allowed, false);
   assert.equal(avdMemoryGate(Number.NaN).allowed, false);
 });
@@ -121,4 +122,38 @@ test('the broker refuses to install an APK whose manifest package is not the gra
   } finally {
     apkPackageReader.read = original;
   }
+});
+
+test('AVD max-running is 1 unless mac-lab opts in, hard ceiling 4', () => {
+  assert.equal(avdMaxRunning('mac-lab').max, 1);
+  assert.equal(avdMaxRunning('mac-lab', '3').max, 3);
+  assert.equal(avdMaxRunning('mac-lab', '9').max, 4);
+  for (const bad of ['0', '-1', 'x', '']) assert.equal(avdMaxRunning('mac-lab', bad).max, 1);
+  for (const site of [undefined, 'contabo', 'fedora-lab', 'gcp-obs']) assert.equal(avdMaxRunning(site, '3').max, 1);
+  assert.equal(avdRunningRefusal([], 'contabo'), undefined);
+  assert.equal(avdRunningRefusal(['ta-a'], undefined), 'Another emulator is running (ta-a); stop it first');
+  assert.match(avdRunningRefusal(['ta-a'], 'contabo', '3')!, /only on site mac-lab \(D-36\)/);
+  assert.equal(avdRunningRefusal(['ta-a'], 'mac-lab', '2'), undefined);
+  assert.match(avdRunningRefusal(['ta-a', 'ta-b'], 'mac-lab', '2')!, /limit 2/);
+});
+
+test('AVD ports: even 5554-5584, first free, never a used one', () => {
+  assert.equal(chooseAvdPort(new Set()), 5554);
+  assert.equal(chooseAvdPort(new Set([5554, 5555])), 5556);
+  assert.equal(chooseAvdPort(new Set([5555])), 5556);
+  assert.equal(chooseAvdPort(new Set(), 5558), 5558);
+  for (const bad of [5555, 5552, 5586, 80]) assert.throws(() => chooseAvdPort(new Set(), bad), /even number/);
+  assert.throws(() => chooseAvdPort(new Set([5556]), 5556), /in use/);
+  assert.throws(() => chooseAvdPort(new Set([5557]), 5556), /in use/);
+  const all = new Set<number>();
+  for (let p = 5554; p <= 5585; p++) all.add(p);
+  assert.throws(() => chooseAvdPort(all), /No free emulator port/);
+});
+
+test('AVD create validates the profile and the optional ta-<suffix> name before touching the SDK', async () => {
+  await assert.rejects(avdCreate('ta-nope'), /Unknown AVD profile/);
+  for (const bad of ['small', 'ta-', 'ta-UPPER', 'ta-x y', 'Pixel_9', 'ta-' + 'a'.repeat(41)])
+    await assert.rejects(avdCreate('ta-small-phone', bad), /must match/, bad);
+  await assert.rejects(avdStart('Pixel_9'), /Only ta-\* AVDs/);
+  await assert.rejects(avdStop('Pixel_9'), /Only ta-\* AVDs/);
 });

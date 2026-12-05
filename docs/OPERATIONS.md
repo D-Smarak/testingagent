@@ -56,9 +56,11 @@ Physical Android devices are the priority for team QA; local `ta-*` AVDs are use
   bin/testingagent device avd create ta-small-phone
   bin/testingagent device avd start ta-small-phone
   bin/testingagent device avd stop ta-small-phone
+  bin/testingagent device avd create ta-small-phone --name ta-small-2   # extra AVD of the same profile
+  bin/testingagent device avd start ta-small-2 --port 5556
   ```
   - System image: Android 35 Google APIs (`arm64-v8a` on ARM64 and `x86_64` on x64). The default GPU is `guest` on Linux and `host` on macOS. The worker requests ARM translation only for ARM-only Flutter APKs on an x86_64 emulator.
-  - **Hard guard:** At most **one** AVD running at a time; boot is refused below **6 GiB available host RAM** (`TESTINGAGENT_AVD_MIN_FREE_MIB`).
+  - **Hard guard:** At most **one** AVD running at a time (only on `mac-lab` may `TESTINGAGENT_AVD_MAX_RUNNING`=2..4 allow more, D-36); each boot is refused below **2 GiB available host RAM** (D-33; `TESTINGAGENT_AVD_MIN_FREE_MIB` can only raise it); each AVD gets its own even console port 5554-5584 (`--port`, default first free).
 
 ## 4. Running tests, investigations, profiling & dossiers
 

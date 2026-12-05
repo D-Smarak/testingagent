@@ -23,13 +23,15 @@ export function register(program: Command) {
     .option('--package <name>', `Android device: one of ${ANDROID_PACKAGE_ALLOWLIST.join(', ')}`)
     .option('--bundle-id <id>', `ios:* device: one of ${COORDINATOR_IOS_BUNDLE_IDS.join(', ')}`)
     .action(async (deviceId, opts) => show(await adminApi(`/devices/${encodeURIComponent(deviceId)}/grants`, deviceGrantRequest(deviceId, opts))));
-  const avd = device.command('avd').description('TestingAgent-owned emulators (ta-* AVDs; one runs at a time)');
+  const avd = device.command('avd').description('TestingAgent-owned emulators (ta-* AVDs; one runs at a time unless mac-lab sets TESTINGAGENT_AVD_MAX_RUNNING)');
   avd.command('list').action(async () => {
     const {avdList, AVD_PROFILES} = await import('../../../worker/src/android/avd.ts');
     show({profiles: AVD_PROFILES, avds: await avdList()});
   });
-  avd.command('create').argument('<name>', 'ta-small-phone | ta-large-phone | ta-foldable | ta-tablet').action(async name => show(await (await import('../../../worker/src/android/avd.ts')).avdCreate(name)));
-  avd.command('start').argument('<name>').action(async name => show(await (await import('../../../worker/src/android/avd.ts')).avdStart(name)));
+  avd.command('create').argument('<profile>', 'ta-small-phone | ta-large-phone | ta-foldable | ta-tablet').option('--name <name>', 'AVD name ta-<suffix> (two AVDs of one profile)')
+    .action(async (profile, o) => show(await (await import('../../../worker/src/android/avd.ts')).avdCreate(profile, o.name)));
+  avd.command('start').argument('<name>').option('--port <port>', 'even console port 5554-5584 (default: first free)')
+    .action(async (name, o) => show(await (await import('../../../worker/src/android/avd.ts')).avdStart(name, undefined, o.port === undefined ? undefined : Number(o.port))));
   avd.command('stop').argument('<name>').action(async name => show(await (await import('../../../worker/src/android/avd.ts')).avdStop(name)));
   device
     .command('revoke-grant')
