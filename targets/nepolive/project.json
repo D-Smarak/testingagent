@@ -817,7 +817,7 @@
         "profile": "w10",
         "maxSteps": 300,
         "maxMinutes": 30,
-        "denyActionPattern": "delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|sign in with apple|sign in with google|sign in with facebook|call|camera|gallery|choose photo|photo library|share|go live|broadcast|withdraw|payout|\\bfollow\\b|\\bunfollow\\b|\\blike\\b|\\bpost\\b|\\bpublish\\b|\\bupload\\b|\\bgo\\s+live\\b|\\bstart\\s+live\\b|\\bexchange\\b|\\btransfer\\b|\\bwithdraw\\b|\\bshare\\b|\\bcall\\b|\\baccept\\b|\\bdecline\\b|\\bdelete\\b|\\bremove\\b|\\bsubmit\\b|\\bpay\\b|\\bpayment\\b|\\bpurchase\\b|\\bbuy\\b|\\brecharge\\b|\\btop\\s+up\\b|\\bplace\\s+order\\b|\\bcheckout\\b|\\bsend\\b|\\bcomment\\b|\\breply\\b|\\breport\\b|\\bblock\\b|\\bgift\\b|\\binvite\\b",
+        "denyActionPattern": "delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|sign in with apple|sign in with google|sign in with facebook|call|camera|gallery|choose photo|photo library|share|go live|broadcast|withdraw|payout|gift|send|invite|block|report|pay|buy|recharge|purchase|checkout|withdraw|\\bfollow\\b|\\bunfollow\\b|\\blike\\b|\\bpost\\b|\\bcomment\\b|\\breply\\b|\\bpublish\\b|\\bupload\\b|\\bgo\\s+live\\b|\\bstart\\s+live\\b|\\bexchange\\b|\\btransfer\\b|\\bshare\\b|\\bcall\\b|\\baccept\\b|\\bdecline\\b|\\bdelete\\b|\\bremove\\b|\\bsubmit\\b|\\btop\\s+up\\b|\\bplace\\s+order\\b|\\bjoin\\b|\\brequest\\b|\\bapply\\b|\\bseat\\b|\\bmic\\b|\\bco-host\\b|\\bcohost\\b|\\bpk\\b|\\bbattle\\b",
         "authRole": "user1",
         "authSteps": [
           {

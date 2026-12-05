@@ -340,7 +340,8 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
       // W11: which lane ran, and whether the build carried the TestingAgent bridge (a plain build runs on uiautomator).
       (report.details as Record<string, unknown>).stagingLane = {environmentKind: 'staging', origin: verified.url.origin, clearState: false, adbReverse: false,
         bridge: driver.bridgeMissing ? 'absent' : driver.stats.bridgeSnapshots > 0 ? 'present' : 'unused',
-        skippedInputs: driver.stagingSkippedTotal, skippedInputSamples: driver.stagingSkipped.slice(0, 20),
+        skippedInputs: {total: driver.stagingSkippedTotal, taps: driver.stagingSkips.taps, typing: driver.stagingSkips.typing,
+          tapSamples: driver.stagingSkips.tapSamples, typingSamples: driver.stagingSkips.typingSamples},
         ...(driver.bridgeMissing ? {note: 'This build has no TestingAgent bridge: observation used the uiautomator fallback (routes read as /unknown unless the app logs them; route sweep, in-app navigation and bridge display overrides were skipped).'} : {})};
     }
     if (loop.frontier && report.details) {

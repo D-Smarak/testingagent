@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {ADB_TEXT, PERMISSION_GROUPS, stagingTextEntryRefusal} from '../../../../contracts/src/index.ts';
+import {ADB_TEXT, PERMISSION_GROUPS, stagingTapRefusal, stagingTextEntryRefusal} from '../../../../contracts/src/index.ts';
 import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import type {DeviceBroker} from '../../android/broker.ts';
 import {bounds, keyboardState, parseStatusBarPx, safeShotCropFilter, type Bounds} from '../../android/diagnostics.ts';
@@ -41,6 +41,21 @@ export async function readDisplaySize(broker: DeviceBroker): Promise<{screen: Sc
   return {screen: {width: width > 100 ? width : 720, height: height > 100 ? height : 1280}, statusBarPx: parseStatusBarPx(out)};
 }
 
+/** Nodes of the granted package from a `uiautomator dump` (pure; the uiautomator fallback's only input). */
+export function parsePlatformNodes(xml: string, pkg: string | null): PlatformNode[] {
+  return [...xml.matchAll(/<node\s+([^>]+)>/g)].flatMap(([, source]) => {
+    const attrs = Object.fromEntries([...source.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decodeXml(value)]));
+    const box = bounds(attrs.bounds ?? '');
+    return box && attrs.package === pkg ? [{
+      box,
+      labels: [attrs.text, attrs['content-desc'], attrs.hint].filter(Boolean),
+      id: attrs['resource-id'],
+      className: attrs.class,
+      focused: attrs.focused === 'true',
+    }] : [];
+  });
+}
+
 async function readPlatformNodes(broker: DeviceBroker, signal?: AbortSignal, attempts = 3): Promise<PlatformNode[]> {
   let xml = '';
   for (let i = 0; i < attempts; i++) {
@@ -49,17 +64,7 @@ async function readPlatformNodes(broker: DeviceBroker, signal?: AbortSignal, att
     if (i + 1 < attempts) await delay(500 * (i + 1), undefined, {signal});
   }
   if (!xml) return [];
-  return [...xml.matchAll(/<node\s+([^>]+)>/g)].flatMap(([, source]) => {
-    const attrs = Object.fromEntries([...source.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decodeXml(value)]));
-    const box = bounds(attrs.bounds ?? '');
-    return box && attrs.package === broker.pkg ? [{
-      box,
-      labels: [attrs.text, attrs['content-desc'], attrs.hint].filter(Boolean),
-      id: attrs['resource-id'],
-      className: attrs.class,
-      focused: attrs.focused === 'true',
-    }] : [];
-  });
+  return parsePlatformNodes(xml, broker.pkg);
 }
 
 /**
@@ -139,6 +144,8 @@ export class AndroidExploreDriver implements ExploreDriver {
   /** Actions the staging input rules skipped (kind and reason, bounded), for the run's details. */
   readonly stagingSkipped: {kind: string; reason: string}[] = [];
   stagingSkippedTotal = 0;
+  /** The same skips split into taps (unlabeled controls) and typing/IME submits, with samples, for the run's details. */
+  readonly stagingSkips = {taps: 0, typing: 0, tapSamples: [] as {label: string; reason: string}[], typingSamples: [] as {label: string; reason: string}[]};
 
   constructor(readonly broker: DeviceBroker, private readonly opts: AndroidDriverOptions) {
     this.deviceId = broker.serial;
@@ -401,7 +408,11 @@ export class AndroidExploreDriver implements ExploreDriver {
   stagingInputRefusal(action: ExploreStepAction, target: ExploreAction | undefined): string | undefined {
     if (!this.opts.stagingInputRules) return undefined;
     if (action.kind === 'ime-submit') return 'IME submit (ENTER/SEARCH) is skipped on the staging lane';
-    if (action.kind === 'type') return stagingTextEntryRefusal([target?.label, target?.hint, target?.identifier, action.label]);
+    if (action.kind === 'type') {
+      if (target?.unlabeled) return 'Text entry into an unlabeled field is skipped on the staging lane';
+      return stagingTextEntryRefusal([target?.label, target?.hint, target?.identifier, action.label]);
+    }
+    if (action.kind === 'tap' || action.kind === 'double-tap' || action.kind === 'long-press') return stagingTapRefusal(target);
     return undefined;
   }
 
@@ -411,6 +422,10 @@ export class AndroidExploreDriver implements ExploreDriver {
     if (skip) {
       this.stagingSkippedTotal++;
       if (this.stagingSkipped.length < 50) this.stagingSkipped.push({kind: action.kind, reason: skip});
+      const tap = action.kind === 'tap' || action.kind === 'double-tap' || action.kind === 'long-press';
+      const sample = {label: String(target?.label ?? ('label' in action ? action.label : action.kind)).slice(0, 60), reason: skip};
+      if (tap) { this.stagingSkips.taps++; if (this.stagingSkips.tapSamples.length < 20) this.stagingSkips.tapSamples.push(sample); }
+      else { this.stagingSkips.typing++; if (this.stagingSkips.typingSamples.length < 20) this.stagingSkips.typingSamples.push(sample); }
       return {performed: false, reason: skip, elapsedMs: Date.now() - startedAtMs};
     }
     const beforeRoute = ctx?.route ?? '/unknown';

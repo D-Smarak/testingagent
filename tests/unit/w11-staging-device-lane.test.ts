@@ -5,7 +5,7 @@ import path from 'node:path';
 import {
   FIXTURE_PACKAGE, STAGING_BUILD_MODE, STAGING_DEVICE_LANE_ENGINES, STAGING_FLUTTER_ENGINES, STAGING_TRANSPORT, checkBuildIdentity, checkStagingBuildIdentity,
   fixtureIdentityTransport, isStagingIdentity, parseProject, stagingClearStateRefusal, stagingHttpsOrigin, stagingIdentityFields, stagingLaneDecision,
-  STAGING_COMPOSER_FIELD, stagingTextEntryRefusal, WORKER_TOOLS, engineToolRequirements, matchesWorkerRequirements, resolveWorkerRequirements, routableWorker,
+  STAGING_COMPOSER_FIELD, stagingTapRefusal, stagingTextEntryRefusal, WORKER_TOOLS, engineToolRequirements, matchesWorkerRequirements, resolveWorkerRequirements, routableWorker,
 } from '../../packages/contracts/src/index.ts';
 import os from 'node:os';
 import {loadWorkerConfig, root} from '../../packages/worker/src/config.ts';
@@ -14,7 +14,8 @@ import {findAapt} from '../../packages/worker/src/engines/install.ts';
 import {ENGINES} from '../../packages/worker/src/engines/index.ts';
 import {apkImport, importIdentity} from '../../packages/worker/src/engines/flutter/apk-import.ts';
 import {mobileExploreRun, stagingExploreRefusal} from '../../packages/worker/src/engines/flutter/explore-android-setup.ts';
-import {AndroidExploreDriver, MISSING_BRIDGE_LATCH} from '../../packages/worker/src/engines/flutter/explore-driver-android.ts';
+import {AndroidExploreDriver, MISSING_BRIDGE_LATCH, parsePlatformNodes} from '../../packages/worker/src/engines/flutter/explore-driver-android.ts';
+import {extractBridgeActions, extractPlatformActions} from '../../packages/worker/src/engines/flutter/explore-graph.ts';
 import {flutterTarget} from '../../packages/worker/src/engines/flutter/matrix.ts';
 import {mobileFlow} from '../../packages/worker/src/engines/flutter/mobile.ts';
 
@@ -236,10 +237,14 @@ test('manifest: nepolive-android-stg explores staging-live with w10, human mode,
   const deny = new RegExp(stg.explorer.denyActionPattern, 'i');
   const denied = ['Follow', 'Unfollow', 'Like', 'Post', 'Publish', 'Upload', 'Go live', 'Go  Live', 'Start live', 'Start Live now', 'Exchange', 'Transfer',
     'Withdraw', 'Share', 'Call', 'Accept', 'Decline', 'Delete', 'Remove', 'Submit', 'Send', 'Send gift', 'Buy now', 'Recharge', 'Top up', 'Place order',
-    'Checkout', 'Comment', 'Reply', 'Report', 'Block', 'Gift', 'Invite', 'Pay', 'Payment', 'Purchase', 'FOLLOW', 'Like this reel', 'Post comment'];
+    'Checkout', 'Comment', 'Reply', 'Report', 'Block', 'Gift', 'Invite', 'Pay', 'Payment', 'Purchase', 'FOLLOW', 'Like this reel', 'Post comment',
+    // Prefix-matched words (plural and compound labels).
+    'Gifts', 'Resend', 'Invites', 'Unblock', 'Payments', 'Reports', 'Buyer protection', 'Recharges', 'Purchases', 'Withdrawals',
+    // Controls that ask a real host or user for something.
+    'Join', 'Request to join', 'Take a seat', 'Apply', 'Mic', 'Co-host', 'Cohost', 'PK', 'Battle', 'Call'];
   for (const label of denied) assert.match(label, deny, label);
-  const allowed = ['Following', 'Followers', 'Likes', 'Liked', 'Posts', 'Comments', 'Replies', 'Gifts', 'Home', 'Reels', 'Shop', 'Live', 'Explore',
-    'Messages', 'Profile', 'Settings', 'Notifications', 'Search', 'Wallet', 'Orders', 'Uploads', 'Reports', 'Sign In', 'Email Login', 'Skip', 'Skip intro'];
+  const allowed = ['Following', 'Followers', 'Likes', 'Liked', 'Posts', 'Comments', 'Replies', 'Home', 'Reels', 'Shop', 'Live', 'Explore',
+    'Messages', 'Profile', 'Settings', 'Notifications', 'Search', 'Wallet', 'Orders', 'Uploads'];
   for (const label of allowed) assert.doesNotMatch(label, deny, label);
   for (const step of stg.explorer.authSteps.filter((s: any) => s.kind === 'tap')) assert.doesNotMatch(step.text, new RegExp(stg.explorer.denyActionPattern, 'i'), step.text);
   const env = (parsed.value.environments as any[]).find(e => e.name === 'staging-live');
@@ -327,4 +332,86 @@ test('worker: androidSdk is reported only when the configured SDK (or PATH) has 
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
+});
+
+// A uiautomator dump as the Android fallback reads it (Flutter app, no TestingAgent bridge).
+const node = (attrs: Record<string, string>) => '<node ' + Object.entries({index: '0', package: STG, focused: 'false', ...attrs}).map(([k, v]) => `${k}="${v}"`).join(' ') + ' />';
+const dump = (...nodes: string[]) => `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">${nodes.join('')}</hierarchy>`;
+const SCREEN = {width: 1080, height: 2400};
+const stagingDriver = () => { const b = fakeBroker(); return {calls: b.calls, d: new AndroidExploreDriver(b.broker, {...driverOpts, stagingInputRules: true})}; };
+const typeInto = (a: any): any => ({kind: 'type', actionId: a.id, label: a.label, center: a.center, text: 'hello'});
+const tapOn = (a: any): any => ({kind: 'tap', actionId: a.id, label: a.label, center: a.center});
+
+test('uiautomator path: typing into an unlabeled or composer EditText is refused; search and sign-in fields are allowed', async () => {
+  const xml = dump(
+    node({class: 'android.widget.EditText', text: '', 'content-desc': '', bounds: '[100,2100][820,2220]'}),
+    node({class: 'android.widget.EditText', text: '', 'content-desc': '', hint: 'Say something…', bounds: '[100,1800][820,1900]'}),
+    node({class: 'android.widget.EditText', text: 'Search', bounds: '[100,200][980,300]'}),
+    node({class: 'android.widget.EditText', text: '', hint: 'Email', bounds: '[100,900][980,1000]'}),
+    node({class: 'android.widget.EditText', text: '', 'content-desc': 'Password', bounds: '[100,1100][980,1200]'}),
+  );
+  const nodes = parsePlatformNodes(xml, STG);
+  assert.equal(nodes.length, 5);
+  const actions = extractPlatformActions(nodes, SCREEN, /x^/);
+  const [unlabeled, composer, search, email, password] = actions;
+  assert.match(unlabeled.label, /^textField@\(\d+,\d+\)$/, 'the extractor still synthesizes a label for the graph');
+  assert.equal(unlabeled.unlabeled, true, '… and marks it as not a real label');
+  assert.equal(composer.unlabeled, undefined);
+  const {d, calls} = stagingDriver();
+  assert.match(d.stagingInputRefusal(typeInto(unlabeled), unlabeled) ?? '', /unlabeled field/);
+  assert.match(d.stagingInputRefusal(typeInto(composer), composer) ?? '', /composer/);
+  for (const ok of [search, email, password]) assert.equal(d.stagingInputRefusal(typeInto(ok), ok), undefined, ok.label);
+  const r = await d.act(typeInto(unlabeled), unlabeled);
+  assert.equal(r.performed, false);
+  assert.deepEqual(calls, []);
+  assert.equal(d.stagingSkips.typing, 1);
+  // Even without the flag, a synthesized label is not taken for a real one.
+  assert.match(d.stagingInputRefusal(typeInto(unlabeled), {...unlabeled, unlabeled: undefined}) ?? '', /unlabeled field/);
+});
+
+test('uiautomator path: icon-only buttons are not tapped on staging; labelled controls and tabs are; back and scroll unaffected', async () => {
+  const xml = dump(
+    node({class: 'android.widget.Button', text: '', 'content-desc': '', bounds: '[900,1500][1040,1640]'}),
+    node({class: 'android.widget.Button', text: '', 'content-desc': '', bounds: '[900,1700][1040,1840]'}),
+    node({class: 'android.view.View', text: '', 'content-desc': 'Following', clickable: 'true', bounds: '[100,300][400,380]'}),
+    node({class: 'android.view.View', text: '', 'content-desc': 'Profile', clickable: 'true', bounds: '[860,2250][1040,2380]'}),
+    node({class: 'android.view.View', text: 'TA M1 product', bounds: '[100,600][980,760]'}),
+    node({class: 'android.widget.Button', text: '', 'resource-id': 'com.nepolive.nepo_live.stg:id/menu', bounds: '[20,100][140,220]'}),
+  );
+  const actions = extractPlatformActions(parsePlatformNodes(xml, STG), SCREEN, /x^/);
+  const icons = actions.filter(a => a.unlabeled);
+  assert.equal(icons.length, 2);
+  for (const a of icons) assert.match(a.label, /^button@\(\d+,\d+\)$/);
+  const {d, calls} = stagingDriver();
+  for (const a of icons) {
+    const r = await d.act(tapOn(a), a);
+    assert.equal(r.performed, false);
+    assert.match(r.reason ?? '', /unlabeled \(icon-only\) control/);
+  }
+  assert.deepEqual(calls, [], 'no tap reached the device');
+  assert.equal(d.stagingSkips.taps, 2);
+  assert.equal(d.stagingSkips.typing, 0);
+  assert.equal(d.stagingSkips.tapSamples.length, 2);
+  for (const a of actions.filter(x => !x.unlabeled)) assert.equal(d.stagingInputRefusal(tapOn(a), a), undefined, a.label);
+  assert.match(d.stagingInputRefusal({kind: 'long-press', actionId: icons[0].id, label: icons[0].label, center: icons[0].center} as any, icons[0]) ?? '', /icon-only/);
+  assert.match(d.stagingInputRefusal(tapOn(icons[0]), undefined) ?? '', /no located control/);
+  for (const a of [{kind: 'back', count: 1}, {kind: 'scroll', direction: 'DOWN'}, {kind: 'swipe', direction: 'LEFT'}, {kind: 'hide-keyboard'}] as any[])
+    assert.equal(d.stagingInputRefusal(a, undefined), undefined, a.kind);
+  // Off staging nothing changes.
+  const local = new AndroidExploreDriver(fakeBroker().broker, driverOpts);
+  assert.equal(local.stagingInputRefusal(tapOn(icons[0]), icons[0]), undefined);
+});
+
+test('bridge path: a semantics node with no label, hint or identifier is marked unlabeled too', () => {
+  const snap: any = {route: '/feed', devicePixelRatio: 2, nodes: [
+    {id: 1, rect: [900, 1500, 1040, 1640], enabled: true, button: true, label: '', hint: '', identifier: ''},
+    {id: 2, rect: [100, 300, 400, 380], enabled: true, button: true, label: 'Following'},
+  ]};
+  const {actions} = extractBridgeActions(snap, SCREEN, /x^/);
+  assert.equal(actions.length, 2);
+  assert.equal(actions[0].unlabeled, true);
+  assert.match(actions[0].label, /^button@\(\d+,\d+\)$/);
+  assert.equal(actions[1].unlabeled, undefined);
+  assert.equal(stagingTapRefusal(actions[1]), undefined);
+  assert.match(stagingTapRefusal(actions[0]) ?? '', /icon-only/);
 });

@@ -91,14 +91,32 @@ export function stagingClearStateRefusal(environmentKind: unknown, clearState: u
 export const STAGING_COMPOSER_FIELD = /say something|write a|add a comment|add a caption|type something|share a thought|message|comment|reply|caption|review|description|title|\bbio\b/i;
 export const STAGING_SEARCH_FIELD = /\bsearch\b/i;
 
+/** The explorer's synthesized fallback label for a control with no real text (`textField@(460,2160)`): not a label. */
+export const SYNTHESIZED_CONTROL_LABEL = /^[a-zA-Z]+@\(\d+,\d+\)$/;
+
+/** The real texts among a control's label, hint, description and identifier (blank and synthesized ones dropped). */
+export const realControlTexts = (texts: readonly (string | undefined | null)[]): string[] =>
+  texts.filter((t): t is string => typeof t === 'string' && t.trim().length > 0 && !SYNTHESIZED_CONTROL_LABEL.test(t.trim()));
+
 /** Why text entry into this field is refused on the staging lane, or undefined when it is allowed. */
 export function stagingTextEntryRefusal(fieldTexts: readonly (string | undefined | null)[]): string | undefined {
-  const texts = fieldTexts.filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
+  const texts = realControlTexts(fieldTexts);
   // Fail closed: a field with no label, hint or description could be a composer.
   if (!texts.length) return 'Text entry into an unlabeled field is skipped on the staging lane';
   if (texts.some(t => STAGING_SEARCH_FIELD.test(t))) return undefined;
   const hit = texts.find(t => STAGING_COMPOSER_FIELD.test(t));
   return hit ? `Text entry into a composer field ("${hit.slice(0, 60)}") is skipped on the staging lane` : undefined;
+}
+
+/**
+ * Staging tap rule: an icon-only control (no real label, hint, content-description or identifier) cannot be checked
+ * against the deny pattern (in this app those are like, follow, gift, send), so it is not tapped on staging.
+ */
+export function stagingTapRefusal(target: {label?: string; hint?: string; identifier?: string; unlabeled?: boolean} | undefined): string | undefined {
+  if (!target) return 'A tap with no located control is skipped on the staging lane';
+  if (target.unlabeled || !realControlTexts([target.label, target.hint, target.identifier]).length)
+    return 'A tap on an unlabeled (icon-only) control is skipped on the staging lane';
+  return undefined;
 }
 
 /** Only the deterministic rule walker runs on staging for now (the `ai` and `fast-check` arms type free text). */
