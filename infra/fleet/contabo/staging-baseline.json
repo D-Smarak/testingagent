@@ -1,0 +1,13 @@
+{
+  "note": "Baseline medians (ms) from infra/fleet/contabo/staging-baseline.sh; recorded 42-50 ms, 50 ms used for every URL (W11 Y0.1). The guard stops when a median exceeds factor x baseline.",
+  "factor": 3,
+  "requests": 5,
+  "urls": [
+    {"url": "https://dev.nepolive.com/nginx-health", "baselineMs": 50},
+    {"url": "https://dev.nepolive.com/superadmin/", "baselineMs": 50},
+    {"url": "https://dev.nepolive.com/api/docs/", "baselineMs": 50},
+    {"url": "https://app.nepolive.com/health", "baselineMs": 50},
+    {"url": "https://admin.nepolive.com/nginx-health", "baselineMs": 50},
+    {"url": "https://code.nepolive.com/nginx-health", "baselineMs": 50}
+  ]
+}

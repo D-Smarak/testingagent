@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import type {AddressInfo} from 'node:net';
+import {measure, decide, evaluate, median, parseBaseline, probeUrl} from '../../scripts/w11/night-guard.ts';
+
+const baseline = parseBaseline(JSON.parse(fs.readFileSync('infra/fleet/contabo/staging-baseline.json', 'utf8')));
+const samples = (ms: number, code = 200, n = 5) => Object.fromEntries(baseline.urls.map(u => [u.url, Array.from({length: n}, () => ({ms, code}))]));
+
+test('baseline file: six URLs at 50 ms, factor 3', () => {
+  assert.equal(baseline.urls.length, 6);
+  assert.equal(baseline.factor, 3);
+  assert.ok(baseline.urls.every(u => u.baselineMs === 50));
+});
+
+test('median and the 3x rule', () => {
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([1, 2, 3, 4]), 2.5);
+  assert.equal(evaluate(baseline, samples(150)).flagged, false, 'exactly 3x is not above');
+  const slow = evaluate(baseline, samples(151));
+  assert.equal(slow.slow.length, 6);
+  const one = samples(50);
+  one[baseline.urls[2]!.url] = [200, 200, 200, 40, 40].map(ms => ({ms, code: 200}));
+  assert.deepEqual(evaluate(baseline, one).slow, [baseline.urls[2]!.url]);
+});
+
+test('non-2xx counts only when more than half of the requests fail; no samples is flagged', () => {
+  const s = samples(50);
+  s[baseline.urls[0]!.url] = [200, 500, 500, 200, 200].map((code) => ({ms: 50, code}));
+  assert.equal(evaluate(baseline, s).bad.length, 0);
+  s[baseline.urls[0]!.url] = [200, 500, 500, 502, 200].map((code) => ({ms: 50, code}));
+  assert.deepEqual(evaluate(baseline, s).bad, [baseline.urls[0]!.url]);
+  assert.equal(evaluate(baseline, {}).flagged, true);
+});
+
+test('decision: a recovered second measurement does not stop; still slow stops; bad in both stops', () => {
+  const ok = evaluate(baseline, samples(40)), slow = evaluate(baseline, samples(400));
+  assert.equal(decide(ok).stop, false);
+  assert.equal(decide(slow, ok).stop, false);
+  assert.deepEqual([decide(ok, slow).stop, decide(slow, slow).stop, decide(slow, slow).reason], [false, true, 'slow']);
+  const bad = evaluate(baseline, samples(40, 503));
+  const stopped = decide(bad, bad);
+  assert.equal(stopped.stop, true);
+  const badOnlyFirst = decide(bad, ok);
+  assert.equal(badOnlyFirst.stop, false);
+});
+
+test('override keeps the path', () => {
+  assert.equal(probeUrl('https://dev.nepolive.com/api/docs/', 'http://127.0.0.1:9/'), 'http://127.0.0.1:9/api/docs/');
+  assert.equal(probeUrl('https://dev.nepolive.com/api/docs/'), 'https://dev.nepolive.com/api/docs/');
+});
+
+test('every probe request opens its own connection and sends connection: close', async () => {
+  const sockets = new Set<unknown>(), headers: (string | undefined)[] = [];
+  const server = http.createServer((req, res) => { sockets.add(req.socket); headers.push(req.headers.connection); res.end('ok'); });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const m = await measure(baseline, {requests: 4, gapMs: 0, timeoutMs: 5000, urlOverride: url});
+    assert.equal(m.urls.every(u => u.n === 4 && u.non2xx === 0), true);
+    assert.equal(headers.length, 24);
+    assert.equal(sockets.size, 24, '24 requests on 24 distinct connections');
+    assert.ok(headers.every(h => h === 'close'));
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(r => server.close(() => r()));
+  }
+});
+
+test('probes run strictly one at a time, round-robin over the URLs in file order', async () => {
+  let inFlight = 0, max = 0;
+  const paths: string[] = [];
+  const server = http.createServer((req, res) => { inFlight++; max = Math.max(max, inFlight); paths.push(req.url!); setTimeout(() => { inFlight--; res.end('ok'); }, 5); });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    await measure(baseline, {requests: 3, gapMs: 0, timeoutMs: 5000, urlOverride: `http://127.0.0.1:${(server.address() as AddressInfo).port}`});
+    assert.equal(max, 1);
+    assert.equal(paths.length, 18);
+    assert.deepEqual(paths.slice(0, 6), baseline.urls.map(u => new URL(u.url).pathname));
+    assert.deepEqual(paths.slice(6, 12), paths.slice(0, 6));
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(r => server.close(() => r()));
+  }
+});
