@@ -6,7 +6,7 @@ Use a dedicated macOS user and an isolated dev/stg stack. Keep coordinator and d
 
 Run from the TestingAgent checkout as the service user. Install Xcode Command Line Tools, a supported Node 24 release, Python 3.12 or newer, and Git. Full Xcode with an iOS Simulator runtime is required for iOS inventory and building. Select that Xcode installation with `DEVELOPER_DIR` when it differs from the host default. Install Flutter and CocoaPods for projects that require them.
 
-Choose one local container engine. Start with 4 VM CPUs, 6 GiB VM RAM and 60 GiB VM disk on a Mac with at least 16 GiB host RAM. The host also needs room for Xcode, Flutter and the worker. Android AVD admission still requires at least 6 GiB of available host memory.
+Choose one local container engine. Start with 4 VM CPUs, 6 GiB VM RAM and 60 GiB VM disk on a Mac with at least 16 GiB host RAM. The host also needs room for Xcode, Flutter and the worker. An Android AVD boots only with at least 2 GiB of available host memory (DECISIONS.md D-33).
 
 ### Podman Machine
 
@@ -141,7 +141,7 @@ node_modules/.bin/tsx scripts/ios-explore.ts --udid <udid> --bundle-id com.nepol
   --kind simulator|physical --lane staging-live --steps 40 --minutes 6
 ```
 
-TestingAgent simulators are named `ta-*` (`ensureTaSimulator`). Only one virtual device, an AVD or a simulator, runs at a time. Shut a simulator down with `xcrun simctl shutdown <udid>` and delete it with `xcrun simctl delete <udid>`. `ios-device.ts revoke` removes a grant.
+TestingAgent simulators are named `ta-*` (`ensureTaSimulator`). By default one virtual device, an AVD or a simulator, runs at a time. On `mac-lab` more than one AVD may run when RAM allows (D-36): set `TESTINGAGENT_AVD_MAX_RUNNING` to 2–4; every boot still needs 2 GiB available. Shut a simulator down with `xcrun simctl shutdown <udid>` and delete it with `xcrun simctl delete <udid>`. `ios-device.ts revoke` removes a grant.
 
 ## Fleet handoff after the owner enables remote execution
 

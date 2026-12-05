@@ -50,7 +50,7 @@ import {captureTargetMemorySnapshot, sliceTargetMemory} from './memory-reflect.t
 import type {NavGraph} from '../../../../contracts/src/route-unlockers.ts';
 import {planRouteUnlockers} from '../../../../contracts/src/route-unlockers.ts';
 import {annotateStep, buildRecipes, replayRecipe, type AddressedRecord} from './world-recipes.ts';
-import {frontierHop, l1KeyFor, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
+import {frontierHop, l1KeyFor, l2Candidates, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
 import {RealismScheduler, realismDeviceFor, realismOff, realismSleepFor, resolveRealismConfig, withLifecycle, type RealismLoopSummary} from './explore-realism.ts';
 import type {RealismDevice, RealismEnv} from './realism/index.ts';
 
@@ -716,11 +716,11 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
 
   /**
    * W10 levels on the rule pick (identity unless the ranker has the level on): L1 picks which frontier cell to head
-   * for when the rule would leave the screen; L2 may replace the pick with a better-ranked untried control; L3 chooses
+   * for when the rule would leave the screen; L2 may replace the pick with a better-ranked route-new control (`l2Candidates`; the step is then recorded as `source: 'l2'`); L3 chooses
    * the text for a typed field (non-secret fields only).
    */
   const w10Pick = (cur: WalkerSnapshot, chosen: {action: ExploreStepAction; reason: string; source: ExploreStepRecord['source']}) => {
-    let {action, reason} = chosen;
+    let {action, reason, source} = chosen;
     let target = 'actionId' in action ? cur.actions.find(a => a.id === (action as {actionId: string}).actionId) : undefined;
     let l1: string | undefined;
     if (RULE_LEAVES_SCREEN.test(reason)) {
@@ -728,8 +728,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
       if (hop) { action = hop.action; target = hop.target; reason = `[L1 frontier ${hop.cell.route}] ${reason}`; l1 = l1KeyFor(hop.cell); s.w10.l1Hops++; }
     }
     if (target && ranker.levels.includes('L2')) {
-      const node = graph.states.get(cur.stateId);
-      const candidates = [target, ...cur.actions.filter(a => a !== target && a.enabled && !node?.triedActionKeys.has(a.controlKey))];
+      const candidates = l2Candidates(graph, cur.stateId, cur.route, cur.actions, target);
       const best = ranker.rankActions({route: cur.route, stateId: cur.stateId, step: trace.length, seed: input.seed}, candidates)[0];
       if (best && best !== target) {
         target = best;
@@ -737,6 +736,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
           ? {kind: 'type', actionId: best.id, label: best.label, center: best.center, ...ruleTextForField(best, {...creds, sampleInputs: cfg.sampleInputs, step: trace.length}), selector: best.selector}
           : {kind: 'tap', actionId: best.id, label: best.label, center: best.center, selector: best.selector};
         reason = `[L2 ranked] tap "${best.label}"`;
+        source = 'l2';
         s.w10.l2Overrides++;
       }
     }
@@ -746,7 +746,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
       if (pickIn) { action = {...action, text: pickIn.text, isSecret: false}; l3 = pickIn.inputClass; s.w10.l3Inputs++; }
     }
     s.setNextKeys({L1: l1, L3: l3});
-    return {action, reason, source: chosen.source};
+    return {action, reason, source};
   };
 
   /**
