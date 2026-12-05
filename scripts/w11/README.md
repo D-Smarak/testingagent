@@ -25,3 +25,5 @@ Other flags: `--project nepolive`, `--slot-minutes 30`, `--gap-minutes 2`, `--ho
   needs `--clear-guard-stop`.
 - Exit codes: 0 done and Y1.1 bar met (passed + failed + blocked-with-named-class >= 90%; lost, cancelled, interrupted, create-failed, guard-stop and unclassified do not count), 2 usage, 3 guard stop, 4 done but bar not met,
   1 error, 130 interrupted.
+
+`--package` and `--target` name the app build's package and the manifest target (defaults: `com.nepolive.nepo_live.stg`, `nepolive-android-stg`). For the `prod_phase1` build of D-38 pass `--package com.nepolive.nepo_live.dev`.
