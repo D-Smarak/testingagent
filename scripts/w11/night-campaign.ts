@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import type {CapacityEntry, Measurement} from './night-guard.ts';
-import {capacityEntry, decide, summarize as summarizeGuard} from './night-guard.ts';
+import {capacityEntry, decide, isDayWindow, summarize as summarizeGuard} from './night-guard.ts';
 import {assignSlot, assignmentKey, type Area} from './night-rotation.ts';
 import {classify, entryFor, recoveryCounts, retryable, saveState, slotClosed, summarize, type CampaignState, type Entry, type GuardStop, type Recovery} from './night-state.ts';
 
@@ -30,6 +30,8 @@ export type Deps = {
   deviceOnline?: (device: string) => Promise<boolean | undefined>;
   /** Server load: 1-minute load average and CPU count. Absent: no load care. */
   load?: () => {load1: number; cpus: number};
+  /** Is this time inside the day window, where the 3x stop stands? Default: `isDayWindow` (05:15-13:15 UTC). */
+  isDay?: (at: string) => boolean;
   /** Capacity record sink (D-39); default appends JSON lines to `<stateFile>.capacity.jsonl`. */
   capacity?: (entry: CapacityEntry) => void;
 };
@@ -88,15 +90,17 @@ export async function runCampaign(state: CampaignState, o: Options, deps: Deps):
     capacity(first, 'check');
     log(`guard medians ${summarizeGuard(first)} flagged=${first.flagged} alarm=${first.alarm} running=${runningJobs()}`);
     // D-39: above the 3x line is capacity data (recorded above), not a stop. Only a real failure is measured again.
-    if (first.flagged && !first.alarm) log(`guard capacity: ${first.slow.length} URL(s) above factor x baseline with ${runningJobs()} job(s) running; recorded, campaign goes on`);
-    if (!first.alarm) return true;
+    // By day (05:15-13:15 UTC) the 3x stop of CONTRACTS.md §4 stands.
+    const day = (deps.isDay ?? isDayWindow)(first.at);
+    if (!day && first.flagged && !first.alarm) log(`guard capacity: ${first.slow.length} URL(s) above factor x baseline with ${runningJobs()} job(s) running; recorded, campaign goes on`);
+    if (!(day ? first.flagged : first.alarm)) return true;
     await sleep(t.guardRetryMs, halt.signal);
     if (halt.signal.aborted) return true;
     const second = await deps.measure();
     state.lastGuard = second;
     capacity(second, 'recheck');
     log(`guard recheck ${summarizeGuard(second)} flagged=${second.flagged} alarm=${second.alarm}`);
-    const d = decide(first, second);
+    const d = decide(first, second, day);
     if (!d.stop) return true;
     stop = {at: iso(), reason: d.reason!, first, second, cancelled: []};
     log(`GUARD STOP reason=${d.reason}`);

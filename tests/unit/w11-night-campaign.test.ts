@@ -55,7 +55,7 @@ test('D-39 (a): 400 ms latency is recorded as capacity data with the running-job
     srv.ctl.delayMs = 400; // 8x the 50 ms baseline, below stopMs 2000
     const sim = new SimClient(Date.now, 3000);
     const probe = () => measure(baseline, {requests: 1, gapMs: 0, timeoutMs: 5000, urlOverride: srv.url});
-    const r = await runCampaign(newState(config), opts(), {client: sim, measure: probe, sleep: realSleep, now: Date.now, stateFile: file, save: saveState, log: l => log.push(l)});
+    const r = await runCampaign(newState(config), opts(), {client: sim, measure: probe, sleep: realSleep, now: Date.now, isDay: () => false, stateFile: file, save: saveState, log: l => log.push(l)});
     assert.equal(r.exitCode, 0);
     assert.equal(r.state.stoppedByGuard, undefined);
     assert.equal(sim.calls.filter(c => c.op === 'cancel').length, 0);
@@ -73,6 +73,26 @@ test('D-39 (a): 400 ms latency is recorded as capacity data with the running-job
   }
 });
 
+test('CONTRACTS §4 by day: a median above 3x the baseline in both measurements still stops the campaign', async () => {
+  const file = tmpState();
+  const server = http.createServer((_req, res) => { setTimeout(() => res.end('ok'), 400); }); // 400 ms: above 3 x 50 ms, far below stopMs
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const sim = new SimClient(Date.now, 10);
+    const r = await runCampaign(newState(config), opts(), {client: sim, measure: () => measure(baseline, {requests: 1, gapMs: 0, timeoutMs: 5000, urlOverride: url}),
+      sleep: realSleep, now: Date.now, isDay: () => true, stateFile: file, save: saveState, log: () => {}});
+    assert.equal(r.exitCode, 3);
+    const stopped = loadState(file)!.stoppedByGuard!;
+    assert.equal(stopped.reason, 'slow');
+    assert.ok(stopped.second!.urls.every(u => u.medianMs > u.limitMs && u.medianMs < 2000));
+    assert.equal(sim.calls.length, 0, 'stopped before the first slot');
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(r => server.close(() => r()));
+  }
+});
+
 test('D-39 (c): errors in both measurements stop the campaign (non-2xx)', async () => {
   const file = tmpState();
   const server = http.createServer((_req, res) => { res.statusCode = 503; res.end('down'); });
@@ -81,7 +101,7 @@ test('D-39 (c): errors in both measurements stop the campaign (non-2xx)', async 
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const sim = new SimClient(Date.now, 10);
     const r = await runCampaign(newState(config), opts(), {client: sim, measure: () => measure(baseline, {requests: 2, gapMs: 0, timeoutMs: 5000, urlOverride: url}),
-      sleep: realSleep, now: Date.now, stateFile: file, save: saveState, log: () => {}});
+      sleep: realSleep, now: Date.now, isDay: () => false, stateFile: file, save: saveState, log: () => {}});
     assert.equal(r.exitCode, 3);
     assert.equal(loadState(file)!.stoppedByGuard!.reason, 'non-2xx');
     assert.equal(sim.calls.length, 0, 'stopped before the first slot');
@@ -101,7 +121,7 @@ test('Y0.1 / D-39 (b): latency above stopMs in both measurements stops a dry-run
   try {
     const sim = new SimClient(Date.now, 60_000); // jobs would run for a minute: only the guard can end them
     const probe = () => measure(stopBaseline, {requests: 1, gapMs: 0, timeoutMs: 5000, urlOverride: srv.url});
-    const deps: Deps = {client: sim, measure: probe, sleep: realSleep, now: Date.now, stateFile: file, save: saveState,
+    const deps: Deps = {client: sim, measure: probe, sleep: realSleep, now: Date.now, isDay: () => false, stateFile: file, save: saveState,
     log: l => { log.push(l); if (l.includes('job=dry-2 started')) srv.ctl.delayMs = 400; /* above stopMs 300 */ }};
 
     const state = newState(config);
@@ -181,7 +201,7 @@ test('a failed job closes its slot with the class from the result and the campai
   };
   const state = newState({...config, hours: 2, gapMinutes: 30}); // 2 slots
   const r = await runCampaign(state, opts(), {client, measure: async () => (await import('../../scripts/w11/night-guard.ts')).evaluate(baseline, Object.fromEntries(baseline.urls.map(u => [u.url, [{ms: 1, code: 200}]]))),
-    sleep: async () => {}, now: Date.now, log: () => {}, stateFile: file, save: saveState});
+    sleep: async () => {}, now: Date.now, isDay: () => false, log: () => {}, stateFile: file, save: saveState});
   assert.equal(r.exitCode, 0);
   const s = summarize(r.state);
   assert.deepEqual([s.planned, s.finished, s.closedWithClass, s.open, s.barMet], [4, 3, 1, 0, true]);
@@ -197,7 +217,7 @@ test('a night of only lost slots misses the bar and exits 4; interrupted jobs cl
   assert.equal(r.exitCode, 4);
   assert.ok(Object.values(r.state.entries).every(e => e.outcome === 'lost'));
   const c2 = {...client, async getJob() { return {status: 'interrupted'}; }};
-  const r2 = await runCampaign(newState(config), opts(), {client: c2, measure: ok, sleep: async () => {}, now: Date.now, log: () => {}, stateFile: file, save: saveState});
+  const r2 = await runCampaign(newState(config), opts(), {client: c2, measure: ok, sleep: async () => {}, now: Date.now, isDay: () => false, log: () => {}, stateFile: file, save: saveState});
   assert.equal(r2.exitCode, 4);
   assert.ok(Object.values(r2.state.entries).every(e => e.outcome === 'interrupted' && e.class === 'interrupted'));
 });

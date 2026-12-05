@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
-import {measure, decide, evaluate, median, parseBaseline, probeUrl} from '../../scripts/w11/night-guard.ts';
+import {measure, decide, evaluate, median, parseBaseline, probeUrl, isDayWindow} from '../../scripts/w11/night-guard.ts';
 
 const baseline = parseBaseline(JSON.parse(fs.readFileSync('infra/fleet/contabo/staging-baseline.json', 'utf8')));
 const samples = (ms: number, code = 200, n = 5) => Object.fromEntries(baseline.urls.map(u => [u.url, Array.from({length: n}, () => ({ms, code}))]));
@@ -50,6 +50,12 @@ test('decision (D-39): above 3x is recorded, not a stop; above stopMs in both st
   assert.equal(stopped.stop, true);
   const badOnlyFirst = decide(bad, ok);
   assert.equal(badOnlyFirst.stop, false);
+  // By day (CONTRACTS §4: 11:00-19:00 Asia/Kathmandu) the rule from before D-39 stands: 3x-slow in both measurements stops.
+  assert.deepEqual([decide(slow, slow, true).stop, decide(slow, slow, true).reason], [true, 'slow']);
+  assert.deepEqual([decide(slow, ok, true).stop, decide(ok, slow, true).stop, decide(ok, undefined, true).stop], [false, false, false]);
+  assert.deepEqual([decide(bad, bad, true).stop, decide(bad, bad, true).reason], [true, 'non-2xx']);
+  assert.deepEqual(['2026-12-05T05:14:59Z', '2026-12-05T05:15:00Z', '2026-12-05T13:14:59Z', '2026-12-05T13:15:00Z', '2026-12-05T23:00:00Z'].map(isDayWindow),
+    [false, true, true, false, false], 'day window is 05:15-13:15 UTC');
 });
 
 test('override keeps the path', () => {

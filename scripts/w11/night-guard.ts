@@ -42,13 +42,23 @@ export function evaluate(baseline: Baseline, samples: Record<string, UrlSample[]
 }
 
 /**
- * D-39. No alarm in the first measurement: go on (a median above the 3x line is only recorded). An alarm: the caller
+ * D-39 (night and morning; `day` false). No alarm in the first measurement: go on (a median above the 3x line is only recorded). An alarm: the caller
  * waits 60 s and measures again; stop only when the second still shows a real failure (a median above stopMs: reason
  * `slow`; a URL mostly non-2xx or timed out: reason `non-2xx`).
  */
-export function decide(first: Measurement, second?: Measurement): GuardDecision {
-  if (!first.alarm || !second || !second.alarm) return second ? {stop: false, first, second} : {stop: false, first};
-  return {stop: true, reason: second.over.length ? 'slow' : 'non-2xx', first, second};
+export function decide(first: Measurement, second?: Measurement, day = false): GuardDecision {
+  const hit = (m: Measurement) => (day ? m.flagged : m.alarm);
+  if (!hit(first) || !second || !hit(second)) return second ? {stop: false, first, second} : {stop: false, first};
+  return {stop: true, reason: (day ? second.slow.length : second.over.length) ? 'slow' : 'non-2xx', first, second};
+}
+
+/**
+ * CONTRACTS.md §4 (W11), D-39: by day, 11:00-19:00 Asia/Kathmandu (05:15-13:15 UTC), testers use staging and the old
+ * rule stands: a median above factor x baseline (or a URL mostly failing) in both measurements stops the campaign.
+ */
+export function isDayWindow(at: Date | string | number): boolean {
+  const d = new Date(at), minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
+  return minutes >= 5 * 60 + 15 && minutes < 13 * 60 + 15;
 }
 
 export type MeasureOpts = {requests: number; gapMs: number; timeoutMs: number; urlOverride?: string};
