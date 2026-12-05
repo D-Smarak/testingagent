@@ -796,3 +796,11 @@ Owner signed in (`qa login`, 2026-11-26) and started tunnel `nepolive-ta` → `h
 A completed remote device run now queues a single read-only job on the environment's container host. The worker captures the bounded execution window, redacts matching server lines, and classifies the source findings. The coordinator attaches the uploaded artifact to the original result and keeps the line references valid through evidence-upload recovery.
 
 The synthetic checks passed 34/34, including C2 routing, and TypeScript and both guards passed with the Node loader. The sandbox denied the `tsx` CLI's IPC listener. The full loader run reported 796 passes, 31 failures, one cancellation and two skips. The failures also reproduced on local `master` or the pre-change WIP under the same sandbox. Logs are under `.state/reports/fleet/W11/log-correlation/`.
+
+## 2026-12-05 — W10 plain exploration coverage
+
+With 210 actions per seed, the synthetic list and post-detail fixture reached 18 routes on the frozen M9 baseline and pre-#89 plain W10. Position-only saturation reduced plain W10 to 11 routes in all five seeds. Different post tools shared grid cells within and across post instances.
+
+Slots now group recognizable per-item labels by role and position. Stable controls and multiple controls of the same role visible in one cell retain separate identities. Exploration memory keeps the exact control and route history from older runs and retires their position-only slot claims. Plain W10 reached all 18 routes in every seed after the fix. The existing W10+L2L3 fixture still reaches all 12 tab routes. The device coverage figures have not been retested.
+
+W10 can also replay its configured sign-in bootstrap once per run after a relaunch or recipe return lands on a declared auth route. The initial bootstrap must have succeeded. Recovery uses the remaining exploration budget and records redacted `bootstrap` steps in the trace. Synthetic tests cover both recovery paths, a second expiry, the step limit and the unchanged frozen M9 trace behavior.

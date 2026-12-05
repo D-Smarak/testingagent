@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {
-  emptyMemory, emptyRouteMemory, exploreMemorySchema, untriedControls,
+  CONTROL_SLOT_PREFIX, emptyMemory, emptyRouteMemory, exploreMemorySchema, untriedControls,
   type ExplorationContribution, type ExploreMemory, type MemoryTarget, type RouteMemory,
 } from '../../../../contracts/src/exploration-memory.ts';
 import {api} from '../../runtime.ts';
@@ -100,7 +100,7 @@ export class CarryOver {
     const saved = this.memory.routes[route];
     if (!saved) return false;
     const id = controlId(key);
-    const triedSlot = slot && isParameterizedRoute(route) && saved.slotsTried.includes(slot);
+    const triedSlot = slot?.startsWith(CONTROL_SLOT_PREFIX) && isParameterizedRoute(route) && saved.slotsTried.includes(slot);
     if (!saved.tried.includes(id) && !saved.dead.includes(id) && !triedSlot) return false;
     const leadsToFrontier = (destinations: readonly string[]) =>
       destinations.some(destination => this.reachesFrontier.has(destination));

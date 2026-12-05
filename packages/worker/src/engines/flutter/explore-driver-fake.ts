@@ -12,6 +12,8 @@ import {abstractStateHash, extractBridgeActions, normalizeRoute, type ExploreAct
 export type FakeControl = {
   label: string;
   kind?: 'button' | 'textField';
+  /** Optional bounds in logical pixels, for fixtures with adjacent controls or bottom tabs. */
+  rect?: BridgeNode['rect'];
   /** Route this control navigates to (pushed onto the back stack). */
   to?: string;
   /** Tapping this control "crashes" the app: it leaves the foreground and the driver reports an app-crash defect. */
@@ -81,7 +83,7 @@ export class FakeExploreDriver implements ExploreDriver {
     return [...text, ...controls.map((c, i): BridgeNode => ({
       id: i + 1, label: c.kind === 'textField' ? '' : c.label, hint: c.kind === 'textField' ? c.label : '', identifier: '',
       value: c.kind === 'textField' ? this.typed.get(`${route}|${c.label}`) ?? '' : undefined,
-      rect: [20, 160 + i * 90, 380, 224 + i * 90], textField: c.kind === 'textField', focused: false, button: c.kind !== 'textField',
+      rect: c.rect ?? [20, 160 + i * 90, 380, 224 + i * 90], textField: c.kind === 'textField', focused: false, button: c.kind !== 'textField',
       enabled: true, obscured: false, tap: c.kind !== 'textField',
     }))];
   }
@@ -91,8 +93,12 @@ export class FakeExploreDriver implements ExploreDriver {
     const byLabel = target ? controls.find(c => c.label === target.label || c.label === target.hint) : undefined;
     if (byLabel) return byLabel;
     if (!center) return undefined;
+    const [x, y] = center.map(value => value / DPR);
+    const byBounds = controls.find(({rect}) => rect && x >= rect[0] && x < rect[2] && y >= rect[1] && y < rect[3]);
+    if (byBounds) return byBounds;
     const index = Math.floor((center[1] / DPR - 160) / 90);
-    return controls[index];
+    const control = controls[index];
+    return control?.rect ? undefined : control;
   }
 
   private health(route: string): BridgeUiHealth {

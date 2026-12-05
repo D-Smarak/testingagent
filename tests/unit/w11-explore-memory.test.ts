@@ -9,7 +9,7 @@ import {resolvePlugins} from '../../packages/worker/src/engines/flutter/explore-
 import {FakeExploreDriver, type FakeApp} from '../../packages/worker/src/engines/flutter/explore-driver-fake.ts';
 import {ScreenGraph, type ExploreAction, type ExploreStepRecord} from '../../packages/worker/src/engines/flutter/explore-graph.ts';
 import {CarryOver, collectRun, type ExploreMemoryStore} from '../../packages/worker/src/engines/flutter/explore-memory.ts';
-import {emptyMemory, mergeRun} from '../../packages/contracts/src/exploration-memory.ts';
+import {emptyMemory, mergeRun, untriedControls} from '../../packages/contracts/src/exploration-memory.ts';
 import {buildW10PluginSet} from '../../packages/worker/src/engines/flutter/explore-w10.ts';
 
 /** A tree deeper than one run's budget: 4 tabs × 3 sections × 3 pages (53 routes). */
@@ -154,6 +154,30 @@ test('a seen template slot stays useful when its opener label changes across ins
   graph.recordTransition('f', 'd', '/feed/1', 'button:old label', 'old label', 'tap', true, 1);
   const view = new CarryOver(mergeRun(emptyMemory(), 'r1', collectRun(graph, [])));
   assert.equal(view.exhausted('/feed/2', 'button:new label', from.slots?.['button:old label']), false);
+});
+
+test('legacy position-only memory leaves an untried tool available and keeps exact tried keys', () => {
+  const graph = new ScreenGraph({templateSaturation: true});
+  const node = graph.observe('/post/1', 'p1', [control('Edit'), control('Report')], false, 0).node;
+  graph.recordTransition('p1', 'e1', '/post/1', 'button:Edit', 'Edit', 'tap', true, 1);
+  const delta = collectRun(graph, []);
+  const [edit, report] = delta.routes['/post/:id'].seen;
+  const oldSlot = 'button@1,3';
+  const old = emptyMemory();
+  old.routes['/post/:id'] = {...delta.routes['/post/:id'], slotOf: {[edit]: oldSlot, [report]: oldSlot}, slotsTried: [oldSlot]};
+  const view = new CarryOver(old);
+  assert.equal(view.exhausted('/post/2', 'button:Edit', node.slots?.['button:Edit']), true);
+  assert.equal(view.exhausted('/post/2', 'button:Report', node.slots?.['button:Report']), false);
+  assert.deepEqual(untriedControls(old.routes['/post/:id']), [report]);
+  assert.deepEqual(untriedControls(mergeRun(old, 'r2', delta).routes['/post/:id']), [report]);
+});
+
+test('two visible tags sharing a cell remain distinct frontier', () => {
+  const graph = new ScreenGraph({templateSaturation: true});
+  const node = graph.observe('/post/1', 'p1', [control('#first'), {...control('#second', 1), center: [250, 300]}], false, 0).node;
+  graph.recordTransition('p1', 't1', '/post/1', 'button:#first', '#first', 'tap', true, 1);
+  assert.equal(graph.isUntried(node, 'button:#second'), true);
+  assert.equal(untriedControls(collectRun(graph, []).routes['/post/:id']).length, 1);
 });
 
 test('a store outage leaves exploration running and reports missing metrics', async () => {

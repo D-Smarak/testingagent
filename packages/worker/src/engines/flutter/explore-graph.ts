@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {CONTROL_SLOT_PREFIX} from '../../../../contracts/src/exploration-memory.ts';
 import type {BridgeNode, BridgeSnapshot} from '../../android/flutter-bridge.ts';
 import {compileFlow} from '../../android/flow.ts';
 import type {Bounds} from '../../android/diagnostics.ts';
@@ -95,7 +96,7 @@ export type GraphNode = {
    */
   visibleActionKeys?: string[];
   triedActionKeys: Set<string>;
-  /** Template saturation only: control key -> positional slot (`kind@col,row`) of the latest observation. */
+  /** Template saturation only: control key -> slot from its latest observation. */
   slots?: Record<string, string>;
   scrolledDown: boolean;
   screenshotRef?: string;
@@ -510,20 +511,36 @@ export function isParameterizedRoute(route: string): boolean {
   return /\/:[^/]+/.test(normalizeRoute(route));
 }
 
-/**
- * Positional slot of a control: kind plus a coarse grid cell. On instances of one route template, the control in the
- * same slot (the author link, the tag chip, the like button) plays the same role whatever instance text it shows.
- */
-export function controlSlot(a: Pick<ExploreAction, 'kind' | 'center'>): string {
-  return `${a.kind}@${Math.round(a.center[0] / 200)},${Math.round(a.center[1] / 120)}`;
+/** Recognizable per-item labels can share a slot across instances of the same template. */
+function contentRole(a: ExploreAction): 'author' | 'tag' | 'content' | undefined {
+  if (a.identifier || (a.kind !== 'button' && a.kind !== 'tap')) return undefined;
+  if (/^(?:author\s+@?|@)[\p{L}\p{N}_.-]+$/iu.test(a.label)) return 'author';
+  if (/^#[\p{L}\p{N}_-]+$/u.test(a.label)) return 'tag';
+  if (/^story\s+\S+\s+\S+/i.test(a.label) || (a.label.length > 52 && isDynamicContentLabel(a.label))) return 'content';
+  return undefined;
+}
+
+/** Keep stable controls and simultaneously visible controls in a crowded cell distinct. */
+function controlSlots(actions: ExploreAction[]): Record<string, string> {
+  const counts = new Map<string, number>();
+  const slots = actions.map(a => {
+    const role = contentRole(a);
+    if (!role) return undefined;
+    const slot = `${CONTROL_SLOT_PREFIX}${role}:${a.kind}@${Math.round(a.center[0] / 200)},${Math.round(a.center[1] / 120)}`;
+    counts.set(slot, (counts.get(slot) ?? 0) + 1);
+    return slot;
+  });
+  return Object.fromEntries(actions.map((a, i) => {
+    const slot = slots[i];
+    return [a.controlKey, slot && counts.get(slot) === 1 ? slot : `${CONTROL_SLOT_PREFIX}key:${sha12(a.controlKey)}`];
+  }));
 }
 
 export class ScreenGraph {
   /**
-   * Template saturation (every profile but the frozen `m9-baseline`): on a parameterized route, a control whose control
-   * key or positional slot was already exercised on the template (in any instance) is not untried frontier. Without it,
-   * each new post/user/tag instance shows instance-labelled controls that are always "untried", so the rule walker and
-   * BFS never run out of frontier there and never return to the untried tabs of the start screen (P2 1205 w10+L2L3).
+   * Template saturation (every profile but the frozen `m9-baseline`): reuse exact control keys across instances of a
+   * parameterized route. Also reuse slots for recognizable per-item labels so the rule walker and BFS can leave
+   * repeating content for other frontier, such as untried tabs on the start screen (P2 1205 w10+L2L3).
    */
   constructor(readonly opts: {
     templateSaturation?: boolean;
@@ -574,7 +591,7 @@ export class ScreenGraph {
       node.visibleActionKeys = actions.map(a => a.controlKey);
       this.stepsSinceNewState++;
     }
-    if (this.opts.templateSaturation) node.slots = {...node.slots, ...Object.fromEntries(actions.map(a => [a.controlKey, controlSlot(a)]))};
+    if (this.opts.templateSaturation && isParameterizedRoute(normRoute)) node.slots = {...node.slots, ...controlSlots(actions)};
     if (!this.routeTried.has(normRoute)) this.routeTried.set(normRoute, new Set());
     return {isNewState, isNewRoute, node};
   }

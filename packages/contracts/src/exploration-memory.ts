@@ -8,6 +8,9 @@ const MAX_RUNS = 50;
 const MAX_TARGETS = 6;
 const MAX_PATH = 12;
 
+/** Separates control slots with label identity from the original position-only slots. */
+export const CONTROL_SLOT_PREFIX = 'v2:';
+
 const routeSchema = z.string().min(1).max(180).refine(route => route !== '/unknown' && !Object.hasOwn(Object.prototype, route));
 const controlSchema = z.string().regex(/^[a-f0-9]{32}$/);
 const slotSchema = z.string().min(1).max(80);
@@ -66,7 +69,7 @@ function union<T>(a: readonly T[], b: readonly T[], cap: number): T[] {
 
 export function untriedControls(route: RouteMemory): string[] {
   const done = new Set([...route.tried, ...route.dead]);
-  const slots = new Set(route.slotsTried);
+  const slots = new Set(route.slotsTried.filter(slot => slot.startsWith(CONTROL_SLOT_PREFIX)));
   return route.seen.filter(key => !done.has(key) && !slots.has(route.slotOf[key]));
 }
 
@@ -109,12 +112,13 @@ export function mergeRun(previous: ExploreMemory, runId: string, contribution: E
       if (destinations.length) edges[key] = destinations;
     }
     const slotOf = Object.fromEntries(seen.flatMap(key => {
-      const slot = before.slotOf[key] ?? delta.slotOf[key];
-      return slot ? [[key, slot]] : [];
+      const slot = delta.slotOf[key] ?? before.slotOf[key];
+      return slot?.startsWith(CONTROL_SLOT_PREFIX) ? [[key, slot]] : [];
     }));
     routes[route] = {
       seen, tried, edges, slotOf,
-      slotsTried: union(before.slotsTried, delta.slotsTried, MAX_CONTROLS),
+      slotsTried: union(before.slotsTried.filter(slot => slot.startsWith(CONTROL_SLOT_PREFIX)),
+        delta.slotsTried.filter(slot => slot.startsWith(CONTROL_SLOT_PREFIX)), MAX_CONTROLS),
       dead: union(before.dead, delta.dead, MAX_CONTROLS).filter(key => !edges[key]),
       errors: union(before.errors, delta.errors, MAX_ERRORS),
     };
