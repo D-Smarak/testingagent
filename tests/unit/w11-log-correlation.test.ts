@@ -4,11 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  classifyFinding, correlationFindings, correlationWindow, jobEligibleForWorker, logCorrelationInputSchema,
+  classifyFinding, correlationFindings, correlationWindow, environmentSchema, jobEligibleForWorker, logCorrelationInputSchema,
   needsEnvironmentHost, needsLogCorrelation, readsEnvironmentLogs,
   resolveWorkerRequirements, LOG_CORRELATION_MAX_WINDOW_MS,
 } from '../../packages/contracts/src/index.ts';
-import {captureWindowLogs} from '../../packages/worker/src/shared/logs.ts';
+import {captureWindowLogs, readContainerLogs, type LogRunner} from '../../packages/worker/src/shared/logs.ts';
 import {logCorrelate} from '../../packages/worker/src/engines/logs/correlate.ts';
 import {completeJob, finalizeEvidence} from '../../apps/coordinator/src/services/results.ts';
 
@@ -16,6 +16,8 @@ import {completeJob, finalizeEvidence} from '../../apps/coordinator/src/services
 const SRC = '11111111-1111-4111-8111-111111111111';
 const BUILD = '22222222-2222-4222-8222-222222222222';
 const env = {hostSite: 'contabo', logs: {kind: 'container', engine: 'podman', containers: ['api']}};
+const helperLogs = {...env.logs, helper: 'ta-staging-logs'};
+const window = {sinceIso: '2026-12-05T00:59:00.000Z', untilIso: '2026-12-05T01:11:00.000Z'};
 
 test('routing: device job stays on its device; log-correlate follow-up goes to the host site', () => {
   const device = resolveWorkerRequirements({engine: 'mobile-explore', deviceId: 'dev-1', environment: env});
@@ -50,8 +52,8 @@ test('capture: reads the window with --since/--until, keeps matching lines, reda
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-logcorr-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   const calls: string[][] = [];
-  const runner = async (_c: string, args: string[]) => {
-    calls.push(args);
+  const runner: LogRunner = async (command, args) => {
+    calls.push([command, ...args]);
     return {code: 0, stderr: '', stdout: [
       `INFO GET /api/health 200 run=${SRC}`,
       'INFO unrelated line',
@@ -60,12 +62,72 @@ test('capture: reads the window with --since/--until, keeps matching lines, reda
   };
   const r = (await captureWindowLogs({config: {logs: env.logs}}, {sinceIso: '2026-12-05T00:59:00.000Z', untilIso: '2026-12-05T01:11:00.000Z'}, dir,
     l => l.includes(SRC) || l.includes('ERROR'), {runner}))!;
-  assert.deepEqual(calls[0], ['logs', '--since', '2026-12-05T00:59:00.000Z', '--until', '2026-12-05T01:11:00.000Z', 'api']);
+  assert.deepEqual(calls, [['podman', 'logs', '--since', '2026-12-05T00:59:00.000Z', '--until', '2026-12-05T01:11:00.000Z', 'api']]);
   assert.equal(r.lines.length, 2);
   assert.equal(r.status, 'matched');
   const text = fs.readFileSync(r.file, 'utf8');
   assert.ok(!text.includes('eyJhbGciOiJIUzI1'), 'JWT redacted');
   assert.ok(!text.includes('unrelated'));
+});
+
+test('container-log config only accepts the approved helper', () => {
+  const config = {name: 'synthetic', kind: 'qa', origin: 'http://localhost:8080'};
+  const {logs} = environmentSchema.parse({...config, logs: helperLogs});
+  assert.equal(logs.kind, 'container');
+  assert.equal(logs.helper, 'ta-staging-logs');
+  assert.equal(environmentSchema.safeParse({...config, logs: {...helperLogs, helper: '/usr/local/sbin/other-helper'}}).success, false);
+});
+
+test('capture: calls the fixed helper with the exact window and redacts its output', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-logcorr-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const calls: string[][] = [];
+  const runner: LogRunner = async (command, args) => {
+    calls.push([command, ...args]);
+    return {code: 0, stdout: 'ERROR contact tester@example.com', stderr: ''};
+  };
+  const logs = await captureWindowLogs({config: {logs: helperLogs}}, window, dir, line => line.startsWith('ERROR'), {runner});
+  assert.deepEqual(calls, [['sudo', '-n', '/usr/local/sbin/ta-staging-logs', 'api', window.sinceIso, window.untilIso]]);
+  assert.equal(logs?.status, 'matched');
+  assert.equal(fs.readFileSync(logs.file, 'utf8'), '[api] ERROR contact [REDACTED-EMAIL]');
+});
+
+test('helper refuses missing or invalid UTC bounds without invoking the runner', async () => {
+  const calls: string[] = [];
+  const runner: LogRunner = async command => {
+    calls.push(command);
+    return {code: 0, stdout: '', stderr: ''};
+  };
+  const invalidWindows = [
+    [window.sinceIso, undefined],
+    ['72h', window.untilIso],
+    ['2026-12-05T06:44:00.000+05:45', window.untilIso],
+    [window.untilIso, window.sinceIso],
+  ] as const;
+  for (const [since, until] of invalidWindows) {
+    const result = await readContainerLogs(helperLogs, since, () => {}, {timeoutMs: 1000, until, runner});
+    assert.deepEqual(result.read, []);
+    assert.deepEqual(result.failures, [{container: 'api', reason: 'helper requires a valid UTC log window'}]);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('helper refusal and spawn errors are recorded as log read failures', async () => {
+  const calls: string[] = [];
+  const denied: LogRunner = async command => {
+    calls.push(command);
+    return {code: 1, stdout: '', stderr: 'sudo: a password is required'};
+  };
+  const missing: LogRunner = async command => {
+    calls.push(command);
+    throw Object.assign(Error('spawn failed'), {code: 'ENOENT'});
+  };
+  for (const [runner, reason] of [[denied, 'exit code 1'], [missing, 'spawn failed (ENOENT)']] as const) {
+    const result = await readContainerLogs(helperLogs, window.sinceIso, () => {}, {timeoutMs: 1000, until: window.untilIso, runner});
+    assert.deepEqual(result.read, []);
+    assert.deepEqual(result.failures, [{container: 'api', reason}]);
+  }
+  assert.deepEqual(calls, ['sudo', 'sudo']);
 });
 
 test('classifier: backend, frontend and unknown with evidence pointers', () => {

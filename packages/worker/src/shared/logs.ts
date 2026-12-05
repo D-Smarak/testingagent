@@ -1,12 +1,14 @@
 import {containerEngine} from '../platform/container.ts';
 import fs from 'node:fs';
 import path from 'node:path';
+import {z} from 'zod';
 import {CORRELATED_LOG_NAME} from '../../../contracts/src/log-correlation.ts';
 import {run} from '../runtime.ts';
 import {redactText} from './redact.ts';
 
 const UUID = /^[a-f0-9-]{36}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+const UTC_LOG_TIMESTAMP = z.iso.datetime();
 /** Engines that launch an installed APK, so the app's requests carry the BUILD job's compiled `TA_RUN_ID`. */
 const APP_LAUNCH_ENGINES = new Set(['mobile-flow', 'mobile-explore']);
 
@@ -50,9 +52,9 @@ export function logEngine(source: any): 'podman' | 'docker' {
 }
 
 /**
- * Read `<engine> logs --since <since> [--until <until>] <name>` for each declared container (at most 10, names validated) and hand the
- * combined stdout+stderr to `visit`. Never throws for a failed read: a non-zero exit or a spawn error is recorded as
- * a failure with a short reason. The raw text is only passed to `visit`; it is never stored or logged here.
+ * Read each declared container (at most 10, names validated) using the selected engine or the approved helper.
+ * The helper requires both UTC window bounds. A non-zero exit or spawn error is recorded as a failure with a short
+ * reason. Raw stdout+stderr is only passed to `visit`.
  */
 export async function readContainerLogs(
   source: any,
@@ -62,6 +64,8 @@ export async function readContainerLogs(
 ): Promise<{engine: 'podman' | 'docker'; read: string[]; failures: LogReadFailure[]}> {
   const engine = logEngine(source);
   const runner = opts.runner ?? run;
+  const helper = source?.helper === 'ta-staging-logs';
+  const {until} = opts;
   const read: string[] = [];
   const failures: LogReadFailure[] = [];
   for (const name of (source?.containers ?? []).slice(0, 10)) {
@@ -70,9 +74,19 @@ export async function readContainerLogs(
       failures.push({container: name, reason: 'aborted'});
       continue;
     }
+    let args: string[];
+    if (helper) {
+      if (!until || !UTC_LOG_TIMESTAMP.safeParse(since).success || !UTC_LOG_TIMESTAMP.safeParse(until).success || Date.parse(since) > Date.parse(until)) {
+        failures.push({container: name, reason: 'helper requires a valid UTC log window'});
+        continue;
+      }
+      args = ['-n', '/usr/local/sbin/ta-staging-logs', name, since, until];
+    } else {
+      args = ['logs', '--since', since, ...(until ? ['--until', until] : []), name];
+    }
     let r: Awaited<ReturnType<LogRunner>>;
     try {
-      r = await runner(engine, ['logs', '--since', since, ...(opts.until ? ['--until', opts.until] : []), name], {
+      r = await runner(helper ? 'sudo' : engine, args, {
         timeout: opts.timeoutMs, signal: opts.signal, ...(opts.reportTruncation ? {reportTruncation: true} : {}),
       });
     } catch (e: any) {
