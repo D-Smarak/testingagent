@@ -1,6 +1,6 @@
 # Fleet contracts (cross-site interfaces)
 
-Contract version: **v1.5 (2026-11-29; owner exceptions D-27 and D-28 named in §6; no tailnet policy for now, D-26)**. The things in this file are **what** every site must provide or respect.
+Contract version: **v1.6 (2026-12-05; W11 on `staging-live` may use the `prod_phase1` build under the `.dev` package, D-38)**. The things in this file are **what** every site must provide or respect.
 **How** to build them is up to each site's agent. To change a contract, open a PR that edits this file and
 label it `contract`. The lead (`contabo`, D-23) merges it, then every site adapts. Never "fix" a contract locally on one machine.
 
@@ -105,7 +105,7 @@ stricter, never looser.
 | **source** (`flutter-build`, `repair`, `command`) | yes | `flutter-build` only | `flutter-build` only (it builds; it sends no traffic) |
 
 **W11 amendment (owner, D-36, 2026-12-04).** For `staging-live` the rows above change as follows; every other cell stands.
-- **device**: `mobile-explore`, `mobile-flow`, `session-mobile`, `repro-gate-mobile` and `install` run with the `.stg` build, signed in only as a TestingAgent test account (OD-16), on AVDs (several at once when host RAM allows) and the lab phone. Human-like input (`human` mode) is the default.
+- **device**: `mobile-explore`, `mobile-flow`, `session-mobile`, `repro-gate-mobile` and `install` run with the `.stg` build or the `prod_phase1` build under the package `com.nepolive.nepo_live.dev` (D-38), signed in only as a TestingAgent test account (OD-16), on AVDs (several at once when host RAM allows) and the lab phone. Human-like input (`human` mode) is the default.
 - **mutating**: `api-authz`, `api-coverage`, `api-oracles`, `ws-scenario`, `session-web`, `repro-gate` run with test accounts only; writes touch only objects those accounts own or create.
 - **destructive**: unchanged, never on `staging-live` (real testers use it); they run on `qa-clone`.
 - Rate: ≤ 120 requests per minute per device, ≤ 600 per minute for the whole fleet; a staging health check every 15 minutes stops all W11 jobs when medians exceed 3× the baseline (`sites/contabo/STATUS.md`).

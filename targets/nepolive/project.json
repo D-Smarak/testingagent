@@ -810,6 +810,10 @@
         "stg": {
           "packageName": "com.nepolive.nepo_live.stg",
           "entrypoint": "lib/main_stg.dart"
+        },
+        "prod_phase1": {
+          "packageName": "com.nepolive.nepo_live.dev",
+          "entrypoint": "lib/main_prod_phase1.dart"
         }
       },
       "explorer": {

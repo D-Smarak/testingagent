@@ -144,12 +144,15 @@ test('mobile-explore on staging: engine-side refusals (clearState, fault pass, a
     ['fast-check strategy', job(), {...ok, strategy: 'fast-check'}, STG, 'user1', /Strategy fast-check does not run on the staging lane/],
     ['undeclared role', job(), ok, STG, 'userA', /not a test account/],
     ['non-test account ref', job({environment: {...stagingEnv(), config: {origin: ORIGIN, accounts: {user1: 'bao:testingagent/targets/nepolive/staging/real-user'}}}}), ok, STG, 'user1', /not a test account/],
-    ['wrong package', job(), ok, DEV, 'user1', /not a flavor/],
     ['production package', job(), ok, 'com.nepolive.nepo_live', 'user1', /not an allowlisted/],
     ['loopback origin', job({environment: {...stagingEnv(), config: {...stagingEnv().config, origin: 'https://localhost:8443'}}}), ok, STG, 'user1', /public https/],
     ['other engine', job({engine: 'android-profile'}), ok, STG, 'user1', /does not run on the staging device lane/],
   ];
   for (const [label, j, input, pkg, role, re] of cases) assert.match(stagingExploreRefusal(j, input, target, pkg, role) ?? '', re, label);
+  // D-38: the prod_phase1 build under the `.dev` package is a flavor of the staging target. A target without that flavor still refuses it.
+  assert.equal(stagingExploreRefusal(job(), ok, target, DEV, 'user1'), undefined, 'D-38 flavor');
+  const stgOnly = {...target, flavors: {stg: target.flavors.stg}} as typeof target;
+  assert.match(stagingExploreRefusal(job(), ok, stgOnly, DEV, 'user1') ?? '', /not a flavor/, 'wrong package');
 });
 
 test('mobile-explore on staging: an omitted or true clearState is blocked, and a missing staging build is blocked, all before the device', async () => {
@@ -254,7 +257,8 @@ test('manifest: nepolive-android-stg explores staging-live with w10, human mode,
   assert.equal(env.safety.allowClearState, false);
   assert.equal(env.safety.allowMutatingHttp, false);
   assert.ok(env.accounts[stg.explorer.authRole], 'the sign-in role is declared by the environment');
-  assert.deepEqual(Object.values(stg.flavors).map((f: any) => f.packageName), [STG]);
+  // D-38: the staging target has exactly two flavors, the `.stg` build and the prod_phase1 build under the `.dev` package.
+  assert.deepEqual(Object.values(stg.flavors).map((f: any) => f.packageName), [STG, DEV]);
 });
 
 test('staging text entry: composer fields are refused, sign-in and search fields stay allowed', () => {

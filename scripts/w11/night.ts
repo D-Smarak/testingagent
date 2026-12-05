@@ -30,13 +30,15 @@ export async function main(argv: string[]): Promise<number> {
     roles: {type: 'string'}, areas: {type: 'string'}, state: {type: 'string'}, 'dry-run': {type: 'boolean', default: false},
     project: {type: 'string', default: 'nepolive'}, 'slot-minutes': {type: 'string', default: '30'}, 'gap-minutes': {type: 'string', default: '2'},
     hold: {type: 'string', default: '4'}, 'max-devices': {type: 'string', default: String(MAX_DEVICES)}, baseline: {type: 'string', default: 'infra/fleet/contabo/staging-baseline.json'},
-    'guard-url-override': {type: 'string'}, 'clear-guard-stop': {type: 'boolean', default: false}, 'time-scale': {type: 'string'},
+    'guard-url-override': {type: 'string'}, package: {type: 'string', default: 'com.nepolive.nepo_live.stg'}, target: {type: 'string', default: 'nepolive-android-stg'}, 'clear-guard-stop': {type: 'boolean', default: false}, 'time-scale': {type: 'string'},
   }});
   const fail = (m: string) => { console.error('night: ' + m); return 2; };
   const devices = (v.devices ?? '').split(',').map(s => s.trim()).filter(Boolean);
   const maxDevices = Math.min(MAX_DEVICES, Number(v['max-devices']));
   if (!devices.length || new Set(devices).size !== devices.length) return fail('--devices needs distinct serials, e.g. emulator-5556,emulator-5558');
   if (devices.length > maxDevices) return fail(`${devices.length} devices exceed --max-devices ${maxDevices} (ceiling ${MAX_DEVICES})`);
+  if (!/^com\.nepolive\.nepo_live\.(?:stg|dev)$/.test(v.package!)) return fail('--package must be com.nepolive.nepo_live.stg or com.nepolive.nepo_live.dev');
+  if (!/^[a-z][a-z0-9-]{1,60}$/.test(v.target!)) return fail('--target must be a target id');
   if (!v['build-job'] || !/^[a-f0-9-]{36}$/.test(v['build-job'])) return fail('--build-job must be a job uuid');
   if (!v['build-sha256'] || !/^[a-f0-9]{64}$/.test(v['build-sha256'])) return fail('--build-sha256 must be 64 hex chars');
   const roles = v.roles ? v.roles.split(',').map(s => s.trim()).filter(Boolean) : DEFAULT_ROLES;
@@ -86,7 +88,7 @@ export async function main(argv: string[]): Promise<number> {
     : () => measure(baseline, {requests: baseline.requests, gapMs: override ? 0 : 2000, timeoutMs: 15000, urlOverride: override});
 
   process.once('SIGINT', () => { log('interrupted; state saved, rerun with the same --state to resume'); process.exit(130); });
-  const {exitCode} = await runCampaign(state, {areas, timing, projectId, packageName: 'com.nepolive.nepo_live.stg', targetId: 'nepolive-android-stg',
+  const {exitCode} = await runCampaign(state, {areas, timing, projectId, packageName: v.package!, targetId: v.target!,
     environment: 'staging-live', clearGuardStop: v['clear-guard-stop']}, {client, measure: probe, sleep, now: Date.now, log, stateFile, save: saveState});
   return exitCode;
 }
