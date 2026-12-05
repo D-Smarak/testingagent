@@ -26,3 +26,38 @@ export function bootstrapTypeTarget(actions: readonly ExploreAction[], step: Boo
   const match = fields[step.index];
   return match ? {match, byIndex: true} : {byIndex: true, reason: 'no-field'};
 }
+
+/** A sign-in `tap` step's control: the exact label first; a label that only contains the text ("Sign in with Email" for "Sign In") only when no control has the exact label. */
+export function bootstrapTapTarget(actions: readonly ExploreAction[], text: string): ExploreAction | undefined {
+  const want = norm(text);
+  return actions.find(a => norm(a.label) === want) ?? actions.find(a => a.label.toLowerCase().includes(want));
+}
+
+/**
+ * Labels that only a signed-out screen shows, read from the manifest's own sign-in steps: every `tap` text up to the
+ * last required tap, and every `whenVisible` anchor. Empty unless the steps use anchors (a manifest written for a build
+ * whose routes cannot be read).
+ */
+export function signedOutMarkers(steps: readonly MobileBootstrapStep[]): string[] {
+  if (!steps.some(st => st.kind === 'type' && st.whenVisible)) return [];
+  let lastRequired = -1;
+  steps.forEach((st, i) => { if (st.kind === 'tap' && !st.optional) lastRequired = i; });
+  const out = new Set<string>();
+  steps.forEach((st, i) => {
+    if (st.kind === 'tap' && i <= lastRequired) out.add(norm(st.text));
+    if (st.kind === 'type' && st.whenVisible) out.add(norm(st.whenVisible));
+  });
+  return [...out];
+}
+
+/**
+ * Sign-in verdict for a screen whose route cannot be read (`/unknown`; a build without the bridge): signed in when the
+ * screen shows controls and none of them carries a signed-out marker as its exact label. Undefined = no opinion (the
+ * manifest's steps have no anchors), and the caller keeps its route rule.
+ */
+export function signedInWithoutRoute(actions: readonly ExploreAction[], steps: readonly MobileBootstrapStep[]): boolean | undefined {
+  const markers = signedOutMarkers(steps);
+  if (!markers.length) return undefined;
+  if (actions.length < 2) return false;
+  return !actions.some(a => markers.includes(norm(a.label)));
+}

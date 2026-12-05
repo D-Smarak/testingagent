@@ -497,3 +497,32 @@ test('staging lane: only a positional sign-in step may type into an unlabeled te
   assert.match(d.stagingInputRefusal(type({authStep: true, label: 'Phone number'}), phone) ?? '', /phone-number field/, 'a labelled phone field stays refused');
   assert.match(d.stagingInputRefusal({kind: 'tap', actionId: 'f', label: unlabeled.label, center: [1, 1], authStep: true} as any, unlabeled) ?? '', /unlabeled/, 'taps are not affected');
 });
+
+import {bootstrapTapTarget, signedInWithoutRoute, signedOutMarkers} from '../../packages/worker/src/engines/flutter/explore-bootstrap.ts';
+
+test('sign-in steps: a tap takes the exact label before a label that only contains the text', () => {
+  const a = (label: string) => ({id: label, label, kind: 'button'}) as any;
+  const form = [a('Sign in with Email'), a('Back'), a('Sign In'), a('Sign Up')];
+  assert.equal(bootstrapTapTarget(form, 'Sign In')?.label, 'Sign In', 'second proof run: the heading was tapped instead of the button');
+  assert.equal(bootstrapTapTarget([a('Sign in with Email')], 'Sign In')?.label, 'Sign in with Email', 'contains still works when nothing is exact');
+  assert.equal(bootstrapTapTarget(form, 'Next'), undefined);
+});
+
+test('sign-in verdict without a readable route: the manifest sign-in controls decide', () => {
+  const stg = ((parseProject(project).value as any).targets as any[]).find((t: any) => t.id === 'nepolive-android-stg');
+  const steps = stg.explorer.authSteps.map((s: any) => mobileBootstrapStepSchema.parse(s));
+  assert.deepEqual(signedOutMarkers(steps).sort(), ['email login', 'sign in', 'skip intro']);
+  const a = (label: string, kind = 'button') => ({id: label, label, kind}) as any;
+  assert.equal(signedInWithoutRoute([a('Home'), a('Live'), a('Profile')], steps), true, 'a screen with controls and none of the sign-in ones');
+  assert.equal(signedInWithoutRoute([a('Guest Login'), a('Phone Login'), a('Email Login')], steps), false, 'the sign-in options screen');
+  assert.equal(signedInWithoutRoute([a('Back'), a('Sign In'), a('Sign Up')], steps), false, 'the form');
+  assert.equal(signedInWithoutRoute([a('Skip intro'), a('Next')], steps), false, 'the intro');
+  assert.equal(signedInWithoutRoute([], steps), false, 'a blank screen is not a sign-in');
+  assert.equal(signedInWithoutRoute([a('Sign in with Email'), a('Home')], steps), true, 'markers are exact labels');
+  // Steps without anchors give no opinion: the route rule stays as it was.
+  assert.equal(signedInWithoutRoute([a('Home'), a('Live')], [mobileBootstrapStepSchema.parse({kind: 'tap', text: 'Sign In'})]), undefined);
+  // Signed-out entry points are not explored on staging.
+  const deny = new RegExp(stg.explorer.denyActionPattern, 'i');
+  for (const label of ['Guest Login', 'Sign Up', 'Sign up with Email', 'Phone Login', 'Forgot password?', 'Register']) assert.match(label, deny, label);
+  for (const step of steps.filter((s: any) => s.kind === 'tap')) assert.doesNotMatch(step.text, deny, step.text);
+});
