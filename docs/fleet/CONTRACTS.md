@@ -1,6 +1,6 @@
 # Fleet contracts (cross-site interfaces)
 
-Contract version: **v1.6 (2026-12-05; W11 on `staging-live` may use the `prod_phase1` build under the `.dev` package, D-38)**. The things in this file are **what** every site must provide or respect.
+Contract version: **v1.7 (2026-12-05; W11 staging health check records slowdowns and stops only on real failure, D-39; `prod_phase1` build under the `.dev` package, D-38)**. The things in this file are **what** every site must provide or respect.
 **How** to build them is up to each site's agent. To change a contract, open a PR that edits this file and
 label it `contract`. The lead (`contabo`, D-23) merges it, then every site adapts. Never "fix" a contract locally on one machine.
 
@@ -108,7 +108,7 @@ stricter, never looser.
 - **device**: `mobile-explore`, `mobile-flow`, `session-mobile`, `repro-gate-mobile` and `install` run with the `.stg` build or the `prod_phase1` build under the package `com.nepolive.nepo_live.dev` (D-38), signed in only as a TestingAgent test account (OD-16), on AVDs (several at once when host RAM allows) and the lab phone. Human-like input (`human` mode) is the default.
 - **mutating**: `api-authz`, `api-coverage`, `api-oracles`, `ws-scenario`, `session-web`, `repro-gate` run with test accounts only; writes touch only objects those accounts own or create.
 - **destructive**: unchanged, never on `staging-live` (real testers use it); they run on `qa-clone`.
-- Rate: ≤ 120 requests per minute per device, ≤ 600 per minute for the whole fleet; a staging health check every 15 minutes stops all W11 jobs when medians exceed 3× the baseline (`sites/contabo/STATUS.md`).
+- Rate: ≤ 120 requests per minute per device, ≤ 600 per minute for the whole fleet; a staging health check every 15 minutes records the medians against the baseline (`sites/contabo/STATUS.md`) together with the number of device runs in progress (a capacity estimate, D-39). It stops all W11 jobs only on real failure: more than half of the requests to a URL not 2xx or timed out, or a median above 2 s, in two measurements 60 s apart. (Until D-39 it stopped them at 3× the baseline.)
 - No real money, no store billing, no push or SMS to numbers the team does not own.
 | **model** (`diagnose`, `investigate`, `ux-review`, `prompt-tune`) | Class 0 | Class 0 | `diagnose` only, as a Class 1 job |
 
