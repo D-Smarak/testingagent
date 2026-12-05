@@ -31,3 +31,24 @@ The first file arrived at 07:27Z. A second mac-lab session (stale, still on the 
 - That session has stood down. The worker is stopped again and the AVD is booted.
 
 **Please Taildrop `ta-device-list.json` once more.** The 6-hour time box starts when P3 starts.
+
+## Results (2026-12-05T02:00:31Z, overnight queue of handoff 20261204-1135)
+Bundle `packets-bundle-20261205T020028Z.tar.gz`, sha256 `996444c9a97c76a9e62551722c82fd5e6aa2766acd6438999cf853c18e80ed8e`. The AVD `ta-small-phone` (…5554) only; the Redmi was not used.
+
+| Packet | Run | Verdict | Commit |
+|---|---|---|---|
+| packet | `run` | verdict | commit |
+| P0 | `20261204T222211Z-29e8` | PASS | d29d93232eef |
+| P1 | `20261204T222537Z-7742` | FAIL | d29d93232eef |
+| P3 | `20261204T074419Z-364c` | BLOCKED | a6c5d147ce85 |
+| P3 | `20261204T224754Z-d611` | BLOCKED | d29d93232eef |
+| P5 | `20261204T122736Z-6dc9` | FAIL | a6c5d147ce85 |
+| P6 | `20261204T112539Z-b5c6` | BLOCKED | a6c5d147ce85 |
+| P8 | `20261204T223321Z-3f3c` | BLOCKED | d29d93232eef |
+
+- P5 `20261204T082208Z-1908` is **superseded**. Cause: the host rebooted at 11:08Z while it was on its last seeds. The full P5 rerun is listed above.
+- P3's BLOCKED is the NepoLive half (`nepolive-lane-missing`). Its fixture arms ran.
+- P4 is BLOCKED `one-device` and was not run (one AVD, no phone).
+- Runs before 07:44Z today come from the stale second session or the empty first attempts. Ignore them.
+- Queue state: P5-full P0-fix P1-fix P8-fix P3-fix . The runner keeps going after this bundle.
+- Reboot recovery: the runner is not a launchd job (installing one was refused). After a reboot, restart it with . It skips what is in done.txt.
