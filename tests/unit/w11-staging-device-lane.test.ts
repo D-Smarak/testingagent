@@ -15,7 +15,7 @@ import {ENGINES} from '../../packages/worker/src/engines/index.ts';
 import {apkImport, importIdentity} from '../../packages/worker/src/engines/flutter/apk-import.ts';
 import {mobileExploreRun, stagingExploreRefusal} from '../../packages/worker/src/engines/flutter/explore-android-setup.ts';
 import {AndroidExploreDriver, MISSING_BRIDGE_LATCH, parsePlatformNodes} from '../../packages/worker/src/engines/flutter/explore-driver-android.ts';
-import {extractBridgeActions, extractPlatformActions} from '../../packages/worker/src/engines/flutter/explore-graph.ts';
+import {extractBridgeActions, extractPlatformActions, ruleTextForField} from '../../packages/worker/src/engines/flutter/explore-graph.ts';
 import {flutterTarget} from '../../packages/worker/src/engines/flutter/matrix.ts';
 import {mobileFlow} from '../../packages/worker/src/engines/flutter/mobile.ts';
 
@@ -135,10 +135,12 @@ test('mobile-explore on staging: engine-side refusals (clearState, fault pass, a
   assert.equal(stagingExploreRefusal(job(), ok, target, STG, 'user1'), undefined);
   for (const role of ['user2', 'host1', 'host2', 'seller1', 'seller2']) assert.equal(stagingExploreRefusal(job(), ok, target, STG, role), undefined, role);
   assert.equal(stagingExploreRefusal(job(), {...ok, strategy: 'rule'}, target, STG, 'user1'), undefined, 'rule is the staging strategy');
+  assert.equal(stagingExploreRefusal(job(), {...ok, unauthPrePassSteps: 0}, target, STG, 'user1'), undefined, 'the default pre-pass (0) runs');
   const cases: [string, any, any, string, string, RegExp][] = [
     ['clearState true', job(), {...ok, clearState: true}, STG, 'user1', /clearState:false/],
     ['fault pass', job(), {...ok, faultProfile: 'http-500'}, STG, 'user1', /fault-injection/],
     ['ai strategy', job(), {...ok, strategy: 'ai'}, STG, 'user1', /Strategy ai does not run on the staging lane/],
+    ['pre-sign-in pass', job(), {...ok, unauthPrePassSteps: 5}, STG, 'user1', /pre-sign-in pass does not run on the staging lane/],
     ['fast-check strategy', job(), {...ok, strategy: 'fast-check'}, STG, 'user1', /Strategy fast-check does not run on the staging lane/],
     ['undeclared role', job(), ok, STG, 'userA', /not a test account/],
     ['non-test account ref', job({environment: {...stagingEnv(), config: {origin: ORIGIN, accounts: {user1: 'bao:testingagent/targets/nepolive/staging/real-user'}}}}), ok, STG, 'user1', /not a test account/],
@@ -261,7 +263,7 @@ test('staging text entry: composer fields are refused, sign-in and search fields
   for (const hint of refused) assert.match(stagingTextEntryRefusal([hint]) ?? '', /skipped on the staging lane/, hint);
   assert.match(stagingTextEntryRefusal([undefined, '', null]) ?? '', /unlabeled field/, 'an unlabeled field fails closed');
   assert.match(stagingTextEntryRefusal(['textField@(10,20)', 'Say something']) ?? '', /composer/, 'any of label, hint, description');
-  for (const hint of ['Email', 'Password', 'Email address', 'Search', 'Search messages', 'Search users', 'Phone number', 'OTP code', 'Biometric login'])
+  for (const hint of ['Email', 'Password', 'Email address', 'Search', 'Search messages', 'Search users', 'OTP code', 'Biometric login'])
     assert.equal(stagingTextEntryRefusal([hint]), undefined, hint);
   assert.equal(STAGING_COMPOSER_FIELD.flags.includes('i'), true);
   // The local manifest's sign-in fields (copied to the staging target) are allowed.
@@ -414,4 +416,43 @@ test('bridge path: a semantics node with no label, hint or identifier is marked 
   assert.equal(actions[1].unlabeled, undefined);
   assert.equal(stagingTapRefusal(actions[1]), undefined);
   assert.match(stagingTapRefusal(actions[0]) ?? '', /icon-only/);
+});
+
+test('staging text entry: phone-number fields are refused (no SMS to strangers); OTP, e-mail, password and search are allowed', async () => {
+  for (const hint of ['Phone number', 'Mobile number', 'Contact number', 'Enter your phone', 'Phone', 'Mobile No.', 'phone_input', 'Contact no'])
+    assert.match(stagingTextEntryRefusal([hint]) ?? '', /phone-number field/, hint);
+  assert.match(stagingTextEntryRefusal(['textField@(1,2)', '', 'Enter your phone']) ?? '', /phone-number field/, 'hint or identifier');
+  assert.match(stagingTextEntryRefusal(['Search', 'Phone number']) ?? '', /phone-number field/, 'checked before the search exemption');
+  for (const hint of ['Verification code', 'Email', 'Password', 'Search', 'OTP', 'Enter the 6-digit code', 'Email or phone'])
+    assert.equal(stagingTextEntryRefusal([hint]), undefined, hint);
+  // Through a uiautomator dump: the phone field is skipped and counted as typing.
+  const xml = dump(node({class: 'android.widget.EditText', text: '', hint: 'Enter your phone', bounds: '[100,900][980,1000]'}),
+    node({class: 'android.widget.EditText', text: '', hint: 'Verification code', bounds: '[100,1100][980,1200]'}));
+  const [phone, otp] = extractPlatformActions(parsePlatformNodes(xml, STG), SCREEN, /x^/);
+  const {d, calls} = stagingDriver();
+  const r = await d.act(typeInto(phone), phone);
+  assert.equal(r.performed, false);
+  assert.match(r.reason ?? '', /phone-number field/);
+  assert.deepEqual(calls, []);
+  assert.equal(d.stagingSkips.typing, 1);
+  assert.equal(d.stagingSkips.taps, 0);
+  assert.equal(d.stagingInputRefusal(typeInto(otp), otp), undefined);
+});
+
+test('staging text entry: every field the rule walker would fill with its phone sample is refused (by construction)', () => {
+  const labels = ['Phone', 'Mobile', 'Contact', 'Emergency contact', 'Contact number', 'Cell', 'Email', 'Email or phone', 'Password', 'Search', 'Verification code'];
+  const field = (label: string): any => ({id: 'a1', controlKey: 'k', kind: 'textField', label, hint: '', identifier: '', enabled: true, box: {left: 0, top: 0, right: 10, bottom: 10}, center: [5, 5], obscured: false});
+  // Staging test accounts carry no phone, so the walker would type its made-up sample.
+  const phoneSample = ruleTextForField(field('Phone'), {step: 1}).text;
+  let phoneFields = 0;
+  for (const label of labels) {
+    const typed = ruleTextForField(field(label), {email: 'user1@example.invalid', password: 'x', step: 1});
+    if (typed.text === phoneSample) {
+      phoneFields++;
+      assert.match(stagingTextEntryRefusal([label]) ?? '', /phone-number field/, label);
+    }
+  }
+  assert.equal(phoneFields, 5, 'Phone, Mobile, Contact, Emergency contact, Contact number');
+  for (const label of ['Contact', 'Emergency contact', 'Cell']) assert.match(stagingTextEntryRefusal([label]) ?? '', /phone-number field/, label);
+  for (const label of ['Email', 'Email or phone', 'Password', 'Search', 'Verification code']) assert.equal(stagingTextEntryRefusal([label]), undefined, label);
 });

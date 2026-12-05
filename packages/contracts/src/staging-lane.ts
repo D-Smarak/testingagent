@@ -90,6 +90,16 @@ export function stagingClearStateRefusal(environmentKind: unknown, clearState: u
  */
 export const STAGING_COMPOSER_FIELD = /say something|write a|add a comment|add a caption|type something|share a thought|message|comment|reply|caption|review|description|title|\bbio\b/i;
 export const STAGING_SEARCH_FIELD = /\bsearch\b/i;
+/**
+ * Phone-number fields (CONTRACTS.md §4 W11: no SMS to numbers the team does not own). The rule walker types a made-up
+ * number into such a field when the account has none, and a "verify your phone" screen would then make the staging
+ * server text a one-time code to a stranger. Refused before every other rule; a field that also names e-mail ("Email
+ * or phone") stays allowed, because the walker types the e-mail there. OTP/verification-code fields stay allowed.
+ * (The uiautomator dump does not expose the Android input type, so the label, hint and identifier decide.)
+ */
+// Covers every field `ruleTextForField` (explore-graph.ts) fills with its phone sample (`/phone|mobile|contact/`), by construction.
+export const STAGING_PHONE_FIELD = /phone|mobile|msisdn|contact|\bcell\b/i;
+const EMAIL_FIELD = /e-?mail/i;
 
 /** The explorer's synthesized fallback label for a control with no real text (`textField@(460,2160)`): not a label. */
 export const SYNTHESIZED_CONTROL_LABEL = /^[a-zA-Z]+@\(\d+,\d+\)$/;
@@ -103,6 +113,8 @@ export function stagingTextEntryRefusal(fieldTexts: readonly (string | undefined
   const texts = realControlTexts(fieldTexts);
   // Fail closed: a field with no label, hint or description could be a composer.
   if (!texts.length) return 'Text entry into an unlabeled field is skipped on the staging lane';
+  const phone = texts.find(t => STAGING_PHONE_FIELD.test(t));
+  if (phone && !texts.some(t => EMAIL_FIELD.test(t))) return `Text entry into a phone-number field ("${phone.slice(0, 60)}") is skipped on the staging lane (no SMS to numbers the team does not own)`;
   if (texts.some(t => STAGING_SEARCH_FIELD.test(t))) return undefined;
   const hit = texts.find(t => STAGING_COMPOSER_FIELD.test(t));
   return hit ? `Text entry into a composer field ("${hit.slice(0, 60)}") is skipped on the staging lane` : undefined;

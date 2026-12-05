@@ -124,13 +124,15 @@ async function resolveVerifiedApk(job: any, target: ReturnType<typeof flutterTar
  * pass (that is a loopback-only tool), the `rule` strategy only (the `ai` and `fast-check` arms type free text) and a
  * test-account ref for the sign-in role. Undefined = allowed.
  */
-export function stagingExploreRefusal(job: any, input: Pick<MobileExploreInput, 'clearState' | 'faultProfile'> & {strategy?: string}, target: {flavors: Record<string, {packageName: string} | undefined>}, pkg: string, authRole: string): string | undefined {
+export function stagingExploreRefusal(job: any, input: Pick<MobileExploreInput, 'clearState' | 'faultProfile'> & {strategy?: string; unauthPrePassSteps?: number}, target: {flavors: Record<string, {packageName: string} | undefined>}, pkg: string, authRole: string): string | undefined {
   const lane = stagingLaneDecision({environmentKind: job.environment?.kind, engine: job.engine ?? 'mobile-explore', origin: job.environment?.config?.origin,
     flavorPackages: Object.values(target.flavors).map(f => f!.packageName), packageName: pkg});
   if (!lane.allowed) return lane.reason;
   const clear = stagingClearStateRefusal(job.environment?.kind, input.clearState);
   if (clear) return clear;
   if (input.faultProfile && input.faultProfile !== 'none') return 'The fault-injection UX pass does not run on the staging lane (faultProfile must be none)';
+  if ((input.unauthPrePassSteps ?? 0) > 0)
+    return 'The pre-sign-in pass does not run on the staging lane (unauthPrePassSteps must be 0: it walks sign-up and phone/OTP screens)';
   if (!STAGING_EXPLORE_STRATEGIES.includes(input.strategy ?? 'rule'))
     return `Strategy ${input.strategy} does not run on the staging lane yet (only ${STAGING_EXPLORE_STRATEGIES.join(', ')}: no free text, no model-chosen input)`;
   if (!isTestAccountRef(job.environment?.config?.accounts?.[authRole])) return `Role ${authRole} is not a test account of this staging environment`;
