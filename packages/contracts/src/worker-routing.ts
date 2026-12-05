@@ -4,7 +4,7 @@ import {ENGINE_POLICY} from './engines.ts';
  * Host tools an engine needs beyond the worker runtime (the `requires` flags of the engine manifest, except `device`,
  * which routing handles through device ownership). A worker reports the tools it has in `capabilities.tools`.
  */
-export const WORKER_TOOLS = ['flutterSdk', 'containerEngine', 'modelGateway'] as const;
+export const WORKER_TOOLS = ['flutterSdk', 'containerEngine', 'modelGateway', 'androidSdk'] as const;
 export type WorkerTool = (typeof WORKER_TOOLS)[number];
 
 /**
@@ -20,6 +20,8 @@ export const ENGINE_TOOL_REQUIREMENTS: Readonly<Partial<Record<keyof typeof ENGI
   'image-scan': ['containerEngine'],
   'flutter-test': ['flutterSdk'],
   'flutter-build': ['flutterSdk'],
+  // W11: the import runs aapt from the Android SDK; the APK lands in that worker's spool.
+  'apk-import': ['androidSdk'],
   diagnose: ['modelGateway'],
   investigate: ['modelGateway'],
   'ux-review': ['modelGateway'],

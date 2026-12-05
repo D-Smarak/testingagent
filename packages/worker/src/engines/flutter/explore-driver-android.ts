@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {ADB_TEXT, PERMISSION_GROUPS} from '../../../../contracts/src/index.ts';
+import {ADB_TEXT, PERMISSION_GROUPS, stagingTapRefusal, stagingTextEntryRefusal} from '../../../../contracts/src/index.ts';
 import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import type {DeviceBroker} from '../../android/broker.ts';
 import {bounds, keyboardState, parseStatusBarPx, safeShotCropFilter, type Bounds} from '../../android/diagnostics.ts';
@@ -41,6 +41,21 @@ export async function readDisplaySize(broker: DeviceBroker): Promise<{screen: Sc
   return {screen: {width: width > 100 ? width : 720, height: height > 100 ? height : 1280}, statusBarPx: parseStatusBarPx(out)};
 }
 
+/** Nodes of the granted package from a `uiautomator dump` (pure; the uiautomator fallback's only input). */
+export function parsePlatformNodes(xml: string, pkg: string | null): PlatformNode[] {
+  return [...xml.matchAll(/<node\s+([^>]+)>/g)].flatMap(([, source]) => {
+    const attrs = Object.fromEntries([...source.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decodeXml(value)]));
+    const box = bounds(attrs.bounds ?? '');
+    return box && attrs.package === pkg ? [{
+      box,
+      labels: [attrs.text, attrs['content-desc'], attrs.hint].filter(Boolean),
+      id: attrs['resource-id'],
+      className: attrs.class,
+      focused: attrs.focused === 'true',
+    }] : [];
+  });
+}
+
 async function readPlatformNodes(broker: DeviceBroker, signal?: AbortSignal, attempts = 3): Promise<PlatformNode[]> {
   let xml = '';
   for (let i = 0; i < attempts; i++) {
@@ -49,17 +64,7 @@ async function readPlatformNodes(broker: DeviceBroker, signal?: AbortSignal, att
     if (i + 1 < attempts) await delay(500 * (i + 1), undefined, {signal});
   }
   if (!xml) return [];
-  return [...xml.matchAll(/<node\s+([^>]+)>/g)].flatMap(([, source]) => {
-    const attrs = Object.fromEntries([...source.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decodeXml(value)]));
-    const box = bounds(attrs.bounds ?? '');
-    return box && attrs.package === broker.pkg ? [{
-      box,
-      labels: [attrs.text, attrs['content-desc'], attrs.hint].filter(Boolean),
-      id: attrs['resource-id'],
-      className: attrs.class,
-      focused: attrs.focused === 'true',
-    }] : [];
-  });
+  return parsePlatformNodes(xml, broker.pkg);
 }
 
 /**
@@ -94,7 +99,24 @@ export type AndroidDriverOptions = {
   denyRegex: RegExp;
   deepLinks: {schemes: string[]; hosts: string[]};
   signal?: AbortSignal;
+  /** W11 staging lane: `false` makes `clearPackage()` refuse (never `pm clear`). Default: allowed (the caller's policy decides). */
+  allowClearState?: boolean;
+  /**
+   * W11 staging lane: a plain build has no TestingAgent bridge. After {@link MISSING_BRIDGE_LATCH} bridge attempts in a row
+   * end with "no VM service" or "extensions not registered", stop probing (each probe costs seconds per observation)
+   * and stay on the uiautomator fallback for the rest of the run. Default off (local builds keep retrying).
+   */
+  latchMissingBridge?: boolean;
+  /**
+   * W11 staging lane (review of PR #85): never send an IME submit (ENTER/SEARCH), and never type into a field whose
+   * label, hint or description reads like a composer (`stagingTextEntryRefusal`). Both are skipped with a reason.
+   */
+  stagingInputRules?: boolean;
 };
+
+/** Bridge attempts in a row that must find no bridge before a latching driver stops probing. */
+export const MISSING_BRIDGE_LATCH = 2;
+const MISSING_BRIDGE = /did not announce a Dart VM service|bridge extensions are not registered/;
 
 type AdbResult = {code: number; stdout: string; stderr: string};
 
@@ -116,6 +138,14 @@ export class AndroidExploreDriver implements ExploreDriver {
   evidenceShooter?: EvidenceShooter;
   /** The bridge handle the last observation used (its `uiHealth()` answers for that screen). */
   private observedBridge?: FlutterBridge;
+  /** Latched (staging lane): this build has no TestingAgent bridge; observation stays on uiautomator. */
+  bridgeMissing = false;
+  private missingBridgeStreak = 0;
+  /** Actions the staging input rules skipped (kind and reason, bounded), for the run's details. */
+  readonly stagingSkipped: {kind: string; reason: string}[] = [];
+  stagingSkippedTotal = 0;
+  /** The same skips split into taps (unlabeled controls) and typing/IME submits, with samples, for the run's details. */
+  readonly stagingSkips = {taps: 0, typing: 0, tapSamples: [] as {label: string; reason: string}[], typingSamples: [] as {label: string; reason: string}[]};
 
   constructor(readonly broker: DeviceBroker, private readonly opts: AndroidDriverOptions) {
     this.deviceId = broker.serial;
@@ -146,7 +176,10 @@ export class AndroidExploreDriver implements ExploreDriver {
     return display;
   }
 
-  async clearPackage(): Promise<AdbResult> { return this.broker.adb(['shell', 'pm', 'clear', this.opts.pkg]); }
+  async clearPackage(): Promise<AdbResult> {
+    if (this.opts.allowClearState === false) throw Error('Clearing app data is refused on this lane');
+    return this.broker.adb(['shell', 'pm', 'clear', this.opts.pkg]);
+  }
 
   /** Apply package-scoped runtime permission groups (never global settings). */
   async applyPermissions(permissions: Record<string, string>, opts: {tolerant?: boolean} = {}) {
@@ -218,6 +251,7 @@ export class AndroidExploreDriver implements ExploreDriver {
   }
 
   async ensureBridge(timeoutMs = 15_000): Promise<FlutterBridge | undefined> {
+    if (this.bridgeMissing) return undefined;
     const pid = await this.refreshPids();
     if (!pid) return undefined;
     if (this.bridge) {
@@ -232,19 +266,30 @@ export class AndroidExploreDriver implements ExploreDriver {
       }
     }
     const end = Date.now() + timeoutMs;
+    let lastError = '';
     while (Date.now() < end) {
       const log = await this.broker.adb(['logcat', '--pid=' + pid, '-d', '-s', 'flutter:V'], {timeout: 6000}).catch(() => undefined);
       const candidate = new FlutterBridge(this.broker, this.signal);
       if (this.opts.observeMode === 'legacy') candidate.observeForegroundTtlMs = 0;
       try {
         this.bridge = await candidate.connect(log?.stdout ?? '', 8000);
+        this.missingBridgeStreak = 0;
         return this.bridge;
-      } catch {
+      } catch (e: any) {
+        lastError = String(e?.message ?? e);
         await candidate.close().catch(() => undefined);
         await delay(900, undefined, {signal: this.signal});
       }
     }
+    this.noteMissingBridge(lastError);
     return undefined;
+  }
+
+  /** Count a bridge attempt that found no bridge; latch (when enabled) after {@link MISSING_BRIDGE_LATCH} in a row. */
+  noteMissingBridge(lastError: string) {
+    if (!MISSING_BRIDGE.test(lastError)) { this.missingBridgeStreak = 0; return; }
+    this.missingBridgeStreak++;
+    if (this.opts.latchMissingBridge && this.missingBridgeStreak >= MISSING_BRIDGE_LATCH) this.bridgeMissing = true;
   }
 
   async launchAndWait(forceRestart = false) {
@@ -359,8 +404,30 @@ export class AndroidExploreDriver implements ExploreDriver {
     return this.observedBridge ? this.observedBridge.uiHealth() : undefined;
   }
 
+  /** The staging input rules' verdict for an action: a skip reason, or undefined when the action may run. */
+  stagingInputRefusal(action: ExploreStepAction, target: ExploreAction | undefined): string | undefined {
+    if (!this.opts.stagingInputRules) return undefined;
+    if (action.kind === 'ime-submit') return 'IME submit (ENTER/SEARCH) is skipped on the staging lane';
+    if (action.kind === 'type') {
+      if (target?.unlabeled) return 'Text entry into an unlabeled field is skipped on the staging lane';
+      return stagingTextEntryRefusal([target?.label, target?.hint, target?.identifier, action.label]);
+    }
+    if (action.kind === 'tap' || action.kind === 'double-tap' || action.kind === 'long-press') return stagingTapRefusal(target);
+    return undefined;
+  }
+
   async act(action: ExploreStepAction, target: ExploreAction | undefined, signal: AbortSignal | undefined = this.signal, ctx?: DriverActContext): Promise<DriverActResult> {
     const startedAtMs = Date.now();
+    const skip = this.stagingInputRefusal(action, target);
+    if (skip) {
+      this.stagingSkippedTotal++;
+      if (this.stagingSkipped.length < 50) this.stagingSkipped.push({kind: action.kind, reason: skip});
+      const tap = action.kind === 'tap' || action.kind === 'double-tap' || action.kind === 'long-press';
+      const sample = {label: String(target?.label ?? ('label' in action ? action.label : action.kind)).slice(0, 60), reason: skip};
+      if (tap) { this.stagingSkips.taps++; if (this.stagingSkips.tapSamples.length < 20) this.stagingSkips.tapSamples.push(sample); }
+      else { this.stagingSkips.typing++; if (this.stagingSkips.typingSamples.length < 20) this.stagingSkips.typingSamples.push(sample); }
+      return {performed: false, reason: skip, elapsedMs: Date.now() - startedAtMs};
+    }
     const beforeRoute = ctx?.route ?? '/unknown';
     const screen = this.screen;
     const defects: DriverDefect[] = [];

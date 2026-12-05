@@ -75,6 +75,8 @@ async function nodes(broker: DeviceBroker, signal?: AbortSignal) {
 }
 
 export async function mobileFlow(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
+  // W11: the staging device lane is implemented for mobile-explore only; a scripted flow keeps the loopback rules.
+  if (job.environment?.kind === 'staging') return {status: 'blocked' as const, summary: 'mobile-flow does not run on the staging lane yet (W11: use mobile-explore)', evidence: []};
   const target = flutterTarget(job);
   const pkg = jobPackage(job);
   const dir = evidenceDir(job.id);

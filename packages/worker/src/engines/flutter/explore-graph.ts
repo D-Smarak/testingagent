@@ -23,6 +23,11 @@ export type ExploreAction = {
   /** Maestro-subset selector for deterministic replay export, when uniquely addressible. */
   selector?: string | {text?: string; id?: string; className?: string};
   logicalSize?: {width: number; height: number};
+  /**
+   * W11 staging lane: true when the control has no real label, hint, content-description or identifier, so `label` is
+   * the synthesized `kind@(x,y)` fallback. Absent otherwise.
+   */
+  unlabeled?: true;
 };
 
 export type PlatformNode = {
@@ -384,6 +389,7 @@ export function extractBridgeActions(snapshot: BridgeSnapshot, screen: ScreenSiz
       center: [cx, cy],
       selector,
       logicalSize: {width: widthDp, height: heightDp},
+      ...(display ? {} : {unlabeled: true as const}),
     });
     if (actions.length >= 60) break;
   }
@@ -438,6 +444,7 @@ export function extractPlatformActions(platformNodes: PlatformNode[], screen: Sc
       box: n.box,
       center: [cx, cy],
       selector,
+      ...(label || n.id ? {} : {unlabeled: true as const}),
     });
     if (actions.length >= 60) break;
   }

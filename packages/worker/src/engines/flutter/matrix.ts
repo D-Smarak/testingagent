@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {z} from 'zod';
-import {DEVICE_PROFILES, assertAllowlistedPackage, type Assertion, type TargetConfig} from '../../../../contracts/src/index.ts';
+import {DEVICE_PROFILES, STAGING_FLUTTER_ENGINES, assertAllowlistedPackage, type Assertion, type TargetConfig} from '../../../../contracts/src/index.ts';
 import {workerConfig} from '../../config.ts';
 import {evidence, evidenceDir, logEvidence, root, run, under} from '../../runtime.ts';
 import {resolveRepo} from '../api/repos.ts';
@@ -10,8 +10,14 @@ import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
 
 type FlutterTarget = Extract<TargetConfig, {kind: 'flutter'}>;
 
+/**
+ * The job's Flutter target. Flutter jobs run on a loopback (local/qa) environment, or (W11, D-36) on a `staging`
+ * environment for build registration (`apk-import`) and the D-36 device engines only; each of those engines then applies
+ * the staging lane's own rules (`staging-lane.ts`). Every other engine and every other kind stays refused.
+ */
 export function flutterTarget(job: any): FlutterTarget {
-  if (!isLoopbackKind(job.environment?.kind)) throw Error('Flutter jobs require a local environment');
+  const stagingLane = job.environment?.kind === 'staging' && STAGING_FLUTTER_ENGINES.includes(job.engine);
+  if (!isLoopbackKind(job.environment?.kind) && !stagingLane) throw Error('Flutter jobs require a local environment');
   const target = (job.project.targets as TargetConfig[] | undefined)?.find((item): item is FlutterTarget =>
     item.kind === 'flutter' && item.environment === job.environment.name && (!job.target_id || item.id === job.target_id));
   if (!target) throw Error('No Flutter target for this job environment');

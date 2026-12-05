@@ -813,9 +813,65 @@
         }
       },
       "explorer": {
-        "enabled": false,
-        "maxSteps": 20,
-        "maxMinutes": 5
+        "enabled": true,
+        "profile": "w10",
+        "maxSteps": 300,
+        "maxMinutes": 30,
+        "denyActionPattern": "delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|sign in with apple|sign in with google|sign in with facebook|call|camera|gallery|choose photo|photo library|share|go live|broadcast|withdraw|payout|gift|send|invite|block|report|pay|buy|recharge|purchase|checkout|withdraw|\\bfollow\\b|\\bunfollow\\b|\\blike\\b|\\bpost\\b|\\bcomment\\b|\\breply\\b|\\bpublish\\b|\\bupload\\b|\\bgo\\s+live\\b|\\bstart\\s+live\\b|\\bexchange\\b|\\btransfer\\b|\\bshare\\b|\\bcall\\b|\\baccept\\b|\\bdecline\\b|\\bdelete\\b|\\bremove\\b|\\bsubmit\\b|\\btop\\s+up\\b|\\bplace\\s+order\\b|\\bjoin\\b|\\brequest\\b|\\bapply\\b|\\bseat\\b|\\bmic\\b|\\bco-host\\b|\\bcohost\\b|\\bpk\\b|\\bbattle\\b",
+        "authRole": "user1",
+        "authSteps": [
+          {
+            "kind": "tap",
+            "text": "Skip intro",
+            "optional": true,
+            "waitMs": 1200
+          },
+          {
+            "kind": "tap",
+            "text": "Email Login",
+            "waitMs": 1200
+          },
+          {
+            "kind": "type",
+            "field": "Email",
+            "text": "{{email}}",
+            "waitMs": 400
+          },
+          {
+            "kind": "type",
+            "field": "Password",
+            "text": "{{password}}",
+            "waitMs": 400
+          },
+          {
+            "kind": "hideKeyboard",
+            "waitMs": 400
+          },
+          {
+            "kind": "tap",
+            "text": "Sign In",
+            "waitMs": 3000
+          },
+          {
+            "kind": "tap",
+            "text": "Skip",
+            "optional": true,
+            "waitMs": 1200
+          }
+        ],
+        "permissions": {
+          "notifications": "allow",
+          "location": "allow",
+          "medialibrary": "allow",
+          "camera": "allow",
+          "microphone": "allow",
+          "bluetooth": "allow"
+        },
+        "human": {
+          "mode": "human",
+          "persona": "careful"
+        },
+        "returnByRecipe": true
       }
     }
   ],
