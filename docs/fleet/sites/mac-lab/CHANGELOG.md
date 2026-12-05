@@ -119,3 +119,25 @@ Append-only. One entry per change to this machine (PROTOCOL.md §3). Times are U
   - The served certificate matches the pin `cb8d60f125ab…`.
   - `https://localhost:9443/nginx-health` returns 200, and still does after `launchctl kickstart -k`.
   - The reboot check is still open: it happens at the next restart.
+
+## 2026-12-05T23:18Z · W11 · First staging night: worker run by hand, settings, one emulator restart (done by `contabo` over SSH, D-34)
+
+- **What (2026-12-05, all times UTC):**
+  - The Mac worker was stopped and started by hand several times on a detached `master` commit (last: `cdffbd9` at 22:03, restarted 23:16), with `TESTINGAGENT_AVD_MAX_RUNNING=2`, `TESTINGAGENT_AVD_KEEP=ta-large-phone:5556,ta-small-phone:5554`, `TESTINGAGENT_HEAVY_MIN_MIB=2048`. It is not running under launchd.
+  - **Disk floor setting, 23:16:54:** `TESTINGAGENT_MIN_FREE_DISK_GIB=9.32` (10 GB in decimal units). Before: unset, so the code default of 10 GiB (10.74 GB) applied. D-33's number is "10 GB"; the lead reads it as decimal. The owner has not confirmed this reading.
+  - `caffeinate -dimsu` started at about 13:29 (12 hours) and again at 20:30 (8.5 hours).
+  - The `prod_phase1` build with the TestingAgent bridge (package `com.nepolive.nepo_live.dev`) was imported through the coordinator (job `cab68230…`) and installed by the worker on both emulators.
+  - `am force-stop com.nepolive.nepo_live.dev` by hand on both emulators at 20:24 and on emulator-5554 at 21:43 (the app was left open after a job; fixed in PRs #111 and #117).
+  - emulator-5556 only, 22:13: `pm clear --cache-only com.nepolive.nepo_live.dev`. It did not return within a minute and freed nothing; the command was ended. App data and sign-in were kept (the next job made authenticated calls without a sign-in).
+  - emulator-5554, 23:14: stopped with `adb emu kill` while idle, to see whether its swapped memory frees disk (it did not). The worker's keep-alive started it again at 23:15:35. Data kept.
+  - Deleted: the spool folder of import job `83efcbd8…` (the first build, 624 MB, replaced) and, earlier, the lead's own unused build copy `.state/worktrees/w11-stg`. Nothing else was deleted.
+- **Why:** W11 first staging night (handoff `20261204-1726`); the `mac-lab` agent was absent.
+- **Blast radius:** the worker process, the two `ta-*` emulators and their one test app. No system setting, no launchd unit, no other app, no physical device.
+- **Rollback:**
+  - Disk floor: start the worker without `TESTINGAGENT_MIN_FREE_DISK_GIB` (the 10 GiB default applies again).
+  - Worker: `bin/testingagent worker stop`, then start it the way this site normally does.
+  - `caffeinate`: ends by itself; `pkill caffeinate` ends it earlier.
+- **Result:**
+  - Free disk on the internal SSD fell from about 12 GiB to 9.45 GiB during the night. The image of emulator-5556 grew from 3.72 to 5.50 GiB (the app's video cache); both images are now near the size of their data partition.
+  - With the 10 GiB default the worker refused device jobs from 23:12 (`host-disk-low`, nothing deleted); the night script waited the slot. **The owner needs to free disk on this Mac before the next campaign.**
+  - Keep-alive and the night script's device wait worked on the 23:14 restart (emulator back after about 70 s, script waited 90 s).
