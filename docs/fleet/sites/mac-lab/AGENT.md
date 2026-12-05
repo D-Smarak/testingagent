@@ -30,9 +30,9 @@ exact list, with the "before" values recorded (`docs/MACOS_OPERATIONS.md` shows 
 
 ## 4. Rules specific to this host
 
-1. **One virtual device at a time,** and an AVD boots only with ≥ 6 GiB available memory (`TESTINGAGENT_AVD_MIN_FREE_MIB`). Physical phones may run in parallel.
+1. **Virtual devices:** an AVD boots only with ≥ 2 GiB available memory (D-33; `TESTINGAGENT_AVD_MIN_FREE_MIB` can raise the floor, never lower it), checked before every boot. One AVD at a time by default; on this site more may run when RAM allows (D-36): set `TESTINGAGENT_AVD_MAX_RUNNING` to 2–4 and give each its own port (`bin/testingagent device avd start <name> --port <even port 5554–5584>`). Physical phones may run in parallel.
 2. **Phones:** exact allowlisted package (`com.nepolive.nepo_live.dev`, `com.nepolive.nepo_live.stg`, `internal.testingagent.pilot`), an explicit grant per device (`bin/testingagent device grant …`), never global settings, never clear another app, never the production app. iPhones: only bundle IDs in the allowlist, which stays empty until OD-3.
-3. **Storage:** builds, caches, SDKs and the virtual device stay on the internal SSD. The 1 TB HDD holds only cold archives (old APK/IPA, rotated logs, failed-run videos). Keep ≥ 40 GB free on the SSD.
+3. **Storage:** builds, caches, SDKs and the virtual device stay on the internal SSD. The 1 TB HDD holds only cold archives (old APK/IPA, rotated logs, failed-run videos). Keep ≥ 10 GB free on the SSD (D-33; it was 40 GB).
 4. **WAN:** the home connection is slow and shared. Pull Git deltas, build locally, upload small evidence; never upload builds unless a task asks for it.
 5. **Pairing** with the coordinator is done by the owner (README.md §4); you never see the pairing code.
 6. Record device serials only as their last 4 characters in git-tracked files.
