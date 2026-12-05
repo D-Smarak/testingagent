@@ -66,6 +66,25 @@ Recorded by `fedora-lab` from the `mac-lab` handoff `20261128-1850-mac-lab-to-fe
 
 **If NepoLive adopts it:** cherry-pick `d7c11a57`. For push on dev builds, add the `.dev` App ID's capabilities (push, Sign in with Apple, associated domains) to the Firebase and APNs setup.
 
+## 3. Android `prod_phase1` as the `.dev` package, for staging tests (2026-12-05)
+
+Owner, in session: "Make new branch or worktree for nepolive code change for test … run on actual staging server … flavor prod_phase1 that use actual keys" and "or make dev flavour same as prod_phase1 too so its on sync".
+
+| | |
+|---|---|
+| Repo | `Nepolive-Flutter` |
+| Branch | `testingagent/phase-a-staging-prod-phase1`, one commit `11adc9d0` on top of `feat/party-live-api` `4d8b103f` (committed state only; the owner's uncommitted edits stay in their checkout) |
+| Worktree | `~/work/misc/Nepolive-Flutter-ta-staging` on `mac-lab` (`git worktree`; the owner's checkout is untouched) |
+| Pushed | no |
+
+**What changed:**
+- `android/app/build.gradle.kts`: `prod_phase1` `applicationIdSuffix` `""` → `".dev"`. The build installs as `com.nepolive.nepo_live.dev`, which is allowlisted; the production ID `com.nepolive.nepo_live` stays prohibited on every device.
+- `android/app/src/prod_phase1/google-services.json`: replaced by the `dev` flavor's file, so Firebase matches the `.dev` package.
+
+So `prod_phase1`'s entry point and code run under the `dev` package, and both talk to staging (lead 7: every flavor's endpoints already point there). The untracked `.env` was copied from the owner's checkout so the build has the real keys. It was copied, never read, and it is not in the commit.
+
+**If NepoLive adopts it:** not intended for NepoLive; it exists so TestingAgent can install the `prod_phase1` app on test devices without the production package ID.
+
 ## Leads found by TestingAgent (not changed; for the NepoLive owner to decide)
 
 Ordered by severity. Evidence is in TestingAgent's `.state/reports/phase-a/` (dossier, wave-2, final).
