@@ -63,3 +63,16 @@ Bars were written here **before** any W10 data existed (plan, Appendix G); only 
     - `p8.hang` is BLOCKED `no-system-anr`: it needs a fixture build that runs Dart on the Android main thread.
     - `p8.nepolive` is BLOCKED `nepolive-lane-missing`. `contabo` set up M4.2 (the `qa-clone` forward on the Mac, PR #74) at 22:52Z, so P8 reruns after the queue.
 
+
+### P2 short device check after #84 and #89 (2026-12-05, mac-lab emulator-5554, fixture app, 5-minute slots)
+Routes reached, out of 57. These are short exploratory runs, not the R1 bar (90% within 60 device-minutes).
+
+| Run | Commit | Seeds | m9-baseline | w10 | w10+L2L3 | Clean findings at E2+ (baseline / w10 / L2L3) |
+|---|---|---|---|---|---|---|
+| `20261205T115138Z-8211` | `f64c36c` (#84) | 2 | 18 | 18 | 7 | 0 / 4 / 5 (FAIL, B2) |
+| `20261205T125141Z-7bc5` | `2d4161a` (#89) | 1 | 18 | 11 | 23 | 0 / 4 / 4 (FAIL, B2) |
+
+- **#84 alone** did not lift w10+L2L3 (still 7).
+- **#89** (frontier saturation on parameterized routes) lifts w10+L2L3 to 23, the best arm in this run.
+- **Plain w10 fell from 18 to 11** in a single seed. That is not yet explained, and needs a 5-seed run before any claim.
+- **The B2 clean-build false positives** are unchanged.
