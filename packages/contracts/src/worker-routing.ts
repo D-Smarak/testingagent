@@ -137,6 +137,7 @@ export function resolveWorkerRequirements(job: RoutingJob): WorkerRequirements {
 
 /** Resolve and check in one step; the device passed to the matcher is the job's own device row. */
 export function jobEligibleForWorker(worker: RoutableWorker, job: RoutingJob): boolean {
+  if (job.engine === 'log-correlate' && (job.deviceId || !job.environment?.hostSite || !needsEnvironmentHost(job))) return false;
   return matchesWorkerRequirements(worker, resolveWorkerRequirements(job), job.device ?? undefined);
 }
 
@@ -180,7 +181,7 @@ function describe(engine: string, r: WorkerRequirements): string {
 export function explainRouting(job: RoutingJob, workers: readonly (RoutableWorker & {engines?: readonly string[]})[]): RoutingExplanation {
   const requirements = resolveWorkerRequirements(job);
   const eligibleWorkers = workers
-    .filter(w => (w.engines ?? []).includes(job.engine) && matchesWorkerRequirements(w, requirements, job.device ?? undefined))
+    .filter(w => (w.engines ?? []).includes(job.engine) && jobEligibleForWorker(w, job))
     .map(w => w.id);
   return eligibleWorkers.length ? {requirements, eligibleWorkers} : {requirements, eligibleWorkers, waitingFor: describe(job.engine, requirements)};
 }

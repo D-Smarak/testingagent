@@ -8,56 +8,64 @@
  * merged back into the source job's result (`apps/coordinator/src/services/results.ts`).
  */
 import {z} from 'zod';
+import {ENGINE_POLICY} from './engines.ts';
 
 /** Extra time around the source job's window: clocks differ between sites and a request can outlive its step. */
 export const LOG_CORRELATION_MARGIN_MS = 60_000;
 /** A window longer than this is clipped to its last part: a correlation never reads hours of a shared host's logs. */
 export const LOG_CORRELATION_MAX_WINDOW_MS = 2 * 60 * 60_000;
 
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
-const UUID = /^[a-f0-9-]{36}$/;
+const iso = z.iso.datetime();
+const requestPath = z.string().regex(/^\/[A-Za-z0-9_\-./{}:]{0,200}$/);
+export const CORRELATED_LOG_NAME = 'correlated-logs.txt';
 
 export const correlationFindingSchema = z.object({id: z.string().min(1).max(200), text: z.string().max(2000)});
 export type CorrelationFinding = z.infer<typeof correlationFindingSchema>;
 
 export const logCorrelationInputSchema = z.object({
-  sourceJobId: z.string().regex(UUID),
-  sinceIso: z.string().regex(ISO),
-  untilIso: z.string().regex(ISO),
+  sourceJobId: z.uuid(),
+  sinceIso: iso,
+  untilIso: iso,
   /** Ids whose lines always count: the source job's id and, for an installed app, its build job's id. */
-  runIds: z.array(z.string().regex(UUID)).min(1).max(4),
+  runIds: z.array(z.uuid()).min(1).max(4),
   /** Request paths the app called, when the run recorded them; lines naming one count as correlated. */
-  paths: z.array(z.string().regex(/^\/[A-Za-z0-9_\-./{}:]{0,200}$/)).max(50).default([]),
-  findings: z.array(correlationFindingSchema).max(100).default([]),
-  automatic: z.boolean().optional(),
-});
+  paths: z.array(requestPath).max(50).default([]),
+  findings: z.array(correlationFindingSchema).max(5000).default([]),
+}).refine(({sinceIso, untilIso}) => {
+  const length = Date.parse(untilIso) - Date.parse(sinceIso);
+  return length > 0 && length <= LOG_CORRELATION_MAX_WINDOW_MS;
+}, {message: 'Expected a positive log window of at most two hours'});
 export type LogCorrelationInput = z.infer<typeof logCorrelationInputSchema>;
 
 /** The capture window: the job's [start, end] widened by the margin, clipped to the maximum length. Undefined if invalid. */
-export function correlationWindow(startIso: unknown, endIso: unknown, marginMs = LOG_CORRELATION_MARGIN_MS): {sinceIso: string; untilIso: string} | undefined {
-  if (typeof startIso !== 'string' || typeof endIso !== 'string') return undefined;
+export function correlationWindow(startIso: unknown, endIso: unknown): {sinceIso: string; untilIso: string} | undefined {
+  if (typeof startIso !== 'string' || typeof endIso !== 'string' || !iso.safeParse(startIso).success || !iso.safeParse(endIso).success) return undefined;
   const start = Date.parse(startIso), end = Date.parse(endIso);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return undefined;
-  const until = end + marginMs;
-  const since = Math.max(start - marginMs, until - LOG_CORRELATION_MAX_WINDOW_MS);
+  const until = end + LOG_CORRELATION_MARGIN_MS;
+  const since = Math.max(start - LOG_CORRELATION_MARGIN_MS, until - LOG_CORRELATION_MAX_WINDOW_MS);
   return {sinceIso: new Date(since).toISOString(), untilIso: new Date(until).toISOString()};
 }
 
 /** Should a finished job's result queue a log-correlation follow-up? */
-export function needsLogCorrelation(job: {engine?: string; environment_id?: string | null}, result: any): boolean {
-  return job.engine !== 'log-correlate' && !!job.environment_id && result?.details?.correlatedLogStatus === 'remote-host' &&
+export function needsLogCorrelation(job: {engine: string; environment_id?: string | null; device_id?: string | null}, result: any): boolean {
+  return (ENGINE_POLICY as Record<string, string>)[job.engine] === 'device' && !!job.device_id && !!job.environment_id &&
+    result?.details?.correlatedLogStatus === 'remote-host' &&
     typeof result?.details?.correlatedLogHost === 'string';
 }
 
-/** The findings a source job's result carries: failed/blocked assertions, else a failed summary. */
+/** Keep pointers to reported findings, with the summary as a fallback for a legacy failure. */
 export function correlationFindings(result: any): CorrelationFinding[] {
   const out: CorrelationFinding[] = [];
-  for (const a of Array.isArray(result?.assertions) ? result.assertions : []) {
+  for (const [index, a] of (Array.isArray(result?.assertions) ? result.assertions : []).entries()) {
     if (a?.status !== 'failed' && a?.status !== 'blocked') continue;
-    const id = String(a?.probe?.key ?? a?.probe?.id ?? a?.title ?? `assertion-${out.length}`).slice(0, 200);
-    const text = [a?.title, a?.signature].filter(x => typeof x === 'string').join(' | ').slice(0, 2000);
-    out.push({id, text});
-    if (out.length >= 100) break;
+    const text = [a?.title, a?.signature, a?.probe?.defectClass].filter(x => typeof x === 'string').join(' | ').slice(0, 2000);
+    out.push({id: `assertions[${index}]`, text});
+  }
+  const reported = result?.details?.findings;
+  for (const [index, finding] of (Array.isArray(reported) ? reported : []).entries()) {
+    const text = [finding?.message, finding?.title].filter(x => typeof x === 'string').join(' | ').slice(0, 2000);
+    if (text && out.length < 5000) out.push({id: `details.findings[${index}]`, text});
   }
   if (!out.length && result?.status === 'failed' && typeof result?.summary === 'string') out.push({id: 'summary', text: result.summary.slice(0, 2000)});
   return out;
@@ -67,87 +75,72 @@ export function correlationFindings(result: any): CorrelationFinding[] {
 export function correlationPaths(result: any): string[] {
   const d = result?.details ?? {};
   const raw = [...(Array.isArray(d.requestPaths) ? d.requestPaths : []), ...(Array.isArray(d.network) ? d.network.map((n: any) => n?.path) : [])];
-  const ok = raw.filter((p): p is string => typeof p === 'string' && /^\/[A-Za-z0-9_\-./{}:]{0,200}$/.test(p));
+  const ok = raw.filter((p): p is string => requestPath.safeParse(p).success);
   return [...new Set(ok)].slice(0, 50);
 }
 
-// --- Deterministic classifier ---------------------------------------------------------------------------------------
-
 export type FindingSide = 'frontend' | 'backend' | 'unknown';
+/** findingId points to the source result. serverLines are zero-based indices in correlated-logs.txt. */
 export type FindingClassification = {findingId: string; side: FindingSide; reason: string; serverLines: number[]};
 
-/** An HTTP status in a finding or a log line (`HTTP 500`, `status 502`, `status=404`, `" 500 "` after a request line). */
-const HTTP_STATUS = /\b(?:HTTP\/?[\d.]*|status(?:\s*code)?|code)\s*[:=]?\s*([45]\d\d)\b|"\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s[^"]*"\s+([45]\d\d)\b/i;
-/** A server-side error trace. */
-const SERVER_TRACE = /Traceback \(most recent call last\)|\b(?:ERROR|CRITICAL|FATAL)\b|Internal Server Error|\bException\b|\bpanic:/;
-/** App-side failure markers: crashes, Flutter errors and UI assertions. */
+const HTTP_STATUS = /\b(?:HTTP(?:\/\d+(?:\.\d+)?)?|status(?:[_ ]?code)?)["']?\s*[:=]?\s*["']?([45]\d\d)\b|\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\/\S*?(?:\s+HTTP\/\d+(?:\.\d+)?)?["']?\s+([45]\d\d)\b/i;
+const SERVER_TRACE = /Traceback \(most recent call last\)|\b(?:ERROR|CRITICAL|FATAL)\b|Internal Server Error|\b\w*Exception\b|\bpanic:/;
 const APP_CRASH = /FATAL EXCEPTION|\bANR\b|app (?:crash|died)|process (?:crashed|died)|SIGSEGV|\bcrash(?:ed)?\b/i;
-const FLUTTER_ERROR = /FlutterError|Unhandled Exception|RenderFlex overflowed|A RenderFlex|Null check operator|setState\(\) called after dispose|══╡ EXCEPTION/;
-const UI_FAILURE = /\b(?:not visible|not found on screen|overflow|widget|locator|screen|layout|accessibility|tap target|contrast)\b/i;
+const FLUTTER_ERROR = /FlutterError|Flutter runtime emitted|Unhandled Exception|RenderFlex overflowed|RenderBox was not laid out|Null check operator|setState\(\) called after dispose|══╡ EXCEPTION|\b(?:uncaught-exception|framework-exception|disposed-state|layout-error)\b/i;
+const UI_FAILURE = /\b(?:not visible|not found on screen|overflow|accessibility|tap target|contrast)\b/i;
 
-function statusOf(text: string): number | undefined {
-  const m = HTTP_STATUS.exec(text);
-  const s = m?.[1] ?? m?.[2];
-  return s ? Number(s) : undefined;
+function statusOf(text: string): number {
+  const match = HTTP_STATUS.exec(text);
+  return Number(match?.[1] ?? match?.[2] ?? 0);
 }
 
 function pathsIn(text: string): string[] {
-  return [...text.matchAll(/(?:^|[\s"'(])(\/(?:api|v\d|graphql|auth|ws)[A-Za-z0-9_\-./]*)/g)].map(m => m[1].replace(/[.,;:)]+$/, ''));
+  return [...text.matchAll(/(?:\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+|\bpath["']?\s*[:=]\s*["']?)(\/[\w./{}-]*)|(?:^|[\s"'(])(\/(?:api|v\d+|graphql|auth|ws)(?:\/[\w./{}-]*)?)(?=$|[^\w/-])/gi)]
+    .map(m => (m[1] ?? m[2]).replace(/[./]+$/, '') || '/');
 }
 
-/**
- * Label one finding. Rules, in order:
- *  1. an HTTP 4xx/5xx in the finding AND a server error line in the window (same path when the finding names one,
- *     else any server error, or a server line with the same status) → backend;
- *  2. an HTTP 4xx/5xx with no matching server error → unknown (logs unavailable, or nothing in the window);
- *  3. an app crash or Flutter error with no server error in the window → frontend;
- *  4. a crash/Flutter error while server errors exist → unknown (both sides failed);
- *  5. a UI failure (visibility, layout, locator) with no server error → frontend;
- *  6. otherwise → unknown.
- * `logsAvailable=false` (the capture failed) never yields `frontend` from the absence of server errors.
- */
-export function classifyFinding(finding: CorrelationFinding, serverLines: readonly string[], logsAvailable = true): FindingClassification {
-  const text = finding.text;
+function serverSignals(lines: readonly string[]) {
+  return lines.map((line, index) => ({index, status: statusOf(line), trace: SERVER_TRACE.test(line), paths: pathsIn(line)}))
+    .filter(line => line.trace || line.status >= 400);
+}
+
+/** Classify from app evidence and the saved server lines. Incomplete logs cannot establish a frontend cause. */
+function classify(finding: CorrelationFinding, signals: ReturnType<typeof serverSignals>, logsAvailable: boolean): FindingClassification {
+  const {id, text} = finding;
   const status = statusOf(text);
   const findingPaths = pathsIn(text);
-  const errorIdx = serverLines.flatMap((l, i) => (SERVER_TRACE.test(l) || (statusOf(l) ?? 0) >= 500 ? [i] : []));
-  const out = (side: FindingSide, reason: string, idx: number[] = []): FindingClassification =>
-    ({findingId: finding.id, side, reason: reason.slice(0, 300), serverLines: idx.slice(0, 10)});
+  const result = (side: FindingSide, reason: string, evidence: typeof signals = []): FindingClassification =>
+    ({findingId: id, side, reason, serverLines: evidence.slice(0, 10).map(line => line.index)});
 
   if (status) {
-    const samePath = findingPaths.length ? serverLines.flatMap((l, i) => (findingPaths.some(p => l.includes(p)) ? [i] : [])) : [];
-    const pathErrors = samePath.filter(i => errorIdx.includes(i) || statusOf(serverLines[i]) === status);
-    if (pathErrors.length) return out('backend', `HTTP ${status} in the app run and a server error for ${findingPaths[0]} in the same window`, pathErrors);
-    const sameStatus = serverLines.flatMap((l, i) => (statusOf(l) === status ? [i] : []));
-    if (!findingPaths.length && (errorIdx.length || sameStatus.length)) {
-      const idx = [...new Set([...sameStatus, ...errorIdx])].sort((a, b) => a - b);
-      return out('backend', `HTTP ${status} in the app run and a server ${errorIdx.length ? 'error trace' : `HTTP ${status} line`} in the same window`, idx);
-    }
-    if (findingPaths.length && errorIdx.length && status >= 500)
-      return out('backend', `HTTP ${status} in the app run and a server error trace in the same window (path not named in the trace)`, errorIdx);
-    return out('unknown', logsAvailable ? `HTTP ${status} in the app run but no matching server trace in the window` : `HTTP ${status} in the app run; the server logs could not be read`);
+    const errors = signals.filter(line => line.trace || (status >= 500 && line.status === status));
+    const matching = errors.filter(line => findingPaths.length
+      ? line.paths.some(path => findingPaths.includes(path))
+      : line.status === status || line.trace);
+    if (matching.length) return result('backend', `HTTP ${status} in the app and corroborating server evidence in the window`, matching);
+    const traces = errors.filter(line => !line.paths.length && line.trace);
+    if (status >= 500 && traces.length) return result('backend', `HTTP ${status} in the app and an unattributed server error in the window`, traces);
+    return result('unknown', logsAvailable ? `HTTP ${status} in the app with no matching server error in the window` : `HTTP ${status} in the app with incomplete server logs`);
   }
-  const crash = APP_CRASH.test(text) ? 'an app crash' : FLUTTER_ERROR.test(text) ? 'a Flutter error' : undefined;
-  if (crash) {
-    if (!logsAvailable) return out('unknown', `${crash}; the server logs could not be read, so a server cause is not excluded`);
-    if (errorIdx.length) return out('unknown', `${crash}, but the server also logged errors in the window`, errorIdx);
-    return out('frontend', `${crash} with no server error in the window`);
-  }
-  if (UI_FAILURE.test(text)) {
-    if (!logsAvailable) return out('unknown', 'a UI failure; the server logs could not be read');
-    if (errorIdx.length) return out('unknown', 'a UI failure, but the server logged errors in the window', errorIdx);
-    return out('frontend', 'a UI failure with no HTTP error and no server error in the window');
-  }
-  return out('unknown', 'no HTTP status, crash or UI marker in the finding');
+
+  const symptom = APP_CRASH.test(text) ? 'App crash' : FLUTTER_ERROR.test(text) ? 'Flutter error' : UI_FAILURE.test(text) ? 'UI failure' : undefined;
+  if (!symptom) return result('unknown', 'Finding contains no recognized HTTP, Flutter, crash or UI signal');
+  if (signals.length) return result('unknown', `${symptom} alongside server errors in the window`, signals);
+  if (!logsAvailable) return result('unknown', `${symptom} with incomplete server logs`);
+  return result('frontend', `${symptom} with no server error in the window`);
+}
+
+export function classifyFinding(finding: CorrelationFinding, serverLines: readonly string[], logsAvailable = true): FindingClassification {
+  return classify(finding, serverSignals(serverLines), logsAvailable);
 }
 
 export function classifyFindings(findings: readonly CorrelationFinding[], serverLines: readonly string[], logsAvailable = true): FindingClassification[] {
-  return findings.map(f => classifyFinding(f, serverLines, logsAvailable));
+  const signals = serverSignals(serverLines);
+  return findings.map(finding => classify(finding, signals, logsAvailable));
 }
 
 /** Server lines worth keeping from the window: a correlated id, a recorded path, or an error/4xx/5xx line. */
 export function isCorrelatedServerLine(line: string, runIds: readonly string[], paths: readonly string[]): boolean {
-  if (runIds.some(id => line.includes(id))) return true;
-  if (paths.some(p => p.length > 1 && line.includes(p))) return true;
-  return SERVER_TRACE.test(line) || (statusOf(line) ?? 0) >= 400;
+  return runIds.some(id => line.toLowerCase().includes(id)) || SERVER_TRACE.test(line) || statusOf(line) >= 400 ||
+    (paths.length > 0 && pathsIn(line).some(path => paths.includes(path)));
 }

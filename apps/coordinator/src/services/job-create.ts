@@ -16,6 +16,8 @@ import {bindSecrets, resolveSecretInput} from './session-secrets.ts';
  */
 export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, actor: string, extra: {scheduleRunId?: string; parentJobId?: string; developer?: DeveloperActor} = {}) {
   const job = jobSchema.parse(body);
+  if (job.engine === 'log-correlate')
+    return {denied: {error: 'Log correlation is queued automatically for a completed device job', code: 'internal-engine'}};
   const project = (await db.query('SELECT * FROM projects WHERE id=$1', [job.projectId])).rows[0];
   if (!project) throw Object.assign(Error('Unknown project'), {statusCode: 400});
   const env = await resolveEnvironment(db, project, job.environment);

@@ -6,13 +6,16 @@ import {recordDiagnoses, recordUxReviews} from './analysis.ts';
 import {recordTargetHealth} from './scheduler.ts';
 import {
   ENGINE_POLICY,
+  CORRELATED_LOG_NAME,
   catalogCoverageItemSchema,
+  classifyFindings,
   infrastructureBlocked,
   investigationReportSchema,
   liveApiInventorySchema,
   correlationFindings,
   correlationPaths,
   correlationWindow,
+  logCorrelationInputSchema,
   maxDataClass,
   needsLogCorrelation,
   ownerDecisionCardSchema,
@@ -32,12 +35,13 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
     const passed = clean.status === 'passed' && report.success && report.data.status === 'answered' && report.data.claims.length > 0;
     clean = {...clean, status: passed ? 'passed' : 'blocked', assertions: []};
   }
-  const assertions = parseAssertions(clean.assertions);
+  const logFollowUp = job.engine === 'log-correlate';
+  const assertions = logFollowUp ? [] : parseAssertions(clean.assertions);
   // Model-class engines (diagnose, ux-review) analyse existing evidence. Their own crash is not a product defect:
   // it is recorded as blocked, so it can neither open a Phase 1 incident nor queue an automatic repair.
-  if (((ENGINE_POLICY as Record<string, string>)[job.engine] === 'model' || job.engine === 'log-correlate') && clean.status === 'failed' && !assertions.length)
+  if (((ENGINE_POLICY as Record<string, string>)[job.engine] === 'model' || logFollowUp) && clean.status === 'failed' && !assertions.length)
     clean = {...clean, status: 'blocked', details: {...clean.details, engineError: true}};
-  const recoverable = clean.details?.recoverableDevice && job.attempts < job.max_attempts;
+  const recoverable = !logFollowUp && clean.details?.recoverableDevice && job.attempts < job.max_attempts;
   const completed = await c.query(
     "UPDATE jobs SET status=$2,result=$3,lease_until=NULL,updated_at=now() WHERE id=$1 AND fence=$4 AND status='running' RETURNING id",
     [job.id, recoverable ? 'queued' : clean.status, clean, fence],
@@ -47,6 +51,11 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
     await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'device_interrupted',$2)", [job.id, {retryScheduled: job.attempts < job.max_attempts}]);
   await c.query('DELETE FROM resource_leases WHERE job_id=$1 AND fence=$2', [job.id, fence]);
   await c.query('UPDATE model_tokens SET revoked=true WHERE job_id=$1', [job.id]);
+  if (logFollowUp) {
+    // Pending uploads are retried by the existing worker spool and attached during evidence finalization.
+    if (!clean.details?.evidencePending) await recordLogCorrelation(c, job, clean);
+    return;
+  }
 
   // Phase A: per-probe assertions drive deduplicated v2 incidents.
   if (assertions.length) {
@@ -71,8 +80,7 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   await recordQaPlatformOutputs(c, job, clean);
 
   // Phase 1: one incident per failing job without assertions.
-  // A log-correlate job annotates another job; like a model engine it never opens its own incident or repair.
-  const modelEngine = (ENGINE_POLICY as Record<string, string>)[job.engine] === 'model' || job.engine === 'log-correlate';
+  const modelEngine = (ENGINE_POLICY as Record<string, string>)[job.engine] === 'model';
   // A worker-side precheck that found the target down is infrastructure, not a product defect: breaker, no incident.
   const targetDown = clean.details?.targetDown === true;
   if (job.environment_id && (targetDown || clean.details?.targetChecked === true)) await recordTargetHealth(c, job.environment_id, targetDown, clean.summary);
@@ -91,7 +99,6 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   if (clean.status === 'passed' && job.engine !== 'repair') await resolveLegacy(c, job, String(clean.summary));
   if (job.engine === 'repair') await recordRepair(c, job, clean);
   if (!recoverable && needsLogCorrelation(job, clean)) await queueLogCorrelation(c, job, clean);
-  if (job.engine === 'log-correlate') await recordLogCorrelation(c, job, clean);
   if (job.engine === 'diagnose') await recordDiagnoses(c, job, clean);
   if (job.engine === 'ux-review') await recordUxReviews(c, job, clean);
   if (job.engine === 'mobile-explore' && !recoverable && (clean.status === 'passed' || clean.status === 'failed')) {
@@ -355,33 +362,63 @@ async function maybeQueueAutoUxReview(c: pg.PoolClient, job: any, clean: any) {
  * Queue one `log-correlate` job; routing (`needsEnvironmentHost`) sends it to the host site. Its input carries only ids,
  * times, paths and finding titles from this job's own result; the logs themselves are read on the host.
  */
-export async function queueLogCorrelation(c: pg.PoolClient, job: any, clean: any) {
-  const d = clean.details ?? {};
-  const fallbackStart = new Date(Math.max(new Date(job.created_at ?? Date.now()).getTime(), Date.now() - 2 * 3600_000)).toISOString();
-  const window = correlationWindow(d.correlatedLogWindow?.startIso ?? fallbackStart, d.correlatedLogWindow?.endIso ?? new Date().toISOString());
+async function queueLogCorrelation(c: pg.PoolClient, job: any, clean: any) {
+  const d = clean.details;
+  const window = correlationWindow(d.correlatedLogWindow?.startIso, d.correlatedLogWindow?.endIso);
   if (!window) return;
-  const uuid = /^[a-f0-9-]{36}$/;
-  const runIds = [job.id, d.correlatedLogBuildRunId, job.input?.buildJobId].filter((x, i, a): x is string => typeof x === 'string' && uuid.test(x) && a.indexOf(x) === i).slice(0, 4);
+  const buildId = d.correlatedLogBuildRunId ?? job.input?.buildJobId;
+  const runIds = [job.id];
+  if (typeof buildId === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(buildId) && buildId.toLowerCase() !== job.id) runIds.push(buildId);
+  const input = logCorrelationInputSchema.safeParse({
+    sourceJobId: job.id, ...window, runIds, paths: correlationPaths(clean), findings: correlationFindings(clean),
+  });
+  if (!input.success) return;
   const id = crypto.randomUUID();
   await c.query(
-    "INSERT INTO jobs(id,project_id,engine,input,device_id,environment_id,data_class,max_attempts) VALUES($1,$2,'log-correlate',$3,NULL,$4,$5,1)",
-    // Built from this job's evidence: inherits its data class (CONTRACTS.md §6).
-    [id, job.project_id, {sourceJobId: job.id, ...window, runIds, paths: correlationPaths(clean), findings: correlationFindings(clean), automatic: true}, job.environment_id, maxDataClass(job.data_class)],
+    "INSERT INTO jobs(id,project_id,engine,input,environment_id,data_class,parent_job_id,max_attempts) VALUES($1,$2,'log-correlate',$3,$4,$5,$6,1)",
+    [id, job.project_id, input.data, job.environment_id, maxDataClass(job.data_class), job.id],
   );
+  await c.query("UPDATE jobs SET result=jsonb_set(result,'{details,correlatedLogJobId}',to_jsonb($2::text)) WHERE id=$1", [job.id, id]);
   await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'log_correlation_queued',$2)", [job.id, {logCorrelationJobId: id, host: d.correlatedLogHost}]);
 }
 
-/** Merge a finished correlation into its source job's result (same project only): status, line count, finding sides. */
-export async function recordLogCorrelation(c: pg.PoolClient, job: any, clean: any) {
+/** Attach the durable artifact and its line pointers to the completed source attempt in the same transaction. */
+async function recordLogCorrelation(c: pg.PoolClient, job: any, clean: any) {
+  const parsed = logCorrelationInputSchema.safeParse(job.input);
+  if (!parsed.success || job.parent_job_id !== parsed.data.sourceJobId) return;
+  const {sourceJobId, sinceIso, untilIso, findings} = parsed.data;
+  const source = await c.query(
+    `SELECT id FROM jobs WHERE id=$1 AND project_id=$2 AND environment_id=$3
+       AND result->'details'->>'correlatedLogJobId'=$4 FOR UPDATE`,
+    [sourceJobId, job.project_id, job.environment_id, job.id],
+  );
+  if (!source.rowCount) return;
+
+  const uploaded = Array.isArray(clean.evidence) && clean.evidence.find((item: any) =>
+    item?.name === CORRELATED_LOG_NAME && item.status === 'available' && typeof item.id === 'string');
+  // Keep one artifact row and one stored object. Ownership by the source job also preserves its retention policy.
+  const artifact = uploaded ? (await c.query(
+    `UPDATE artifacts SET job_id=$3 WHERE id=$1 AND job_id=$2 AND sha256=$4
+       AND name='correlated-logs.txt' AND status='available' RETURNING id,name,mime,sha256,size`,
+    [uploaded.id, job.id, sourceJobId, uploaded.sha256],
+  )).rows[0] : undefined;
   const d = clean.details ?? {};
-  const sourceJobId = job.input?.sourceJobId;
-  if (typeof sourceJobId !== 'string') return;
-  const patch = {correlatedLogStatus: d.correlatedLogStatus ?? 'unavailable', correlatedLogLines: Number(d.correlatedLogLines ?? 0),
-    correlatedLogJobId: job.id, correlatedLogWindow: d.window ?? null, findingSides: Array.isArray(d.findingSides) ? d.findingSides : [],
-    ...(d.correlatedLogFailures ? {correlatedLogFailures: d.correlatedLogFailures} : {})};
+  const noLines = d.correlatedLogStatus === 'no-matching-lines' && d.correlatedLogLines === 0;
+  const patch = {
+    correlatedLogStatus: noLines || artifact ? d.correlatedLogStatus : 'unavailable',
+    correlatedLogLines: artifact ? d.correlatedLogLines : 0,
+    correlatedLogArtifactId: artifact?.id ?? null,
+    correlatedLogWindow: {sinceIso, untilIso},
+    findingSides: (artifact || noLines) && Array.isArray(d.findingSides) ? d.findingSides : classifyFindings(findings, [], false),
+    correlatedLogFailures: d.correlatedLogFailures ?? [],
+  };
+  const evidence = artifact ? [{...artifact, size: Number(artifact.size), status: 'available'}] : [];
   await c.query(
-    "UPDATE jobs SET result=jsonb_set(COALESCE(result,'{}'::jsonb),'{details}',COALESCE(result->'details','{}'::jsonb)||$2::jsonb),updated_at=now() WHERE id=$1 AND project_id=$3",
-    [sourceJobId, JSON.stringify(patch), job.project_id],
+    `UPDATE jobs SET result=jsonb_set(
+       jsonb_set(result,'{details}',result->'details'||$2::jsonb),
+       '{evidence}',COALESCE(result->'evidence','[]'::jsonb)||$3::jsonb),
+       data_class=GREATEST(data_class,$4),updated_at=now() WHERE id=$1`,
+    [sourceJobId, JSON.stringify(patch), JSON.stringify(evidence), maxDataClass(job.data_class)],
   );
   await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'log_correlation_recorded',$2)", [sourceJobId, {logCorrelationJobId: job.id, status: patch.correlatedLogStatus, lines: patch.correlatedLogLines}]);
 }
@@ -418,6 +455,10 @@ export async function finalizeEvidence(c: pg.PoolClient, job: any, candidate: an
   const updated = await c.query("UPDATE jobs SET status='passed',result=$2,updated_at=now() WHERE id=$1 AND status='blocked' RETURNING id", [job.id, candidate]);
   if (!updated.rowCount) throw Error('Result state changed');
   await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'evidence_recovered','{}')", [job.id]);
+  if (job.engine === 'log-correlate') {
+    await recordLogCorrelation(c, job, candidate);
+    return;
+  }
   const assertions = job.engine === 'investigate' ? [] : parseAssertions(candidate.assertions);
   if (assertions.length) await resolveDeferredPasses(c, job, assertions);
   if (job.engine === 'repair' && candidate.details?.verified && job.input.incidentId) {

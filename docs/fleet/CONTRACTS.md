@@ -84,19 +84,21 @@ and not mirrored: at K3.1 the `contabo` agent makes the read-only clones for `ta
 checkouts and worktrees on the host, at the commits of record. A `git clone` carries committed objects only,
 so no env file, no untracked file and no uncommitted change comes along.
 
-Jobs that read backend container logs (`logs.kind: container`) or restore `qa-clone` fixtures must run on a
-`contabo` worker, because only that host can see the containers. Task C2 routes them there.
-Two exceptions (2026-12-05): a **device job** runs on the worker that owns its device, because a device cannot move;
-when that worker is not the environment's host it records the container logs as `correlatedLogStatus: remote-host`,
-never as 0 lines, together with its time window. The coordinator then queues one **`log-correlate`** job (observe class,
-no device, no target traffic, data class inherited) that routing sends to the environment's `hostSite`. It reads the
-containers for the window (±60 s margin, at most 2 h) with `--since/--until` and keeps the lines that carry the job or
-build run id, a recorded request path, or an error/4xx/5xx status. It redacts them and stores them as that job's
-`correlated-logs.txt` evidence. Each failed finding is then labelled `frontend | backend | unknown` with a reason and
-pointers to the server lines (`packages/contracts/src/log-correlation.ts`; an HTTP error plus a server trace means
-backend, a crash or Flutter error with no server error means frontend, and unreadable logs never mean frontend). The result merges into the
-source job's `details` (`correlatedLogStatus`, `correlatedLogLines`, `correlatedLogJobId`, `findingSides`).
-A **`flutter-build`** job never calls the environment, so it is not pinned to the log host.
+Task C2 routes container-log reads (`logs.kind: container`) and exclusive `qa-clone` fixture restores to the
+environment's `hostSite` when declared. A **device job** runs on the worker that owns its device. If that worker
+is at a different site, it records `correlatedLogStatus: remote-host` and the job's execution window. The
+coordinator queues one internal **`log-correlate`** follow-up for that completion. It inherits the source data
+class and runs on `hostSite` without a device, target requests or model calls.
+
+The host waits for the end of the 60-second margin and reads the configured containers with `--since` and
+`--until`. The window includes a 60-second margin on either side and is capped at the latest two hours. It keeps
+lines with a job or build run ID, a recorded request path, a server error or an HTTP 4xx/5xx. It redacts the
+lines before uploading `correlated-logs.txt` as evidence for the source job. The result details carry the capture status, window, follow-up ID,
+artifact ID and deterministic `findingSides`. Each classification points to its source assertion or summary,
+gives a short reason, and lists any supporting zero-based line indices in the artifact. An HTTP 5xx with
+corroborating server evidence can yield `backend`. A Flutter error or crash with a complete read and no server
+error can yield `frontend`. Ambiguous evidence yields `unknown`. **`flutter-build`** can run wherever the
+required SDK is available.
 
 ## 4. Engine × lane matrix
 

@@ -127,12 +127,13 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
     // Backend logs rotate quickly (a schema fetch alone can evict them), so the lines carrying this job's run id are
     // captured as durable evidence now, while they exist. Skip on aborted/lease-expired attempts so teardown stays fast.
     const logHost = job.environment?.config?.hostSite;
-    if (!abort.signal.aborted && job.environment?.config?.logs && readsEnvironmentLogs(job.engine) && logHost && workerConfig.site !== logHost) {
+    if (!abort.signal.aborted && job.environment?.config?.logs?.kind === 'container' && readsEnvironmentLogs(job.engine) && logHost && workerConfig.site !== logHost) {
       // Only the environment's host can read its containers; say so instead of reporting 0 lines.
       // The window lets the coordinator's `log-correlate` follow-up read the right logs on the host site.
-      const build = appBuildCorrelation(job, startedAtMs, Date.now());
+      const endedAtMs = Date.now();
+      const build = appBuildCorrelation(job, startedAtMs, endedAtMs);
       result.details = {...result.details, correlatedLogStatus: 'remote-host', correlatedLogLines: 0, correlatedLogHost: logHost,
-        correlatedLogWindow: {startIso: new Date(startedAtMs).toISOString(), endIso: new Date().toISOString()},
+        correlatedLogWindow: {startIso: new Date(startedAtMs).toISOString(), endIso: new Date(endedAtMs).toISOString()},
         ...(build ? {correlatedLogBuildRunId: build.runId} : {})};
     } else if (!abort.signal.aborted && job.environment?.config?.logs && readsEnvironmentLogs(job.engine)) {
       try {

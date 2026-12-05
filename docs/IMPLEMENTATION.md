@@ -784,3 +784,9 @@ Owner signed in (`qa login`, 2026-11-26) and started tunnel `nepolive-ta` → `h
 - **Partial A1 evidence** (run `73bc`, `a863261`): AVD 14 slots, 0 crashes, memory −35.7%.
 - **Scorecard:** no bar moved to met. R1, I3, M1, M2 are now measured not met; the rest are not met or blocked, each with its run-id and missing step.
 - **Also this day:** the host-RAM floor now guards an AVD boot rather than a running AVD, and a second AVD is refused (`71ed631`). The 6 GiB value is unchanged.
+
+### 2026-12-05 — W11 cross-host container-log correlation
+
+A completed remote device run now queues a single read-only job on the environment's container host. The worker captures the bounded execution window, redacts matching server lines, and classifies the source findings. The coordinator attaches the uploaded artifact to the original result and keeps the line references valid through evidence-upload recovery.
+
+The synthetic checks passed 34/34, including C2 routing, and TypeScript and both guards passed with the Node loader. The sandbox denied the `tsx` CLI's IPC listener. The full loader run reported 796 passes, 31 failures, one cancellation and two skips. The failures also reproduced on local `master` or the pre-change WIP under the same sandbox. Logs are under `.state/reports/fleet/W11/log-correlation/`.

@@ -1,6 +1,7 @@
 import {containerEngine} from '../platform/container.ts';
 import fs from 'node:fs';
 import path from 'node:path';
+import {CORRELATED_LOG_NAME} from '../../../contracts/src/log-correlation.ts';
 import {run} from '../runtime.ts';
 import {redactText} from './redact.ts';
 
@@ -26,7 +27,8 @@ export function appBuildCorrelation(job: any, startedAtMs: number, endedAtMs: nu
 }
 
 /** Process runner used to read container logs; injectable so tests never spawn a container engine. */
-export type LogRunner = (command: string, args: string[], opts: {timeout?: number; signal?: AbortSignal}) => Promise<{code: number; stdout: string; stderr: string}>;
+export type LogRunner = (command: string, args: string[], opts: {timeout?: number; signal?: AbortSignal; reportTruncation?: boolean}) =>
+  Promise<{code: number; stdout: string; stderr: string; truncated?: boolean}>;
 
 /** One container whose logs could not be read; `reason` is secret-free (exit code or error class, never stderr). */
 export type LogReadFailure = {container: string; reason: string};
@@ -56,7 +58,7 @@ export async function readContainerLogs(
   source: any,
   since: string,
   visit: (container: string, text: string) => void,
-  opts: {timeoutMs: number; signal?: AbortSignal; runner?: LogRunner; until?: string},
+  opts: {timeoutMs: number; signal?: AbortSignal; runner?: LogRunner; until?: string; reportTruncation?: boolean},
 ): Promise<{engine: 'podman' | 'docker'; read: string[]; failures: LogReadFailure[]}> {
   const engine = logEngine(source);
   const runner = opts.runner ?? run;
@@ -68,9 +70,11 @@ export async function readContainerLogs(
       failures.push({container: name, reason: 'aborted'});
       continue;
     }
-    let r: {code: number; stdout: string; stderr: string};
+    let r: Awaited<ReturnType<LogRunner>>;
     try {
-      r = await runner(engine, ['logs', '--since', since, ...(opts.until ? ['--until', opts.until] : []), name], {timeout: opts.timeoutMs, signal: opts.signal});
+      r = await runner(engine, ['logs', '--since', since, ...(opts.until ? ['--until', opts.until] : []), name], {
+        timeout: opts.timeoutMs, signal: opts.signal, ...(opts.reportTruncation ? {reportTruncation: true} : {}),
+      });
     } catch (e: any) {
       failures.push({container: name, reason: `spawn failed (${String(e?.code ?? e?.name ?? 'Error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'Error'})`});
       continue;
@@ -79,6 +83,7 @@ export async function readContainerLogs(
     visit(name, r.stdout + '\n' + r.stderr);
     if (r.code === 0) read.push(name);
     else failures.push({container: name, reason: opts.signal?.aborted ? 'aborted' : `exit code ${r.code}`});
+    if (opts.reportTruncation && r.truncated) failures.push({container: name, reason: 'container output exceeded the capture limit'});
   }
   return {engine, read, failures};
 }
@@ -112,7 +117,7 @@ export async function captureCorrelatedLogs(env: any, runId: string, dir: string
       }
     }
   }, {timeoutMs: 30_000, signal: opts.signal, runner: opts.runner, until: build?.untilIso});
-  const file = path.join(dir, 'correlated-logs.txt');
+  const file = path.join(dir, CORRELATED_LOG_NAME);
   fs.writeFileSync(file, lines.slice(-(opts.maxLines ?? 500)).join('\n'));
   const matchedBy: CorrelationMatch = jobLines && buildLines ? 'job+build' : jobLines ? 'job' : buildLines ? 'build' : 'none';
   return {file, runId, lines: lines.length, status: logReadStatus(failures, lines.length), failures, jobLines, buildLines, matchedBy,
@@ -130,9 +135,9 @@ export async function captureWindowLogs(env: any, window: {sinceIso: string; unt
   const lines: string[] = [];
   const {failures} = await readContainerLogs(source, window.sinceIso, (name, text) => {
     for (const line of text.split('\n')) if (line.trim() && keep(line)) lines.push(`[${name}] ${redactText(line).slice(0, 2000)}`);
-  }, {timeoutMs: 30_000, signal: opts.signal, runner: opts.runner, until: window.untilIso});
+  }, {timeoutMs: 30_000, signal: opts.signal, runner: opts.runner, until: window.untilIso, reportTruncation: true});
   const kept = lines.slice(-(opts.maxLines ?? 500));
-  const file = path.join(dir, 'correlated-logs.txt');
-  fs.writeFileSync(file, kept.join('\n'));
+  const file = path.join(dir, CORRELATED_LOG_NAME);
+  fs.writeFileSync(file, kept.join('\n'), {mode: 0o600});
   return {file, lines: kept, total: lines.length, status: logReadStatus(failures, lines.length), failures};
 }

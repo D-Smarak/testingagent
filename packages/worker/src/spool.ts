@@ -45,7 +45,15 @@ export async function flushSpool() {
       }
       if (remaining.length) fs.writeFileSync(manifest, JSON.stringify({...data, evidence: remaining}, null, 2));
       else {
-        if (data.finalize) await api('/api/v1/worker/finalize-evidence', {jobId: data.job.id, fence: data.job.fence});
+        if (data.finalize) {
+          // Finalization can transfer an artifact to its source job. After a restart, retry only the finalization.
+          if (data.evidence.length) {
+            const checkpoint = manifest + '.next';
+            fs.writeFileSync(checkpoint, JSON.stringify({...data, evidence: []}), {mode: 0o600});
+            fs.renameSync(checkpoint, manifest);
+          }
+          await api('/api/v1/worker/finalize-evidence', {jobId: data.job.id, fence: data.job.fence});
+        }
         fs.unlinkSync(manifest);
       }
     } catch {}
