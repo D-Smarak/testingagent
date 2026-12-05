@@ -293,7 +293,12 @@ test('driver: on staging a composer type and every IME submit are skipped with a
   assert.equal(d.stagingSkippedTotal, 4);
   assert.deepEqual(d.stagingSkipped.map(x => x.kind), ['type', 'ime-submit', 'ime-submit', 'type']);
   // Allowed inputs pass the rule (and then run as before).
-  assert.equal(d.stagingInputRefusal(type('Email'), field('Email')), undefined);
+  // Sign-in data fields: only a manifest sign-in step types into them (first night: the profile form's e-mail fields were typed into).
+  assert.equal(d.stagingInputRefusal({...type('Email'), authStep: true}, field('Email')), undefined);
+  assert.equal(d.stagingInputRefusal({...type('Password'), authStep: true}, field('Password')), undefined);
+  for (const label of ['Email', 'New email address', 'E-mail', 'Password', 'Confirm password']) assert.match(d.stagingInputRefusal(type(label), field(label)) ?? '', /sign-in data field/, label);
+  assert.match(d.stagingInputRefusal(type('textField@(5,5)'), field('textField@(5,5)', 'Your email')) ?? '', /sign-in data field/, 'the hint is checked too');
+  assert.equal(d.stagingInputRefusal(type('Full name'), field('Full name')), undefined);
   assert.equal(d.stagingInputRefusal(type('Search'), field('Search', 'Search messages')), undefined);
   assert.equal(d.stagingInputRefusal({kind: 'tap', actionId: 'a1', label: 'Message', center: [5, 5]} as any, field('Message')), undefined, 'taps are governed by the deny pattern');
   // Off the staging lane the rule is off.
@@ -366,7 +371,12 @@ test('uiautomator path: typing into an unlabeled or composer EditText is refused
   const {d, calls} = stagingDriver();
   assert.match(d.stagingInputRefusal(typeInto(unlabeled), unlabeled) ?? '', /unlabeled field/);
   assert.match(d.stagingInputRefusal(typeInto(composer), composer) ?? '', /composer/);
-  for (const ok of [search, email, password]) assert.equal(d.stagingInputRefusal(typeInto(ok), ok), undefined, ok.label);
+  assert.equal(d.stagingInputRefusal(typeInto(search), search), undefined, search.label);
+  // Sign-in fields: allowed for a manifest sign-in step, refused for any other text entry (2026-12-05).
+  for (const ok of [email, password]) {
+    assert.equal(d.stagingInputRefusal({...typeInto(ok), authStep: true}, ok), undefined, ok.label);
+    assert.match(d.stagingInputRefusal(typeInto(ok), ok) ?? '', /sign-in data field/, ok.label);
+  }
   const r = await d.act(typeInto(unlabeled), unlabeled);
   assert.equal(r.performed, false);
   assert.deepEqual(calls, []);
@@ -527,7 +537,7 @@ test('sign-in verdict without a readable route: the manifest sign-in controls de
   // First night (2026-12-05): a tap on a person's row in a followers list sent a follow call, and the explorer loaded
   // other accounts' profiles 443 times in two hours. Rows of people ("@handle · ID n"), counted follower lists and the
   // creator-profile shortcut are not tapped on staging; the bare "Followers"/"Following" tabs stay allowed.
-  for (const label of ['Test Person \u2642 27 5 @test.person \u00b7 ID 65', '@someone \u00b7 ID 7', '9 Followers', '12 Following', 'Open creator profile']) assert.match(label, deny, label);
+  for (const label of ['Test Person \u2642 27 5 @test.person \u00b7 ID 65', '@someone \u00b7 ID 7', '9 Followers', '1 Follower', '12 Following', 'Open creator profile']) assert.match(label, deny, label);
   for (const label of ['Followers', 'Following', 'ID', '@mention in a caption', 'Profile', '9 Posts']) assert.doesNotMatch(label, deny, label);
   // Same night: from a profile the explorer opened a chat and typed into its "Message" field (nothing was sent), and it
   // typed into the e-mail fields of the account's own profile form. A chat with a person is not opened from the

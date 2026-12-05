@@ -100,6 +100,8 @@ export const STAGING_SEARCH_FIELD = /\bsearch\b/i;
 // Covers every field `ruleTextForField` (explore-graph.ts) fills with its phone sample (`/phone|mobile|contact/`), by construction.
 export const STAGING_PHONE_FIELD = /phone|mobile|msisdn|contact|\bcell\b/i;
 const EMAIL_FIELD = /e-?mail/i;
+/** Fields that hold an account's sign-in data. On the staging lane only the manifest's sign-in steps type into them. */
+export const STAGING_CREDENTIAL_FIELD = /e-?mail|password|passcode/i;
 
 /** The explorer's synthesized fallback label for a control with no real text (`textField@(460,2160)`): not a label. */
 export const SYNTHESIZED_CONTROL_LABEL = /^[a-zA-Z]+@\(\d+,\d+\)$/;

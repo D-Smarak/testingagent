@@ -656,7 +656,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
         if (!match) break;
         cur = (await performAction(
           {kind: 'type', actionId: match.id, label: match.label, center: match.center, text: resolved.text, isSecret: resolved.isSecret, selector: match.selector,
-            ...(picked.byIndex ? {authStep: true as const} : {})},
+            authStep: true as const},
           'bootstrap',
           `Auth bootstrap type into "${bstep.field ?? match.label}"`,
           cur,
