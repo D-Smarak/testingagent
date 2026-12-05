@@ -292,3 +292,24 @@ Under D-36 and D-38. Agreed by message with the session that runs the night: the
   - Staging after, 20:38Z: 0 failed, medians 44–59 ms.
   - **Not in the image:** everything after `ba2f9de`. That is correct for this range (no coordinator, schema or migration change). PR #106 (container logs for `staging-live`) is not merged; it needs the owner's word on the exact helper rule, the helper's install and then an image rebuild.
   - **Repeated for PR #112 at 20:42Z** (on staging only the sign-in steps type into e-mail and password fields; "1 Follower" matched). This line was written after that second move, not before it; the steps and the rollback are the same. PR #112 merged at 20:42:06Z (`1a8c23c`); runtime checkout `6cddc11` to `1a8c23c` at 20:42:11Z; `project add` exit 0 at 20:42:15Z, stored pattern read back (883 characters); worker unit restarted at 20:42:15Z. No job was open.
+
+## 2026-12-05 — W11 — campaign paused after a second follow; runtime checkout to the three fixes, `project add`
+
+Under D-36 and D-38. Agreed by message with the session that runs the night: the campaign is stopped, no job is open.
+
+- **What (written before the change):**
+  1. Check that no job is queued, leased or running; staging reading before.
+  2. The runtime checkout fast-forwards from `d3738f4` to the merge commit of PR #117 (`cdffbd9`; it also brings PRs #115, #116 and #118), with the two local edits re-applied.
+  3. `bin/testingagent project add --file targets/nepolive/project.json`, then read the stored deny pattern back from the database.
+  4. Restart the worker unit only (`systemctl --user restart testingagent-worker.service` as `ta-svc`). The stack unit is not restarted; the coordinator image stays the one built from `ba2f9de`.
+- **Why:** at 21:37:49Z the staging server answered a follow call for an account that is not a test account, the second of the night; at 21:41:21Z a bookmark of a reel. The session that runs the night stopped the campaign at 21:41:45Z. Cause from its trace: in `human` input mode a tap is not sent to the centre of the chosen control, and the touch landed on the Follow control beside a creator's name. The fixes: PR #117 (on staging a tap and the focusing tap of a `type` step go to the exact centre, a tap is skipped when a control that is never tapped there would take the touch, a double tap is refused, the app is stopped after a cancelled job too), PR #116 (the deny pattern is tested against every text of a control, in full, with identifier shapes split into words), PR #118 (the pattern names a bookmark and a repost).
+- **No rebuild needed:** worker code and one string in the project file; nothing in the coordinator, the contracts' schemas or the migrations. The Mac worker takes the same commit before the campaign goes on (the other session's step).
+- **Blast radius:** `ta-svc` only. The Contabo worker is away for a few seconds; the coordinator API stays up. Staging and `qa-clone` are not touched.
+- **Rollback:** `git checkout d3738f4` in the runtime checkout, `project add` with the file of that commit, restart the worker unit.
+- **Result:**
+  - 22:02Z: no job was queued, leased or running. Staging before (21:54Z): 6 URLs, 0 failed, medians 41–53 ms.
+  - PR #116 merged at 21:49:45Z (`42a93f2`), PR #118 at 21:58:21Z (`93aa155`), PR #117 at 22:01:36Z (`cdffbd9`). Each ran the full suite on this host before its merge (878, 879 and 883 tests; 0 failed).
+  - Fast-forward of the runtime checkout from `d3738f4` to `cdffbd9` at 22:02:25Z with the two local edits re-applied.
+  - `project add` at 22:02:30Z, exit 0. Read back from the database: the staging target's deny pattern has 919 characters and ends with the entries of PR #118, the same as the file on `master`.
+  - Worker unit restarted at 22:02:30Z; both units active; `/health` answers 200. The stack unit was not restarted.
+  - **Not recorded before, written now:** a third move of this checkout at 20:47:56Z, from `1a8c23c` to `d3738f4` (PR #114: a control labelled only with a number is not tapped on staging), with `project add` at 20:47:59Z and no restart. No job was open. The steps and the rollback were the same as in the entry above.
