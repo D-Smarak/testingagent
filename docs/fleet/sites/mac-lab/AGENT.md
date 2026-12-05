@@ -30,9 +30,9 @@ exact list, with the "before" values recorded (`docs/MACOS_OPERATIONS.md` shows 
 
 ## 4. Rules specific to this host
 
-1. **One virtual device at a time,** and an AVD boots only with ≥ 6 GiB available memory (`TESTINGAGENT_AVD_MIN_FREE_MIB`). Physical phones may run in parallel.
+1. **One virtual device at a time,** and an AVD or simulator boots only with ≥ 2 GiB available memory (D-33; was 6 GiB) (`TESTINGAGENT_AVD_MIN_FREE_MIB`). Physical phones may run in parallel.
 2. **Phones:** exact allowlisted package (`com.nepolive.nepo_live.dev`, `com.nepolive.nepo_live.stg`, `internal.testingagent.pilot`), an explicit grant per device (`bin/testingagent device grant …`), never global settings, never clear another app, never the production app. iPhones: only bundle IDs in the allowlist, which stays empty until OD-3.
-3. **Storage:** builds, caches, SDKs and the virtual device stay on the internal SSD. The 1 TB HDD holds only cold archives (old APK/IPA, rotated logs, failed-run videos). Keep ≥ 40 GB free on the SSD.
+3. **Storage:** builds, caches, SDKs and the virtual device stay on the internal SSD. The 1 TB HDD holds only cold archives (old APK/IPA, rotated logs, failed-run videos). Keep ≥ 10 GB free on the SSD (D-33; was 40 GB).
 4. **WAN:** the home connection is slow and shared. Pull Git deltas, build locally, upload small evidence; never upload builds unless a task asks for it.
 5. **Pairing** with the coordinator is done by the owner (README.md §4); you never see the pairing code.
 6. Record device serials only as their last 4 characters in git-tracked files.
@@ -92,4 +92,4 @@ authorized?), **Power** (pmset, UPS), **Tailnet** (node, DNS name, tags), **Gaps
 
 Everything in PROTOCOL.md §10, and also: a phone shows a system dialog the allowlist does not cover; a
 phone becomes unauthorized or keeps dropping its USB link (a cable replug may be needed); the SSD falls below
-40 GB free; power or network loss leaves the worker unable to rejoin by itself.
+10 GB free (D-33); power or network loss leaves the worker unable to rejoin by itself.

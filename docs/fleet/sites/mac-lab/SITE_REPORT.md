@@ -11,7 +11,7 @@
 | Model | Mac mini `Mac18,5`, Apple M6, 12 cores, arm64 |
 | macOS | 27.2.1 (build 26B131) |
 | Memory | 16 GiB unified |
-| Internal SSD | APFS container 245.1 GB; **34.9 GB not allocated (~33 GiB available)**, 85.7% used. Below the 40 GB floor in AGENT.md §4.3. |
+| Internal SSD | APFS container 245.1 GB; **34.9 GB not allocated (~33 GiB available)**, 85.7% used. Below the 40 GB floor in AGENT.md §4.3 at the time (the floor is 10 GB since D-33, 2026-12-04; 42 GB free on 2026-12-04T07:20Z). |
 | Largest consumers in this account | `~/work` 64 GB (owner's other projects, not TestingAgent), `~/.gradle` 16 GB, `~/Library/Developer` 14 GB, `~/Library/Caches` 6.5 GB, Flutter/JDK 4.2 GB, Android SDK 4.0 GB, `~/.pub-cache` 2.4 GB. iOS 27.2 Simulator runtime image: 19.1 GB (separate disk image). |
 | External 1 TB HDD | **Not attached** (`diskutil list external` shows only disk images). |
 | FileVault | Off |
