@@ -286,8 +286,9 @@ Under D-36 and D-38. Agreed by message with the session that runs the night: the
 - **Rollback:** `git checkout ba2f9de` in the runtime checkout, `project add` with the file of that commit, restart the worker unit.
 - **Result:**
   - 20:37Z: no job was queued, leased or running. Staging before: 6 URLs, 5 requests each, 0 failed, medians 36–50 ms.
-  - PR #111 was merged at 20:36:53Z (`6cddc11`). Fast-forward of the runtime checkout from `ba2f9de` to `6cddc11` at 20:37:25Z with the two local edits re-applied (PRs #103 to #111; the range also brings the host helper's two files into the checkout, which installs nothing).
+  - PR #111 was merged at 20:36:53Z (`6cddc11`). Fast-forward of the runtime checkout from `ba2f9de` to `6cddc11` at 20:37:25Z with the two local edits re-applied (PRs #103 to #105 and #107 to #111; the range also brings the host helper's two files into the checkout, which installs nothing).
   - `project add` at 20:37:40Z, exit 0. Read back from the database: the staging target's deny pattern has 882 characters and ends with the entries of PR #111, the same as the file on `master`.
   - Worker unit restarted at 20:37:49Z; the Contabo worker heartbeats again (20:38:12Z), the Mac worker heartbeats (20:37:51Z). The stack unit was not restarted; `/health` answers 200.
   - Staging after, 20:38Z: 0 failed, medians 44–59 ms.
   - **Not in the image:** everything after `ba2f9de`. That is correct for this range (no coordinator, schema or migration change). PR #106 (container logs for `staging-live`) is not merged; it needs the owner's word on the exact helper rule, the helper's install and then an image rebuild.
+  - **Repeated for PR #112 at 20:42Z** (on staging only the sign-in steps type into e-mail and password fields; "1 Follower" matched). This line was written after that second move, not before it; the steps and the rollback are the same. PR #112 merged at 20:42:06Z (`1a8c23c`); runtime checkout `6cddc11` to `1a8c23c` at 20:42:11Z; `project add` exit 0 at 20:42:15Z, stored pattern read back (883 characters); worker unit restarted at 20:42:15Z. No job was open.
