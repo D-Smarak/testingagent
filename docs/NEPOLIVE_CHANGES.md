@@ -73,15 +73,18 @@ Owner, in session: "Make new branch or worktree for nepolive code change for tes
 | | |
 |---|---|
 | Repo | `Nepolive-Flutter` |
-| Branch | `testingagent/phase-a-staging-prod-phase1`, one commit `11adc9d0` on top of `feat/party-live-api` `4d8b103f` (committed state only; the owner's uncommitted edits stay in their checkout) |
+| Branch | `testingagent/phase-a-staging-prod-phase1`, two commits, `11adc9d0` then `0e10bf05`, on top of `feat/party-live-api` `4d8b103f` (committed state only; the owner's uncommitted edits stay in their checkout) |
 | Worktree | `~/work/misc/Nepolive-Flutter-ta-staging` on `mac-lab` (`git worktree`; the owner's checkout is untouched) |
 | Pushed | no |
 
 **What changed:**
 - `android/app/build.gradle.kts`: `prod_phase1` `applicationIdSuffix` `""` → `".dev"`. The build installs as `com.nepolive.nepo_live.dev`, which is allowlisted; the production ID `com.nepolive.nepo_live` stays prohibited on every device.
 - `android/app/src/prod_phase1/google-services.json`: replaced by the `dev` flavor's file, so Firebase matches the `.dev` package.
+- `lib/firebase_options.dart` (`0e10bf05`): `AppFlavor.dev || AppFlavor.prodPhase1 => androidDev`. Without it, the app stopped at start with "NepoLive could not start" (FirebaseException), because the Dart-side Firebase options were still the production app's while the native side used the `dev` file.
 
-So `prod_phase1`'s entry point and code run under the `dev` package, and both talk to staging (lead 7: every flavor's endpoints already point there). The untracked `.env` was copied from the owner's checkout so the build has the real keys. It was copied, never read, and it is not in the commit.
+So `prod_phase1`'s entry point and code run under the `dev` package, and both talk to staging (lead 7: every flavor's endpoints already point there). The untracked `.env` was copied from the owner's checkout so the build has the real keys. It was copied, never read, and it is not in the commit. It is bundled as an asset in the APK, so the APK itself must never be published or attached to a PR or handoff.
+
+**Build:** a profile build: `flutter build apk --profile --flavor prod_phase1 -t lib/main_prod_phase1.dart --target-platform android-arm64`. APK `nepolive-prod_phase1-dev-0e10bf05.apk`, sha256 `70b6a794bc1e4cb646ce95379f5e800d7e5f361db9381cbbf14713d211619fcd`, kept on mac-lab under `.state/fleet/w10-nepolive/`. It reached the onboarding screen on `emulator-5554` on 2026-12-05. W11 uses it for staging tests.
 
 **If NepoLive adopts it:** not intended for NepoLive; it exists so TestingAgent can install the `prod_phase1` app on test devices without the production package ID.
 
