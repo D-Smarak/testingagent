@@ -92,7 +92,12 @@ const permissionStateMap = z.record(z.string(), z.enum(['allow', 'deny'])).super
 /** Declarative step for optional pre-exploration auth/onboarding bootstrap (supports {{email}}/{{password}}/{{phone}}). */
 export const mobileBootstrapStepSchema = z.discriminatedUnion('kind', [
   z.strictObject({kind: z.literal('tap'), text: z.string().min(1).max(160), optional: z.boolean().default(false), waitMs: z.number().int().min(0).max(10000).default(800)}),
-  z.strictObject({kind: z.literal('type'), field: z.string().min(1).max(160).optional(), text: z.string().min(1).max(200), waitMs: z.number().int().min(0).max(10000).default(500)}),
+  // `index` + `whenVisible` (W11): a sign-in form whose fields carry no label at all (a Flutter build read through
+  // uiautomator). When no field matches `field`, the step types into the index-th text field of the screen, and only
+  // while a control whose label is exactly `whenVisible` (e.g. the form's "Sign In" button) is on that screen.
+  z.strictObject({kind: z.literal('type'), field: z.string().min(1).max(160).optional(), text: z.string().min(1).max(200), waitMs: z.number().int().min(0).max(10000).default(500),
+    index: z.number().int().min(0).max(5).optional(), whenVisible: z.string().min(1).max(160).optional()})
+    .refine(s => s.index === undefined || Boolean(s.whenVisible), {message: 'A type step with `index` needs `whenVisible` (the control that proves this is the sign-in form)', path: ['whenVisible']}),
   z.strictObject({kind: z.literal('scroll'), direction: z.enum(['DOWN', 'UP']).default('DOWN'), waitMs: z.number().int().min(0).max(10000).default(500)}),
   z.strictObject({kind: z.literal('hideKeyboard'), waitMs: z.number().int().min(0).max(10000).default(400)}),
   z.strictObject({kind: z.literal('pressBack'), waitMs: z.number().int().min(0).max(10000).default(500)}),
