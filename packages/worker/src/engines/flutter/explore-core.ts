@@ -54,7 +54,7 @@ import {CarryOver, collectRun, coordinatorExploreMemory, type CarryOverSummary, 
 import {frontierHop, l1KeyFor, l2Candidates, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
 import {RealismScheduler, realismDeviceFor, realismOff, realismSleepFor, resolveRealismConfig, withLifecycle, type RealismLoopSummary} from './explore-realism.ts';
 import type {RealismDevice, RealismEnv} from './realism/index.ts';
-import {bootstrapTypeTarget} from './explore-bootstrap.ts';
+import {bootstrapTapTarget, bootstrapTypeTarget, signedInWithoutRoute} from './explore-bootstrap.ts';
 
 const slug = (s: string) => s.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'root';
 export {slug as exploreSlug};
@@ -626,8 +626,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
         continue;
       }
       if (bstep.kind === 'tap') {
-        const findBtn = (snap: WalkerSnapshot) => snap.actions.find(a =>
-          a.label.toLowerCase() === bstep.text.toLowerCase() || a.label.toLowerCase().includes(bstep.text.toLowerCase()));
+        const findBtn = (snap: WalkerSnapshot) => bootstrapTapTarget(snap.actions, bstep.text);
         let match = findBtn(cur);
         if (!match) {
           // Try waiting briefly or scrolling down once for below-the-fold buttons (e.g. small phones).
@@ -708,7 +707,9 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
     const postBoot = await runBootstrap(cfg.authSteps);
     bootstrapEndStep = trace.length;
     bootstrapStepsExecuted = bootstrapEndStep - bootstrapStartStep;
-    bootstrapSucceeded = !isAuthRoute(postBoot.route);
+    // W11: a build without the bridge reads every route as /unknown; then the manifest's own sign-in controls decide.
+    const byControls = postBoot.route === '/unknown' ? signedInWithoutRoute(postBoot.actions, cfg.authSteps) : undefined;
+    bootstrapSucceeded = byControls ?? !isAuthRoute(postBoot.route);
   }
   let startReached = false;
   if (o.startRoute && s.driver.navigate && !s.stopExploration && Date.now() < deadline) {
