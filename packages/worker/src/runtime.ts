@@ -45,8 +45,8 @@ export function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 }
 
 /** Run a command in its own process group, bounded by timeout/abort and by the worker's lifetime (process-supervisor). */
-export async function run(command: string, args: string[], opts: {cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal; rawEnv?: NodeJS.ProcessEnv} = {}) {
-  return new Promise<{code: number; stdout: string; stderr: string}>((resolve, reject) => {
+export async function run(command: string, args: string[], opts: {cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal; rawEnv?: NodeJS.ProcessEnv; reportTruncation?: boolean} = {}) {
+  return new Promise<{code: number; stdout: string; stderr: string; truncated?: boolean}>((resolve, reject) => {
     const child = spawn('python3', [path.join(root, 'scripts/process-supervisor.py'), command, ...args], {
       cwd: opts.cwd || root,
       env: opts.rawEnv ?? env(opts.env),
@@ -54,6 +54,7 @@ export async function run(command: string, args: string[], opts: {cwd?: string; 
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '', stderr = '', done = false;
+    let truncated = false;
     // SIGTERM lets process-supervisor run its own TERM→KILL sequence on the job's process group (≈1.5 s).
     // Only if the supervisor itself is stuck do we SIGKILL it, well after that window, so the
     // grandchild group is never orphaned by killing the supervisor first.
@@ -72,9 +73,11 @@ export async function run(command: string, args: string[], opts: {cwd?: string; 
     opts.signal?.addEventListener('abort', kill, {once: true});
     child.stdout.on('data', b => {
       if (stdout.length < 4_000_000) stdout += b.toString();
+      else truncated = true;
     });
     child.stderr.on('data', b => {
       if (stderr.length < 4_000_000) stderr += b.toString();
+      else truncated = true;
     });
     const finish = () => {
       done = true;
@@ -90,7 +93,8 @@ export async function run(command: string, args: string[], opts: {cwd?: string; 
     const settle = (code: number | null) => {
       if (!done) {
         finish();
-        resolve({code: code ?? -1, stdout: safeText(stdout), stderr: safeText(stderr)});
+        resolve({code: code ?? -1, stdout: safeText(stdout), stderr: safeText(stderr),
+          ...(opts.reportTruncation && truncated ? {truncated} : {})});
       }
     };
     child.on('close', settle);

@@ -93,7 +93,7 @@ const holdsExclusiveFixture = (input: RoutingJob['input']) =>
  * True when an engine's run sends traffic to the environment, so its correlated container logs mean something.
  * Model engines analyse evidence, and a Flutter build compiles a checkout (the origin is only baked in): neither calls it.
  */
-const NO_ENVIRONMENT_TRAFFIC: readonly string[] = ['flutter-build'];
+const NO_ENVIRONMENT_TRAFFIC: readonly string[] = ['flutter-build', 'log-correlate'];
 export function readsEnvironmentLogs(engine: string): boolean {
   return (ENGINE_POLICY as Record<string, string>)[engine] !== 'model' && !NO_ENVIRONMENT_TRAFFIC.includes(engine);
 }
@@ -106,7 +106,10 @@ export function readsEnvironmentLogs(engine: string): boolean {
 export function needsEnvironmentHost(job: RoutingJob): boolean {
   const env = job.environment;
   if (!env) return false;
-  // A device cannot move: its owner runs the job, and the worker records the container logs as `remote-host`.
+  // W11: the follow-up of a `remote-host` device job exists only to read the host's container logs.
+  if (job.engine === 'log-correlate') return env.logs?.kind === 'container';
+  // A device cannot move: its owner runs the job, and the worker records the container logs as `remote-host`; the
+  // coordinator then queues a `log-correlate` job for the host site (log-correlation.ts).
   if (job.deviceId) return false;
   const readsContainerLogs = env.logs?.kind === 'container' && readsEnvironmentLogs(job.engine);
   const restoresFixture = !!env.fixtures?.restore && holdsExclusiveFixture(job.input);
@@ -134,6 +137,7 @@ export function resolveWorkerRequirements(job: RoutingJob): WorkerRequirements {
 
 /** Resolve and check in one step; the device passed to the matcher is the job's own device row. */
 export function jobEligibleForWorker(worker: RoutableWorker, job: RoutingJob): boolean {
+  if (job.engine === 'log-correlate' && (job.deviceId || !job.environment?.hostSite || !needsEnvironmentHost(job))) return false;
   return matchesWorkerRequirements(worker, resolveWorkerRequirements(job), job.device ?? undefined);
 }
 
@@ -177,7 +181,7 @@ function describe(engine: string, r: WorkerRequirements): string {
 export function explainRouting(job: RoutingJob, workers: readonly (RoutableWorker & {engines?: readonly string[]})[]): RoutingExplanation {
   const requirements = resolveWorkerRequirements(job);
   const eligibleWorkers = workers
-    .filter(w => (w.engines ?? []).includes(job.engine) && matchesWorkerRequirements(w, requirements, job.device ?? undefined))
+    .filter(w => (w.engines ?? []).includes(job.engine) && jobEligibleForWorker(w, job))
     .map(w => w.id);
   return eligibleWorkers.length ? {requirements, eligibleWorkers} : {requirements, eligibleWorkers, waitingFor: describe(job.engine, requirements)};
 }

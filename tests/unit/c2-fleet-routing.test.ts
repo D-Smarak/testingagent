@@ -106,7 +106,7 @@ test('worker: host tools from the manifest flags, and no implicit parent workspa
     fs.writeFileSync(file, JSON.stringify({workspaceRoots: {app: '/srv/app'}}));
     assert.deepEqual(Object.keys(loadWorkerConfig(file, {}).workspaceRoots).sort(), ['app', 'default'], 'standalone keeps the default root');
     assert.deepEqual(Object.keys(loadWorkerConfig(file, {TESTINGAGENT_SITE: 'contabo'}).workspaceRoots), ['app']);
-    fs.writeFileSync(file, JSON.stringify({site: 'mac-lab'}));
+    fs.writeFileSync(file, JSON.stringify({site: 'mac-lab', androidSdk: path.join(dir, 'absent-sdk')}));
     assert.deepEqual(loadWorkerConfig(file, {}).workspaceRoots, {});
     const cfg = loadWorkerConfig(file, {});
     assert.deepEqual(workerTools({...cfg, flutterSdks: {}}, () => undefined), ['modelGateway']);

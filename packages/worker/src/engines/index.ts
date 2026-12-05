@@ -33,6 +33,7 @@ import {apkImport} from './flutter/apk-import.ts';
 import {sessionEngine} from '../sessions/manager.ts';
 import {reproGate} from './repro-gate.ts';
 import {mobileScenario} from './scenario/index.ts';
+import {logCorrelate} from './logs/correlate.ts';
 
 import {admitJob, registerEngines, type EngineFn} from './registry.ts';
 
@@ -78,6 +79,7 @@ export const ENGINES = registerEngines([
   [m('repro-gate-mobile', 'device', ['flutter', 'project'], 'M9 Clean-Room Reproducer Gate for Flutter candidates (cleared app data, 0-model replay)', {timeoutMinutes: 45, memoryMiB: 512}, {device: true}), reproGate as EngineFn],
   [m('mobile-scenario', 'device', ['flutter'], 'W10 X5 multi-device scenario: N leased devices (sorted, all or nothing), barriers, cross-device checks; synthetic lanes only', {timeoutMinutes: 32, memoryMiB: 768}, {device: true}), mobileScenario as EngineFn],
   [m('prompt-tune', 'model', ['project'], 'Offline Harness² prompt probes: golden floor, decision-point corpus replay, guidance proposals', {timeoutMinutes: 30, memoryMiB: 256}, {modelGateway: true}), promptTune as EngineFn],
+  [m('log-correlate', 'observe', ['api', 'flutter', 'project'], 'W11: read the host\'s container logs for a device job that ran on another site and label its findings frontend/backend', {timeoutMinutes: 5, memoryMiB: 256}), logCorrelate as EngineFn],
   [m('apk-audit', 'observe', ['flutter'], 'Deterministic manifest, signing and bundled-content audit of a local APK', {timeoutMinutes: 20, memoryMiB: 2048}), apkAudit as EngineFn],
   [m('apk-import', 'observe', ['flutter'], 'Verify an uploaded dev/staging APK (package allowlist, synthetic environment, identity) so mobile jobs can use it', {timeoutMinutes: 20, memoryMiB: 1024}, {androidSdk: true}), apkImport as EngineFn],
 ]);

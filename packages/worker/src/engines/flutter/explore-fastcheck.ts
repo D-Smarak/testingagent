@@ -73,6 +73,8 @@ export type WalkerReal = {
   observe: () => Promise<WalkerSnapshot>;
   execute: (action: ExploreStepAction, reason: string) => Promise<{changed: boolean; defects: string[]; stop?: boolean; after?: WalkerSnapshot}>;
   graph: ScreenGraph;
+  /** Keep command generation intact while biasing live control slots toward exploration memory. */
+  preferControls?: (snapshot: WalkerSnapshot, controls: ExploreAction[]) => ExploreAction[];
   shouldStop: () => boolean;
 };
 
@@ -129,7 +131,7 @@ class TapSlotCommand implements fc.AsyncCommand<WalkerModel, WalkerReal> {
     if (!tappable.length) return;
     const node = r.graph.states.get(m.lastSnapshot.stateId);
     const untried = this.preferUntried ? tappable.filter(a => !node?.triedActionKeys.has(a.controlKey)) : [];
-    const pool = untried.length ? untried : tappable;
+    const pool = r.preferControls?.(m.lastSnapshot, tappable) ?? (untried.length ? untried : tappable);
     const chosen = pool[Math.abs(this.slot) % pool.length];
     m.steps++;
     m.commandLog.push(`tap(${chosen.label})`);
@@ -153,7 +155,8 @@ class TypeEdgeCommand implements fc.AsyncCommand<WalkerModel, WalkerReal> {
     if (r.shouldStop() || m.steps >= m.maxSteps) return;
     const fields = m.lastSnapshot.actions.filter(a => a.kind === 'textField');
     if (!fields.length) return;
-    const chosen = fields[Math.abs(this.slot) % fields.length];
+    const pool = r.preferControls?.(m.lastSnapshot, fields) ?? fields;
+    const chosen = pool[Math.abs(this.slot) % pool.length];
     m.steps++;
     m.commandLog.push(`type(${chosen.label}, ${this.input.category})`);
     const res = await r.execute(
@@ -177,7 +180,8 @@ class DoubleTapSlotCommand implements fc.AsyncCommand<WalkerModel, WalkerReal> {
     if (r.shouldStop() || m.steps >= m.maxSteps) return;
     const buttons = m.lastSnapshot.actions.filter(a => a.kind === 'button' || a.kind === 'tap');
     if (!buttons.length) return;
-    const chosen = buttons[Math.abs(this.slot) % buttons.length];
+    const pool = r.preferControls?.(m.lastSnapshot, buttons) ?? buttons;
+    const chosen = pool[Math.abs(this.slot) % pool.length];
     m.steps++;
     m.commandLog.push(`doubleTap(${chosen.label})`);
     const res = await r.execute(
