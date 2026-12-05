@@ -5,8 +5,13 @@ import path from 'node:path';
 import {
   FIXTURE_PACKAGE, STAGING_BUILD_MODE, STAGING_DEVICE_LANE_ENGINES, STAGING_FLUTTER_ENGINES, STAGING_TRANSPORT, checkBuildIdentity, checkStagingBuildIdentity,
   fixtureIdentityTransport, isStagingIdentity, parseProject, stagingClearStateRefusal, stagingHttpsOrigin, stagingIdentityFields, stagingLaneDecision,
+  STAGING_COMPOSER_FIELD, stagingTextEntryRefusal, WORKER_TOOLS, engineToolRequirements, matchesWorkerRequirements, resolveWorkerRequirements, routableWorker,
 } from '../../packages/contracts/src/index.ts';
-import {root} from '../../packages/worker/src/config.ts';
+import os from 'node:os';
+import {loadWorkerConfig, root} from '../../packages/worker/src/config.ts';
+import {workerTools} from '../../packages/worker/src/capabilities.ts';
+import {findAapt} from '../../packages/worker/src/engines/install.ts';
+import {ENGINES} from '../../packages/worker/src/engines/index.ts';
 import {apkImport, importIdentity} from '../../packages/worker/src/engines/flutter/apk-import.ts';
 import {mobileExploreRun, stagingExploreRefusal} from '../../packages/worker/src/engines/flutter/explore-android-setup.ts';
 import {AndroidExploreDriver, MISSING_BRIDGE_LATCH} from '../../packages/worker/src/engines/flutter/explore-driver-android.ts';
@@ -97,7 +102,7 @@ test('build identity: a synthetic identity is refused on staging, a staging iden
   const fixture = {sha256: SHA, packageName: FIXTURE_PACKAGE, origin: 'http://127.0.0.1:18490', syntheticEnvironmentVerified: true, ...fixtureIdentityTransport()};
   assert.equal(checkBuildIdentity(fixture, {buildSha256: SHA, packageName: FIXTURE_PACKAGE, origin: 'http://127.0.0.1:18490', fixtureLane: true, environmentKind: 'staging'}).ok, false);
 
-  const staged = {sha256: SHA, packageName: DEV, origin: 'https://localhost:8443', ...stagingIdentityFields('https://localhost:8443')};
+  const staged = {sha256: SHA, packageName: DEV, ...stagingIdentityFields('https://localhost:8443')};
   for (const environmentKind of ['local', 'qa', undefined]) {
     const r = checkBuildIdentity({...staged, pinnedSha256: cert, syntheticEnvironmentVerified: true},
       {buildSha256: SHA, packageName: DEV, origin: 'https://localhost:8443', fixtureLane: false, environmentKind, liveCertificateSha256: cert});
@@ -128,9 +133,12 @@ test('mobile-explore on staging: engine-side refusals (clearState, fault pass, a
   const ok = {clearState: false, faultProfile: 'none' as const};
   assert.equal(stagingExploreRefusal(job(), ok, target, STG, 'user1'), undefined);
   for (const role of ['user2', 'host1', 'host2', 'seller1', 'seller2']) assert.equal(stagingExploreRefusal(job(), ok, target, STG, role), undefined, role);
+  assert.equal(stagingExploreRefusal(job(), {...ok, strategy: 'rule'}, target, STG, 'user1'), undefined, 'rule is the staging strategy');
   const cases: [string, any, any, string, string, RegExp][] = [
     ['clearState true', job(), {...ok, clearState: true}, STG, 'user1', /clearState:false/],
     ['fault pass', job(), {...ok, faultProfile: 'http-500'}, STG, 'user1', /fault-injection/],
+    ['ai strategy', job(), {...ok, strategy: 'ai'}, STG, 'user1', /Strategy ai does not run on the staging lane/],
+    ['fast-check strategy', job(), {...ok, strategy: 'fast-check'}, STG, 'user1', /Strategy fast-check does not run on the staging lane/],
     ['undeclared role', job(), ok, STG, 'userA', /not a test account/],
     ['non-test account ref', job({environment: {...stagingEnv(), config: {origin: ORIGIN, accounts: {user1: 'bao:testingagent/targets/nepolive/staging/real-user'}}}}), ok, STG, 'user1', /not a test account/],
     ['wrong package', job(), ok, DEV, 'user1', /not a flavor/],
@@ -223,12 +231,100 @@ test('manifest: nepolive-android-stg explores staging-live with w10, human mode,
   assert.deepEqual(stg.explorer.oracles, []);
   assert.deepEqual(stg.explorer.missions, []);
   assert.equal(stg.explorer.learning, false);
-  for (const label of ['Send', 'Send gift', 'Buy now', 'Recharge', 'Comment', 'Report', 'Go live', 'Withdraw']) assert.match(label, new RegExp(stg.explorer.denyActionPattern, 'i'), label);
+  // Compiled exactly as the explorer does (`new RegExp(cfg.denyActionPattern, 'i')`) and tested against the label the
+  // extractors use (bridge: label || hint || identifier; uiautomator: the first of text, content-desc, hint).
+  const deny = new RegExp(stg.explorer.denyActionPattern, 'i');
+  const denied = ['Follow', 'Unfollow', 'Like', 'Post', 'Publish', 'Upload', 'Go live', 'Go  Live', 'Start live', 'Start Live now', 'Exchange', 'Transfer',
+    'Withdraw', 'Share', 'Call', 'Accept', 'Decline', 'Delete', 'Remove', 'Submit', 'Send', 'Send gift', 'Buy now', 'Recharge', 'Top up', 'Place order',
+    'Checkout', 'Comment', 'Reply', 'Report', 'Block', 'Gift', 'Invite', 'Pay', 'Payment', 'Purchase', 'FOLLOW', 'Like this reel', 'Post comment'];
+  for (const label of denied) assert.match(label, deny, label);
+  const allowed = ['Following', 'Followers', 'Likes', 'Liked', 'Posts', 'Comments', 'Replies', 'Gifts', 'Home', 'Reels', 'Shop', 'Live', 'Explore',
+    'Messages', 'Profile', 'Settings', 'Notifications', 'Search', 'Wallet', 'Orders', 'Uploads', 'Reports', 'Sign In', 'Email Login', 'Skip', 'Skip intro'];
+  for (const label of allowed) assert.doesNotMatch(label, deny, label);
   for (const step of stg.explorer.authSteps.filter((s: any) => s.kind === 'tap')) assert.doesNotMatch(step.text, new RegExp(stg.explorer.denyActionPattern, 'i'), step.text);
   const env = (parsed.value.environments as any[]).find(e => e.name === 'staging-live');
-  assert.equal(env.safety.maxRequestsPerMinute, 120);
+  assert.equal(env.safety.maxRequestsPerMinute, 60, 'unchanged: the explorer does not read it');
   assert.equal(env.safety.allowClearState, false);
   assert.equal(env.safety.allowMutatingHttp, false);
   assert.ok(env.accounts[stg.explorer.authRole], 'the sign-in role is declared by the environment');
   assert.deepEqual(Object.values(stg.flavors).map((f: any) => f.packageName), [STG]);
+});
+
+test('staging text entry: composer fields are refused, sign-in and search fields stay allowed', () => {
+  const refused = ['Say something...', 'Write a comment', 'Add a comment', 'Add a caption', 'Type something', 'Share a thought', 'Message',
+    'Type a message', 'Comment', 'Reply', 'Caption', 'Write a review', 'Description', 'Title', 'Bio', 'Your bio'];
+  for (const hint of refused) assert.match(stagingTextEntryRefusal([hint]) ?? '', /skipped on the staging lane/, hint);
+  assert.match(stagingTextEntryRefusal([undefined, '', null]) ?? '', /unlabeled field/, 'an unlabeled field fails closed');
+  assert.match(stagingTextEntryRefusal(['textField@(10,20)', 'Say something']) ?? '', /composer/, 'any of label, hint, description');
+  for (const hint of ['Email', 'Password', 'Email address', 'Search', 'Search messages', 'Search users', 'Phone number', 'OTP code', 'Biometric login'])
+    assert.equal(stagingTextEntryRefusal([hint]), undefined, hint);
+  assert.equal(STAGING_COMPOSER_FIELD.flags.includes('i'), true);
+  // The local manifest's sign-in fields (copied to the staging target) are allowed.
+  const stg = project.targets.find((t: any) => t.id === 'nepolive-android-stg');
+  for (const step of stg.explorer.authSteps.filter((s: any) => s.kind === 'type')) assert.equal(stagingTextEntryRefusal([step.field]), undefined, step.field);
+});
+
+test('driver: on staging a composer type and every IME submit are skipped with a reason and send nothing to the device', async () => {
+  const s = fakeBroker();
+  const d = new AndroidExploreDriver(s.broker, {...driverOpts, stagingInputRules: true});
+  const field = (label: string, hint = ''): any => ({id: 'a1', controlKey: 'k', kind: 'textField', label, hint, identifier: '', enabled: true, box: {left: 0, top: 0, right: 10, bottom: 10}, center: [5, 5], obscured: false});
+  const type = (label: string): any => ({kind: 'type', actionId: 'a1', label, center: [5, 5], text: 'hello'});
+  const r1 = await d.act(type('Say something...'), field('Say something...'));
+  assert.equal(r1.performed, false);
+  assert.match(r1.reason ?? '', /composer/);
+  const r2 = await d.act({kind: 'ime-submit', key: 'ENTER'}, undefined);
+  assert.equal(r2.performed, false);
+  assert.match(r2.reason ?? '', /IME submit/);
+  assert.equal((await d.act({kind: 'ime-submit', key: 'SEARCH'}, undefined)).performed, false);
+  const r3 = await d.act(type('textField@(5,5)'), field('textField@(5,5)', 'Write a comment'));
+  assert.equal(r3.performed, false, 'the hint is checked too');
+  assert.deepEqual(s.calls, [], 'nothing reached the device');
+  assert.equal(d.stagingSkippedTotal, 4);
+  assert.deepEqual(d.stagingSkipped.map(x => x.kind), ['type', 'ime-submit', 'ime-submit', 'type']);
+  // Allowed inputs pass the rule (and then run as before).
+  assert.equal(d.stagingInputRefusal(type('Email'), field('Email')), undefined);
+  assert.equal(d.stagingInputRefusal(type('Search'), field('Search', 'Search messages')), undefined);
+  assert.equal(d.stagingInputRefusal({kind: 'tap', actionId: 'a1', label: 'Message', center: [5, 5]} as any, field('Message')), undefined, 'taps are governed by the deny pattern');
+  // Off the staging lane the rule is off.
+  const local = new AndroidExploreDriver(fakeBroker().broker, driverOpts);
+  assert.equal(local.stagingInputRefusal({kind: 'ime-submit', key: 'ENTER'}, undefined), undefined);
+  assert.equal(local.stagingInputRefusal(type('Say something'), field('Say something')), undefined);
+});
+
+test('routing: apk-import needs the androidSdk tool on fleet workers; nothing else does; standalone workers unchanged', () => {
+  assert.ok((WORKER_TOOLS as readonly string[]).includes('androidSdk'));
+  assert.deepEqual(engineToolRequirements('apk-import'), ['androidSdk']);
+  for (const [name, e] of ENGINES) {
+    const declared = WORKER_TOOLS.filter(t => (e.manifest.requires as Record<string, boolean>)[t]);
+    assert.equal(declared.includes('androidSdk'), name === 'apk-import', name);
+  }
+  const req = resolveWorkerRequirements({engine: 'apk-import', environment: {kind: 'staging', config: {origin: ORIGIN}}} as any);
+  assert.deepEqual(req.tools, ['androidSdk']);
+  const siteNoTool = routableWorker('contabo-1', {engines: ['apk-import', 'web'], platform: 'linux', site: 'contabo', tools: ['containerEngine', 'modelGateway']});
+  const siteWithTool = routableWorker('mac-1', {engines: ['apk-import', 'mobile-explore'], platform: 'darwin', site: 'mac-lab', tools: ['modelGateway', 'androidSdk']});
+  const standalone = routableWorker('solo', {engines: ['apk-import'], platform: 'linux', tools: ['modelGateway']});
+  assert.equal(matchesWorkerRequirements(siteNoTool, req), false, 'a site worker without the tool never leases apk-import');
+  assert.equal(matchesWorkerRequirements(siteWithTool, req), true);
+  assert.equal(matchesWorkerRequirements(standalone, req), true, 'a worker without a site is not routed by tools');
+});
+
+test('worker: androidSdk is reported only when the configured SDK (or PATH) has aapt/aapt2', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-w11-sdk-'));
+  try {
+    const file = path.join(dir, 'worker-config.json');
+    fs.writeFileSync(file, JSON.stringify({site: 'mac-lab'}));
+    const sdk = path.join(dir, 'sdk');
+    const cfg = {...loadWorkerConfig(file, {}), flutterSdks: {}, androidSdk: sdk};
+    const none = () => undefined;
+    assert.deepEqual(workerTools(cfg, none), ['modelGateway'], 'no SDK directory');
+    fs.mkdirSync(path.join(sdk, 'build-tools', '35.0.0'), {recursive: true});
+    assert.deepEqual(workerTools(cfg, none), ['modelGateway'], 'build-tools without aapt');
+    fs.writeFileSync(path.join(sdk, 'build-tools', '35.0.0', 'aapt2'), '');
+    assert.equal(findAapt(sdk, none), path.join(sdk, 'build-tools', '35.0.0', 'aapt2'));
+    assert.deepEqual(workerTools(cfg, none), ['modelGateway', 'androidSdk']);
+    const onPath = (name: string) => (name === 'aapt2' ? path.join(dir, 'bin', 'aapt2') : undefined);
+    assert.deepEqual(workerTools({...cfg, androidSdk: path.join(dir, 'missing')}, onPath), ['modelGateway', 'androidSdk'], 'aapt2 on PATH');
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
 });

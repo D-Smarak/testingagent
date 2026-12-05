@@ -22,7 +22,8 @@ export const engineManifestSchema = z
       flutterSdk: z.boolean().default(false),
       containerEngine: z.boolean().default(false),
       modelGateway: z.boolean().default(false),
-    }).strict().default({device: false, flutterSdk: false, containerEngine: false, modelGateway: false}),
+      androidSdk: z.boolean().default(false),
+    }).strict().default({device: false, flutterSdk: false, containerEngine: false, modelGateway: false, androidSdk: false}),
     defaults: z.object({timeoutMinutes: z.number().int().min(1).max(120), memoryMiB: z.number().int().min(64).max(8192)}).strict(),
     summary: z.string().min(10).max(200),
   })

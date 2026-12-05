@@ -8,17 +8,25 @@ import {jobPackage} from '../android/policy.ts';
 import {findTool} from '../platform/tools.ts';
 import type {EngineContext} from './types.ts';
 
-/** Verify an APK's manifest package against the job's allowlisted, granted package, then install it. */
-export async function apkBadging(file: string, signal?: AbortSignal) {
-  const dir = path.join(sdk, 'build-tools');
+/**
+ * The Android build-tools binary that reads an APK's manifest (`aapt`/`aapt2 dump badging`): the newest under the
+ * configured SDK's `build-tools`, else `aapt2` on PATH. Also decides whether a worker reports the `androidSdk` tool.
+ */
+export function findAapt(sdkDir: string, find: (name: string) => string | undefined = findTool): string | undefined {
+  const dir = path.join(sdkDir, 'build-tools');
   const versions = fs.existsSync(dir) ? fs.readdirSync(dir).filter(v => /^\d+\.\d+\.\d+(?:-.*)?$/.test(v)) : [];
   versions.sort((a, b) => {
     const [va, pa] = a.split('-', 2), [vb, pb] = b.split('-', 2);
     return vb.localeCompare(va, 'en', {numeric: true}) ||
       (pa && pb ? pb.localeCompare(pa, 'en', {numeric: true}) : Number(!!pa) - Number(!!pb));
   });
-  const aapt = versions.flatMap(v => ['aapt', 'aapt2'].map(tool => path.join(dir, v, tool))).find(file => fs.existsSync(file))
-    ?? findTool('aapt2');
+  return versions.flatMap(v => ['aapt', 'aapt2'].map(tool => path.join(dir, v, tool))).find(file => fs.existsSync(file))
+    ?? find('aapt2');
+}
+
+/** Verify an APK's manifest package against the job's allowlisted, granted package, then install it. */
+export async function apkBadging(file: string, signal?: AbortSignal) {
+  const aapt = findAapt(sdk);
   if (!aapt) throw Error('Android build-tools (aapt or aapt2) missing');
   const info = await run(aapt, ['dump', 'badging', file], {timeout: 15000, signal});
   if (info.code !== 0) throw Error('Could not read APK manifest');

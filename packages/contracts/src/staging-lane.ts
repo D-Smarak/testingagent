@@ -81,3 +81,25 @@ export function stagingClearStateRefusal(environmentKind: unknown, clearState: u
   if (environmentKind === 'staging' && clearState !== false) return 'A staging device job must set clearState:false (app data is never cleared on staging)';
   return undefined;
 }
+
+/**
+ * Staging text-entry rule: the explorer never types into a field that could post text to another person, because many
+ * composers send with an icon-only button that the label rules cannot see. Matched (case-insensitive) against the
+ * field's label, hint and content-description/identifier; the phrases come from the app's own hint texts. Search
+ * fields stay allowed (`STAGING_SEARCH_FIELD`); the sign-in fields (e-mail, password) match nothing here.
+ */
+export const STAGING_COMPOSER_FIELD = /say something|write a|add a comment|add a caption|type something|share a thought|message|comment|reply|caption|review|description|title|\bbio\b/i;
+export const STAGING_SEARCH_FIELD = /\bsearch\b/i;
+
+/** Why text entry into this field is refused on the staging lane, or undefined when it is allowed. */
+export function stagingTextEntryRefusal(fieldTexts: readonly (string | undefined | null)[]): string | undefined {
+  const texts = fieldTexts.filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
+  // Fail closed: a field with no label, hint or description could be a composer.
+  if (!texts.length) return 'Text entry into an unlabeled field is skipped on the staging lane';
+  if (texts.some(t => STAGING_SEARCH_FIELD.test(t))) return undefined;
+  const hit = texts.find(t => STAGING_COMPOSER_FIELD.test(t));
+  return hit ? `Text entry into a composer field ("${hit.slice(0, 60)}") is skipped on the staging lane` : undefined;
+}
+
+/** Only the deterministic rule walker runs on staging for now (the `ai` and `fast-check` arms type free text). */
+export const STAGING_EXPLORE_STRATEGIES: readonly string[] = ['rule'];

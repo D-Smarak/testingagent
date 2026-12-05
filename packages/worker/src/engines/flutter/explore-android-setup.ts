@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
 import {frontierExploreOptions} from '../../../../contracts/src/campaigns.ts';
-import {checkBuildIdentity, fixtureHttpLaneDecision, isTestAccountRef, mobileExploreInputSchema, stagingClearStateRefusal, stagingLaneDecision, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
+import {checkBuildIdentity, fixtureHttpLaneDecision, isTestAccountRef, mobileExploreInputSchema, STAGING_EXPLORE_STRATEGIES, stagingClearStateRefusal, stagingLaneDecision, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {resolveDeviceProfile, type ResolvedDeviceProfile} from '../../android/device-profile.ts';
 import {jobPackage} from '../../android/policy.ts';
@@ -121,15 +121,18 @@ async function resolveVerifiedApk(job: any, target: ReturnType<typeof flutterTar
 /**
  * W11 (D-36): the staging device lane's engine-side refusals for `mobile-explore`, in addition to `decide()`: the lane
  * itself (kind, engine, public HTTPS origin, allowlisted flavor package), clearState exactly false, no Toxiproxy fault
- * pass (that is a loopback-only tool) and a test-account ref for the sign-in role. Undefined = allowed.
+ * pass (that is a loopback-only tool), the `rule` strategy only (the `ai` and `fast-check` arms type free text) and a
+ * test-account ref for the sign-in role. Undefined = allowed.
  */
-export function stagingExploreRefusal(job: any, input: Pick<MobileExploreInput, 'clearState' | 'faultProfile'>, target: {flavors: Record<string, {packageName: string} | undefined>}, pkg: string, authRole: string): string | undefined {
+export function stagingExploreRefusal(job: any, input: Pick<MobileExploreInput, 'clearState' | 'faultProfile'> & {strategy?: string}, target: {flavors: Record<string, {packageName: string} | undefined>}, pkg: string, authRole: string): string | undefined {
   const lane = stagingLaneDecision({environmentKind: job.environment?.kind, engine: job.engine ?? 'mobile-explore', origin: job.environment?.config?.origin,
     flavorPackages: Object.values(target.flavors).map(f => f!.packageName), packageName: pkg});
   if (!lane.allowed) return lane.reason;
   const clear = stagingClearStateRefusal(job.environment?.kind, input.clearState);
   if (clear) return clear;
   if (input.faultProfile && input.faultProfile !== 'none') return 'The fault-injection UX pass does not run on the staging lane (faultProfile must be none)';
+  if (!STAGING_EXPLORE_STRATEGIES.includes(input.strategy ?? 'rule'))
+    return `Strategy ${input.strategy} does not run on the staging lane yet (only ${STAGING_EXPLORE_STRATEGIES.join(', ')}: no free text, no model-chosen input)`;
   if (!isTestAccountRef(job.environment?.config?.accounts?.[authRole])) return `Role ${authRole} is not a test account of this staging environment`;
   return undefined;
 }
@@ -190,7 +193,7 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
   // X0.3: every device command goes through the Android ExploreDriver (DeviceBroker + FlutterBridge).
   const driver = new AndroidExploreDriver(broker, {pkg, observeMode: input.observeMode, isEmulator, denyRegex, deepLinks: target.deepLinks, signal,
     // Staging: the driver itself refuses `pm clear`, and a build without the TestingAgent bridge stops being probed.
-    ...(staging ? {allowClearState: false, latchMissingBridge: true} : {})});
+    ...(staging ? {allowClearState: false, latchMissingBridge: true, stagingInputRules: true} : {})});
   // X0.1: `m9-baseline` (default) keeps the frozen behaviour; `w10` enables the registered plug-ins.
   const profile = resolveExplorerProfile(input, cfg);
   await driver.ready();
@@ -337,6 +340,7 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
       // W11: which lane ran, and whether the build carried the TestingAgent bridge (a plain build runs on uiautomator).
       (report.details as Record<string, unknown>).stagingLane = {environmentKind: 'staging', origin: verified.url.origin, clearState: false, adbReverse: false,
         bridge: driver.bridgeMissing ? 'absent' : driver.stats.bridgeSnapshots > 0 ? 'present' : 'unused',
+        skippedInputs: driver.stagingSkippedTotal, skippedInputSamples: driver.stagingSkipped.slice(0, 20),
         ...(driver.bridgeMissing ? {note: 'This build has no TestingAgent bridge: observation used the uiautomator fallback (routes read as /unknown unless the app logs them; route sweep, in-app navigation and bridge display overrides were skipped).'} : {})};
     }
     if (loop.frontier && report.details) {

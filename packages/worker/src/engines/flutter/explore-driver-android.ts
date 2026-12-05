@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {ADB_TEXT, PERMISSION_GROUPS} from '../../../../contracts/src/index.ts';
+import {ADB_TEXT, PERMISSION_GROUPS, stagingTextEntryRefusal} from '../../../../contracts/src/index.ts';
 import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import type {DeviceBroker} from '../../android/broker.ts';
 import {bounds, keyboardState, parseStatusBarPx, safeShotCropFilter, type Bounds} from '../../android/diagnostics.ts';
@@ -102,6 +102,11 @@ export type AndroidDriverOptions = {
    * and stay on the uiautomator fallback for the rest of the run. Default off (local builds keep retrying).
    */
   latchMissingBridge?: boolean;
+  /**
+   * W11 staging lane (review of PR #85): never send an IME submit (ENTER/SEARCH), and never type into a field whose
+   * label, hint or description reads like a composer (`stagingTextEntryRefusal`). Both are skipped with a reason.
+   */
+  stagingInputRules?: boolean;
 };
 
 /** Bridge attempts in a row that must find no bridge before a latching driver stops probing. */
@@ -131,6 +136,9 @@ export class AndroidExploreDriver implements ExploreDriver {
   /** Latched (staging lane): this build has no TestingAgent bridge; observation stays on uiautomator. */
   bridgeMissing = false;
   private missingBridgeStreak = 0;
+  /** Actions the staging input rules skipped (kind and reason, bounded), for the run's details. */
+  readonly stagingSkipped: {kind: string; reason: string}[] = [];
+  stagingSkippedTotal = 0;
 
   constructor(readonly broker: DeviceBroker, private readonly opts: AndroidDriverOptions) {
     this.deviceId = broker.serial;
@@ -389,8 +397,22 @@ export class AndroidExploreDriver implements ExploreDriver {
     return this.observedBridge ? this.observedBridge.uiHealth() : undefined;
   }
 
+  /** The staging input rules' verdict for an action: a skip reason, or undefined when the action may run. */
+  stagingInputRefusal(action: ExploreStepAction, target: ExploreAction | undefined): string | undefined {
+    if (!this.opts.stagingInputRules) return undefined;
+    if (action.kind === 'ime-submit') return 'IME submit (ENTER/SEARCH) is skipped on the staging lane';
+    if (action.kind === 'type') return stagingTextEntryRefusal([target?.label, target?.hint, target?.identifier, action.label]);
+    return undefined;
+  }
+
   async act(action: ExploreStepAction, target: ExploreAction | undefined, signal: AbortSignal | undefined = this.signal, ctx?: DriverActContext): Promise<DriverActResult> {
     const startedAtMs = Date.now();
+    const skip = this.stagingInputRefusal(action, target);
+    if (skip) {
+      this.stagingSkippedTotal++;
+      if (this.stagingSkipped.length < 50) this.stagingSkipped.push({kind: action.kind, reason: skip});
+      return {performed: false, reason: skip, elapsedMs: Date.now() - startedAtMs};
+    }
     const beforeRoute = ctx?.route ?? '/unknown';
     const screen = this.screen;
     const defects: DriverDefect[] = [];
