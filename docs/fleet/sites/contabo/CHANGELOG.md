@@ -233,3 +233,22 @@ Under D-36 and D-39. Agreed by message with the other two `contabo` sessions: th
   - Staging after, 15:48Z: 6 URLs, 5 requests each, 0 non-2xx, medians 42–62 ms; the staging containers' uptimes are unchanged.
   - `log-correlate` does nothing on `staging-live` as registered: that environment declares no container logs and no host site, so no such job is queued. Turning it on needs a way for `ta-svc` to read the staging container logs on this host; that is the owner's decision and was not granted.
   - **Not in the image:** `606394f` (PR #98, merged after the restart began: worker-side explorer changes and a small change in the exploration-memory contract). The Mac worker runs it. The session that runs the night read the diff: the coordinator on `f688e8a` still merges and stores the memory. It goes into the image at the next gap of the night run.
+
+## 2026-12-05 — W11 — second image rebuild: sign-in steps for the staging build, `project add`
+
+Under D-36 and D-38. Agreed by message with the session that runs the night: no job is open, the campaign has not started.
+
+- **What (written before the change):**
+  1. Check that no job is queued, leased or running; staging reading before; `bin/testingagent backup --restore-check`.
+  2. The runtime checkout fast-forwards from `f688e8a` to the merge commit of PR #100 (it also brings PR #98). Changed before the restart: the target became `ba2f9de`, the merge commit of PR #101, which fixes three more sign-in defects the second proof job showed.
+  3. `scripts/linux-service.sh restart` as `ta-svc` (image rebuild; the coordinator is recreated twice, about three minutes in all).
+  4. `bin/testingagent project add --file targets/nepolive/project.json`.
+- **Why:** the first two proof jobs on `staging-live` could not sign in: the build's sign-in form exposes two text fields without any label. PR #100 lets a manifest sign-in step choose its field by position while the form's "Sign In" control is on screen. The coordinator validates the project file with a strict schema, so the image built from `f688e8a` would reject the two new step fields; it has to be rebuilt before `project add`.
+- **Blast radius:** `ta-svc` only; the API is away twice for under 30 s. Staging and `qa-clone` are not touched.
+- **Rollback:** `git checkout f688e8a` in the runtime checkout, `scripts/linux-service.sh restart`, and `project add` with the file of that commit. No migration in the range.
+- **Result:**
+  - 16:08Z: no job was queued, leased or running. Staging before: 6 URLs, 5 requests each, 0 non-2xx, medians 36–42 ms. Backup 16:09Z: snapshot, integrity and restore `true`; off-site `false`, as before.
+  - Fast-forward from `f688e8a` to `ba2f9de` (PRs #98, #100, #101) with the two local edits re-applied. Restart at 16:09:28Z. The coordinator was recreated twice again; the image was built at 16:11:19Z and `/health` answers with the new code since 16:11:36Z.
+  - `project add` at 16:11:54Z. Read back from the database: the staging target's sign-in steps carry `index` and `whenVisible`, and its deny pattern has the new signed-out entry points.
+  - Both workers heartbeat (16:11:52Z and 16:12:01Z); two `ta-*` emulators are connected. Staging after, 16:12Z: medians 41–59 ms, 0 non-2xx; the staging containers' uptimes are unchanged.
+  - The second proof job (15:49Z–16:00Z, before this change) could not sign in. The staging web server's log for that window shows no sign-in, guest or registration call at all, so the explorer's taps on the signed-out screens created nothing on staging.
