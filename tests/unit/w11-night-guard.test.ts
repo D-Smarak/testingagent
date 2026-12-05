@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {decide, evaluate, median, parseBaseline, probeUrl} from '../../scripts/w11/night-guard.ts';
+
+const baseline = parseBaseline(JSON.parse(fs.readFileSync('infra/fleet/contabo/staging-baseline.json', 'utf8')));
+const samples = (ms: number, code = 200, n = 5) => Object.fromEntries(baseline.urls.map(u => [u.url, Array.from({length: n}, () => ({ms, code}))]));
+
+test('baseline file: six URLs at 50 ms, factor 3', () => {
+  assert.equal(baseline.urls.length, 6);
+  assert.equal(baseline.factor, 3);
+  assert.ok(baseline.urls.every(u => u.baselineMs === 50));
+});
+
+test('median and the 3x rule', () => {
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([1, 2, 3, 4]), 2.5);
+  assert.equal(evaluate(baseline, samples(150)).flagged, false, 'exactly 3x is not above');
+  const slow = evaluate(baseline, samples(151));
+  assert.equal(slow.slow.length, 6);
+  const one = samples(50);
+  one[baseline.urls[2]!.url] = [200, 200, 200, 40, 40].map(ms => ({ms, code: 200}));
+  assert.deepEqual(evaluate(baseline, one).slow, [baseline.urls[2]!.url]);
+});
+
+test('non-2xx counts only when more than half of the requests fail; no samples is flagged', () => {
+  const s = samples(50);
+  s[baseline.urls[0]!.url] = [200, 500, 500, 200, 200].map((code) => ({ms: 50, code}));
+  assert.equal(evaluate(baseline, s).bad.length, 0);
+  s[baseline.urls[0]!.url] = [200, 500, 500, 502, 200].map((code) => ({ms: 50, code}));
+  assert.deepEqual(evaluate(baseline, s).bad, [baseline.urls[0]!.url]);
+  assert.equal(evaluate(baseline, {}).flagged, true);
+});
+
+test('decision: a recovered second measurement does not stop; still slow stops; bad in both stops', () => {
+  const ok = evaluate(baseline, samples(40)), slow = evaluate(baseline, samples(400));
+  assert.equal(decide(ok).stop, false);
+  assert.equal(decide(slow, ok).stop, false);
+  assert.deepEqual([decide(ok, slow).stop, decide(slow, slow).stop, decide(slow, slow).reason], [false, true, 'slow']);
+  const bad = evaluate(baseline, samples(40, 503));
+  const stopped = decide(bad, bad);
+  assert.equal(stopped.stop, true);
+  const badOnlyFirst = decide(bad, ok);
+  assert.equal(badOnlyFirst.stop, false);
+});
+
+test('override keeps the path', () => {
+  assert.equal(probeUrl('https://dev.nepolive.com/api/docs/', 'http://127.0.0.1:9/'), 'http://127.0.0.1:9/api/docs/');
+  assert.equal(probeUrl('https://dev.nepolive.com/api/docs/'), 'https://dev.nepolive.com/api/docs/');
+});

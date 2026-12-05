@@ -1,0 +1,66 @@
+/**
+ * W11 Y0.1: staging health guard. Pure decision logic plus a thin fetch-based measurement. Reimplemented instead of
+ * parsing infra/fleet/contabo/staging-baseline.sh: that script runs 3 rounds with sleeps (minutes) and prints text for humans.
+ */
+export type Baseline = {factor: number; requests: number; urls: {url: string; baselineMs: number}[]};
+export type UrlSample = {ms: number; code: number};
+export type UrlStat = {url: string; n: number; medianMs: number; limitMs: number; non2xx: number; slow: boolean; bad: boolean};
+export type Measurement = {at: string; urls: UrlStat[]; slow: string[]; bad: string[]; flagged: boolean};
+export type GuardDecision = {stop: boolean; reason?: 'slow' | 'non-2xx'; first: Measurement; second?: Measurement};
+
+export const median = (xs: number[]) => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+};
+
+export function parseBaseline(raw: any): Baseline {
+  if (!raw || !Number.isFinite(raw.factor) || raw.factor <= 0 || !Array.isArray(raw.urls) || !raw.urls.length) throw Error('Invalid staging baseline file');
+  for (const u of raw.urls) if (typeof u?.url !== 'string' || !(u.baselineMs > 0)) throw Error('Invalid staging baseline entry');
+  return {factor: raw.factor, requests: Number.isInteger(raw.requests) && raw.requests > 0 ? raw.requests : 5, urls: raw.urls.map((u: any) => ({url: u.url, baselineMs: u.baselineMs}))};
+}
+
+export function evaluate(baseline: Baseline, samples: Record<string, UrlSample[]>, at = new Date().toISOString()): Measurement {
+  const urls: UrlStat[] = baseline.urls.map(({url, baselineMs}) => {
+    const s = samples[url] ?? [];
+    const non2xx = s.filter(x => x.code < 200 || x.code > 299).length;
+    const medianMs = median(s.map(x => x.ms)), limitMs = baseline.factor * baselineMs;
+    // No samples at all counts as slow and bad: a guard that cannot measure must not report health.
+    return {url, n: s.length, medianMs: Math.round(medianMs), limitMs, non2xx, slow: !s.length || medianMs > limitMs, bad: !s.length || non2xx * 2 > s.length};
+  });
+  const slow = urls.filter(u => u.slow).map(u => u.url), bad = urls.filter(u => u.bad).map(u => u.url);
+  return {at, urls, slow, bad, flagged: slow.length > 0 || bad.length > 0};
+}
+
+/** First measurement clean: go on. Otherwise the caller waits and measures again; stop when the second is still slow, or a URL is mostly non-2xx in both. */
+export function decide(first: Measurement, second?: Measurement): GuardDecision {
+  if (!first.flagged || !second) return {stop: false, first};
+  if (second.slow.length) return {stop: true, reason: 'slow', first, second};
+  if (first.bad.some(u => second.bad.includes(u))) return {stop: true, reason: 'non-2xx', first, second};
+  return {stop: false, first, second};
+}
+
+export type MeasureOpts = {requests: number; gapMs: number; timeoutMs: number; urlOverride?: string};
+/** `urlOverride` is a base URL (http://127.0.0.1:port): every probe keeps its path but goes there (local tests only). */
+export const probeUrl = (url: string, override?: string) => (override ? override.replace(/\/+$/, '') + new URL(url).pathname : url);
+
+export async function measure(baseline: Baseline, opts: MeasureOpts, fetchImpl: typeof fetch = fetch): Promise<Measurement> {
+  const samples: Record<string, UrlSample[]> = {};
+  await Promise.all(baseline.urls.map(async ({url}) => {
+    const out: UrlSample[] = (samples[url] = []);
+    for (let i = 0; i < opts.requests; i++) {
+      const t0 = performance.now();
+      try {
+        const r = await fetchImpl(probeUrl(url, opts.urlOverride), {redirect: 'manual', signal: AbortSignal.timeout(opts.timeoutMs)});
+        await r.arrayBuffer(); // like `curl -o /dev/null`: time to the full body
+        out.push({ms: performance.now() - t0, code: r.status});
+      } catch {
+        out.push({ms: opts.timeoutMs, code: 0});
+      }
+      if (opts.gapMs && i < opts.requests - 1) await new Promise(r => setTimeout(r, opts.gapMs));
+    }
+  }));
+  return evaluate(baseline, samples);
+}
+
+export const summarize = (m: Measurement) => m.urls.map(u => `${new URL(u.url).host}${new URL(u.url).pathname}=${u.medianMs}ms/${u.limitMs}${u.non2xx ? ` non2xx=${u.non2xx}/${u.n}` : ''}`).join(' ');
