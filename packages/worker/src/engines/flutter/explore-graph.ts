@@ -162,6 +162,37 @@ export function abstractStateHash(route: string, actions: Pick<ExploreAction, 'k
 
 const cleanLabel = (s: string) => s.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
 
+/**
+ * Identifier shapes split into words (`follow_button`, `followButton`, `btn.follow` become `follow button`, ...). To a
+ * RegExp `_`, digits and letters are all word characters, so a word-bounded deny rule such as `\bfollow\b` does not see
+ * `follow_button` as written.
+ */
+export const splitIdentifierWords = (text: string): string =>
+  text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/[_\-.:/]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * True when any text of a control matches the project's deny pattern. Fail closed, on every lane:
+ *  - every text is tested, not only the one shown as the label (a control labelled "+" with the identifier
+ *    `follow_button` is a follow control);
+ *  - each text is tested in full, not cut to the display length;
+ *  - each text is tested as written and with identifier shapes split into words.
+ */
+export function controlDenied(denyRegex: RegExp, texts: readonly (string | undefined | null)[]): boolean {
+  const hit = (text: string) => { denyRegex.lastIndex = 0; return denyRegex.test(text); };
+  for (const raw of texts) {
+    if (typeof raw !== 'string') continue;
+    const text = raw.replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    if (hit(text)) return true;
+    const words = splitIdentifierWords(text);
+    if (words !== text && hit(words)) return true;
+  }
+  return false;
+}
+
+/** An Android resource id without its `package:id/` prefix (the package name is not a text of the control). */
+const resourceIdName = (id: string | undefined): string => (id ?? '').replace(/^[\w.]+:id\//, '');
+
 export const boxIntersects = (a: Bounds, b: Bounds): boolean =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
@@ -334,7 +365,7 @@ export function extractBridgeActions(snapshot: BridgeSnapshot, screen: ScreenSiz
     const hint = cleanLabel(n.hint || '');
     const identifier = cleanLabel(n.identifier || '');
     const display = label || hint || identifier;
-    if (display && denyRegex.test(display)) continue;
+    if (controlDenied(denyRegex, [n.label, n.hint, n.identifier])) continue;
 
     const kind: ExploreActionKind = n.textField ? 'textField' : n.button ? 'button' : 'tap';
     // For text fields, tap left-of-center so suffix icons (clear / show-password) on the right edge are never hit.
@@ -424,7 +455,7 @@ export function extractPlatformActions(platformNodes: PlatformNode[], screen: Sc
     const isField = n.className === 'android.widget.EditText';
     const isBtn = n.className === 'android.widget.Button' || n.className === 'android.widget.CheckBox';
     if (!isField && !isBtn && !label) continue;
-    if (label && denyRegex.test(label)) continue;
+    if (controlDenied(denyRegex, [...n.labels, resourceIdName(n.id)])) continue;
     const cx = Math.round((n.box.left + n.box.right) / 2);
     const cy = Math.round((n.box.top + n.box.bottom) / 2);
     const kind: ExploreActionKind = isField ? 'textField' : isBtn ? 'button' : 'tap';
