@@ -67,6 +67,7 @@ const logSourceSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('container'),
     engine: z.enum(['auto', 'podman', 'docker']).default('auto'),
+    helper: z.literal('ta-staging-logs').optional(),
     socket: z.string().optional(),
     containers: z.array(z.string().regex(/^[a-zA-Z0-9_.-]+$/)).min(1),
     pathMappings: z.array(z.object({container: z.string(), repo: z.string(), path: z.string()})).default([]),

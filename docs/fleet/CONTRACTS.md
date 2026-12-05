@@ -91,7 +91,9 @@ coordinator queues one internal **`log-correlate`** follow-up for that completio
 class and runs on `hostSite` without a device, target requests or model calls.
 
 The host waits for the end of the 60-second margin and reads the configured containers with `--since` and
-`--until`. The window includes a 60-second margin on either side and is capped at the latest two hours. It keeps
+`--until`. With `logs.helper: ta-staging-logs`, the worker uses the owner-approved command
+`sudo -n /usr/local/sbin/ta-staging-logs <container> <since> <until>` and requires both window bounds in RFC3339 UTC.
+The window includes a 60-second margin on either side and is capped at the latest two hours. It keeps
 lines with a job or build run ID, a recorded request path, a server error or an HTTP 4xx/5xx. It redacts the
 lines before uploading `correlated-logs.txt` as evidence for the source job. The result details carry the capture status, window, follow-up ID,
 artifact ID and deterministic `findingSides`. Each classification points to its source assertion or summary,
