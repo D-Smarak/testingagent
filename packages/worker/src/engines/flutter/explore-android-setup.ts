@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
 import {frontierExploreOptions} from '../../../../contracts/src/campaigns.ts';
-import {checkBuildIdentity, fixtureHttpLaneDecision, mobileExploreInputSchema, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
+import {checkBuildIdentity, fixtureHttpLaneDecision, isTestAccountRef, mobileExploreInputSchema, stagingClearStateRefusal, stagingLaneDecision, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {resolveDeviceProfile, type ResolvedDeviceProfile} from '../../android/device-profile.ts';
 import {jobPackage} from '../../android/policy.ts';
@@ -102,13 +102,36 @@ async function resolveVerifiedApk(job: any, target: ReturnType<typeof flutterTar
   if (!apk || await apkPackage(apk, signal) !== pkg) throw Error('Local build identity or package does not match the job');
   const identity = JSON.parse(fs.readFileSync(under(buildRoot, path.join(path.dirname(apk), 'build-identity.json')), 'utf8'));
   const url = new URL(job.environment.config.origin);
+  // W11 (D-36): the staging lane checks the staging identity (sha256, package, public origin; no certificate pin, real
+  // TLS to the server). It never probes a loopback certificate.
+  if (job.environment?.kind === 'staging') {
+    const staged = checkBuildIdentity(identity, {buildSha256, packageName: pkg, origin: url.origin, fixtureLane: false, environmentKind: 'staging'});
+    if (!staged.ok) throw Error(staged.reason);
+    return {apk, url, identity};
+  }
   // W10: the fixture's loopback-HTTP lane (local environment, every flavor internal.testingagent.pilot, APK sha256
   // still pinned); every other project keeps the loopback-HTTPS certificate pin unchanged.
   const fixture = fixtureHttpLaneDecision({environmentKind: job.environment?.kind, origin: job.environment?.config?.origin, flavorPackages, packageName: pkg});
-  const check = checkBuildIdentity(identity, {buildSha256, packageName: pkg, origin: url.origin, fixtureLane: fixture.allowed,
+  const check = checkBuildIdentity(identity, {buildSha256, packageName: pkg, origin: url.origin, fixtureLane: fixture.allowed, environmentKind: job.environment?.kind,
     liveCertificateSha256: fixture.allowed ? undefined : await loopbackCertificate(url)});
   if (!check.ok) throw Error(fixture.allowed ? check.reason : 'Local APK identity or HTTPS certificate changed');
   return {apk, url, identity};
+}
+
+/**
+ * W11 (D-36): the staging device lane's engine-side refusals for `mobile-explore`, in addition to `decide()`: the lane
+ * itself (kind, engine, public HTTPS origin, allowlisted flavor package), clearState exactly false, no Toxiproxy fault
+ * pass (that is a loopback-only tool) and a test-account ref for the sign-in role. Undefined = allowed.
+ */
+export function stagingExploreRefusal(job: any, input: Pick<MobileExploreInput, 'clearState' | 'faultProfile'>, target: {flavors: Record<string, {packageName: string} | undefined>}, pkg: string, authRole: string): string | undefined {
+  const lane = stagingLaneDecision({environmentKind: job.environment?.kind, engine: job.engine ?? 'mobile-explore', origin: job.environment?.config?.origin,
+    flavorPackages: Object.values(target.flavors).map(f => f!.packageName), packageName: pkg});
+  if (!lane.allowed) return lane.reason;
+  const clear = stagingClearStateRefusal(job.environment?.kind, input.clearState);
+  if (clear) return clear;
+  if (input.faultProfile && input.faultProfile !== 'none') return 'The fault-injection UX pass does not run on the staging lane (faultProfile must be none)';
+  if (!isTestAccountRef(job.environment?.config?.accounts?.[authRole])) return `Role ${authRole} is not a test account of this staging environment`;
+  return undefined;
 }
 
 function defaultExplorerConfig(): FlutterExplorerConfig {
@@ -146,6 +169,12 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
   const denyRegex = new RegExp(cfg.denyActionPattern, 'i');
   const isEmulator = Boolean(job.device_id?.startsWith('emulator-'));
 
+  // W11 (D-36): the staging device lane's own refusals, before any device command (decide() already ran unchanged).
+  const staging = job.environment?.kind === 'staging';
+  if (staging) {
+    const refusal = stagingExploreRefusal(job, input, target, pkg, authRole);
+    if (refusal) return {status: 'blocked' as const, summary: refusal, evidence: []};
+  }
   if (input.clearState && !job.environment?.safety?.allowClearState) {
     return {status: 'blocked' as const, summary: 'clearState is disabled by environment policy', evidence: []};
   }
@@ -159,19 +188,25 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
 
   const broker = new DeviceBroker(job.device_id, pkg, ctx.guard, signal, input.adbTransport ? {transport: input.adbTransport} : {});
   // X0.3: every device command goes through the Android ExploreDriver (DeviceBroker + FlutterBridge).
-  const driver = new AndroidExploreDriver(broker, {pkg, observeMode: input.observeMode, isEmulator, denyRegex, deepLinks: target.deepLinks, signal});
+  const driver = new AndroidExploreDriver(broker, {pkg, observeMode: input.observeMode, isEmulator, denyRegex, deepLinks: target.deepLinks, signal,
+    // Staging: the driver itself refuses `pm clear`, and a build without the TestingAgent bridge stops being probed.
+    ...(staging ? {allowClearState: false, latchMissingBridge: true} : {})});
   // X0.1: `m9-baseline` (default) keeps the frozen behaviour; `w10` enables the registered plug-ins.
   const profile = resolveExplorerProfile(input, cfg);
   await driver.ready();
 
   const port = Number(verified.url.port || 443);
   const portSpec = 'tcp:' + port;
-  const mappings = await driver.reverseList();
-  if (mappings.code) throw Error('Could not inspect Android reverse mappings');
-  const existingReverse = mappings.stdout.trim().split('\n').map(l => l.trim().split(/\s+/)).find(p => p.at(-2) === portSpec);
-  if (existingReverse && existingReverse.at(-1) !== portSpec) throw Error('Android loopback port is already mapped');
-  if (!existingReverse && (await driver.reverseAdd(portSpec)).code) {
-    throw Error('Could not forward the local target HTTPS port');
+  // Staging: the app reaches the real server over the device's own network; no `adb reverse` is added or removed.
+  let existingReverse: string[] | undefined;
+  if (!staging) {
+    const mappings = await driver.reverseList();
+    if (mappings.code) throw Error('Could not inspect Android reverse mappings');
+    existingReverse = mappings.stdout.trim().split('\n').map(l => l.trim().split(/\s+/)).find(p => p.at(-2) === portSpec);
+    if (existingReverse && existingReverse.at(-1) !== portSpec) throw Error('Android loopback port is already mapped');
+    if (!existingReverse && (await driver.reverseAdd(portSpec)).code) {
+      throw Error('Could not forward the local target HTTPS port');
+    }
   }
 
   const capturedEvidence: Awaited<ReturnType<typeof logEvidence>>[] = [];
@@ -198,7 +233,7 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
     m7Display = await m7RestoreDisplay(broker, m7Display);
     const mayCleanUp = !signal?.aborted && (!ctx.guard || ctx.guard.valid());
     await driver.close({removeForward: mayCleanUp});
-    if (mayCleanUp && !existingReverse) await driver.reverseRemove(portSpec).catch(() => undefined);
+    if (mayCleanUp && !staging && !existingReverse) await driver.reverseRemove(portSpec).catch(() => undefined);
   }
 
   async function executeExploration() {
@@ -298,6 +333,12 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
       : {profile};
     if (report.details) (report.details as Record<string, unknown>).explorer = explorer;
     if (w10) report.evidence.push(await logEvidence(dir, 'w10-explorer.json', JSON.stringify(explorer, null, 2)));
+    if (staging && report.details) {
+      // W11: which lane ran, and whether the build carried the TestingAgent bridge (a plain build runs on uiautomator).
+      (report.details as Record<string, unknown>).stagingLane = {environmentKind: 'staging', origin: verified.url.origin, clearState: false, adbReverse: false,
+        bridge: driver.bridgeMissing ? 'absent' : driver.stats.bridgeSnapshots > 0 ? 'present' : 'unused',
+        ...(driver.bridgeMissing ? {note: 'This build has no TestingAgent bridge: observation used the uiautomator fallback (routes read as /unknown unless the app logs them; route sweep, in-app navigation and bridge display overrides were skipped).'} : {})};
+    }
     if (loop.frontier && report.details) {
       (report.details as Record<string, unknown>).campaignFrontier = {...loop.frontier, regions: input.campaign?.frontier?.regions.length ?? 0, seeded: input.campaign?.frontier?.seeded ?? null};
     }

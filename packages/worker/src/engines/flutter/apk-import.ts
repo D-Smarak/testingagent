@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import tls from 'node:tls';
-import {EXPLICITLY_FORBIDDEN_PACKAGES, fixtureHttpLaneDecision, fixtureIdentityTransport, isAllowlistedPackage, type EngineResult} from '../../../../contracts/src/index.ts';
+import {EXPLICITLY_FORBIDDEN_PACKAGES, fixtureHttpLaneDecision, fixtureIdentityTransport, isAllowlistedPackage, stagingHttpsOrigin, stagingIdentityFields, stagingLaneDecision, type EngineResult} from '../../../../contracts/src/index.ts';
 import {downloadBuildUpload, evidenceDir, hashFile, logEvidence, root, run} from '../../runtime.ts';
 import {apkBadging} from '../install.ts';
 import type {EngineContext} from '../types.ts';
@@ -14,6 +14,10 @@ import {flutterTarget} from './matrix.ts';
  * same identity record a local flutter-build produces, so mobile jobs can reference it by buildJobId + sha256. The
  * downstream identity checks (mobile.ts / explore.ts) are unchanged; this engine only decides whether the upload may
  * earn that identity: allowlisted flavor package, and a bundle that points at the local test stack only.
+ *
+ * W11 (D-36) staging lane: on an environment of kind `staging` the same upload is checked against the environment's
+ * public HTTPS origin instead (no loopback certificate, nothing injected) and earns a staging identity
+ * (`stagingIdentityFields`: `syntheticEnvironmentVerified: false`, no pin), which only a staging job accepts.
  */
 export const MAX_UPLOAD_BYTES = 1.5 * 1024 ** 3;
 
@@ -44,8 +48,8 @@ export async function scanApkEnvironment(apk: string, spec: {origin: string; hos
   }
 }
 
-export function environmentDecision(scan: EnvScan, origin: string): ImportDecision {
-  if (!scan.originFound) return {ok: false, reason: `This build does not point at the local test stack (${origin}).`};
+export function environmentDecision(scan: EnvScan, origin: string, lane: 'local' | 'staging' = 'local'): ImportDecision {
+  if (!scan.originFound) return {ok: false, reason: lane === 'staging' ? `This build does not point at the staging server (${origin}).` : `This build does not point at the local test stack (${origin}).`};
   if (scan.forbiddenHosts.length) return {ok: false, reason: `This build references external hosts that are forbidden for test runs (${scan.forbiddenHosts.join(', ')}).`};
   return {ok: true};
 }
@@ -90,9 +94,12 @@ export async function apkImport(job: any, signal?: AbortSignal, ctx: EngineConte
   // project keeps the loopback-HTTPS origin and certificate pin below, unchanged.
   const flavorPackages = Object.values(target.flavors).map(f => f!.packageName);
   const fixtureLane = fixtureHttpLaneDecision({environmentKind: job.environment?.kind, origin: job.environment?.config?.origin, flavorPackages, packageName: flavorPackages[0]});
+  // W11: a staging environment (flutterTarget already limited it to this engine) needs a public HTTPS origin.
+  const staging = job.environment?.kind === 'staging';
+  if (staging && !stagingHttpsOrigin(job.environment?.config?.origin)) return blocked('This staging environment has no public https:// origin, so a build cannot be checked against it.');
   try {
     origin = new URL(job.environment.config.origin);
-    if (!fixtureLane.allowed && (origin.protocol !== 'https:' || !['localhost', '127.0.0.1'].includes(origin.hostname) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash)) throw Error();
+    if (!fixtureLane.allowed && !staging && (origin.protocol !== 'https:' || !['localhost', '127.0.0.1'].includes(origin.hostname) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash)) throw Error();
   } catch { return blocked('This environment has no loopback HTTPS origin, so a build cannot be checked against it.'); }
 
   const dir = evidenceDir(job.id);
@@ -112,24 +119,28 @@ export async function apkImport(job: any, signal?: AbortSignal, ctx: EngineConte
   const flavors = Object.entries(target.flavors).map(([name, f]) => ({name, packageName: f!.packageName}));
   const pkgDecision = decideImportPackage(pkg, flavors.map(f => f.packageName));
   if (!pkgDecision.ok) return blocked(pkgDecision.reason, [], {sha256, packageName: pkg});
+  if (staging) {
+    const lane = stagingLaneDecision({environmentKind: job.environment?.kind, engine: 'apk-import', origin: origin.origin, flavorPackages: flavors.map(f => f.packageName), packageName: pkg});
+    if (!lane.allowed) return blocked(lane.reason, [], {sha256, packageName: pkg});
+  }
 
   let pinnedSha256: string | null = null;
-  if (!fixtureLane.allowed) {
+  if (!fixtureLane.allowed && !staging) {
     try { pinnedSha256 = await loopbackCertificate(origin); } catch { return blocked(`The local test stack (${origin.origin}) is not reachable, so the build cannot be pinned to it. Start the stack and upload again.`, [], {sha256, packageName: pkg}); }
   }
   const hosts: string[] = (job.environment?.config?.forbiddenExternalHosts ?? []).filter((h: unknown) => typeof h === 'string');
   const scan = await scanApkEnvironment(apk, {origin: origin.origin, hosts, ...(pinnedSha256 ? {pin: pinnedSha256} : {})}, signal);
-  const envDecision = environmentDecision(scan, origin.origin);
+  const envDecision = environmentDecision(scan, origin.origin, staging ? 'staging' : 'local');
   const scanLog = await logEvidence(dir, 'apk-import-scan.json', JSON.stringify({sha256, packageName: pkg, origin: origin.origin, ...scan}, null, 2));
   if (!envDecision.ok) return blocked(envDecision.reason, [scanLog], {sha256, packageName: pkg});
 
   const abis = flutterEngineAbis(apk);
   const {versionName, versionCode} = parseBadging(badging);
   const identity = {...importIdentity({sha256, bytes: size, packageName: pkg!, flavor: flavors.find(f => f.packageName === pkg)?.name, origin: origin.origin, pinnedSha256: pinnedSha256 ?? '', fileName, abis, versionName, versionCode, uploadId}),
-    ...(fixtureLane.allowed ? fixtureIdentityTransport() : {})};
+    ...(fixtureLane.allowed ? fixtureIdentityTransport() : {}), ...(staging ? stagingIdentityFields(origin.origin) : {})};
   const identityEvidence = await logEvidence(dir, 'build-identity.json', JSON.stringify(identity));
   return {
-    status: 'passed', summary: `Imported ${fileName} (${pkg}${versionName ? ' v' + versionName : ''}); it points at the local test stack`,
+    status: 'passed', summary: `Imported ${fileName} (${pkg}${versionName ? ' v' + versionName : ''}); it points at ${staging ? 'the staging server' : 'the local test stack'}`,
     evidence: [scanLog, identityEvidence],
     details: {...identity, certificatePinFound: scan.pinFound},
   };
