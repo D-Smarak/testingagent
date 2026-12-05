@@ -217,8 +217,7 @@ export const flutterExplorerConfigSchema = z.object({
   })]).default(false),
   /**
    * W11 exploration memory (`w10` profile only; `m9-baseline` ignores it): load what earlier runs on the same app learned
-   * and merge this run in at the end (`explore-memory.ts`). Absent = on for coordinator jobs that carry a target id;
-   * `true` forces it on (tests, local runs), `false` turns it off.
+   * and merge this run in at the end (`explore-memory.ts`). Enabled by default for coordinator jobs. Set to `false` to opt out.
    */
   carryOver: z.boolean().optional(),
   /** W10 X7: ranking levels the `w10` profile turns on (default: every level the I2 measurement kept). Ignored by `m9-baseline`. */

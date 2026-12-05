@@ -525,16 +525,11 @@ export class ScreenGraph {
    * each new post/user/tag instance shows instance-labelled controls that are always "untried", so the rule walker and
    * BFS never run out of frontier there and never return to the untried tabs of the start screen (P2 1205 w10+L2L3).
    */
-  constructor(readonly opts: {templateSaturation?: boolean; deprioritize?: (route: string, key: string) => boolean} = {}) {}
-
-  /**
-   * W11 exploration memory (`deprioritize`, `w10` with a loaded memory only): controls an earlier run exhausted are
-   * lower-priority frontier. They are not untried while other frontier remains; once none does, this opens and they
-   * count again (`pickRuleAction`).
-   */
-  lowPriorityOpen = false;
-  /** Distinct route|control pairs the memory held back at least once. */
-  readonly lowPrioritySkipped = new Set<string>();
+  constructor(readonly opts: {
+    templateSaturation?: boolean;
+    deprioritize?: (route: string, key: string, slot?: string) => boolean;
+    preferredHop?: (route: string, keys: readonly string[], reached: ReadonlySet<string>) => string | undefined;
+  } = {}) {}
 
   readonly routeTriedSlots = new Map<string, Set<string>>();
 
@@ -621,11 +616,11 @@ export class ScreenGraph {
    * parameterized route, neither its control key nor its slot was exercised on the template.
    */
   isUntried(node: GraphNode, key: string): boolean {
+    return this.isUntriedThisRun(node, key) && !this.opts.deprioritize?.(node.route, key, node.slots?.[key]);
+  }
+
+  private isUntriedThisRun(node: GraphNode, key: string): boolean {
     if (node.triedActionKeys.has(key)) return false;
-    if (this.opts.deprioritize && !this.lowPriorityOpen && this.opts.deprioritize(node.route, key)) {
-      this.lowPrioritySkipped.add(`${node.route}|${key}`);
-      return false;
-    }
     if (!this.opts.templateSaturation || !isParameterizedRoute(node.route)) return true;
     if (this.routeTried.get(node.route)?.has(key)) return false;
     const slot = node.slots?.[key];
@@ -673,14 +668,23 @@ export class ScreenGraph {
     triedLinks?: Set<string>;
   }): {action: ExploreStepAction; reason: string} {
     const node = this.states.get(opts.stateId);
-    if (this.opts.deprioritize && !this.lowPriorityOpen && !this.hasUnvisitedFrontier()) this.lowPriorityOpen = true;
     const routeDone = this.routeTried.get(normalizeRoute(opts.route)) ?? new Set<string>();
-    const untriedHere = opts.actions
-      .filter(a => node ? this.isUntried(node, a.controlKey) : true)
-      .sort((a, b) => actionPriority(a, opts.screenHeight, routeDone) - actionPriority(b, opts.screenHeight, routeDone));
+    const byPriority = (a: ExploreAction, b: ExploreAction) =>
+      actionPriority(a, opts.screenHeight, routeDone) - actionPriority(b, opts.screenHeight, routeDone);
+    const untriedHere = opts.actions.filter(a => !node || this.isUntried(node, a.controlKey)).sort(byPriority);
 
     if (opts.imeShown && (!untriedHere.length || untriedHere.every(a => a.kind === 'textField' && a.focused && Boolean(a.value)))) {
       return {action: {kind: 'hide-keyboard'}, reason: 'Rule frontier: dismiss keyboard to uncover controls'};
+    }
+
+    const preferredHop = this.opts.preferredHop?.(opts.route, untriedHere
+      .filter(action => action.kind !== 'textField').map(action => action.controlKey), this.routes);
+    const preferred = preferredHop && untriedHere.find(action => action.controlKey === preferredHop);
+    if (preferred) {
+      return {
+        action: {kind: 'tap', actionId: preferred.id, label: preferred.label, center: preferred.center, selector: preferred.selector},
+        reason: 'Memory target: follow a known path to an unfinished route',
+      };
     }
 
     if (untriedHere.length) {
@@ -702,7 +706,7 @@ export class ScreenGraph {
       return {action: {kind: 'hide-keyboard'}, reason: 'Rule frontier: dismiss keyboard to uncover controls'};
     }
 
-    if (node && !node.scrolledDown) {
+    if (node && !node.scrolledDown && !this.opts.deprioritize?.(node.route, `scan:${node.stateId}`)) {
       node.scrolledDown = true;
       return {action: {kind: 'scroll', direction: 'DOWN'}, reason: 'Rule frontier: scroll down to reveal new controls'};
     }
@@ -724,6 +728,19 @@ export class ScreenGraph {
     if (nextLink && this.stepsSinceNewState >= 4) {
       opts.triedLinks?.add(nextLink);
       return {action: {kind: 'open-link', url: nextLink}, reason: `Rule seed link: open ${nextLink}`};
+    }
+
+    if (node && this.opts.deprioritize && !this.hasUnvisitedFrontier()) {
+      const fallback = opts.actions.filter(a => this.isUntriedThisRun(node, a.controlKey)).sort(byPriority)[0];
+      if (fallback) {
+        if (fallback.kind === 'textField') {
+          const value = ruleTextForField(fallback, {...opts.creds, sampleInputs: opts.sampleInputs, step: opts.step});
+          return {action: {kind: 'type', actionId: fallback.id, label: fallback.label, center: fallback.center,
+            text: value.text, isSecret: value.isSecret, selector: fallback.selector}, reason: 'Memory fallback: revisit a tried field'};
+        }
+        return {action: {kind: 'tap', actionId: fallback.id, label: fallback.label, center: fallback.center, selector: fallback.selector},
+          reason: 'Memory fallback: revisit a tried control'};
+      }
     }
 
     // Backtrack up navigation stack (avoid endless back loops by falling back to relaunch if deeply stuck).
