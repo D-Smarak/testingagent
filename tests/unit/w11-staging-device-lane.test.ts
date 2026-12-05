@@ -553,3 +553,31 @@ test('sign-in verdict without a readable route: the manifest sign-in controls de
   for (const label of ['Live', 'LIVE', 'Reels', 'Profile', 'Chats', 'Favourites', 'Recent', 'My sounds', '0 Likes']) assert.doesNotMatch(label, deny, label);
   for (const step of steps.filter((s: any) => s.kind === 'tap')) assert.doesNotMatch(step.text, deny, step.text);
 });
+
+test('driver: on the staging lane a tap and a type step touch the exact centre of the chosen control; elsewhere the human-model point is kept', async () => {
+  const name: any = {id: 'a1', controlKey: 'k1', kind: 'tap', label: 'creator_name', hint: '', identifier: '', enabled: true, box: {left: 20, top: 100, right: 280, bottom: 160}, center: [150, 130]};
+  const search: any = {id: 'a2', controlKey: 'k2', kind: 'textField', label: 'Search', hint: 'Search', identifier: '', enabled: true, box: {left: 20, top: 200, right: 700, bottom: 280}, center: [258, 240], obscured: false};
+  // What the human input model hands the driver: the same step, aimed 30 px off the centre.
+  const off = (a: any, kind: 'tap' | 'type') => ({kind, actionId: a.id, label: a.label, center: [a.center[0] + 30, a.center[1] + 30], ...(kind === 'type' ? {text: 'hello'} : {})}) as any;
+  const tapsOf = (calls: string[][]) => calls.filter(c => c[0] === 'shell' && c[1] === 'input' && c[2] === 'tap').map(c => [Number(c[3]), Number(c[4])]);
+  for (const [target, kind] of [[name, 'tap'], [search, 'type']] as const) {
+    const staging = stagingDriver();
+    await staging.d.act(off(target, kind), target).catch(() => undefined);
+    assert.deepEqual(tapsOf(staging.calls)[0], target.center, `staging ${kind}: the touch goes to the centre`);
+    const b = fakeBroker();
+    await new AndroidExploreDriver(b.broker, driverOpts).act(off(target, kind), target).catch(() => undefined);
+    assert.deepEqual(tapsOf(b.calls)[0], [target.center[0] + 30, target.center[1] + 30], `off staging ${kind}: the point is not changed`);
+  }
+});
+
+test('driver: on the staging lane a tap is skipped when a forbidden control of the same snapshot would take the touch', async () => {
+  const {d, calls} = stagingDriver();
+  const row: any = {id: 'a1', controlKey: 'k1', kind: 'tap', label: 'Some row', hint: '', identifier: '', enabled: true, box: {left: 0, top: 500, right: 720, bottom: 620}, center: [360, 560]};
+  // A text-less button of the same snapshot that sits on the row's centre (what a bridge snapshot would have set).
+  (d as any).stagingForbidden = [{left: 320, top: 530, right: 400, bottom: 590}];
+  const r = await d.act(tapOn(row), row);
+  assert.equal(r.performed, false);
+  assert.match(r.reason ?? '', /tap point lies on a control that is not tapped on the staging lane/);
+  assert.deepEqual(calls, [], 'no tap reached the device');
+  assert.equal(d.stagingSkips.taps, 1);
+});

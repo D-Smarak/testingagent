@@ -319,6 +319,8 @@ export class AndroidExploreDriver implements ExploreDriver {
   // ------------------------------------------------------------------------------------------------------------
 
   async observe(signal: AbortSignal | undefined = this.signal): Promise<DriverObservation> {
+    // The forbidden boxes belong to one bridge snapshot; an observation without one (fallback path) has none.
+    this.stagingForbidden = [];
     // Recover foreground if a previous action left the app (never interact with non-granted packages).
     const inFg = await this.waitForForeground(2500);
     if (!inFg) {
@@ -438,7 +440,8 @@ export class AndroidExploreDriver implements ExploreDriver {
     const startedAtMs = Date.now();
     // Staging lane: a tap goes to the exact centre of the chosen control (no human-model offset, no miss-tap), and it is
     // skipped when a control that is never tapped there would take the touch at that point (explore-staging-tap.ts).
-    const stagingTap = this.opts.stagingInputRules && target && (action.kind === 'tap' || action.kind === 'long-press');
+    // A `type` step is under the same rule: it focuses its field with a tap at `center`.
+    const stagingTap = this.opts.stagingInputRules && target && (action.kind === 'tap' || action.kind === 'long-press' || action.kind === 'type');
     if (stagingTap) action = atCentre(action, target.center);
     const skip = this.stagingInputRefusal(action, target)
       ?? (stagingTap ? stagingTapPointRefusal(target.center, target.box, this.stagingForbidden) : undefined);
