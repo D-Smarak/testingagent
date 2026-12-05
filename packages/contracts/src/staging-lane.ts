@@ -97,7 +97,8 @@ export const STAGING_SEARCH_FIELD = /\bsearch\b/i;
  * or phone") stays allowed, because the walker types the e-mail there. OTP/verification-code fields stay allowed.
  * (The uiautomator dump does not expose the Android input type, so the label, hint and identifier decide.)
  */
-export const STAGING_PHONE_FIELD = /phone|mobile|msisdn|contact\s*(?:number|no\b)|\bcell\b/i;
+// Covers every field `ruleTextForField` (explore-graph.ts) fills with its phone sample (`/phone|mobile|contact/`), by construction.
+export const STAGING_PHONE_FIELD = /phone|mobile|msisdn|contact|\bcell\b/i;
 const EMAIL_FIELD = /e-?mail/i;
 
 /** The explorer's synthesized fallback label for a control with no real text (`textField@(460,2160)`): not a label. */

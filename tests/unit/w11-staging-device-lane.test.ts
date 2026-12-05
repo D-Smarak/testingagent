@@ -15,7 +15,7 @@ import {ENGINES} from '../../packages/worker/src/engines/index.ts';
 import {apkImport, importIdentity} from '../../packages/worker/src/engines/flutter/apk-import.ts';
 import {mobileExploreRun, stagingExploreRefusal} from '../../packages/worker/src/engines/flutter/explore-android-setup.ts';
 import {AndroidExploreDriver, MISSING_BRIDGE_LATCH, parsePlatformNodes} from '../../packages/worker/src/engines/flutter/explore-driver-android.ts';
-import {extractBridgeActions, extractPlatformActions} from '../../packages/worker/src/engines/flutter/explore-graph.ts';
+import {extractBridgeActions, extractPlatformActions, ruleTextForField} from '../../packages/worker/src/engines/flutter/explore-graph.ts';
 import {flutterTarget} from '../../packages/worker/src/engines/flutter/matrix.ts';
 import {mobileFlow} from '../../packages/worker/src/engines/flutter/mobile.ts';
 
@@ -437,4 +437,22 @@ test('staging text entry: phone-number fields are refused (no SMS to strangers);
   assert.equal(d.stagingSkips.typing, 1);
   assert.equal(d.stagingSkips.taps, 0);
   assert.equal(d.stagingInputRefusal(typeInto(otp), otp), undefined);
+});
+
+test('staging text entry: every field the rule walker would fill with its phone sample is refused (by construction)', () => {
+  const labels = ['Phone', 'Mobile', 'Contact', 'Emergency contact', 'Contact number', 'Cell', 'Email', 'Email or phone', 'Password', 'Search', 'Verification code'];
+  const field = (label: string): any => ({id: 'a1', controlKey: 'k', kind: 'textField', label, hint: '', identifier: '', enabled: true, box: {left: 0, top: 0, right: 10, bottom: 10}, center: [5, 5], obscured: false});
+  // Staging test accounts carry no phone, so the walker would type its made-up sample.
+  const phoneSample = ruleTextForField(field('Phone'), {step: 1}).text;
+  let phoneFields = 0;
+  for (const label of labels) {
+    const typed = ruleTextForField(field(label), {email: 'user1@example.invalid', password: 'x', step: 1});
+    if (typed.text === phoneSample) {
+      phoneFields++;
+      assert.match(stagingTextEntryRefusal([label]) ?? '', /phone-number field/, label);
+    }
+  }
+  assert.equal(phoneFields, 5, 'Phone, Mobile, Contact, Emergency contact, Contact number');
+  for (const label of ['Contact', 'Emergency contact', 'Cell']) assert.match(stagingTextEntryRefusal([label]) ?? '', /phone-number field/, label);
+  for (const label of ['Email', 'Email or phone', 'Password', 'Search', 'Verification code']) assert.equal(stagingTextEntryRefusal([label]), undefined, label);
 });
