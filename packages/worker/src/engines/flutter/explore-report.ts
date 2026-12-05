@@ -837,6 +837,7 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
     modelStats: aiPlanner?.stats ?? {requestedModel: 'none', servedModels: [], calls: 0, succeeded: 0, failed: 0, fallbackChoices: 0, tokens: 0, totalLatencyMs: 0, estimatedUsd: 0, errors: []},
     fastCheck: fastCheckSummary ? {seed: fastCheckSummary.seed, commandsExecuted: fastCheckSummary.commandsExecuted} : undefined,
     graph: graph.summary(),
+    ...(s.carrySummary ? {explorationMemory: s.carrySummary} : {}),
   };
 
   capturedEvidence.push(
@@ -878,6 +879,7 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
     assertions: allAssertions,
     coverage,
     details: {
+      ...(s.carrySummary ? {explorationMemory: s.carrySummary} : {}),
       strategy: input.strategy,
       persona: input.persona,
       seed: input.seed,
