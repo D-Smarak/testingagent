@@ -21,7 +21,7 @@ export type Deps = {
 };
 export type Options = {areas: Area[]; timing: Timing; projectId: string; packageName: string; targetId: string; environment: string; clearGuardStop?: boolean};
 
-export const TERMINAL = new Set(['passed', 'failed', 'blocked', 'cancelled']);
+export const TERMINAL = new Set(['passed', 'failed', 'blocked', 'cancelled', 'interrupted']);
 
 /** Body of POST /api/v1/jobs: the same shape `bin/testingagent test` builds. No credentials: `authRole` is resolved by the coordinator. */
 export function jobBody(e: Entry, state: CampaignState, o: Pick<Options, 'projectId' | 'packageName' | 'targetId' | 'environment'>) {
@@ -162,6 +162,6 @@ export async function runCampaign(state: CampaignState, o: Options, deps: Deps):
   persist();
   const s = summarize(state);
   log(`summary planned=${s.planned} finished=${s.finished} closedWithClass=${s.closedWithClass} open=${s.open} ratio=${s.ratio.toFixed(3)} bar90=${s.barMet} classes=${JSON.stringify(s.byClass)}`);
-  return {exitCode: 0, state};
+  return {exitCode: s.barMet ? 0 : 4, state};
 }
 export {assignmentKey};

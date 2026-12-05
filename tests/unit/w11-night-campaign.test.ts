@@ -82,7 +82,7 @@ test('Y0.1: the guard stops a dry-run campaign on a simulated slowdown, cancels 
     srv.ctl.delayMs = 0;
     const sim3 = new SimClient(Date.now, 5);
     const resumed = await runCampaign(loadState(file)!, opts({clearGuardStop: true}), {...deps, client: sim3, log: () => {}});
-    assert.equal(resumed.exitCode, 0);
+    assert.equal(resumed.exitCode, 4, "guard-stop slots do not count towards the bar");
     assert.equal(resumed.state.stoppedByGuard, undefined);
     assert.equal(resumed.state.guardStopHistory!.length, 1);
     assert.deepEqual(sim3.calls.filter(c => c.op === 'create').map(c => c.body.input.seed).sort(), [20261205 + 100, 20261205 + 101].sort());
@@ -114,7 +114,7 @@ test('resume: a slot that already has a job id re-attaches and never starts a se
   state.entries['0:emulator-5558'] = {slot: 0, device: 'emulator-5558', role: 'host1', area: 'chat', goal: 'g', persona: 'default', seed: 2, jobId: 'job-b', startedAt: 'x'};
   const r = await runCampaign(state, opts({timing: {...timing, lostMs: 100}}), {client, measure: async () => (await import('../../scripts/w11/night-guard.ts')).evaluate(baseline, Object.fromEntries(baseline.urls.map(u => [u.url, [{ms: 1, code: 200}]]))),
     sleep: async ms => { t += ms + 60; }, now, log: () => {}, stateFile: file, save: saveState});
-  assert.equal(r.exitCode, 0);
+  assert.equal(r.exitCode, 4, '1 finished + 1 lost of 2 misses the bar');
   assert.deepEqual(created, [], 'no new job for a slot that has a job id');
   assert.equal(r.state.entries['0:emulator-5556']!.outcome, 'finished');
   assert.equal(r.state.entries['0:emulator-5558']!.outcome, 'lost');
@@ -137,4 +137,18 @@ test('a failed job closes its slot with the class from the result and the campai
   const s = summarize(r.state);
   assert.deepEqual([s.planned, s.finished, s.closedWithClass, s.open, s.barMet], [4, 3, 1, 0, true]);
   assert.equal(s.byClass['blocked:device-offline'], 1);
+});
+
+test('a night of only lost slots misses the bar and exits 4; interrupted jobs close as class interrupted', async () => {
+  const file = tmpState();
+  const client = {async createJob() { return {id: 'x' + Math.random()}; }, async getJob() { return {status: 'running', updated_at: 'same'}; }, async cancelJob() {}};
+  const ok = async () => (await import('../../scripts/w11/night-guard.ts')).evaluate(baseline, Object.fromEntries(baseline.urls.map(u => [u.url, [{ms: 1, code: 200}]])));
+  let t = 0;
+  const r = await runCampaign(newState(config), opts({timing: {...timing, lostMs: 100}}), {client, measure: ok, sleep: async ms => { t += ms + 60; }, now: () => t, log: () => {}, stateFile: file, save: saveState});
+  assert.equal(r.exitCode, 4);
+  assert.ok(Object.values(r.state.entries).every(e => e.outcome === 'lost'));
+  const c2 = {...client, async getJob() { return {status: 'interrupted'}; }};
+  const r2 = await runCampaign(newState(config), opts(), {client: c2, measure: ok, sleep: async () => {}, now: Date.now, log: () => {}, stateFile: file, save: saveState});
+  assert.equal(r2.exitCode, 4);
+  assert.ok(Object.values(r2.state.entries).every(e => e.outcome === 'interrupted' && e.class === 'interrupted'));
 });

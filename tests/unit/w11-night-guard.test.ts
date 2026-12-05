@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {decide, evaluate, median, parseBaseline, probeUrl} from '../../scripts/w11/night-guard.ts';
+import http from 'node:http';
+import type {AddressInfo} from 'node:net';
+import {measure, decide, evaluate, median, parseBaseline, probeUrl} from '../../scripts/w11/night-guard.ts';
 
 const baseline = parseBaseline(JSON.parse(fs.readFileSync('infra/fleet/contabo/staging-baseline.json', 'utf8')));
 const samples = (ms: number, code = 200, n = 5) => Object.fromEntries(baseline.urls.map(u => [u.url, Array.from({length: n}, () => ({ms, code}))]));
@@ -47,4 +49,21 @@ test('decision: a recovered second measurement does not stop; still slow stops; 
 test('override keeps the path', () => {
   assert.equal(probeUrl('https://dev.nepolive.com/api/docs/', 'http://127.0.0.1:9/'), 'http://127.0.0.1:9/api/docs/');
   assert.equal(probeUrl('https://dev.nepolive.com/api/docs/'), 'https://dev.nepolive.com/api/docs/');
+});
+
+test('every probe request opens its own connection and sends connection: close', async () => {
+  const sockets = new Set<unknown>(), headers: (string | undefined)[] = [];
+  const server = http.createServer((req, res) => { sockets.add(req.socket); headers.push(req.headers.connection); res.end('ok'); });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const m = await measure(baseline, {requests: 4, gapMs: 0, timeoutMs: 5000, urlOverride: url});
+    assert.equal(m.urls.every(u => u.n === 4 && u.non2xx === 0), true);
+    assert.equal(headers.length, 24);
+    assert.equal(sockets.size, 24, '24 requests on 24 distinct connections');
+    assert.ok(headers.every(h => h === 'close'));
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(r => server.close(() => r()));
+  }
 });

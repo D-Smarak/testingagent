@@ -3,7 +3,7 @@ import path from 'node:path';
 import type {Measurement} from './night-guard.ts';
 import {assignmentKey, type SlotAssignment} from './night-rotation.ts';
 
-export type Outcome = 'finished' | 'failed' | 'blocked' | 'lost' | 'cancelled';
+export type Outcome = 'finished' | 'failed' | 'blocked' | 'lost' | 'cancelled' | 'interrupted';
 export type Entry = SlotAssignment & {jobId?: string; startedAt?: string; endedAt?: string; outcome?: Outcome; class?: string; status?: string};
 export type StateConfig = {hours: number; devices: string[]; roles: string[]; areas: string[]; buildJobId: string; buildSha256: string; slotMinutes: number; gapMinutes: number; hold: number; project: string};
 export type GuardStop = {at: string; reason: string; first: Measurement; second?: Measurement; cancelled: string[]};
@@ -54,6 +54,7 @@ export function classify(job: any): {outcome: Outcome; class?: string; status: s
   if (status === 'passed') return {outcome: 'finished', status};
   const r = job?.result ?? {}, d = r.details ?? {};
   const named = [r.errorClass, d.errorClass, d.reason, d.code, d.policyBlocked ? 'policy-blocked' : undefined].find(x => typeof x === 'string' && x.trim());
+  if (status === 'interrupted') return {outcome: 'interrupted', class: 'interrupted', status};
   const outcome: Outcome = status === 'failed' ? 'failed' : status === 'blocked' ? 'blocked' : 'cancelled';
   return {outcome, class: named ? String(named).slice(0, 60) : status === 'cancelled' ? 'cancelled' : `${status}-unclassified`, status};
 }
@@ -62,14 +63,16 @@ export type Summary = {planned: number; finished: number; closedWithClass: numbe
 export function summarize(state: CampaignState): Summary {
   const planned = state.plannedSlots * state.config.devices.length;
   const es = Object.values(state.entries);
-  const finished = es.filter(e => e.outcome === 'finished').length;
+  // Counts towards the bar: passed, failed (a finished run that found defects), blocked with a named class.
+  // Does not count: lost, cancelled, interrupted, create-failed, guard-stop, any *-unclassified.
+  const finished = es.filter(e => e.outcome === 'finished' || e.outcome === 'failed').length;
   const byClass: Record<string, number> = {};
   let named = 0;
   for (const e of es) {
     if (!e.outcome || e.outcome === 'finished') continue;
     const c = `${e.outcome}:${e.class ?? 'none'}`;
     byClass[c] = (byClass[c] ?? 0) + 1;
-    if (e.class && !e.class.endsWith('-unclassified') && e.class !== 'guard-stop') named++;
+    if (e.outcome === 'blocked' && e.class && !e.class.endsWith('-unclassified') && e.class !== 'create-failed') named++;
   }
   const ratio = planned ? (finished + named) / planned : 0;
   return {planned, finished, closedWithClass: named, byClass, open: planned - es.filter(isClosed).length, ratio, barMet: ratio >= 0.9};

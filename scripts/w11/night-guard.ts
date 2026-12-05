@@ -1,3 +1,6 @@
+import http from 'node:http';
+import https from 'node:https';
+
 /**
  * W11 Y0.1: staging health guard. Pure decision logic plus a thin fetch-based measurement. Reimplemented instead of
  * parsing infra/fleet/contabo/staging-baseline.sh: that script runs 3 rounds with sleeps (minutes) and prints text for humans.
@@ -44,16 +47,33 @@ export type MeasureOpts = {requests: number; gapMs: number; timeoutMs: number; u
 /** `urlOverride` is a base URL (http://127.0.0.1:port): every probe keeps its path but goes there (local tests only). */
 export const probeUrl = (url: string, override?: string) => (override ? override.replace(/\/+$/, '') + new URL(url).pathname : url);
 
-export async function measure(baseline: Baseline, opts: MeasureOpts, fetchImpl: typeof fetch = fetch): Promise<Measurement> {
+/**
+ * One GET on a brand-new connection (TCP + TLS each time), as curl does in the baseline script: `agent: false` gives
+ * every request its own agent (no pooling) and `connection: close` ends the socket after the response. Body is read in full.
+ */
+export function getOnce(url: string, timeoutMs: number): Promise<{code: number}> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = (u.protocol === 'https:' ? https : http).request(u, {method: 'GET', agent: false, headers: {connection: 'close'}, timeout: timeoutMs}, res => {
+      res.on('data', () => {});
+      res.on('end', () => resolve({code: res.statusCode ?? 0}));
+      res.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(Error('timeout')));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+export async function measure(baseline: Baseline, opts: MeasureOpts, get: typeof getOnce = getOnce): Promise<Measurement> {
   const samples: Record<string, UrlSample[]> = {};
   await Promise.all(baseline.urls.map(async ({url}) => {
     const out: UrlSample[] = (samples[url] = []);
     for (let i = 0; i < opts.requests; i++) {
       const t0 = performance.now();
       try {
-        const r = await fetchImpl(probeUrl(url, opts.urlOverride), {redirect: 'manual', signal: AbortSignal.timeout(opts.timeoutMs)});
-        await r.arrayBuffer(); // like `curl -o /dev/null`: time to the full body
-        out.push({ms: performance.now() - t0, code: r.status});
+        const r = await get(probeUrl(url, opts.urlOverride), opts.timeoutMs); // time to the full body, like `curl -o /dev/null`
+        out.push({ms: performance.now() - t0, code: r.code});
       } catch {
         out.push({ms: opts.timeoutMs, code: 0});
       }

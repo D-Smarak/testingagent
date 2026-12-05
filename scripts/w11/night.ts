@@ -11,7 +11,7 @@ import {runCampaign, type Timing} from './night-campaign.ts';
 import {SimClient, realClient} from './night-client.ts';
 import {evaluate, measure, parseBaseline, type Baseline} from './night-guard.ts';
 import {assignSlot, DEFAULT_ROLES, type Area} from './night-rotation.ts';
-import {configMismatch, loadState, newState, saveState, summarize, type StateConfig} from './night-state.ts';
+import {configMismatch, loadState, newState, saveState, type StateConfig} from './night-state.ts';
 
 export const MAX_DEVICES = 5; // 600 requests/min fleet cap / 120 per device
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -88,7 +88,6 @@ export async function main(argv: string[]): Promise<number> {
   process.once('SIGINT', () => { log('interrupted; state saved, rerun with the same --state to resume'); process.exit(130); });
   const {exitCode} = await runCampaign(state, {areas, timing, projectId, packageName: 'com.nepolive.nepo_live.stg', targetId: 'nepolive-android-stg',
     environment: 'staging-live', clearGuardStop: v['clear-guard-stop']}, {client, measure: probe, sleep, now: Date.now, log, stateFile, save: saveState});
-  if (exitCode === 0 && !summarize(state).barMet) return 4;
   return exitCode;
 }
 

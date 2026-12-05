@@ -34,14 +34,20 @@ test('classification names the class from the job result', () => {
   assert.equal(classify({status: 'cancelled'}).class, 'cancelled');
 });
 
-test('summary: finished plus named classes against the 90% bar; unnamed and guard-stop do not count', () => {
+test('summary: passed, failed and named blocked count; lost, cancelled, interrupted, create-failed, guard-stop, unclassified do not', () => {
   const s = newState({...config, hours: 1, slotMinutes: 30, gapMinutes: 0});
   assert.equal(s.plannedSlots, 2);
   const mk = (slot: number, device: string, outcome: any, cls?: string) => { s.entries[`${slot}:${device}`] = {slot, device, role: 'user1', area: 'a', goal: 'g', persona: 'default', seed: 1, outcome, class: cls}; };
-  mk(0, 'd1', 'finished'); mk(0, 'd2', 'blocked', 'device-offline'); mk(1, 'd1', 'failed', 'failed-unclassified');
-  const r = summarize(s);
-  assert.deepEqual([r.planned, r.finished, r.closedWithClass, r.open, r.ratio, r.barMet], [4, 1, 1, 1, 0.5, false]);
+  const run = (...cells: [any, string?][]) => { cells.forEach(([o, c], i) => mk(Math.floor(i / 2), i % 2 ? 'd2' : 'd1', o, c)); return summarize(s); };
+  assert.equal(run(['finished'], ['failed', 'failed-unclassified'], ['blocked', 'device-offline'], ['finished']).barMet, true);
+  for (const bad of [['lost', 'lost'], ['cancelled', 'cancelled'], ['interrupted', 'interrupted'], ['blocked', 'create-failed'], ['cancelled', 'guard-stop'], ['blocked', 'blocked-unclassified']] as [string, string][]) {
+    const r = run(['finished'], bad, bad, bad);
+    assert.equal(r.barMet, false, bad.join(':'));
+    assert.equal(r.ratio, 0.25);
+  }
+  const r = run(['finished'], ['failed'], ['blocked', 'device-offline'], ['lost', 'lost']);
+  assert.deepEqual([r.planned, r.finished, r.closedWithClass, r.ratio, r.barMet], [4, 2, 1, 0.75, false]);
   assert.equal(r.byClass['blocked:device-offline'], 1);
-  mk(1, 'd1', 'lost', 'lost'); mk(1, 'd2', 'finished');
-  assert.equal(summarize(s).barMet, true);
+  assert.equal(r.byClass['lost:lost'], 1);
+  assert.equal(classify({status: 'interrupted'}).class, 'interrupted');
 });

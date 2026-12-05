@@ -23,5 +23,5 @@ Other flags: `--project nepolive`, `--slot-minutes 30`, `--gap-minutes 2`, `--ho
   3 x 50 ms triggers a second measurement after 60 s; still slow, or a URL mostly non-2xx in both, stops the campaign:
   every job of the state file that is still queued or running is cancelled, `stoppedByGuard` is written, exit code 3. Restart
   needs `--clear-guard-stop`.
-- Exit codes: 0 done and Y1.1 bar met (finished + named-class slots >= 90%), 2 usage, 3 guard stop, 4 done but bar not met,
+- Exit codes: 0 done and Y1.1 bar met (passed + failed + blocked-with-named-class >= 90%; lost, cancelled, interrupted, create-failed, guard-stop and unclassified do not count), 2 usage, 3 guard stop, 4 done but bar not met,
   1 error, 130 interrupted.
