@@ -88,6 +88,15 @@ const holdsExclusiveFixture = (input: RoutingJob['input']) =>
   input.resourceLeases.some((l: any) => l?.mode === 'exclusive' && typeof l?.name === 'string' && l.name.startsWith('fixture:'));
 
 /**
+ * True when an engine's run sends traffic to the environment, so its correlated container logs mean something.
+ * Model engines analyse evidence, and a Flutter build compiles a checkout (the origin is only baked in): neither calls it.
+ */
+const NO_ENVIRONMENT_TRAFFIC: readonly string[] = ['flutter-build'];
+export function readsEnvironmentLogs(engine: string): boolean {
+  return (ENGINE_POLICY as Record<string, string>)[engine] !== 'model' && !NO_ENVIRONMENT_TRAFFIC.includes(engine);
+}
+
+/**
  * True when the job must run on the host that runs the environment's containers: every non-model engine captures
  * correlated container logs at the end of a job (`packages/worker/src/index.ts`), and a fixture restore runs a
  * reviewed script against the stack only for a job holding the exclusive `fixture:` lease.
@@ -95,7 +104,9 @@ const holdsExclusiveFixture = (input: RoutingJob['input']) =>
 export function needsEnvironmentHost(job: RoutingJob): boolean {
   const env = job.environment;
   if (!env) return false;
-  const readsContainerLogs = env.logs?.kind === 'container' && (ENGINE_POLICY as Record<string, string>)[job.engine] !== 'model';
+  // A device cannot move: its owner runs the job, and the worker records the container logs as `remote-host`.
+  if (job.deviceId) return false;
+  const readsContainerLogs = env.logs?.kind === 'container' && readsEnvironmentLogs(job.engine);
   const restoresFixture = !!env.fixtures?.restore && holdsExclusiveFixture(job.input);
   return readsContainerLogs || restoresFixture;
 }

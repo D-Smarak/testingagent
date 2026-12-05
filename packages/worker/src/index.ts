@@ -8,7 +8,8 @@ import {ENGINES, admitJob} from './engines/index.ts';
 import {registerWorkerScenarioDrivers} from './engines/scenario/android-driver.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
-import {ENGINE_POLICY, LANES, type EngineResult, type Lane} from '../../contracts/src/index.ts';
+import {LANES, readsEnvironmentLogs, type EngineResult, type Lane} from '../../contracts/src/index.ts';
+import {workerConfig} from './config.ts';
 import {appBuildCorrelation, captureCorrelatedLogs} from './shared/logs.ts';
 import {redactJson, redactSecretValuesDeep} from './shared/redact.ts';
 import {TargetClient} from './shared/http-client.ts';
@@ -125,7 +126,11 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
     }
     // Backend logs rotate quickly (a schema fetch alone can evict them), so the lines carrying this job's run id are
     // captured as durable evidence now, while they exist. Skip on aborted/lease-expired attempts so teardown stays fast.
-    if (!abort.signal.aborted && job.environment?.config?.logs && (ENGINE_POLICY as Record<string, string>)[job.engine] !== 'model') {
+    const logHost = job.environment?.config?.hostSite;
+    if (!abort.signal.aborted && job.environment?.config?.logs && readsEnvironmentLogs(job.engine) && logHost && workerConfig.site !== logHost) {
+      // Only the environment's host can read its containers; say so instead of reporting 0 lines.
+      result.details = {...result.details, correlatedLogStatus: 'remote-host', correlatedLogLines: 0, correlatedLogHost: logHost};
+    } else if (!abort.signal.aborted && job.environment?.config?.logs && readsEnvironmentLogs(job.engine)) {
       try {
         // A mobile app sends its BUILD job's run id; those lines count only inside this job's window, marked as build-scoped.
         const build = appBuildCorrelation(job, startedAtMs, Date.now());
