@@ -276,7 +276,8 @@ export function isLevelRanker(r: Ranker): r is LevelRanker { return r instanceof
 export function l2Candidates(graph: ScreenGraph, stateId: string, route: string, actions: readonly ExploreAction[], target: ExploreAction): ExploreAction[] {
   const tried = graph.states.get(stateId)?.triedActionKeys;
   const routeDone = graph.routeTried.get(normalizeRoute(route));
-  const fresh = (a: ExploreAction) => !tried?.has(a.controlKey) && !routeDone?.has(a.controlKey);
+  const node = graph.states.get(stateId);
+  const fresh = (a: ExploreAction) => !tried?.has(a.controlKey) && !routeDone?.has(a.controlKey) && (!node || graph.isUntried(node, a.controlKey));
   if (!fresh(target)) return [target];
   return [target, ...actions.filter(a => a !== target && a.enabled && fresh(a))];
 }
@@ -295,7 +296,7 @@ export function frontierHop(graph: ScreenGraph, fromState: string, actions: Expl
   const cells: WorldCell[] = [];
   for (const node of graph.states.values()) {
     if (node.stateId === fromState) continue;
-    const untried = node.actionKeys.filter((k) => !node.triedActionKeys.has(k)).length;
+    const untried = node.actionKeys.filter((k) => graph.isUntried(node, k)).length;
     if (untried <= 0) continue;
     // Step-clock stand-in for wall time: one step = one minute in `frontierScores`' staleness term.
     const seen = new Date(node.firstSeenStep * 60_000).toISOString();

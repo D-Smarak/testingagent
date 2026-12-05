@@ -140,7 +140,7 @@ export function createExploreSession(o: ExploreCoreOptions) {
   const s = {
     options: o,
     driver,
-    graph: new ScreenGraph(),
+    graph: new ScreenGraph({templateSaturation: o.profile !== 'm9-baseline'}),
     trace: [] as ExploreStepRecord[],
     visitedRoutes: new Map<string, VisitedRouteSnapshot>(),
     decisionCards: new DecisionCardCollector(),
