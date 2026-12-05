@@ -241,6 +241,10 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
     m7Display = await m7RestoreDisplay(broker, m7Display);
     const mayCleanUp = !signal?.aborted && (!ctx.guard || ctx.guard.valid());
     await driver.close({removeForward: mayCleanUp});
+    // W11: on the staging lane the app does not stay open after the job. Left in the foreground on a video feed it kept
+    // calling the real server (first night: 140 API calls in a minute with no job running). `am force-stop` keeps the
+    // app's data and its sign-in; nothing is cleared.
+    if (staging && broker.pkg) await broker.adb(['shell', 'am', 'force-stop', broker.pkg]).catch(() => undefined);
     if (mayCleanUp && !staging && !existingReverse) await driver.reverseRemove(portSpec).catch(() => undefined);
   }
 

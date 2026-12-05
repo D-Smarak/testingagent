@@ -91,6 +91,9 @@ export function summarize(state: CampaignState): Summary {
 
 /** Infrastructure classes a night retries once in the same slot (W11 self-heal). `lost` and `interrupted` outcomes always qualify. */
 export const RETRY_CLASSES = ['device-offline', 'worker-lost', 'build-missing', 'host-disk-low'] as const;
+/** True when no cell of a slot ran a job: each ended `blocked` with an infrastructure class. */
+export const slotRefused = (entries: {outcome?: string; class?: string}[]) =>
+  entries.length > 0 && entries.every(e => e.outcome === 'blocked' && (RETRY_CLASSES as readonly string[]).includes(e.class ?? ''));
 export const retryable = (e: Pick<Entry, 'outcome' | 'class'>) =>
   e.outcome === 'lost' || e.outcome === 'interrupted' ||
   ((e.outcome === 'failed' || e.outcome === 'blocked') && (RETRY_CLASSES as readonly string[]).includes(e.class ?? ''));
