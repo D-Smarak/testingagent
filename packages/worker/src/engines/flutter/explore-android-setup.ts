@@ -244,7 +244,12 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
     // W11: on the staging lane the app does not stay open after the job. Left in the foreground on a video feed it kept
     // calling the real server (first night: 140 API calls in a minute with no job running). `am force-stop` keeps the
     // app's data and its sign-in; nothing is cleared.
-    if (staging && broker.pkg) await broker.adb(['shell', 'am', 'force-stop', broker.pkg]).catch(() => undefined);
+    // A cancelled job's own broker refuses every command (aborted signal), so the stop uses a broker without the job's
+    // signal and lease; the allowlist check is the same (only `am force-stop` of the job's own package passes it).
+    if (staging && broker.pkg) {
+      await new DeviceBroker(broker.serial, broker.pkg, undefined, undefined, input.adbTransport ? {transport: input.adbTransport} : {})
+        .adb(['shell', 'am', 'force-stop', broker.pkg]).catch(() => undefined);
+    }
     if (mayCleanUp && !staging && !existingReverse) await driver.reverseRemove(portSpec).catch(() => undefined);
   }
 
