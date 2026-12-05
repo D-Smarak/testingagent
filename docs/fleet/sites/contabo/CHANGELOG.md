@@ -233,3 +233,16 @@ Under D-36 and D-39. Agreed by message with the other two `contabo` sessions: th
   - Staging after, 15:48Z: 6 URLs, 5 requests each, 0 non-2xx, medians 42–62 ms; the staging containers' uptimes are unchanged.
   - `log-correlate` does nothing on `staging-live` as registered: that environment declares no container logs and no host site, so no such job is queued. Turning it on needs a way for `ta-svc` to read the staging container logs on this host; that is the owner's decision and was not granted.
   - **Not in the image:** `606394f` (PR #98, merged after the restart began: worker-side explorer changes and a small change in the exploration-memory contract). The Mac worker runs it. The session that runs the night read the diff: the coordinator on `f688e8a` still merges and stores the memory. It goes into the image at the next gap of the night run.
+
+## 2026-12-05 — W11 — second image rebuild: sign-in steps for the staging build, `project add`
+
+Under D-36 and D-38. Agreed by message with the session that runs the night: no job is open, the campaign has not started.
+
+- **What (written before the change):**
+  1. Check that no job is queued, leased or running; staging reading before; `bin/testingagent backup --restore-check`.
+  2. The runtime checkout fast-forwards from `f688e8a` to the merge commit of PR #100 (it also brings PR #98).
+  3. `scripts/linux-service.sh restart` as `ta-svc` (image rebuild; the coordinator is recreated twice, about three minutes in all).
+  4. `bin/testingagent project add --file targets/nepolive/project.json`.
+- **Why:** the first two proof jobs on `staging-live` could not sign in: the build's sign-in form exposes two text fields without any label. PR #100 lets a manifest sign-in step choose its field by position while the form's "Sign In" control is on screen. The coordinator validates the project file with a strict schema, so the image built from `f688e8a` would reject the two new step fields; it has to be rebuilt before `project add`.
+- **Blast radius:** `ta-svc` only; the API is away twice for under 30 s. Staging and `qa-clone` are not touched.
+- **Rollback:** `git checkout f688e8a` in the runtime checkout, `scripts/linux-service.sh restart`, and `project add` with the file of that commit. No migration in the range.
