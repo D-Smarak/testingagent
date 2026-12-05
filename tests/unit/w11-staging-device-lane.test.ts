@@ -524,5 +524,8 @@ test('sign-in verdict without a readable route: the manifest sign-in controls de
   // Signed-out entry points are not explored on staging.
   const deny = new RegExp(stg.explorer.denyActionPattern, 'i');
   for (const label of ['Guest Login', 'Sign Up', 'Sign up with Email', 'Phone Login', 'Forgot password?', 'Register']) assert.match(label, deny, label);
+  // First run with the bridge (2026-12-05): the create-live screen was opened (it showed an error; nothing started).
+  for (const label of ['Like', 'Unlike', 'Start', 'Start Streaming', 'Start countdown', 'Go Live', 'Stream']) assert.match(label, deny, label);
+  for (const label of ['Live', 'LIVE', 'Reels', 'Profile', 'Chats', 'Favourites', 'Recent', 'My sounds', '0 Likes']) assert.doesNotMatch(label, deny, label);
   for (const step of steps.filter((s: any) => s.kind === 'tap')) assert.doesNotMatch(step.text, deny, step.text);
 });
