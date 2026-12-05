@@ -479,12 +479,20 @@
           {
             "kind": "type",
             "field": "Email",
+            "index": 0,
+            "whenVisible": "Sign In",
             "text": "{{email}}",
+            "waitMs": 400
+          },
+          {
+            "kind": "hideKeyboard",
             "waitMs": 400
           },
           {
             "kind": "type",
             "field": "Password",
+            "index": 1,
+            "whenVisible": "Sign In",
             "text": "{{password}}",
             "waitMs": 400
           },
@@ -838,12 +846,20 @@
           {
             "kind": "type",
             "field": "Email",
+            "index": 0,
+            "whenVisible": "Sign In",
             "text": "{{email}}",
+            "waitMs": 400
+          },
+          {
+            "kind": "hideKeyboard",
             "waitMs": 400
           },
           {
             "kind": "type",
             "field": "Password",
+            "index": 1,
+            "whenVisible": "Sign In",
             "text": "{{password}}",
             "waitMs": 400
           },

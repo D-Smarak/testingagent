@@ -460,3 +460,40 @@ test('staging text entry: every field the rule walker would fill with its phone 
   for (const label of ['Contact', 'Emergency contact', 'Cell']) assert.match(stagingTextEntryRefusal([label]) ?? '', /phone-number field/, label);
   for (const label of ['Email', 'Email or phone', 'Password', 'Search', 'Verification code']) assert.equal(stagingTextEntryRefusal([label]), undefined, label);
 });
+
+// ---- W11: sign-in on a form whose fields carry no label (Flutter read through uiautomator) ----
+import {bootstrapTypeTarget} from '../../packages/worker/src/engines/flutter/explore-bootstrap.ts';
+import {mobileBootstrapStepSchema} from '../../packages/contracts/src/index.ts';
+
+test('sign-in steps: a field is chosen by label first, by position only on the anchored form', () => {
+  const act = (kind: string, label: string, extra: object = {}) => ({id: label, controlKey: label, kind, label, hint: '', identifier: '', obscured: false, focused: false, enabled: true,
+    box: {left: 0, top: 0, right: 10, bottom: 10}, center: [5, 5], ...extra}) as any;
+  const f0 = act('textField', 'textField@(496,1431)', {unlabeled: true}), f1 = act('textField', 'textField@(496,1700)', {unlabeled: true});
+  const form = [act('button', 'Back'), f0, f1, act('button', 'Sign In'), act('button', 'Sign Up')];
+  const options = [act('textField', 'textField@(496,1431)', {unlabeled: true}), act('button', 'Apply'), act('tap', 'Sign in with Google'), act('button', 'Email Login')];
+  const email = mobileBootstrapStepSchema.parse({kind: 'type', field: 'Email', index: 0, whenVisible: 'Sign In', text: '{{email}}'}) as any;
+  const password = mobileBootstrapStepSchema.parse({kind: 'type', field: 'Password', index: 1, whenVisible: 'Sign In', text: '{{password}}'}) as any;
+  assert.deepEqual([bootstrapTypeTarget(form, email).match, bootstrapTypeTarget(form, email).byIndex], [f0, true]);
+  assert.deepEqual([bootstrapTypeTarget(form, password).match, bootstrapTypeTarget(form, password).byIndex], [f1, true]);
+  // The options screen has a text field (an invitation code) and "Sign in with Google", but no control named exactly "Sign In": nothing is typed there.
+  assert.deepEqual(bootstrapTypeTarget(options, email), {byIndex: true, reason: 'anchor-missing'});
+  assert.deepEqual(bootstrapTypeTarget([act('button', 'Sign In'), f0], password), {byIndex: true, reason: 'no-field'});
+  // A labelled field wins and is not marked as positional (the bridge build, and every labelled form).
+  const labelled = [act('textField', 'Email'), act('textField', 'Password'), act('button', 'Sign In')];
+  assert.deepEqual([bootstrapTypeTarget(labelled, password).match?.label, bootstrapTypeTarget(labelled, password).byIndex], ['Password', false]);
+  // Without `index` the old behaviour stands: no label match, no typing.
+  assert.deepEqual(bootstrapTypeTarget(form, mobileBootstrapStepSchema.parse({kind: 'type', field: 'Email', text: 'x'}) as any), {byIndex: false, reason: 'no-field'});
+  assert.throws(() => mobileBootstrapStepSchema.parse({kind: 'type', field: 'Email', index: 0, text: 'x'}), /whenVisible/);
+});
+
+test('staging lane: only a positional sign-in step may type into an unlabeled text field', () => {
+  const {d} = stagingDriver();
+  const unlabeled = {id: 'f', controlKey: 'textField:pos', kind: 'textField', label: 'textField@(496,1431)', hint: '', identifier: '', unlabeled: true, center: [496, 1431]} as any;
+  const type = (extra: object = {}) => ({kind: 'type', actionId: 'f', label: unlabeled.label, center: [496, 1431], text: 'x', ...extra}) as any;
+  assert.match(d.stagingInputRefusal(type(), unlabeled) ?? '', /unlabeled field/, 'the explorer itself still never types into an unlabeled field');
+  assert.equal(d.stagingInputRefusal(type({authStep: true}), unlabeled), undefined);
+  assert.match(d.stagingInputRefusal(type({authStep: true}), {...unlabeled, kind: 'button'}) ?? '', /unlabeled field/, 'only a text field');
+  const phone = {...unlabeled, unlabeled: undefined, label: 'Phone number'};
+  assert.match(d.stagingInputRefusal(type({authStep: true, label: 'Phone number'}), phone) ?? '', /phone-number field/, 'a labelled phone field stays refused');
+  assert.match(d.stagingInputRefusal({kind: 'tap', actionId: 'f', label: unlabeled.label, center: [1, 1], authStep: true} as any, unlabeled) ?? '', /unlabeled/, 'taps are not affected');
+});

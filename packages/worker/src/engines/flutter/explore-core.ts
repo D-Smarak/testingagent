@@ -54,6 +54,7 @@ import {CarryOver, collectRun, coordinatorExploreMemory, type CarryOverSummary, 
 import {frontierHop, l1KeyFor, l2Candidates, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
 import {RealismScheduler, realismDeviceFor, realismOff, realismSleepFor, resolveRealismConfig, withLifecycle, type RealismLoopSummary} from './explore-realism.ts';
 import type {RealismDevice, RealismEnv} from './realism/index.ts';
+import {bootstrapTypeTarget} from './explore-bootstrap.ts';
 
 const slug = (s: string) => s.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'root';
 export {slug as exploreSlug};
@@ -650,16 +651,13 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
       }
       if (bstep.kind === 'type') {
         const resolved = resolvePlaceholders(bstep.text, creds);
-        const fields = cur.actions.filter(a => a.kind === 'textField');
-        let match = bstep.field
-          ? fields.find(a => `${a.label} ${a.hint}`.toLowerCase().includes(bstep.field!.toLowerCase()))
-          : fields[0];
-        if (!match && bstep.field) {
-          match = cur.actions.find(a => `${a.label} ${a.hint}`.toLowerCase().includes(bstep.field!.toLowerCase()));
-        }
+        // W11: by label, else (a form with unlabeled fields) by position while the step's anchor control is on screen.
+        const picked = bootstrapTypeTarget(cur.actions, bstep);
+        const match = picked.match;
         if (!match) break;
         cur = (await performAction(
-          {kind: 'type', actionId: match.id, label: match.label, center: match.center, text: resolved.text, isSecret: resolved.isSecret, selector: match.selector},
+          {kind: 'type', actionId: match.id, label: match.label, center: match.center, text: resolved.text, isSecret: resolved.isSecret, selector: match.selector,
+            ...(picked.byIndex ? {authStep: true as const} : {})},
           'bootstrap',
           `Auth bootstrap type into "${bstep.field ?? match.label}"`,
           cur,

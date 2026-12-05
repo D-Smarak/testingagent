@@ -43,7 +43,9 @@ export type ExploreStepAction =
   | {kind: 'tap'; actionId: string; label: string; center: [number, number]; selector?: ExploreAction['selector']}
   | {kind: 'double-tap'; actionId: string; label: string; center: [number, number]; selector?: ExploreAction['selector']}
   | {kind: 'long-press'; actionId: string; label: string; center: [number, number]; selector?: ExploreAction['selector']}
-  | {kind: 'type'; actionId: string; label: string; center: [number, number]; text: string; redactedText?: string; isSecret?: boolean; selector?: ExploreAction['selector']}
+  | {kind: 'type'; actionId: string; label: string; center: [number, number]; text: string; redactedText?: string; isSecret?: boolean; selector?: ExploreAction['selector'];
+      /** Set only by a manifest sign-in step that chose its field by position on the anchored sign-in form (`index` + `whenVisible`). */
+      authStep?: true}
   | {kind: 'scroll'; direction: 'DOWN' | 'UP'}
   | {kind: 'swipe'; direction: 'LEFT' | 'RIGHT'}
   | {kind: 'pull-to-refresh'}
