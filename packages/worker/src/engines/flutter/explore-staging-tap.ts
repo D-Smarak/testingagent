@@ -10,14 +10,15 @@
  * that is never tapped there (deny pattern, or no real text) would take the touch at that point.
  */
 import {realControlTexts} from '../../../../contracts/src/index.ts';
+import {controlDenied} from './explore-graph.ts';
 
 export type TapBox = {left: number; top: number; right: number; bottom: number};
 type NodeLike = {rect: readonly number[]; label?: string; hint?: string; identifier?: string; enabled?: boolean; button?: boolean; tap?: boolean};
 
-/** A control text with `_`, `-`, `.` and camelCase split into words, so `follow_button` and `followButton` read as "follow button". */
-export const splitControlWords = (text: string): string => text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_\-.]+/g, ' ');
-
-/** Boxes of the enabled tappable controls on screen that the staging lane never taps: any real text matches the deny pattern, or there is no real text. */
+/**
+ * Boxes of the enabled tappable controls on screen that the staging lane never taps: any text is denied (the extractors'
+ * own rule, `controlDenied`: as written and with identifiers split into words), or there is no real text.
+ */
 export function stagingForbiddenBoxes(nodes: readonly NodeLike[], denyRegex: RegExp): TapBox[] {
   const out: TapBox[] = [];
   for (const n of nodes) {
@@ -25,7 +26,7 @@ export function stagingForbiddenBoxes(nodes: readonly NodeLike[], denyRegex: Reg
     const [left, top, right, bottom] = n.rect as [number, number, number, number];
     if (![left, top, right, bottom].every(Number.isFinite) || right <= left || bottom <= top) continue;
     const texts = realControlTexts([n.label, n.hint, n.identifier]);
-    if (!texts.length || texts.some(t => denyRegex.test(t) || denyRegex.test(splitControlWords(t)))) out.push({left, top, right, bottom});
+    if (!texts.length || controlDenied(denyRegex, texts)) out.push({left, top, right, bottom});
   }
   return out;
 }

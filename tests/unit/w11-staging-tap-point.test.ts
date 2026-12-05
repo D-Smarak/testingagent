@@ -1,17 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {splitControlWords, stagingForbiddenBoxes, stagingTapPointRefusal} from '../../packages/worker/src/engines/flutter/explore-staging-tap.ts';
+import {stagingForbiddenBoxes, stagingTapPointRefusal} from '../../packages/worker/src/engines/flutter/explore-staging-tap.ts';
 
 const deny = /\bfollow\b|\blike\b|\bgift\b|send/i;
 const node = (rect: number[], label: string, extra: object = {}) => ({rect, label, hint: '', identifier: '', enabled: true, button: true, tap: false, ...extra});
 
 test('staging tap point: forbidden boxes are denied or text-less tappable controls; identifiers are read as words', () => {
-  assert.equal(splitControlWords('follow_button'), 'follow button');
-  assert.equal(splitControlWords('followButton'), 'follow Button');
   const nodes = [
     node([300, 100, 420, 160], 'Follow'),                                  // denied by label
     node([440, 100, 500, 160], '', {identifier: 'like_button'}),            // denied by identifier words
+    node([440, 200, 500, 260], '+', {identifier: 'followButton'}),          // harmless label, denied by a camelCase identifier
     node([520, 100, 580, 160], ''),                                         // no real text
     node([20, 100, 280, 160], 'creator_name'),                              // allowed
     node([600, 100, 660, 160], 'Follow', {enabled: false}),                 // disabled: takes no touch
@@ -19,7 +18,7 @@ test('staging tap point: forbidden boxes are denied or text-less tappable contro
     node([0, 400, 700, 460], 'Send gift', {button: false, tap: false}),     // not tappable
   ];
   assert.deepEqual(stagingForbiddenBoxes(nodes, deny), [
-    {left: 300, top: 100, right: 420, bottom: 160}, {left: 440, top: 100, right: 500, bottom: 160}, {left: 520, top: 100, right: 580, bottom: 160}]);
+    {left: 300, top: 100, right: 420, bottom: 160}, {left: 440, top: 100, right: 500, bottom: 160}, {left: 440, top: 200, right: 500, bottom: 260}, {left: 520, top: 100, right: 580, bottom: 160}]);
 });
 
 test('staging tap point: a tap is skipped when a smaller forbidden control holds the point; a forbidden container does not block its children', () => {
