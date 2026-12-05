@@ -67,3 +67,20 @@ test('every probe request opens its own connection and sends connection: close',
     await new Promise<void>(r => server.close(() => r()));
   }
 });
+
+test('probes run strictly one at a time, round-robin over the URLs in file order', async () => {
+  let inFlight = 0, max = 0;
+  const paths: string[] = [];
+  const server = http.createServer((req, res) => { inFlight++; max = Math.max(max, inFlight); paths.push(req.url!); setTimeout(() => { inFlight--; res.end('ok'); }, 5); });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    await measure(baseline, {requests: 3, gapMs: 0, timeoutMs: 5000, urlOverride: `http://127.0.0.1:${(server.address() as AddressInfo).port}`});
+    assert.equal(max, 1);
+    assert.equal(paths.length, 18);
+    assert.deepEqual(paths.slice(0, 6), baseline.urls.map(u => new URL(u.url).pathname));
+    assert.deepEqual(paths.slice(6, 12), paths.slice(0, 6));
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(r => server.close(() => r()));
+  }
+});

@@ -66,20 +66,20 @@ export function getOnce(url: string, timeoutMs: number): Promise<{code: number}>
 }
 
 export async function measure(baseline: Baseline, opts: MeasureOpts, get: typeof getOnce = getOnce): Promise<Measurement> {
-  const samples: Record<string, UrlSample[]> = {};
-  await Promise.all(baseline.urls.map(async ({url}) => {
-    const out: UrlSample[] = (samples[url] = []);
-    for (let i = 0; i < opts.requests; i++) {
+  // Like staging-baseline.sh: strictly one request at a time, a pass over the URLs in file order, a pause (gapMs, 2 s in the script) between passes.
+  const samples: Record<string, UrlSample[]> = Object.fromEntries(baseline.urls.map(u => [u.url, []]));
+  for (let i = 0; i < opts.requests; i++) {
+    for (const {url} of baseline.urls) {
       const t0 = performance.now();
       try {
         const r = await get(probeUrl(url, opts.urlOverride), opts.timeoutMs); // time to the full body, like `curl -o /dev/null`
-        out.push({ms: performance.now() - t0, code: r.code});
+        samples[url]!.push({ms: performance.now() - t0, code: r.code});
       } catch {
-        out.push({ms: opts.timeoutMs, code: 0});
+        samples[url]!.push({ms: opts.timeoutMs, code: 0});
       }
-      if (opts.gapMs && i < opts.requests - 1) await new Promise(r => setTimeout(r, opts.gapMs));
     }
-  }));
+    if (opts.gapMs && i < opts.requests - 1) await new Promise(r => setTimeout(r, opts.gapMs));
+  }
   return evaluate(baseline, samples);
 }
 

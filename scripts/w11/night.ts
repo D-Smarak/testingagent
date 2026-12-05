@@ -83,7 +83,7 @@ export async function main(argv: string[]): Promise<number> {
   else { const c = await realClient(); client = c; projectId = await c.projectId(config.project); }
   const probe = dry && !override
     ? async () => evaluate(baseline, Object.fromEntries(baseline.urls.map(u => [u.url, Array.from({length: 3}, () => ({ms: 1, code: 200}))])))
-    : () => measure(baseline, {requests: baseline.requests, gapMs: override ? 0 : 500, timeoutMs: 15000, urlOverride: override});
+    : () => measure(baseline, {requests: baseline.requests, gapMs: override ? 0 : 2000, timeoutMs: 15000, urlOverride: override});
 
   process.once('SIGINT', () => { log('interrupted; state saved, rerun with the same --state to resume'); process.exit(130); });
   const {exitCode} = await runCampaign(state, {areas, timing, projectId, packageName: 'com.nepolive.nepo_live.stg', targetId: 'nepolive-android-stg',
