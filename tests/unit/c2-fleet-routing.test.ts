@@ -32,6 +32,7 @@ test('requirement resolver table: environment host site, device owner, iOS, engi
     {name: 'container logs without a declared host site are not pinned', job: {engine: 'web', environment: {logs: {kind: 'container'}}}, expect: {}},
     {name: 'device job on a remote AVD: the device owner wins over the log host', job: {engine: 'mobile-explore', environment: contaboEnv, deviceId: 'emulator-5554', device: {id: 'emulator-5554', workerId: 'mac-1', platform: 'android', connected: true}}, expect: {deviceId: 'emulator-5554'}},
     {name: 'a Flutter build never calls the environment, so it is not pinned to the log host', job: {engine: 'flutter-build', environment: contaboEnv}, expect: {tools: ['flutterSdk']}},
+    {name: 'an APK import never calls the environment, so it goes to the androidSdk worker, not the log host', job: {engine: 'apk-import', environment: contaboEnv}, expect: {tools: ['androidSdk']}},
     {name: 'a repair still reads the log host', job: {engine: 'repair', environment: contaboEnv}, expect: {site: 'contabo', tools: ['containerEngine', 'modelGateway']}},
     {name: 'fixture restore with the exclusive fixture lease', job: {engine: 'repro-gate', environment: {hostSite: 'contabo', fixtures: {restore: {}}}, input: {resourceLeases: [{name: 'fixture:p:qa', mode: 'exclusive'}]}}, expect: {site: 'contabo'}},
     {name: 'fixture restore declared but no exclusive lease', job: {engine: 'repro-gate', environment: {hostSite: 'contabo', fixtures: {restore: {}}}, input: {resourceLeases: [{name: 'fixture:p:qa', mode: 'shared'}]}}, expect: {}},
