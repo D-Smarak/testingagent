@@ -32,4 +32,6 @@ Owned by the `mac-lab` agent; nobody else edits this file. Keep it ≤ 60 lines 
   - worker service running;
   - F1.2 scan run 4 reliable (0 unexpected ports);
   - typecheck passes.
+- **2026-12-05 local code verification:** W10 coverage recovered from 11 to 18 routes in each of five synthetic seeds.
+  Mid-run sign-in recovery passed synthetic relaunch and recipe-return tests. Evidence is under `.state/reports/fleet/W10/w10-plain-drop/`.
 - **Open PRs:** `fleet/mac-lab/W10-device-suite-results` (this one).

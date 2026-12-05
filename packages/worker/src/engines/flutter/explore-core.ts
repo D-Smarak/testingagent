@@ -595,14 +595,15 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
     : ranker.rankActions({route: snap.route, stateId: snap.stateId, step: trace.length, seed: input.seed}, snap.actions);
 
   // Optional declarative auth / onboarding bootstrap (identical across all 3 pilot arms when authenticate=true).
-  const runBootstrap = async (steps: MobileBootstrapStep[]) => {
-    let cur = await observe();
+  const runBootstrap = async (steps: MobileBootstrapStep[], recovery?: {snapshot: ExploreSnapshot; shouldStop: () => boolean}) => {
+    let cur = recovery?.snapshot ?? await observe();
     for (const bstep of steps) {
-      if (Date.now() >= deadline) break;
+      if (Date.now() >= deadline || recovery?.shouldStop()) break;
       signal?.throwIfAborted();
+      if (recovery) ctx.guard?.assertValid();
       if (bstep.kind === 'waitRoute') {
         const end = Date.now() + bstep.timeoutMs;
-        while (cur.route !== bstep.route && !cur.route.startsWith(bstep.route) && Date.now() < end) {
+        while (cur.route !== bstep.route && !cur.route.startsWith(bstep.route) && Date.now() < end && !recovery?.shouldStop()) {
           await delay(600, undefined, {signal});
           cur = await observe();
         }
@@ -633,8 +634,10 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
           cur = await observe();
           match = findBtn(cur);
         }
+        if (recovery?.shouldStop()) break;
         if (!match && !bstep.optional) {
           cur = (await performAction({kind: 'scroll', direction: 'DOWN'}, 'bootstrap', `Scroll to locate "${bstep.text}"`, cur)).after;
+          if (recovery?.shouldStop()) break;
           match = findBtn(cur);
         }
         if (!match) {
@@ -701,7 +704,8 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
   let bootstrapEndStep = trace.length;
   let bootstrapSucceeded = false;
   const authPrefixes = cfg.authRoutePrefixes?.length ? cfg.authRoutePrefixes : ['/welcome', '/sign-', '/login', '/signin', '/auth'];
-  const isAuthRoute = (r: string) => r === '/unknown' || authPrefixes.some(p => r === p || r.startsWith(p));
+  const matchesAuthPrefix = (r: string) => authPrefixes.some(p => r.startsWith(p));
+  const isAuthRoute = (r: string) => r === '/unknown' || matchesAuthPrefix(r);
   if (input.authenticate && cfg.authSteps.length && !s.stopExploration && Date.now() < deadline) {
     const postBoot = await runBootstrap(cfg.authSteps);
     bootstrapEndStep = trace.length;
@@ -880,6 +884,13 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
   } else {
     let cur = await observe();
     const aiQueue: {step: AiPlannedStep; trigger: string; expectedRoute: string}[] = [];
+    let reauthAttempted = false;
+    const recoverAuth = async (snapshot: ExploreSnapshot) => {
+      if (o.profile !== 'w10' || !bootstrapSucceeded || reauthAttempted || shouldStop() ||
+        snapshot.route === '/unknown' || !matchesAuthPrefix(snapshot.route)) return snapshot;
+      reauthAttempted = true;
+      return runBootstrap(cfg.authSteps, {snapshot, shouldStop});
+    };
 
     const resolveQueuedStep = (queued: AiPlannedStep, liveActions: ExploreAction[]): ExploreStepAction | undefined => {
       const a = queued.action;
@@ -1040,7 +1051,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
 
       if (!chosen && rbrCfg) {
         const back = await tryReturn(cur, 'stall');
-        if (back) { cur = back; aiQueue.length = 0; continue; }
+        if (back) { cur = await recoverAuth(back); aiQueue.length = 0; continue; }
       }
 
       if (!chosen) {
@@ -1058,7 +1069,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
         });
         if (rbrCfg && rulePick.action.kind === 'relaunch') {
           const back = await tryReturn(cur, 'relaunch');
-          if (back) { cur = back; aiQueue.length = 0; continue; }
+          if (back) { cur = await recoverAuth(back); aiQueue.length = 0; continue; }
         }
         chosen = {action: rulePick.action, reason: rulePick.reason, source: 'rule'};
         if (o.profile !== 'm9-baseline') chosen = w10Pick(cur, chosen);
@@ -1087,7 +1098,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
       if (res.defects.length > 0 || res.after.route !== prevRoute || res.stop) {
         aiQueue.length = 0;
       }
-      cur = res.after;
+      cur = chosen.action.kind === 'relaunch' && o.profile === 'w10' ? await recoverAuth(res.after) : res.after;
       if (fenceOn) {
         const back = await fenceAfterStep(before, chosen.action, cur);
         if (back !== cur) aiQueue.length = 0;
