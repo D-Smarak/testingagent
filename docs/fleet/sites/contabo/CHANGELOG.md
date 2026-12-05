@@ -160,3 +160,35 @@ Under D-35 (owner, 2026-12-04: "do whatever you can … without asking me"). Thi
   - **Not yet done:**
     - synthetic `qa-clone` accounts in OpenBao (the `accounts` block is empty);
     - a `fixtures.restore` script.
+
+## 2026-12-05 — W11 — runtime to `master` `8f75774` (staging device lane), `nepolive` project registered
+
+Under D-36 (W11) and the owner's word of 2026-12-05 in the `contabo` session: "permission granted to merge pr and run sudo commands." Agreed with the W10 session on this host before the restart (its packet ran on the Mac without the coordinator).
+
+- **What (written before the change):**
+  1. Staging reading before, 12:20Z: 6 URLs, 5 requests each, 0 non-2xx, medians 51–89 ms.
+  2. `bin/testingagent backup --restore-check`.
+  3. The runtime checkout fast-forwards from `dfdb76b` to `8f75774` with `git merge --ff-only --autostash origin/master`. The two local edits from the bootstrap (`compose.yaml`, `tools.lock.json`) stay; no dependency, migration or Compose change is in the range.
+  4. `scripts/linux-service.sh restart` as `ta-svc`.
+  5. `bin/testingagent project add --file targets/nepolive/project.json`.
+- **Why:** PR #85. The coordinator must know the `androidSdk` tool requirement of `apk-import` (the uploaded build has to land on the Mac worker) and the `nepolive` project with `staging-live` as kind `staging`, before the first W11 job.
+- **Blast radius:** `ta-svc` only. The six TestingAgent containers are recreated (known Podman 4.9.3 defect), volumes kept; the API is away for one to two minutes. Staging and `qa-clone` are not touched.
+- **Rollback:** `git checkout dfdb76b` in the runtime checkout and `scripts/linux-service.sh restart`. The range has no migration, so no snapshot restore is needed.
+- **Result:**
+  - No job was queued or running. Backup 12:23Z: snapshot, integrity and restore `true`; off-site `false`, as before.
+  - Fast-forward to `8f75774` with the two local edits re-applied. Restart at 12:23:38Z; `/health` answered 200 again at 12:24:42Z, so the API was away for about 50 s. Coordinator, Postgres, OpenBao and SeaweedFS were recreated; Caddy and pilot-web kept running.
+  - `env list`: `nepolive` now has `staging-live` (kind `staging`, class 1, six test-account references), `qa-clone` (kind `qa`) and `local`.
+  - The Contabo worker heartbeats again (12:25:17Z) and reports the tools `modelGateway` and `containerEngine`, not `androidSdk`. So it does not lease `apk-import`; that job waits for the Mac worker.
+  - Staging after, 12:31Z: 6 URLs, 5 requests each, 0 non-2xx, medians 56–136 ms; the staging containers' start times are unchanged.
+  - **Not yet done:** the Mac worker moves to `23fd5e7` (PR #87, worker-side staging rules) after the W10 packet that runs on it; the `.stg` build does not exist yet.
+
+## 2026-12-05 — W11 — coordinator prepared for the staging test accounts
+
+- **What:**
+  1. Between 11:27Z and 11:40Z: six secrets `testingagent/targets/nepolive/test-{user1,user2,host1,host2,seller1,seller2}` written to OpenBao with `bin/testingagent secret put … --stdin`, piped from the git-ignored accounts file inside the shell. No value was printed or read by a model; `secret check` answers `exists: true` for each.
+  2. `device grant` of `com.nepolive.nepo_live.stg` to one `ta-*` emulator of the Mac worker. `emulator-5554` (the W10 session's) was not touched.
+  3. 12:01Z: `podman stop` of two integration-test containers of user `ta-agent` (`ta-it-postgres`, `ta-it-seaweed`), left running since 2026-12-03. The session that had started them confirmed they were unused.
+- **Why:** W11 Y0.1 (test accounts for `staging-live`), and host load: the server ran at a load of 14 to 18 on 12 CPUs while several sessions ran test suites, and staging medians rose to 178–262 ms on two URLs at 11:43Z. From then on every suite on this host runs as `nice -n 15 taskset -c 0-3`, one at a time.
+- **Blast radius:** TestingAgent only. Staging was only read, with the baseline script.
+- **Rollback:** delete the six secrets in OpenBao; `device revoke`; `podman start ta-it-postgres ta-it-seaweed` (containers and volumes were kept).
+- **Result:** load 6 to 10 since 12:00Z; staging medians 38–141 ms in every reading since 11:46Z, 0 non-2xx.
