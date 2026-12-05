@@ -50,6 +50,7 @@ import {captureTargetMemorySnapshot, sliceTargetMemory} from './memory-reflect.t
 import type {NavGraph} from '../../../../contracts/src/route-unlockers.ts';
 import {planRouteUnlockers} from '../../../../contracts/src/route-unlockers.ts';
 import {annotateStep, buildRecipes, replayRecipe, type AddressedRecord} from './world-recipes.ts';
+import {CarryOver, collectRun, coordinatorExploreMemory, type CarryOverSummary, type ExploreMemoryStore} from './explore-memory.ts';
 import {frontierHop, l1KeyFor, l2Candidates, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
 import {RealismScheduler, realismDeviceFor, realismOff, realismSleepFor, resolveRealismConfig, withLifecycle, type RealismLoopSummary} from './explore-realism.ts';
 import type {RealismDevice, RealismEnv} from './realism/index.ts';
@@ -84,6 +85,8 @@ export type ExploreCoreOptions = {
   initialDisplayMode: string;
   /** Target id used to name the C6 learner store (`learn/<target>-android.json`). */
   targetId?: string;
+  /** Store override for driver-neutral runs. Coordinator jobs use the private artifact store by default. */
+  explorationMemory?: ExploreMemoryStore;
   /** Host memory (MiB) sampled when the run started (default: now). */
   memStartMiB?: number;
   /**
@@ -137,10 +140,23 @@ export function createExploreSession(o: ExploreCoreOptions) {
   const {signal, dir, deviceProfile, job} = o;
 
   const memStartMiB = o.memStartMiB ?? Math.round(availableMemoryBytes() / 1024 / 1024);
+  const store = o.profile === 'w10' && o.cfg.carryOver !== false
+    ? o.explorationMemory ?? (job?.fence && o.targetId ? coordinatorExploreMemory(job, signal) : undefined)
+    : undefined;
+  const carry = store ? {store, view: new CarryOver(), loaded: false} : undefined;
   const s = {
     options: o,
     driver,
-    graph: new ScreenGraph({templateSaturation: o.profile !== 'm9-baseline'}),
+    graph: new ScreenGraph({
+      templateSaturation: o.profile !== 'm9-baseline',
+      ...(carry ? {
+        deprioritize: (route, key, slot) => carry.view.exhausted(route, key, slot),
+        preferredHop: (route, keys, reached) => carry.view.targetHop(route, keys, reached),
+      } : {}),
+    }),
+    /** W11 exploration memory (`w10` only; undefined when off). */
+    carry,
+    carrySummary: undefined as CarryOverSummary | undefined,
     trace: [] as ExploreStepRecord[],
     visitedRoutes: new Map<string, VisitedRouteSnapshot>(),
     decisionCards: new DecisionCardCollector(),
@@ -559,6 +575,12 @@ export type ExploreLoopResult = {
 export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResult> {
   const o = s.options;
   const {input, cfg, ctx, signal, screen, deadline, maxSteps, maxMinutes, runStartMs, goals, creds, job} = o;
+  if (s.carry) {
+    try {
+      s.carry.view = new CarryOver(await s.carry.store.load());
+      s.carry.loaded = true;
+    } catch { /* A storage outage must not block app exploration. */ }
+  }
   const {graph, trace, decisionCards, triedLinks, observe, performAction, maybeSnap} = s;
   const {ranker} = o.plugins;
 
@@ -727,7 +749,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
       const hop = frontierHop(graph, cur.stateId, cur.actions, ranker);
       if (hop) { action = hop.action; target = hop.target; reason = `[L1 frontier ${hop.cell.route}] ${reason}`; l1 = l1KeyFor(hop.cell); s.w10.l1Hops++; }
     }
-    if (target && ranker.levels.includes('L2')) {
+    if (target && !reason.startsWith('Memory target:') && ranker.levels.includes('L2')) {
       const candidates = l2Candidates(graph, cur.stateId, cur.route, cur.actions, target);
       const best = ranker.rankActions({route: cur.route, stateId: cur.stateId, step: trace.length, seed: input.seed}, candidates)[0];
       if (best && best !== target) {
@@ -834,6 +856,16 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
       real: {
         graph,
         shouldStop,
+        ...(s.carry?.view.memory.runs.length ? {
+          preferControls: (snap: WalkerSnapshot, controls: ExploreAction[]) => {
+            const node = graph.states.get(snap.stateId);
+            if (!node) return controls;
+            const fresh = controls.filter(action => graph.isUntried(node, action.controlKey));
+            const hop = graph.opts.preferredHop?.(snap.route, fresh.filter(action => action.kind !== 'textField')
+              .map(action => action.controlKey), graph.routes);
+            return hop ? fresh.filter(action => action.controlKey === hop) : fresh.length ? fresh : controls;
+          },
+        } : {}),
         observe: async () => {
           currentSnap = await observe();
           return currentSnap;
@@ -918,7 +950,11 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
               }
               return [];
             });
-            const targetMemory = sliceTargetMemory(targetMemorySnapshot, cur.route);
+            const routeMemory = sliceTargetMemory(targetMemorySnapshot, cur.route);
+            const pendingTargets = s.carry?.view.memory.targets.filter(target => !graph.routes.has(target.route)) ?? [];
+            const targetMemory = pendingTargets.length
+              ? `Unfinished route templates from earlier runs: ${pendingTargets.map(target => target.route).join(', ')}\n${routeMemory ?? ''}`
+              : routeMemory;
             // M7: compacted candidates + stall-only route skills (avoids +13.9% overhead on routine steps); System One pick in act mode.
             const m7Actions = m7.compact(cur.actions, cur.stateId, trace, screen.height, screen.width);
             const m7Tried = node?.triedActionKeys ?? new Set<string>();
@@ -1028,7 +1064,11 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
         if (o.profile !== 'm9-baseline') chosen = w10Pick(cur, chosen);
         if (learner) {
           const ruleControl = 'actionId' in rulePick.action ? cur.actions.find(a => a.id === (rulePick.action as {actionId: string}).actionId) : undefined;
-          const {options, keyOf} = learnerOptions({tiered: learnTiered, route: cur.route, actions: cur.actions, rulePick, ruleControl,
+          const node = graph.states.get(cur.stateId);
+          const learnerActions = s.carry?.view.memory.runs.length && node
+            ? (rulePick.reason.startsWith('Memory target:') ? [] : cur.actions.filter(action => graph.isUntried(node, action.controlKey)))
+            : cur.actions;
+          const {options, keyOf} = learnerOptions({tiered: learnTiered, route: cur.route, actions: learnerActions, rulePick, ruleControl,
             tried: graph.states.get(cur.stateId)?.triedActionKeys, triedOnRoute: graph.routeTried.get(normalizeRoute(cur.route)), screen});
           const rankedOptions = learner.rank(options, keyOf);
           if (rankedOptions.best && rankedOptions.best !== options[0]) chosen = {action: rankedOptions.best.action, reason: rankedOptions.best.reason, source: 'rule'};
@@ -1058,6 +1098,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
 
   await o.plugins.world.flush();
   s.finishReward();
+  if (s.carry && !signal?.aborted) s.carrySummary = await mergeCarryOver(s, s.carry, exploreStartStep);
   return {unauthPrePassExecuted, bootstrapStepsExecuted, bootstrapEndStep, bootstrapSucceeded, exploreStartStep, fastCheckSummary, aiPlanner, m7,
     ...(o.startRoute || o.fence ? {frontier: {startRoute: o.startRoute ?? null, startReached, fenced: fenceRegions.length > 0, fenceReturns: fenceReturnsLog.length, fenceLifted, returns: fenceReturnsLog.slice(0, 200)}} : {})};
 }
@@ -1089,4 +1130,30 @@ export function learnerOptions(o: {tiered: boolean; route: string; actions: Expl
     ? (opt: LearnerOption) => tieredActionKey(o.route, opt.action, opt.control, o.screen)
     : (opt: LearnerOption) => abstractActionKey(o.route, opt.action, opt.control);
   return {options, keyOf};
+}
+
+async function mergeCarryOver(s: ExploreSession, carry: NonNullable<ExploreSession['carry']>, exploreStartStep: number): Promise<CarryOverSummary> {
+  const previous = carry.view.memory;
+  const delta = collectRun(s.graph, s.trace, exploreStartStep);
+  const reached = new Set(Object.keys(delta.routes));
+  const summary: CarryOverSummary = {
+    store: s.options.explorationMemory ? 'provided' : 'coordinator-artifact',
+    status: carry.loaded ? 'saved' : 'load-failed',
+    runIndex: null,
+    routesReached: reached.size,
+    newRoutes: carry.loaded ? [...reached].filter(route => !Object.hasOwn(previous.routes, route)).length : null,
+    cumulativeRoutes: null,
+    targets: previous.targets,
+    targetsReached: previous.targets.filter(target => reached.has(target.route)).length,
+    nextTargets: null,
+  };
+  try {
+    const merged = await carry.store.merge(delta);
+    summary.runIndex = merged.runs.find(run => run.runId === s.options.job.id)?.runIndex ?? null;
+    summary.cumulativeRoutes = Object.keys(merged.routes).length;
+    summary.nextTargets = merged.targets.length;
+  } catch {
+    summary.status = 'merge-failed';
+  }
+  return summary;
 }
