@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {ADB_TEXT, PERMISSION_GROUPS, stagingTapRefusal, realControlTexts, STAGING_CREDENTIAL_FIELD, stagingTextEntryRefusal} from '../../../../contracts/src/index.ts';
+import {stagingForbiddenBoxes, stagingTapPointRefusal, type TapBox} from './explore-staging-tap.ts';
 import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import type {DeviceBroker} from '../../android/broker.ts';
 import {bounds, keyboardState, parseStatusBarPx, safeShotCropFilter, type Bounds} from '../../android/diagnostics.ts';
@@ -120,6 +121,10 @@ const MISSING_BRIDGE = /did not announce a Dart VM service|bridge extensions are
 
 type AdbResult = {code: number; stdout: string; stderr: string};
 
+/** The same tap-like step aimed at `center` (staging lane: the chosen control's exact centre). */
+const atCentre = (action: ExploreStepAction, center: [number, number]): ExploreStepAction =>
+  ('center' in action ? {...action, center} as ExploreStepAction : action);
+
 export class AndroidExploreDriver implements ExploreDriver {
   readonly kind = 'android' as const;
   readonly deviceId: string;
@@ -144,6 +149,8 @@ export class AndroidExploreDriver implements ExploreDriver {
   /** Actions the staging input rules skipped (kind and reason, bounded), for the run's details. */
   readonly stagingSkipped: {kind: string; reason: string}[] = [];
   stagingSkippedTotal = 0;
+  /** Staging lane: boxes of the on-screen controls that are never tapped there (from the last bridge snapshot). */
+  private stagingForbidden: TapBox[] = [];
   /** The same skips split into taps (unlabeled controls) and typing/IME submits, with samples, for the run's details. */
   readonly stagingSkips = {taps: 0, typing: 0, tapSamples: [] as {label: string; reason: string}[], typingSamples: [] as {label: string; reason: string}[]};
 
@@ -312,6 +319,8 @@ export class AndroidExploreDriver implements ExploreDriver {
   // ------------------------------------------------------------------------------------------------------------
 
   async observe(signal: AbortSignal | undefined = this.signal): Promise<DriverObservation> {
+    // The forbidden boxes belong to one bridge snapshot; an observation without one (fallback path) has none.
+    this.stagingForbidden = [];
     // Recover foreground if a previous action left the app (never interact with non-granted packages).
     const inFg = await this.waitForForeground(2500);
     if (!inFg) {
@@ -354,6 +363,7 @@ export class AndroidExploreDriver implements ExploreDriver {
         route = normalizeRoute(snap.route);
         if (snap.routeHasExtra === true) routeHasExtra = true;
         const extracted = extractBridgeActions(snap, this.screen, this.opts.denyRegex, imeFrame);
+        this.stagingForbidden = this.opts.stagingInputRules ? stagingForbiddenBoxes(snap.nodes ?? [], this.opts.denyRegex) : [];
         actions = extracted.actions;
         accessibility = {
           route,
@@ -408,6 +418,7 @@ export class AndroidExploreDriver implements ExploreDriver {
   stagingInputRefusal(action: ExploreStepAction, target: ExploreAction | undefined): string | undefined {
     if (!this.opts.stagingInputRules) return undefined;
     if (action.kind === 'ime-submit') return 'IME submit (ENTER/SEARCH) is skipped on the staging lane';
+    if (action.kind === 'double-tap') return 'A double tap is skipped on the staging lane (on a reel or a message it is a like)';
     if (action.kind === 'type') {
       // A manifest sign-in step that chose its field by position on the anchored sign-in form (`index` + `whenVisible`)
       // may type the test account's credentials into a text field without a label; nothing else may.
@@ -421,13 +432,19 @@ export class AndroidExploreDriver implements ExploreDriver {
       }
       return stagingTextEntryRefusal([target?.label, target?.hint, target?.identifier, action.label]);
     }
-    if (action.kind === 'tap' || action.kind === 'double-tap' || action.kind === 'long-press') return stagingTapRefusal(target);
+    if (action.kind === 'tap' || action.kind === 'long-press') return stagingTapRefusal(target);
     return undefined;
   }
 
   async act(action: ExploreStepAction, target: ExploreAction | undefined, signal: AbortSignal | undefined = this.signal, ctx?: DriverActContext): Promise<DriverActResult> {
     const startedAtMs = Date.now();
-    const skip = this.stagingInputRefusal(action, target);
+    // Staging lane: a tap goes to the exact centre of the chosen control (no human-model offset, no miss-tap), and it is
+    // skipped when a control that is never tapped there would take the touch at that point (explore-staging-tap.ts).
+    // A `type` step is under the same rule: it focuses its field with a tap at `center`.
+    const stagingTap = this.opts.stagingInputRules && target && (action.kind === 'tap' || action.kind === 'long-press' || action.kind === 'type');
+    if (stagingTap) action = atCentre(action, target.center);
+    const skip = this.stagingInputRefusal(action, target)
+      ?? (stagingTap ? stagingTapPointRefusal(target.center, target.box, this.stagingForbidden) : undefined);
     if (skip) {
       this.stagingSkippedTotal++;
       if (this.stagingSkipped.length < 50) this.stagingSkipped.push({kind: action.kind, reason: skip});
