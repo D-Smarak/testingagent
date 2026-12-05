@@ -168,3 +168,21 @@ test('classification names the worker device-gone and lease-expiry markers; devi
   assert.equal(deviceConnected([row('disconnected', 1000)], 'emulator-5554', now), false);
   assert.equal(deviceConnected([], 'emulator-5554', now), false);
 });
+
+test('a slot refused for infrastructure reasons still takes its slot time (the disk floor must not burn the night)', async () => {
+  const clock = {t: 0};
+  const disk = {ms: 15_000, status: 'blocked', result: {details: {errorClass: 'host-disk-low'}}};
+  const client = scripted(clock, {'emulator-5554': [disk, disk, {ms: 10 * MIN, status: 'passed'}], 'emulator-5556': [disk, disk, {ms: 10 * MIN, status: 'passed'}]});
+  const at: number[] = [];
+  const create = client.createJob.bind(client);
+  client.createJob = async (body: any) => { at.push(clock.t); return create(body); };
+  const {d, log} = deps(clock, client);
+  const r = await runCampaign(newState({...config, hours: 1}), opts(), d);
+  assert.equal(client.created.length, 6);
+  // Slot 0: first jobs and their retries, all refused within the first minutes. Slot 1 starts only after the 30 minutes.
+  assert.ok(Math.max(...at.slice(0, 4)) < 5 * MIN, JSON.stringify(at));
+  assert.ok(Math.min(...at.slice(4)) >= 30 * MIN, JSON.stringify(at));
+  assert.ok(log.some(l => /slot=0 refused for infrastructure reasons/.test(l)), log.join('\n'));
+  assert.ok(!log.some(l => /slot=1 refused/.test(l)));
+  assert.deepEqual(['1:emulator-5554', '1:emulator-5556'].map(k => r.state.entries[k]!.outcome), ['finished', 'finished']);
+});

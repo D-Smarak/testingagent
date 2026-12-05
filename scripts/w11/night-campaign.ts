@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import type {CapacityEntry, Measurement} from './night-guard.ts';
 import {capacityEntry, decide, isDayWindow, summarize as summarizeGuard} from './night-guard.ts';
 import {assignSlot, assignmentKey, type Area} from './night-rotation.ts';
-import {classify, entryFor, recoveryCounts, retryable, saveState, slotClosed, summarize, type CampaignState, type Entry, type GuardStop, type Recovery} from './night-state.ts';
+import {classify, entryFor, recoveryCounts, retryable, saveState, slotClosed, slotRefused, summarize, type CampaignState, type Entry, type GuardStop, type Recovery} from './night-state.ts';
 
 export type Client = {
   createJob(body: Record<string, unknown>): Promise<{id: string}>;
@@ -274,6 +274,14 @@ export async function runCampaign(state: CampaignState, o: Options, deps: Deps):
       await Promise.all(assigns.map(a => runEntry(entryFor(state, a), slotStartMs)));
       if (stop) break;
       persist();
+      // A slot in which no job could run (every cell refused for an infrastructure reason: disk floor, device offline,
+      // build missing) still takes its slot time. On 2026-12-05 the Mac's disk floor refused every job and the campaign
+      // used up 11 slots in ten minutes; waiting gives the host time to recover and keeps the planned end.
+      const left = slotStartMs + t.slotMs - now();
+      if (left > 0 && slotRefused(assigns.map(a => entryFor(state, a)))) {
+        log(`slot=${slot} refused for infrastructure reasons; waiting ${Math.round(left / 60000)} min before the next slot`);
+        await sleep(left, halt.signal);
+      }
       if (slot < state.plannedSlots - 1) await sleep(t.gapMs, halt.signal);
     }
   } finally {
