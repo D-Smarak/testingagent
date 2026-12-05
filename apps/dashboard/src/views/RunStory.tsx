@@ -3,6 +3,7 @@ import {api, fmtDuration, humanEngine} from '../api.ts';
 import {BackBar, Empty, GalleryLightbox, LazyImg, TechToggle, useTechMode, when} from '../friendly.tsx';
 import {buildRunMap, plainTitle, routeCoverage, screenName, type RunMap} from '../plain.ts';
 import {describeSession} from './Sessions.tsx';
+import {RunEvidence} from './RunEvidence.tsx';
 
 /** One test run, told simply: what it did, the map of screens it visited, how much of the app it covered, a timeline. */
 
@@ -167,6 +168,8 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
           </ol>
         ) : replay ? <p className="fr-muted">No step-by-step record for this run.</p> : null}
       </section>
+
+      <RunEvidence job={job} />
 
       <TechToggle>
         <dl className="fr-facts"><dt>Test type</dt><dd>{humanEngine(job.engine)} <code>{job.engine}</code></dd><dt>Run id</dt><dd><code>{job.id}</code></dd><dt>Device</dt><dd><code>{job.device_id ?? '—'}</code></dd><dt>Events</dt><dd>{job.events?.length ?? 0}</dd><dt>Evidence files</dt><dd>{job.artifacts?.length ?? 0}</dd></dl>

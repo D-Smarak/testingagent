@@ -198,3 +198,13 @@
   .fr-legacy .filter-chip { flex: 1 1 calc(50% - 8px); min-width: 0; }
   .fr-legacy .filter-chip select { min-width: 0; max-width: 100%; }
 }
+
+/* Run evidence: all pictures of a run, files list */
+.fr-runshots { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
+.fr-runshots li { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fr-runshots .fr-thumb { border-radius: 12px; aspect-ratio: 9 / 16; }
+.fr-runshot-cap { font-size: 13px; color: var(--ink-secondary); overflow-wrap: anywhere; }
+@media (min-width: 640px) { .fr-runshots { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
+.fr-files { list-style: none; margin: 0; padding: 0; }
+.fr-files li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--border, rgba(128,128,128,.25)); font-size: 15px; }
+.fr-files a { overflow-wrap: anywhere; }

@@ -288,3 +288,59 @@ export function connectionState(connected: boolean, downSince: number | null, no
   if (downSince == null) return 'blip';
   return now - downSince > CONNECTION_GRACE_MS ? 'down' : 'blip';
 }
+
+/* ---------- run evidence (every uploaded file of a finished run) ---------- */
+
+export type RunShot = {id: string; name: string; order: number; label: string; caption: string; size: number};
+export type RunFileKind = 'picture' | 'log' | 'data' | 'test' | 'other';
+export type RunFile = {id: string; name: string; kind: RunFileKind; kindLabel: string; size: number; mime: string};
+
+const IMG_RE = /\.(png|jpe?g|webp)$/i;
+export const isImageArtifact = (a: any): boolean => Boolean(a) && (String(a.mime ?? '').startsWith('image/') || IMG_RE.test(String(a.name ?? '')));
+const isAvailable = (a: any): boolean => !a?.status || a.status === 'available';
+
+/** Explorer shots are named `shot-<device>-<screen>-<n>.png`; n counts shots in run order. Returns n (or null) and the screen words. */
+export function parseShotName(name: string): {n: number | null; words: string} {
+  const base = String(name ?? '').replace(/\.\w+$/, '');
+  const m = base.match(/^shot-[^-]+-(.*?)-(\d+)$/i);
+  if (!m) return {n: null, words: base.replace(/[-_]+/g, ' ').trim()};
+  return {n: Number(m[2]), words: m[1].replace(/[-_]+/g, ' ').trim()};
+}
+
+/**
+ * All pictures of a run in run order, each with a plain caption. Order comes from the number in the file name (the
+ * artifact row has no order field), else upload order. Route comes from `capturedScreens` (job result) when it names the file.
+ */
+export function runShots(artifacts: any[] | null | undefined, capturedScreens?: any[] | null): RunShot[] {
+  const routeBy = new Map<string, string>();
+  for (const c of Array.isArray(capturedScreens) ? capturedScreens : []) if (c?.artifactName && c?.route) routeBy.set(String(c.artifactName), String(c.route));
+  const imgs = (artifacts ?? []).filter(a => isAvailable(a) && isImageArtifact(a));
+  const rows = imgs.map((a, i) => ({a, i, p: parseShotName(a.name)}));
+  rows.sort((x, y) => (x.p.n ?? Infinity) - (y.p.n ?? Infinity) || x.i - y.i);
+  return rows.map((r, k) => {
+    const route = routeBy.get(String(r.a.name));
+    const label = route ? screenName(route) : r.p.words ? r.p.words.charAt(0).toUpperCase() + r.p.words.slice(1) : 'Screen';
+    return {id: String(r.a.id), name: String(r.a.name), order: k + 1, label, caption: `${k + 1}. ${label}`, size: Number(r.a.size) || 0};
+  });
+}
+
+export function runFileKind(a: {name?: string; mime?: string}): {kind: RunFileKind; label: string} {
+  const n = String(a.name ?? '').toLowerCase();
+  if (isImageArtifact(a)) return {kind: 'picture', label: 'Picture'};
+  if (/\.(log|txt)$/.test(n)) return {kind: 'log', label: 'Log'};
+  if (/\.(json|jsonl|md)$/.test(n)) return {kind: 'data', label: 'Data'};
+  if (/\.(ya?ml|dart)$/.test(n)) return {kind: 'test', label: 'Replay / test'};
+  return {kind: 'other', label: 'File'};
+}
+
+/** Files of a run sorted by kind then name; files that never finished uploading are counted apart. */
+export function runFiles(artifacts: any[] | null | undefined): {files: RunFile[]; unavailable: number} {
+  const all = artifacts ?? [];
+  const files = all.filter(isAvailable).map(a => {
+    const k = runFileKind(a);
+    return {id: String(a.id), name: String(a.name), kind: k.kind, kindLabel: k.label, size: Number(a.size) || 0, mime: String(a.mime ?? '')};
+  });
+  const rank: Record<RunFileKind, number> = {data: 0, log: 1, test: 2, other: 3, picture: 4};
+  files.sort((a, b) => rank[a.kind] - rank[b.kind] || a.name.localeCompare(b.name));
+  return {files, unavailable: all.filter(a => !isAvailable(a)).length};
+}

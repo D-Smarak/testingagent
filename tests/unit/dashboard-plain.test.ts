@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   redactForShare, confidenceOf, bugBucket, plainTitle, screenName, featureAreaOf, plainStep, plainSteps, buildRunMap, routeCoverage,
-  groupShotsByScreen, routeFromShotName, paginate, parseHash, routeHash, bugReportText, deviceName, connectionState,
+  groupShotsByScreen, routeFromShotName, paginate, parseHash, routeHash, bugReportText, deviceName, connectionState, parseShotName, runShots, runFiles, runFileKind,
 } from '../../apps/dashboard/src/plain.ts';
 
 test('redactForShare hides emails, phones, tokens, secrets but keeps dates', () => {
@@ -128,4 +128,31 @@ test('connection notice stays quiet for the first 10 seconds', () => {
   assert.equal(connectionState(false, 1000, 9000), 'blip');
   assert.equal(connectionState(false, 1000, 11001), 'down');
   assert.equal(connectionState(true, 1000, 99999), 'ok');
+});
+
+test('parseShotName reads the run-order number and screen words', () => {
+  assert.equal(parseShotName('shot-pixel7-me-settings-12.png').n, 12);
+  assert.equal(parseShotName('shot-pixel7-me-settings-12.png').words, 'me settings');
+  assert.equal(parseShotName('weird.png').n, null);
+});
+
+test('runShots orders by file number, falls back to upload order, captions from capturedScreens', () => {
+  const a = (id: string, name: string, extra: any = {}) => ({id, name, mime: 'image/png', status: 'available', size: 10, ...extra});
+  const arts = [a('c', 'shot-p-orders-3.png'), a('a', 'shot-p-home-1.png'), a('b', 'shot-p-me-settings-2.png'), a('z', 'odd.png'), a('x', 'x.png', {status: 'pending'}), {id: 'l', name: 'a.log', mime: 'text/plain', status: 'available'}];
+  const out = runShots(arts, [{artifactName: 'shot-p-me-settings-2.png', route: '/me/settings/language'}]);
+  assert.deepEqual(out.map(s => s.id), ['a', 'b', 'c', 'z']);
+  assert.equal(out[1].caption, '2. Settings / Language');
+  assert.equal(out[0].caption, '1. Home');
+  assert.equal(runShots(null).length, 0);
+});
+
+test('runFiles splits kinds, sorts, counts files that never finished uploading', () => {
+  const r = runFiles([
+    {id: '1', name: 'shot-p-home-1.png', mime: 'image/png', size: 5}, {id: '2', name: 'flutter-errors.log', mime: 'text/plain', size: 7},
+    {id: '3', name: 'w10-explorer.json', mime: 'application/json', size: 9}, {id: '4', name: 'replay-journey.yaml', mime: 'text/yaml', size: 1},
+    {id: '5', name: 'gone.json', status: 'pending', size: 1},
+  ]);
+  assert.deepEqual(r.files.map(f => f.kind), ['data', 'log', 'test', 'picture']);
+  assert.equal(r.unavailable, 1);
+  assert.equal(runFileKind({name: 'x.bin'}).kind, 'other');
 });
