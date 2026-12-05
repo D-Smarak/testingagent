@@ -252,3 +252,35 @@ Under D-36 and D-38. Agreed by message with the session that runs the night: no 
   - `project add` at 16:11:54Z. Read back from the database: the staging target's sign-in steps carry `index` and `whenVisible`, and its deny pattern has the new signed-out entry points.
   - Both workers heartbeat (16:11:52Z and 16:12:01Z); two `ta-*` emulators are connected. Staging after, 16:12Z: medians 41–59 ms, 0 non-2xx; the staging containers' uptimes are unchanged.
   - The second proof job (15:49Z–16:00Z, before this change) could not sign in. The staging web server's log for that window shows no sign-in, guest or registration call at all, so the explorer's taps on the signed-out screens created nothing on staging.
+
+## 2026-12-05 — W11 — second build imported: the same code with the TestingAgent bridge
+
+Under D-36 and D-38. Agreed by message with the session that runs the night. TestingAgent only: one file in `ta-svc`'s runtime checkout and one upload into the coordinator's store. No restart, no change to the image, nothing on staging touched. This entry was written after the upload, not before it.
+
+- **What:**
+  1. The session that owns the Mac copied the build to the runtime checkout (owner `ta-svc`, mode 600). I checked owner, mode, size (638583245 bytes) and sha256 against the values that session sent, and that no job was open.
+  2. `bin/testingagent build upload <file> --project nepolive --environment staging-live --wait`, as `ta-svc`.
+  3. Delete the Contabo copy after the import passed.
+- **Why:** the third proof job (16:13Z–16:24Z) showed that the explorer is nearly blind on the first build: every route read `/unknown`, and on screens that play video the UI dump waited for an idle state that never came. The job was reported `blocked` ("sign-in failed") although the staging web server had answered its sign-in call with 200 and served a signed-in session. The second build is the same `prod_phase1` code under package `com.nepolive.nepo_live.dev` plus the TestingAgent bridge, which reports routes and controls from inside the app (local NepoLive commit `2e459adc`, never pushed; `docs/NEPOLIVE_CHANGES.md` §3). The wrong verdict itself is fixed in PR #107.
+- **Blast radius:** the coordinator's store grows by 638 MB. While the Mac worker downloads the build its heavy lane is busy, so no device job runs there.
+- **Rollback:** the first build stays in the store; a run can name its import job (`83efcbd8-…`) again.
+- **Result:**
+  - Upload started 16:40:30Z. Import job `cab68230-527a-44bf-a652-e84cf8ad3571` ran on the Mac worker from 16:41:01Z and passed at 16:57:42Z: package `com.nepolive.nepo_live.dev` 2.0.0, flavor `prod_phase1`, environment kind `staging`, the same sha256 as the file. The download took 16.7 minutes, against 26.6 for the first build of the same size; the cause of the slow path is not found. PR #109 raised the worker's download bound from 30 to 90 minutes before this import.
+  - The import's result has no field for the bridge, so the import does not prove that the bridge works. That is for the first device job on this build to show.
+  - The Contabo copy was deleted at 16:58:03Z; no APK file is left in the runtime checkout.
+  - The runtime checkout and the coordinator image stay on `ba2f9de`. PRs #107 and #109 change only worker code that runs on the Mac worker (on `a860f3a` since 16:39:48Z).
+  - Staging, 16:50Z reading of the capacity record (during the import, no device job): 6 URLs, 0 non-2xx, medians 40–120 ms.
+
+## 2026-12-05 — W11 — runtime checkout forward after the first three slots (no image rebuild), `project add`
+
+Under D-36 and D-38. Agreed by message with the session that runs the night: the campaign is not running, no job is open.
+
+- **What (written before the change):**
+  1. Check that no job is queued, leased or running; staging reading before.
+  2. The runtime checkout fast-forwards from `ba2f9de` to the merge commit of PR #111 (it also brings PRs #107, #109 and #110), with the two local edits re-applied.
+  3. `bin/testingagent project add --file targets/nepolive/project.json`, then read the stored deny pattern back from the database.
+  4. Restart the worker unit only (`systemctl --user restart testingagent-worker.service` as `ta-svc`), so that the Contabo worker runs the code of its checkout. The stack unit is not restarted and the coordinator image stays the one built from `ba2f9de`.
+- **Why:** the first part of the night campaign (17:08Z–19:00Z, six jobs) showed three things to change before it goes on. PR #110 and PR #111 add labels to the staging target's deny pattern (a tap on a person's row in a followers list sent a follow call). PR #111 also stops the app after a staging job (left open on the video feed it went on calling the staging server, above the rate limit of CONTRACTS.md §4 in some minutes) and makes the night script wait out a slot in which every job was refused (the Mac's disk floor had refused 22 jobs in 25 minutes). The night script runs from this checkout, and the deny pattern is read from the project stored in the coordinator.
+- **No rebuild needed:** the range changes worker code, the night script and one string in the project file; nothing in the coordinator, the contracts' schemas or the migrations.
+- **Blast radius:** `ta-svc` only. The Contabo worker is away for a few seconds; the coordinator API stays up. Staging and `qa-clone` are not touched.
+- **Rollback:** `git checkout ba2f9de` in the runtime checkout, `project add` with the file of that commit, restart the worker unit.
