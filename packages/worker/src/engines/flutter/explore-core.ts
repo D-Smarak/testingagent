@@ -700,6 +700,8 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
   let bootstrapStepsExecuted = 0;
   let bootstrapEndStep = trace.length;
   let bootstrapSucceeded = false;
+  const LATE_SIGN_IN_CHECKS = 10;
+  let lateSignInChecks = 0;
   const authPrefixes = cfg.authRoutePrefixes?.length ? cfg.authRoutePrefixes : ['/welcome', '/sign-', '/login', '/signin', '/auth'];
   const matchesAuthPrefix = (r: string) => authPrefixes.some(p => r.startsWith(p));
   const isAuthRoute = (r: string) => r === '/unknown' || matchesAuthPrefix(r);
@@ -710,6 +712,9 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
     // W11: a build without the bridge reads every route as /unknown; then the manifest's own sign-in controls decide.
     const byControls = postBoot.route === '/unknown' ? signedInWithoutRoute(postBoot.actions, cfg.authSteps) : undefined;
     bootstrapSucceeded = byControls ?? !isAuthRoute(postBoot.route);
+    // The first screen behind sign-in may be unreadable for a moment (a video feed never goes idle for uiautomator),
+    // so a "no" from the controls stays open for the first observations of the walk (third staging proof run).
+    if (byControls === false) lateSignInChecks = LATE_SIGN_IN_CHECKS;
   }
   let startReached = false;
   if (o.startRoute && s.driver.navigate && !s.stopExploration && Date.now() < deadline) {
@@ -905,6 +910,12 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
     while (!shouldStop()) {
       signal?.throwIfAborted();
       ctx.guard?.assertValid();
+
+      // W11: late sign-in verdict (see above); only for routes that cannot be read, only for the first observations.
+      if (lateSignInChecks > 0) {
+        lateSignInChecks--;
+        if (cur.route === '/unknown' && signedInWithoutRoute(cur.actions, cfg.authSteps)) { bootstrapSucceeded = true; lateSignInChecks = 0; }
+      }
 
       // W10 X6.4: a realism case may fire before the next decision (never in `m9-baseline`; off unless configured).
       if (s.realism.scheduler) {
