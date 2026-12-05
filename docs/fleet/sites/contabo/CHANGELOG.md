@@ -192,3 +192,44 @@ Under D-36 (W11) and the owner's word of 2026-12-05 in the `contabo` session: "p
 - **Blast radius:** TestingAgent only. Staging was only read, with the baseline script.
 - **Rollback:** delete the six secrets in OpenBao; `device revoke`; `podman start ta-it-postgres ta-it-seaweed` (containers and volumes were kept).
 - **Result:** load 6 to 10 since 12:00Z; staging medians 38–141 ms in every reading since 11:46Z, 0 non-2xx.
+
+## 2026-12-05 — W11 — runtime to `master` `31d50bc` (D-38 build), build imported, capacity record started
+
+Recorded after the fact; each step was TestingAgent-only and agreed by message with the other two `contabo` sessions.
+
+- **What:**
+  1. 13:28Z: the runtime checkout fast-forwarded from `8f75774` to `31d50bc` (PR #92: flavor `prod_phase1` under the `.dev` package on the staging target, D-38). Only the Contabo worker unit was restarted; the stack and the coordinator image were not touched, because the range changed no coordinator code.
+  2. `bin/testingagent project add --file targets/nepolive/project.json` again, so the coordinator knows the new flavor.
+  3. `device grant` of `com.nepolive.nepo_live.dev` to the same `ta-*` emulator of the Mac worker that holds the `.stg` grant.
+  4. `bin/testingagent build upload` of the `prod_phase1` build for `staging-live`. The file bundles the app's configuration, so it was kept at mode 600 under the git-ignored `.state/` of `ta-svc` and never printed or copied elsewhere.
+  5. 13:47Z: a staging capacity record under D-39, one row every 15 minutes: six medians, failed requests, requests on the web server, device jobs running, host load. It only reads staging (the baseline URLs and the web server's log, counts only) and stops nothing by itself at night; it reports a real failure (CONTRACTS.md §4) to the session that runs the night.
+- **Why:** D-38 (the owner: test the `prod_phase1` build against the staging server) and D-39 (record latency against the number of running device jobs).
+- **Blast radius:** TestingAgent only. Staging was only read.
+- **Rollback:** `git checkout 8f75774` in the runtime checkout and restart the worker unit; `device revoke`; the imported build stays in the coordinator's store until deleted there.
+- **Result:**
+  - Import job `83efcbd8-55e4-44a1-8783-004cc5e92eab` passed on the Mac worker at 13:56:11Z: package `com.nepolive.nepo_live.dev`, flavor `prod_phase1`, environment kind `staging`. The download from the coordinator to the Mac took 26.6 of the 30 minutes allowed; the coordinator was not the limit (its CPU stayed under 2%).
+  - The Contabo copy of the build was deleted at 15:22:55Z, after the import had passed.
+  - Staging 13:47Z–15:18Z, seven readings with no device job running: medians 36–136 ms, 0 failed requests.
+
+## 2026-12-05 — W11 — runtime to `master` `f688e8a` with a rebuilt coordinator image (run pictures, exploration memory, self-care)
+
+Under D-36 and D-39. Agreed by message with the other two `contabo` sessions: the restart happens before the night campaign starts, with no job open.
+
+- **What (written before the change):**
+  1. Staging reading before.
+  2. Check that no job is queued or running.
+  3. `bin/testingagent backup --restore-check`.
+  4. The runtime checkout fast-forwards from `31d50bc` to current `master` with `git merge --ff-only --autostash origin/master`. The range has no dependency, Compose or migration change.
+  5. `scripts/linux-service.sh restart` as `ta-svc`, which rebuilds the coordinator image; then restart the Contabo worker unit.
+  6. Check `/health`, the new code in the running coordinator, and both workers' heartbeats.
+- **Why:** the coordinator image is still the one built from `8f75774`. The restart carries PR #94 (the run page shows every uploaded picture and file), PR #95 (exploration memory between runs, a new worker endpoint), PR #96 (engine `log-correlate`) and PR #97 (self-care; its new error class `host-disk-low` must be known to the coordinator before a worker reports it).
+- **Blast radius:** `ta-svc` only. The TestingAgent containers are recreated, volumes kept; the API is away for one to two minutes. Staging and `qa-clone` are not touched.
+- **Rollback:** `git checkout 31d50bc` in the runtime checkout and `scripts/linux-service.sh restart`. No migration in the range, so no snapshot restore is needed.
+- **Result:**
+  - 15:40Z: no job was queued, leased or running. Staging before: 6 URLs, 5 requests each, 0 non-2xx, medians 46–81 ms. Backup 15:41Z: snapshot, integrity and restore `true`; off-site `false`, as before.
+  - Fast-forward from `31d50bc` to `f688e8a` (PR #97, merged 15:40:17Z) with the two local edits re-applied. Restart at 15:41:29Z.
+  - The restart recreated the coordinator twice: at 15:41:53Z with the old image, and at 15:43:29Z with the image built at 15:43:16Z. The API was away for under 30 s each time and `/health` answers 200 since 15:43:36Z. So a restart with an image rebuild needs about three minutes with no job open. The restart of 12:23Z must have done the same; only its first return was recorded then.
+  - Verified at 15:48Z: the served dashboard bundle contains the run-pictures section; the exploration-memory route, `log-correlate` and `host-disk-low` are in the running container; all six TestingAgent containers are up and Postgres is healthy; both workers heartbeat (15:48:25Z), the Mac worker reports `androidSdk`, and two `ta-*` emulators are connected.
+  - Staging after, 15:48Z: 6 URLs, 5 requests each, 0 non-2xx, medians 42–62 ms; the staging containers' uptimes are unchanged.
+  - `log-correlate` does nothing on `staging-live` as registered: that environment declares no container logs and no host site, so no such job is queued. Turning it on needs a way for `ta-svc` to read the staging container logs on this host; that is the owner's decision and was not granted.
+  - **Not in the image:** `606394f` (PR #98, merged after the restart began: worker-side explorer changes and a small change in the exploration-memory contract). The Mac worker runs it. The session that runs the night read the diff: the coordinator on `f688e8a` still merges and stores the memory. It goes into the image at the next gap of the night run.
