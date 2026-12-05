@@ -524,6 +524,11 @@ test('sign-in verdict without a readable route: the manifest sign-in controls de
   // Signed-out entry points are not explored on staging.
   const deny = new RegExp(stg.explorer.denyActionPattern, 'i');
   for (const label of ['Guest Login', 'Sign Up', 'Sign up with Email', 'Phone Login', 'Forgot password?', 'Register']) assert.match(label, deny, label);
+  // First night (2026-12-05): a tap on a person's row in a followers list sent a follow call, and the explorer loaded
+  // other accounts' profiles 443 times in two hours. Rows of people ("@handle · ID n"), counted follower lists and the
+  // creator-profile shortcut are not tapped on staging; the bare "Followers"/"Following" tabs stay allowed.
+  for (const label of ['Test Person \u2642 27 5 @test.person \u00b7 ID 65', '@someone \u00b7 ID 7', '9 Followers', '12 Following', 'Open creator profile']) assert.match(label, deny, label);
+  for (const label of ['Followers', 'Following', 'ID', '@mention in a caption', 'Profile', '9 Posts']) assert.doesNotMatch(label, deny, label);
   // First run with the bridge (2026-12-05): the create-live screen was opened (it showed an error; nothing started).
   for (const label of ['Like', 'Unlike', 'Start', 'Start Streaming', 'Start countdown', 'Go Live', 'Stream']) assert.match(label, deny, label);
   for (const label of ['Live', 'LIVE', 'Reels', 'Profile', 'Chats', 'Favourites', 'Recent', 'My sounds', '0 Likes']) assert.doesNotMatch(label, deny, label);
