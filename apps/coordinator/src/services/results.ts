@@ -10,7 +10,11 @@ import {
   infrastructureBlocked,
   investigationReportSchema,
   liveApiInventorySchema,
+  correlationFindings,
+  correlationPaths,
+  correlationWindow,
   maxDataClass,
+  needsLogCorrelation,
   ownerDecisionCardSchema,
   quarantinedTestPayloadSchema,
 } from '../../../../packages/contracts/src/index.ts';
@@ -31,7 +35,7 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   const assertions = parseAssertions(clean.assertions);
   // Model-class engines (diagnose, ux-review) analyse existing evidence. Their own crash is not a product defect:
   // it is recorded as blocked, so it can neither open a Phase 1 incident nor queue an automatic repair.
-  if ((ENGINE_POLICY as Record<string, string>)[job.engine] === 'model' && clean.status === 'failed' && !assertions.length)
+  if (((ENGINE_POLICY as Record<string, string>)[job.engine] === 'model' || job.engine === 'log-correlate') && clean.status === 'failed' && !assertions.length)
     clean = {...clean, status: 'blocked', details: {...clean.details, engineError: true}};
   const recoverable = clean.details?.recoverableDevice && job.attempts < job.max_attempts;
   const completed = await c.query(
@@ -67,7 +71,8 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   await recordQaPlatformOutputs(c, job, clean);
 
   // Phase 1: one incident per failing job without assertions.
-  const modelEngine = (ENGINE_POLICY as Record<string, string>)[job.engine] === 'model';
+  // A log-correlate job annotates another job; like a model engine it never opens its own incident or repair.
+  const modelEngine = (ENGINE_POLICY as Record<string, string>)[job.engine] === 'model' || job.engine === 'log-correlate';
   // A worker-side precheck that found the target down is infrastructure, not a product defect: breaker, no incident.
   const targetDown = clean.details?.targetDown === true;
   if (job.environment_id && (targetDown || clean.details?.targetChecked === true)) await recordTargetHealth(c, job.environment_id, targetDown, clean.summary);
@@ -85,6 +90,8 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   if (job.engine !== 'repair' && !modelEngine && clean.status === 'failed') await maybeQueueAutoRepair(c, job);
   if (clean.status === 'passed' && job.engine !== 'repair') await resolveLegacy(c, job, String(clean.summary));
   if (job.engine === 'repair') await recordRepair(c, job, clean);
+  if (!recoverable && needsLogCorrelation(job, clean)) await queueLogCorrelation(c, job, clean);
+  if (job.engine === 'log-correlate') await recordLogCorrelation(c, job, clean);
   if (job.engine === 'diagnose') await recordDiagnoses(c, job, clean);
   if (job.engine === 'ux-review') await recordUxReviews(c, job, clean);
   if (job.engine === 'mobile-explore' && !recoverable && (clean.status === 'passed' || clean.status === 'failed')) {
@@ -341,6 +348,42 @@ async function maybeQueueAutoUxReview(c: pg.PoolClient, job: any, clean: any) {
     [uxJobId, job.project_id, {sourceJobIds: [job.id], sourceEngines: ['mobile-explore'], maxImages: 8, automatic: true}, job.environment_id, maxDataClass(job.data_class)],
   );
   await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'auto_ux_review_queued',$2)", [job.id, {uxJobId, capturedScreens: captured.length}]);
+}
+
+/**
+ * W11: a device job that ran away from its environment's host site recorded `correlatedLogStatus: 'remote-host'`.
+ * Queue one `log-correlate` job; routing (`needsEnvironmentHost`) sends it to the host site. Its input carries only ids,
+ * times, paths and finding titles from this job's own result; the logs themselves are read on the host.
+ */
+export async function queueLogCorrelation(c: pg.PoolClient, job: any, clean: any) {
+  const d = clean.details ?? {};
+  const fallbackStart = new Date(Math.max(new Date(job.created_at ?? Date.now()).getTime(), Date.now() - 2 * 3600_000)).toISOString();
+  const window = correlationWindow(d.correlatedLogWindow?.startIso ?? fallbackStart, d.correlatedLogWindow?.endIso ?? new Date().toISOString());
+  if (!window) return;
+  const uuid = /^[a-f0-9-]{36}$/;
+  const runIds = [job.id, d.correlatedLogBuildRunId, job.input?.buildJobId].filter((x, i, a): x is string => typeof x === 'string' && uuid.test(x) && a.indexOf(x) === i).slice(0, 4);
+  const id = crypto.randomUUID();
+  await c.query(
+    "INSERT INTO jobs(id,project_id,engine,input,device_id,environment_id,data_class,max_attempts) VALUES($1,$2,'log-correlate',$3,NULL,$4,$5,1)",
+    // Built from this job's evidence: inherits its data class (CONTRACTS.md §6).
+    [id, job.project_id, {sourceJobId: job.id, ...window, runIds, paths: correlationPaths(clean), findings: correlationFindings(clean), automatic: true}, job.environment_id, maxDataClass(job.data_class)],
+  );
+  await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'log_correlation_queued',$2)", [job.id, {logCorrelationJobId: id, host: d.correlatedLogHost}]);
+}
+
+/** Merge a finished correlation into its source job's result (same project only): status, line count, finding sides. */
+export async function recordLogCorrelation(c: pg.PoolClient, job: any, clean: any) {
+  const d = clean.details ?? {};
+  const sourceJobId = job.input?.sourceJobId;
+  if (typeof sourceJobId !== 'string') return;
+  const patch = {correlatedLogStatus: d.correlatedLogStatus ?? 'unavailable', correlatedLogLines: Number(d.correlatedLogLines ?? 0),
+    correlatedLogJobId: job.id, correlatedLogWindow: d.window ?? null, findingSides: Array.isArray(d.findingSides) ? d.findingSides : [],
+    ...(d.correlatedLogFailures ? {correlatedLogFailures: d.correlatedLogFailures} : {})};
+  await c.query(
+    "UPDATE jobs SET result=jsonb_set(COALESCE(result,'{}'::jsonb),'{details}',COALESCE(result->'details','{}'::jsonb)||$2::jsonb),updated_at=now() WHERE id=$1 AND project_id=$3",
+    [sourceJobId, JSON.stringify(patch), job.project_id],
+  );
+  await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'log_correlation_recorded',$2)", [sourceJobId, {logCorrelationJobId: job.id, status: patch.correlatedLogStatus, lines: patch.correlatedLogLines}]);
 }
 
 async function maybeQueueAutoRepair(c: pg.PoolClient, job: any) {

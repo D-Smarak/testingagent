@@ -118,3 +118,21 @@ export async function captureCorrelatedLogs(env: any, runId: string, dir: string
   return {file, runId, lines: lines.length, status: logReadStatus(failures, lines.length), failures, jobLines, buildLines, matchedBy,
     ...(build ? {buildRunId: build.runId, window: {sinceIso: build.sinceIso, untilIso: build.untilIso}} : {})};
 }
+
+/**
+ * W11 cross-site correlation: read the declared containers for an explicit [since, until] window (ISO times) and keep the
+ * lines `keep` accepts, redacted and bounded, in `<dir>/correlated-logs.txt`. Read-only; the raw text never leaves here.
+ */
+export async function captureWindowLogs(env: any, window: {sinceIso: string; untilIso: string}, dir: string, keep: (line: string) => boolean,
+  opts: {maxLines?: number; signal?: AbortSignal; runner?: LogRunner} = {}) {
+  const source = env?.config?.logs;
+  if (!source || source.kind !== 'container' || !ISO.test(window.sinceIso) || !ISO.test(window.untilIso)) return undefined;
+  const lines: string[] = [];
+  const {failures} = await readContainerLogs(source, window.sinceIso, (name, text) => {
+    for (const line of text.split('\n')) if (line.trim() && keep(line)) lines.push(`[${name}] ${redactText(line).slice(0, 2000)}`);
+  }, {timeoutMs: 30_000, signal: opts.signal, runner: opts.runner, until: window.untilIso});
+  const kept = lines.slice(-(opts.maxLines ?? 500));
+  const file = path.join(dir, 'correlated-logs.txt');
+  fs.writeFileSync(file, kept.join('\n'));
+  return {file, lines: kept, total: lines.length, status: logReadStatus(failures, lines.length), failures};
+}

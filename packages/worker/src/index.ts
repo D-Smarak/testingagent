@@ -129,7 +129,11 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
     const logHost = job.environment?.config?.hostSite;
     if (!abort.signal.aborted && job.environment?.config?.logs && readsEnvironmentLogs(job.engine) && logHost && workerConfig.site !== logHost) {
       // Only the environment's host can read its containers; say so instead of reporting 0 lines.
-      result.details = {...result.details, correlatedLogStatus: 'remote-host', correlatedLogLines: 0, correlatedLogHost: logHost};
+      // The window lets the coordinator's `log-correlate` follow-up read the right logs on the host site.
+      const build = appBuildCorrelation(job, startedAtMs, Date.now());
+      result.details = {...result.details, correlatedLogStatus: 'remote-host', correlatedLogLines: 0, correlatedLogHost: logHost,
+        correlatedLogWindow: {startIso: new Date(startedAtMs).toISOString(), endIso: new Date().toISOString()},
+        ...(build ? {correlatedLogBuildRunId: build.runId} : {})};
     } else if (!abort.signal.aborted && job.environment?.config?.logs && readsEnvironmentLogs(job.engine)) {
       try {
         // A mobile app sends its BUILD job's run id; those lines count only inside this job's window, marked as build-scoped.

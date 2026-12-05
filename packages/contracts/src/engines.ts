@@ -57,6 +57,9 @@ export const ENGINE_POLICY = {
   // W10 X5.2 multi-device scenarios: one job leases N granted devices (sorted, all or nothing) and drives a scenario
   // across them, same safety class as mobile-explore; synthetic lanes, or staging-live with test accounts (scenarioLaneDecision, scenario.ts).
   'mobile-scenario': 'device',
+  // W11: reads the host's container logs for a device job that ran on another site and labels its findings
+  // frontend/backend (log-correlation.ts). No target traffic, no device, no model.
+  'log-correlate': 'observe',
 } as const;
 
 export type Engine = keyof typeof ENGINE_POLICY;

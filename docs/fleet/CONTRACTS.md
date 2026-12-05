@@ -88,7 +88,15 @@ Jobs that read backend container logs (`logs.kind: container`) or restore `qa-cl
 `contabo` worker, because only that host can see the containers. Task C2 routes them there.
 Two exceptions (2026-12-05): a **device job** runs on the worker that owns its device, because a device cannot move;
 when that worker is not the environment's host it records the container logs as `correlatedLogStatus: remote-host`,
-never as 0 lines. A **`flutter-build`** job never calls the environment, so it is not pinned to the log host.
+never as 0 lines, together with its time window. The coordinator then queues one **`log-correlate`** job (observe class,
+no device, no target traffic, data class inherited) that routing sends to the environment's `hostSite`. It reads the
+containers for the window (±60 s margin, at most 2 h) with `--since/--until` and keeps the lines that carry the job or
+build run id, a recorded request path, or an error/4xx/5xx status. It redacts them and stores them as that job's
+`correlated-logs.txt` evidence. Each failed finding is then labelled `frontend | backend | unknown` with a reason and
+pointers to the server lines (`packages/contracts/src/log-correlation.ts`; an HTTP error plus a server trace means
+backend, a crash or Flutter error with no server error means frontend, and unreadable logs never mean frontend). The result merges into the
+source job's `details` (`correlatedLogStatus`, `correlatedLogLines`, `correlatedLogJobId`, `findingSides`).
+A **`flutter-build`** job never calls the environment, so it is not pinned to the log host.
 
 ## 4. Engine × lane matrix
 
