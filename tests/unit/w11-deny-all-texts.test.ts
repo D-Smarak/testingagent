@@ -81,3 +81,11 @@ test('uiautomator path: every label and the resource id name are tested; the pac
   const home = extractPlatformActions(parsePlatformNodes(xml, STG), SCREEN, /\blive\b/i);
   assert.ok(home.some(a => a.label === 'Home'));
 });
+
+test('staging pattern: a bookmark or a repost of a reel is not offered; the own list "Bookmarks" and "Save" on forms stay allowed', () => {
+  const deny = stagingDeny();
+  for (const text of ['Bookmark reel', 'Bookmark', 'bookmark_button', 'bookmarkButton', 'Repost', 'repost_btn'])
+    assert.equal(controlDenied(deny, [text]), true, `${text} must be denied`);
+  for (const text of ['Bookmarks', 'Save', 'Saved', 'Save address'])
+    assert.equal(controlDenied(deny, [text]), false, `${text} must stay allowed`);
+});
