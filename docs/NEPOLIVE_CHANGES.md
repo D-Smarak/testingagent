@@ -73,7 +73,7 @@ Owner, in session: "Make new branch or worktree for nepolive code change for tes
 | | |
 |---|---|
 | Repo | `Nepolive-Flutter` |
-| Branch | `testingagent/phase-a-staging-prod-phase1`, two commits, `11adc9d0` then `0e10bf05`, on top of `feat/party-live-api` `4d8b103f` (committed state only; the owner's uncommitted edits stay in their checkout) |
+| Branch | `testingagent/phase-a-staging-prod-phase1`, three commits, `11adc9d0`, `0e10bf05` and `2e459adc`, on top of `feat/party-live-api` `4d8b103f` (committed state only; the owner's uncommitted edits stay in their checkout) |
 | Worktree | `~/work/misc/Nepolive-Flutter-ta-staging` on `mac-lab` (`git worktree`; the owner's checkout is untouched) |
 | Pushed | no |
 
@@ -81,6 +81,8 @@ Owner, in session: "Make new branch or worktree for nepolive code change for tes
 - `android/app/build.gradle.kts`: `prod_phase1` `applicationIdSuffix` `""` → `".dev"`. The build installs as `com.nepolive.nepo_live.dev`, which is allowlisted; the production ID `com.nepolive.nepo_live` stays prohibited on every device.
 - `android/app/src/prod_phase1/google-services.json`: replaced by the `dev` flavor's file, so Firebase matches the `.dev` package.
 - `lib/firebase_options.dart` (`0e10bf05`): `AppFlavor.dev || AppFlavor.prodPhase1 => androidDev`. Without it, the app stopped at start with "NepoLive could not start" (FirebaseException), because the Dart-side Firebase options were still the production app's while the native side used the `dev` file.
+- `2e459adc` (bridge build for staging exploration): adds `lib/testingagent_bridge.dart` (the same file as the target overlay). `main_prod_phase1.dart` calls `WidgetsFlutterBinding.ensureInitialized(); installTestingAgentBridge();`. `app_bootstrap.dart` wraps the app in `TestingAgentDisplayHost`. `dio_instance.dart` sends an `X-TestingAgent-Run` header from `TA_RUN_ID`. It changes no origin, keys, Firebase, certificate pin or transport. Without the bridge, uiautomator could not read the Reels screen on staging (it never goes idle). APK `nepolive-prod_phase1-dev-bridge-2e459adc.apk`, sha256 `754d58fd6875ea955e4d64bfcdfb67524adff0c66baecd767cc1b1357d3af722`, profile mode. It reported `TA_ROUTE /welcome` on `emulator-5554` on 2026-12-05.
+
 
 So `prod_phase1`'s entry point and code run under the `dev` package, and both talk to staging (lead 7: every flavor's endpoints already point there). The untracked `.env` was copied from the owner's checkout so the build has the real keys. It was copied, never read, and it is not in the commit. It is bundled as an asset in the APK, so the APK itself must never be published or attached to a PR or handoff.
 
