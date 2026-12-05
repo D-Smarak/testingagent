@@ -6,14 +6,15 @@ export type SlotAssignment = {slot: number; device: string; role: string; area: 
 export type RotationConfig = {devices: string[]; roles: string[]; areas: Area[]; personas?: readonly string[]; hold?: number; seedBase?: number};
 
 /**
- * Account: a device keeps one account for `hold` consecutive slots (a switch needs sign-out and sign-in); device i in
+ * Account: a device keeps one account for `hold` consecutive slots (a switch needs sign-out and sign-in; `hold` 0 = never switch); device i in
  * block b takes roles[(i + b) % R] (a shift of one per block: coprime with any R, so every device meets every role), so with D <= R no account is on two devices in one slot, and every account cycles
  * through every device over time. Area: rotates every slot; devices of one slot get different areas when A >= D.
  */
 export function assignSlot(cfg: RotationConfig, slot: number): SlotAssignment[] {
   const {devices, roles, areas} = cfg;
   const personas = cfg.personas ?? PERSONAS;
-  const hold = Math.max(1, cfg.hold ?? 4);
+  // hold 0: a device keeps its first account (roles[i]) for the whole night; no account switch at all.
+  const hold = cfg.hold === 0 ? Infinity : Math.max(1, cfg.hold ?? 4);
   if (!devices.length || !roles.length || !areas.length) throw Error('rotation needs devices, roles and areas');
   if (devices.length > roles.length) throw Error(`${devices.length} devices need at least as many roles (got ${roles.length})`);
   const D = devices.length, block = Math.floor(slot / hold);

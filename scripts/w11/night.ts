@@ -4,11 +4,12 @@
  * Never reads account files or secrets: accounts are roles, the coordinator resolves credentials.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {runCampaign, type Timing} from './night-campaign.ts';
-import {SimClient, realClient} from './night-client.ts';
+import {SimClient, deviceConnected, realClient} from './night-client.ts';
 import {evaluate, measure, parseBaseline, type Baseline} from './night-guard.ts';
 import {assignSlot, DEFAULT_ROLES, type Area} from './night-rotation.ts';
 import {configMismatch, loadState, newState, saveState, type StateConfig} from './night-state.ts';
@@ -44,7 +45,7 @@ export async function main(argv: string[]): Promise<number> {
   const roles = v.roles ? v.roles.split(',').map(s => s.trim()).filter(Boolean) : DEFAULT_ROLES;
   if (devices.length > roles.length) return fail('need at least as many roles as devices');
   const hours = Number(v.hours), slotMinutes = Number(v['slot-minutes']), gapMinutes = Number(v['gap-minutes']), hold = Number(v.hold);
-  if (!(hours > 0) || !(slotMinutes >= 1 && slotMinutes <= 30) || !(gapMinutes >= 0) || !(hold >= 1)) return fail('invalid --hours/--slot-minutes (1-30)/--gap-minutes/--hold');
+  if (!(hours > 0) || !(slotMinutes >= 1 && slotMinutes <= 30) || !(gapMinutes >= 0) || !(Number.isInteger(hold) && hold >= 0)) return fail('invalid --hours/--slot-minutes (1-30)/--gap-minutes/--hold (0 = a device keeps its first account all night)');
   const dry = v['dry-run']!;
   const scale = Number(v['time-scale'] ?? (dry ? 600 : 1));
 
@@ -70,7 +71,8 @@ export async function main(argv: string[]): Promise<number> {
     signal?.addEventListener('abort', () => { clearTimeout(t); res(); }, {once: true});
   });
   const timing: Timing = {slotMs: slotMinutes * 60000 / scale, gapMs: gapMinutes * 60000 / scale, pollMs: Math.max(50, 15000 / scale),
-    guardIntervalMs: 15 * 60000 / scale, guardRetryMs: 60000 / scale, lostMs: (slotMinutes + 10) * 60000 / scale};
+    guardIntervalMs: 15 * 60000 / scale, guardRetryMs: 60000 / scale, lostMs: (slotMinutes + 10) * 60000 / scale,
+    retryMinMs: 12 * 60000 / scale, offlineWaitMs: 5 * 60000 / scale, loadWaitMs: 10 * 60000 / scale, stepMs: Math.max(50, 30000 / scale)};
   const log = (l: string) => console.log(`${new Date().toISOString()} ${l}`);
 
   if (dry) {
@@ -80,16 +82,22 @@ export async function main(argv: string[]): Promise<number> {
       for (const a of assignSlot(cfg, s)) console.log(`  slot ${String(s).padStart(2)} ${a.device} role=${a.role} area=${a.area} persona=${a.persona} seed=${a.seed}`);
   }
 
-  let client, projectId = 'dry-project';
+  let client, projectId = 'dry-project', deviceOnline: ((device: string) => Promise<boolean>) | undefined;
   if (dry) client = new SimClient(Date.now, timing.slotMs * 0.6);
-  else { const c = await realClient(); client = c; projectId = await c.projectId(config.project); }
+  else {
+    const c = await realClient(); client = c; projectId = await c.projectId(config.project);
+    deviceOnline = async device => deviceConnected(await c.listDevices(), device, Date.now());
+  }
+  // Server load care: the 1-minute load average against the CPU count.
+  // os.loadavg(): the 1-minute load average the kernel reports (Linux and macOS).
+  const load = () => ({load1: os.loadavg()[0]!, cpus: os.cpus().length});
   const probe = dry && !override
     ? async () => evaluate(baseline, Object.fromEntries(baseline.urls.map(u => [u.url, Array.from({length: 3}, () => ({ms: 1, code: 200}))])))
     : () => measure(baseline, {requests: baseline.requests, gapMs: override ? 0 : 2000, timeoutMs: 15000, urlOverride: override});
 
   process.once('SIGINT', () => { log('interrupted; state saved, rerun with the same --state to resume'); process.exit(130); });
   const {exitCode} = await runCampaign(state, {areas, timing, projectId, packageName: v.package!, targetId: v.target!,
-    environment: 'staging-live', clearGuardStop: v['clear-guard-stop']}, {client, measure: probe, sleep, now: Date.now, log, stateFile, save: saveState});
+    environment: 'staging-live', clearGuardStop: v['clear-guard-stop']}, {client, measure: probe, sleep, now: Date.now, log, stateFile, save: saveState, deviceOnline, load});
   return exitCode;
 }
 

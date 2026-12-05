@@ -7,7 +7,7 @@ import {leaseRelevant} from '../../apps/coordinator/src/routes/workers.ts';
 import {parseLastEventId, sseFrame} from '../../apps/coordinator/src/routes/events.ts';
 import {ADB_SERVER, adbSocketShell, encodeRequest, parseShellV2, shellCommand} from '../../packages/worker/src/android/adb-socket.ts';
 import {DeviceTracker} from '../../packages/worker/src/android/adb.ts';
-import {DeviceBroker} from '../../packages/worker/src/android/broker.ts';
+import {DeviceBroker, socketEligible} from '../../packages/worker/src/android/broker.ts';
 import {parseStepSnapshot} from '../../packages/worker/src/android/flutter-bridge.ts';
 import {checkSourceAst} from '../../scripts/arch-guard.ts';
 
@@ -223,6 +223,13 @@ test('DeviceTracker serves cached devices off the dispatch path and coalesces re
   assert.equal(calls, 1, 'reads after the first are served from cache');
   await Promise.all([tracker.refresh(), tracker.refresh()]);
   assert.equal(calls, 2, 'concurrent refreshes coalesce');
+});
+
+test('the uiautomator hierarchy dump never goes over the raw socket shell (it needs a terminal)', () => {
+  assert.equal(socketEligible(['shell', '-tt', 'uiautomator', 'dump', '/dev/tty']), false);
+  assert.equal(socketEligible(['shell', 'dumpsys', 'window', 'displays']), true);
+  assert.equal(socketEligible(['shell', 'input', 'tap', '1', '2']), true);
+  assert.equal(socketEligible(['logcat', '-d']), false);
 });
 
 test('arch guard: only DeviceBroker/adb.ts may import the ADB smart-socket transport', () => {

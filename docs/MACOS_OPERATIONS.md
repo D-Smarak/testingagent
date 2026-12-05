@@ -141,7 +141,7 @@ node_modules/.bin/tsx scripts/ios-explore.ts --udid <udid> --bundle-id com.nepol
   --kind simulator|physical --lane staging-live --steps 40 --minutes 6
 ```
 
-TestingAgent simulators are named `ta-*` (`ensureTaSimulator`). By default one virtual device, an AVD or a simulator, runs at a time. On `mac-lab` more than one AVD may run when RAM allows (D-36): set `TESTINGAGENT_AVD_MAX_RUNNING` to 2–4; every boot still needs 2 GiB available. Shut a simulator down with `xcrun simctl shutdown <udid>` and delete it with `xcrun simctl delete <udid>`. `ios-device.ts revoke` removes a grant.
+TestingAgent simulators are named `ta-*` (`ensureTaSimulator`). By default one virtual device, an AVD or a simulator, runs at a time. On `mac-lab` more than one AVD may run when RAM allows (D-36): set `TESTINGAGENT_AVD_MAX_RUNNING` to 2–4; every boot still needs 2 GiB available. For unattended nights set `TESTINGAGENT_AVD_KEEP=<ta-name>:<port>,…` (the worker restarts a listed AVD that went down, on the same port) and, if needed, `TESTINGAGENT_MIN_FREE_DISK_GIB` (default 10 here); see OPERATIONS.md, AVD section. Shut a simulator down with `xcrun simctl shutdown <udid>` and delete it with `xcrun simctl delete <udid>`. `ios-device.ts revoke` removes a grant.
 
 ## Fleet handoff after the owner enables remote execution
 

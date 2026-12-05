@@ -1,6 +1,7 @@
 {
-  "note": "Baseline medians (ms) from infra/fleet/contabo/staging-baseline.sh; recorded 42-50 ms, 50 ms used for every URL (W11 Y0.1). The guard stops when a median exceeds factor x baseline.",
+  "note": "Baseline medians (ms) from infra/fleet/contabo/staging-baseline.sh; recorded 42-50 ms, 50 ms used for every URL (W11 Y0.1). A median above factor x baseline is recorded as capacity data (D-39); the guard stops only when, in two measurements 60 s apart, a URL is mostly non-2xx/timed out or a median exceeds stopMs.",
   "factor": 3,
+  "stopMs": 2000,
   "requests": 5,
   "urls": [
     {"url": "https://dev.nepolive.com/nginx-health", "baselineMs": 50},

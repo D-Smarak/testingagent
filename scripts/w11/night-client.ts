@@ -1,9 +1,23 @@
 import type {Client} from './night-campaign.ts';
 
+/** Freshness window for a device row's `last_seen` (the worker heartbeat runs every 15 s). */
+export const DEVICE_FRESH_MS = 120_000;
+/**
+ * A device row of `GET /api/v1/devices` (what `testingagent device list` shows) is connected when its worker last
+ * reported it as `info.status: connected` and that report (`last_seen`) is fresh. Unknown device = not connected.
+ */
+export function deviceConnected(rows: any[], device: string, nowMs: number): boolean {
+  const row = (Array.isArray(rows) ? rows : []).find(r => r?.id === device);
+  if (!row || row.info?.status !== 'connected') return false;
+  const seen = Date.parse(row.last_seen ?? row.lastSeen ?? '');
+  return Number.isFinite(seen) && nowMs - seen <= DEVICE_FRESH_MS;
+}
+
 /** The real coordinator client: the CLI's own `adminApi` (token from TESTINGAGENT_ADMIN_TOKEN or the CLI auth file, base URL from TESTINGAGENT_SERVER). */
-export async function realClient(): Promise<Client & {projectId(name: string): Promise<string>}> {
+export async function realClient(): Promise<Client & {projectId(name: string): Promise<string>; listDevices(): Promise<any[]>}> {
   const {adminApi, projectByName} = await import('../../packages/cli/src/api.ts');
   return {
+    listDevices: () => adminApi('/devices'),
     projectId: async name => (await projectByName(name)).id,
     createJob: body => adminApi('/jobs', body),
     getJob: id => adminApi('/jobs/' + encodeURIComponent(id)),

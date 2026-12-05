@@ -128,6 +128,17 @@ export async function avdCreate(profile: string, name = profile) {
   return {name, created: true};
 }
 
+export const avdPidFile = (name: string) => path.join(os.tmpdir(), `testingagent-${name}.pid`);
+/** Pid of the emulator process a previous `avdStart` spawned for this AVD, when that process is still alive (booting or running). */
+export function avdBootingPid(name: string): number | undefined {
+  try {
+    const pid = Number(fs.readFileSync(avdPidFile(name), 'utf8'));
+    if (!Number.isInteger(pid) || pid <= 0) return undefined;
+    process.kill(pid, 0);
+    return pid;
+  } catch { return undefined; }
+}
+
 /** Headless boot on its own console/adb port pair. Refuses beyond the allowed number of running AVDs (default 1; see avdMaxRunning). */
 export async function avdStart(name: string, timeoutMs = 360_000, port?: number) {
   if (!NAME.test(name)) throw Error('Only ta-* AVDs can be started');
@@ -141,8 +152,8 @@ export async function avdStart(name: string, timeoutMs = 360_000, port?: number)
   if (refusal) throw Error(refusal);
   const consolePort = chooseAvdPort(await usedPorts(running), port);
   // The same AVD name may not be booted twice, even while the first boot is not yet visible to adb.
-  const pidFile = path.join(os.tmpdir(), `testingagent-${name}.pid`);
-  try { process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 0); throw Error(`${name} is already booting; wait or stop it`); } catch (e: any) { if (e.message?.includes('already booting')) throw e; }
+  const pidFile = avdPidFile(name);
+  if (avdBootingPid(name)) throw Error(`${name} is already booting; wait or stop it`);
   const log = fs.openSync(path.join(os.tmpdir(), `testingagent-${name}.log`), 'a');
   // Through oom-first.py: under memory pressure the emulator is killed before the owner's desktop applications.
   const child = spawn('python3', [path.join(root, 'scripts/oom-first.py'), tool('emulator/emulator'), '-avd', name, '-port', String(consolePort), '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-gpu', avdGpu(), '-memory', '2048'],

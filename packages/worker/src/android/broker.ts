@@ -19,6 +19,13 @@ const ATRACE_CATEGORIES = new Set(['gfx', 'view', 'input', 'sched', 'freq']);
 const hierarchyDump = (args: string[]) => args.length === 5 &&
   args[0] === 'shell' && args[1] === '-tt' && args[2] === 'uiautomator' && args[3] === 'dump' && args[4] === '/dev/tty';
 
+/**
+ * Which approved commands may go over the ADB smart socket. `uiautomator dump /dev/tty` needs a terminal: over the raw
+ * socket shell it prints only "dumped to: /dev/tty" and no XML, so the uiautomator fallback saw no control at all
+ * (first staging run, 2026-12-05). It stays on the `adb shell -tt` subprocess.
+ */
+export const socketEligible = (args: string[]): boolean => args[0] === 'shell' && !hierarchyDump(args);
+
 export function checkAdbCommand(args: string[], pkg: string | null): void {
   const deny = (why: string) => {
     throw Object.assign(Error(`Device command refused (${why}): ${args.slice(0, 6).join(' ')}`), {deviceCommandRefused: true});
@@ -214,7 +221,7 @@ export class DeviceBroker {
     }
   }
   private async exec(args: string[], timeout: number) {
-    if (this.transport === 'socket' && args[0] === 'shell') {
+    if (this.transport === 'socket' && socketEligible(args)) {
       this.stats.socketCalls++;
       try {
         return await adbSocketShell(this.serial, args.slice(1), {timeoutMs: timeout, signal: this.signal});
