@@ -86,6 +86,9 @@ so no env file, no untracked file and no uncommitted change comes along.
 
 Jobs that read backend container logs (`logs.kind: container`) or restore `qa-clone` fixtures must run on a
 `contabo` worker, because only that host can see the containers. Task C2 routes them there.
+Two exceptions (2026-12-05): a **device job** runs on the worker that owns its device, because a device cannot move;
+when that worker is not the environment's host it records the container logs as `correlatedLogStatus: remote-host`,
+never as 0 lines. A **`flutter-build`** job never calls the environment, so it is not pinned to the log host.
 
 ## 4. Engine × lane matrix
 
