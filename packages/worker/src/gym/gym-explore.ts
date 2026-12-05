@@ -16,7 +16,7 @@ import type {CheckFinding, DriverActResult, DriverObservation, ExplorePlugins, R
 import type {GymBootstrapStep} from './shape-model.ts';
 import type {PlainAgentStats} from '../engines/flutter/plain-agent.ts';
 import {normalizeRoute, ruleTextForField, ScreenGraph, type ExploreAction, type ExploreStepAction} from '../engines/flutter/explore-graph.ts';
-import {frontierHop, l1KeyFor, l2KeyFor, RULE_LEAVES_SCREEN} from '../engines/flutter/explore-w10.ts';
+import {frontierHop, l1KeyFor, l2Candidates, l2KeyFor, RULE_LEAVES_SCREEN} from '../engines/flutter/explore-w10.ts';
 import {routeInRegion} from '../../../contracts/src/campaigns.ts';
 
 export type BootstrapStep = GymBootstrapStep;
@@ -286,10 +286,9 @@ export async function runExploreLoop(plugins: ExplorePlugins, opts: LoopOptions)
         headingTo = l1KeyFor(hop.cell);
       }
     }
-    // L2: the ranker may reorder the rule pick and the other untried enabled controls on this screen.
+    // L2: the ranker may reorder the rule pick and the other route-new enabled controls on this screen (`l2Candidates`).
     if (target && ranker.levels.includes('L2')) {
-      const node = graph.states.get(cur.stateId);
-      const candidates = [target, ...cur.actions.filter((a) => a !== target && a.enabled && !node?.triedActionKeys.has(a.controlKey))];
+      const candidates = l2Candidates(graph, cur.stateId, route, cur.actions, target);
       const best = ranker.rankActions({route, stateId: cur.stateId, step, seed: opts.seed}, candidates)[0];
       if (best && best !== target) { target = best; action = best.kind === 'textField' ? typeAction(best, step, route, cur.stateId) : tapAction(best); levelUse.l2Overrides++; }
     }
