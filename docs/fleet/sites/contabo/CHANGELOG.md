@@ -211,7 +211,7 @@ Recorded after the fact; each step was TestingAgent-only and agreed by message w
   - The Contabo copy of the build was deleted at 15:22:55Z, after the import had passed.
   - Staging 13:47Z–15:18Z, seven readings with no device job running: medians 36–136 ms, 0 failed requests.
 
-## 2026-12-05 — W11 — runtime to current `master` with a rebuilt coordinator image (run pictures, exploration memory, self-care)
+## 2026-12-05 — W11 — runtime to `master` `f688e8a` with a rebuilt coordinator image (run pictures, exploration memory, self-care)
 
 Under D-36 and D-39. Agreed by message with the other two `contabo` sessions: the restart happens before the night campaign starts, with no job open.
 
@@ -222,6 +222,14 @@ Under D-36 and D-39. Agreed by message with the other two `contabo` sessions: th
   4. The runtime checkout fast-forwards from `31d50bc` to current `master` with `git merge --ff-only --autostash origin/master`. The range has no dependency, Compose or migration change.
   5. `scripts/linux-service.sh restart` as `ta-svc`, which rebuilds the coordinator image; then restart the Contabo worker unit.
   6. Check `/health`, the new code in the running coordinator, and both workers' heartbeats.
-- **Why:** the coordinator image is still the one built from `8f75774`. The restart carries PR #94 (the run page shows every uploaded picture and file), PR #95 (exploration memory between runs, a new worker endpoint), PR #96 (engine `log-correlate`) and the self-care PR (new error class `host-disk-low`, which the coordinator must know before a worker reports it).
+- **Why:** the coordinator image is still the one built from `8f75774`. The restart carries PR #94 (the run page shows every uploaded picture and file), PR #95 (exploration memory between runs, a new worker endpoint), PR #96 (engine `log-correlate`) and PR #97 (self-care; its new error class `host-disk-low` must be known to the coordinator before a worker reports it).
 - **Blast radius:** `ta-svc` only. The TestingAgent containers are recreated, volumes kept; the API is away for one to two minutes. Staging and `qa-clone` are not touched.
 - **Rollback:** `git checkout 31d50bc` in the runtime checkout and `scripts/linux-service.sh restart`. No migration in the range, so no snapshot restore is needed.
+- **Result:**
+  - 15:40Z: no job was queued, leased or running. Staging before: 6 URLs, 5 requests each, 0 non-2xx, medians 46–81 ms. Backup 15:41Z: snapshot, integrity and restore `true`; off-site `false`, as before.
+  - Fast-forward from `31d50bc` to `f688e8a` (PR #97, merged 15:40:17Z) with the two local edits re-applied. Restart at 15:41:29Z.
+  - The restart recreated the coordinator twice: at 15:41:53Z with the old image, and at 15:43:29Z with the image built at 15:43:16Z. The API was away for under 30 s each time and `/health` answers 200 since 15:43:36Z. So a restart with an image rebuild needs about three minutes with no job open. The restart of 12:23Z must have done the same; only its first return was recorded then.
+  - Verified at 15:48Z: the served dashboard bundle contains the run-pictures section; the exploration-memory route, `log-correlate` and `host-disk-low` are in the running container; all six TestingAgent containers are up and Postgres is healthy; both workers heartbeat (15:48:25Z), the Mac worker reports `androidSdk`, and two `ta-*` emulators are connected.
+  - Staging after, 15:48Z: 6 URLs, 5 requests each, 0 non-2xx, medians 42–62 ms; the staging containers' uptimes are unchanged.
+  - `log-correlate` does nothing on `staging-live` as registered: that environment declares no container logs and no host site, so no such job is queued. Turning it on needs a way for `ta-svc` to read the staging container logs on this host; that is the owner's decision and was not granted.
+  - **Not in the image:** `606394f` (PR #98, merged after the restart began: worker-side explorer changes and a small change in the exploration-memory contract). The Mac worker runs it. The session that runs the night read the diff: the coordinator on `f688e8a` still merges and stores the memory. It goes into the image at the next gap of the night run.
