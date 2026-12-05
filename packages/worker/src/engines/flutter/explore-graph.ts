@@ -95,6 +95,8 @@ export type GraphNode = {
    */
   visibleActionKeys?: string[];
   triedActionKeys: Set<string>;
+  /** Template saturation only: control key -> positional slot (`kind@col,row`) of the latest observation. */
+  slots?: Record<string, string>;
   scrolledDown: boolean;
   screenshotRef?: string;
   sampleLabels: string[];
@@ -503,7 +505,30 @@ export function actionPriority(a: ExploreAction, screenHeight: number, triedOnRo
  * Tracks visited abstract states, TA_ROUTE coverage, per-state & per-route tried controls,
  * stall streaks, dead-control candidates, and BFS frontier distance.
  */
+/** True for a route template with a parameter segment (`/post/:postId`, `/user/:id`). */
+export function isParameterizedRoute(route: string): boolean {
+  return /\/:[^/]+/.test(normalizeRoute(route));
+}
+
+/**
+ * Positional slot of a control: kind plus a coarse grid cell. On instances of one route template, the control in the
+ * same slot (the author link, the tag chip, the like button) plays the same role whatever instance text it shows.
+ */
+export function controlSlot(a: Pick<ExploreAction, 'kind' | 'center'>): string {
+  return `${a.kind}@${Math.round(a.center[0] / 200)},${Math.round(a.center[1] / 120)}`;
+}
+
 export class ScreenGraph {
+  /**
+   * Template saturation (every profile but the frozen `m9-baseline`): on a parameterized route, a control whose control
+   * key or positional slot was already exercised on the template (in any instance) is not untried frontier. Without it,
+   * each new post/user/tag instance shows instance-labelled controls that are always "untried", so the rule walker and
+   * BFS never run out of frontier there and never return to the untried tabs of the start screen (P2 1205 w10+L2L3).
+   */
+  constructor(readonly opts: {templateSaturation?: boolean} = {}) {}
+
+  readonly routeTriedSlots = new Map<string, Set<string>>();
+
   readonly states = new Map<string, GraphNode>();
   readonly edges: GraphEdge[] = [];
   readonly routes = new Set<string>();
@@ -545,6 +570,7 @@ export class ScreenGraph {
       node.visibleActionKeys = actions.map(a => a.controlKey);
       this.stepsSinceNewState++;
     }
+    if (this.opts.templateSaturation) node.slots = {...node.slots, ...Object.fromEntries(actions.map(a => [a.controlKey, controlSlot(a)]))};
     if (!this.routeTried.has(normRoute)) this.routeTried.set(normRoute, new Set());
     return {isNewState, isNewRoute, node};
   }
@@ -553,6 +579,11 @@ export class ScreenGraph {
     const normRoute = normalizeRoute(fromRoute);
     this.states.get(fromState)?.triedActionKeys.add(actionKey);
     this.routeTried.get(normRoute)?.add(actionKey);
+    const slot = this.states.get(fromState)?.slots?.[actionKey];
+    if (this.opts.templateSaturation && slot) {
+      if (!this.routeTriedSlots.has(normRoute)) this.routeTriedSlots.set(normRoute, new Set());
+      this.routeTriedSlots.get(normRoute)!.add(slot);
+    }
     const existing = this.edges.find(e => e.fromState === fromState && e.toState === toState && e.actionKey === actionKey);
     if (existing) existing.count++;
     else this.edges.push({fromState, toState, actionKey, label, kind, count: 1, changed});
@@ -576,10 +607,22 @@ export class ScreenGraph {
       .map(([, c]) => c);
   }
 
+  /**
+   * True when `key` is still untried frontier in `node`: not tried in this state and, with template saturation on a
+   * parameterized route, neither its control key nor its slot was exercised on the template.
+   */
+  isUntried(node: GraphNode, key: string): boolean {
+    if (node.triedActionKeys.has(key)) return false;
+    if (!this.opts.templateSaturation || !isParameterizedRoute(node.route)) return true;
+    if (this.routeTried.get(node.route)?.has(key)) return false;
+    const slot = node.slots?.[key];
+    return !(slot && this.routeTriedSlots.get(node.route)?.has(slot));
+  }
+
   /** True if any known state still has untried actions. */
   hasUnvisitedFrontier(): boolean {
     for (const node of this.states.values()) {
-      if (node.actionKeys.some(k => !node.triedActionKeys.has(k))) return true;
+      if (node.actionKeys.some(k => this.isUntried(node, k))) return true;
     }
     return false;
   }
@@ -591,7 +634,7 @@ export class ScreenGraph {
     while (queue.length) {
       const cur = queue.shift()!;
       const node = this.states.get(cur.state);
-      if (cur.state !== fromState && node && (node.visibleActionKeys ?? node.actionKeys).some(k => !node.triedActionKeys.has(k))) {
+      if (cur.state !== fromState && node && (node.visibleActionKeys ?? node.actionKeys).some(k => this.isUntried(node, k))) {
         return cur.firstActionKey;
       }
       for (const edge of this.edges) {
@@ -619,7 +662,7 @@ export class ScreenGraph {
     const node = this.states.get(opts.stateId);
     const routeDone = this.routeTried.get(normalizeRoute(opts.route)) ?? new Set<string>();
     const untriedHere = opts.actions
-      .filter(a => !node?.triedActionKeys.has(a.controlKey))
+      .filter(a => node ? this.isUntried(node, a.controlKey) : true)
       .sort((a, b) => actionPriority(a, opts.screenHeight, routeDone) - actionPriority(b, opts.screenHeight, routeDone));
 
     if (opts.imeShown && (!untriedHere.length || untriedHere.every(a => a.kind === 'textField' && a.focused && Boolean(a.value)))) {
