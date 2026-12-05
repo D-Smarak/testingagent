@@ -2,13 +2,17 @@ import http from 'node:http';
 import https from 'node:https';
 
 /**
- * W11 Y0.1: staging health guard. Pure decision logic plus a thin fetch-based measurement. Reimplemented instead of
+ * W11 Y0.1: staging health guard. D-39: a median above `factor` x baseline is recorded (capacity data), not a stop; the
+ * campaign stops only on real failure in two measurements 60 s apart: a URL mostly non-2xx/timed out, or a median above `stopMs`. Pure decision logic plus a thin fetch-based measurement. Reimplemented instead of
  * parsing infra/fleet/contabo/staging-baseline.sh: that script runs 3 rounds with sleeps (minutes) and prints text for humans.
  */
-export type Baseline = {factor: number; requests: number; urls: {url: string; baselineMs: number}[]};
+export const DEFAULT_STOP_MS = 2000;
+export type Baseline = {factor: number; requests: number; stopMs: number; urls: {url: string; baselineMs: number}[]};
 export type UrlSample = {ms: number; code: number};
-export type UrlStat = {url: string; n: number; medianMs: number; limitMs: number; non2xx: number; slow: boolean; bad: boolean};
-export type Measurement = {at: string; urls: UrlStat[]; slow: string[]; bad: string[]; flagged: boolean};
+/** `slow`: median above factor x baseline (recorded only). `over`: median above stopMs. `bad`: more than half non-2xx or timed out. */
+export type UrlStat = {url: string; n: number; medianMs: number; limitMs: number; non2xx: number; slow: boolean; over: boolean; bad: boolean};
+/** `flagged`: anything above the 3x line or bad (worth a log line). `alarm`: a real failure (over stopMs or bad), the only stop candidate. */
+export type Measurement = {at: string; urls: UrlStat[]; slow: string[]; over: string[]; bad: string[]; flagged: boolean; alarm: boolean; stopMs: number};
 export type GuardDecision = {stop: boolean; reason?: 'slow' | 'non-2xx'; first: Measurement; second?: Measurement};
 
 export const median = (xs: number[]) => {
@@ -20,7 +24,8 @@ export const median = (xs: number[]) => {
 export function parseBaseline(raw: any): Baseline {
   if (!raw || !Number.isFinite(raw.factor) || raw.factor <= 0 || !Array.isArray(raw.urls) || !raw.urls.length) throw Error('Invalid staging baseline file');
   for (const u of raw.urls) if (typeof u?.url !== 'string' || !(u.baselineMs > 0)) throw Error('Invalid staging baseline entry');
-  return {factor: raw.factor, requests: Number.isInteger(raw.requests) && raw.requests > 0 ? raw.requests : 5, urls: raw.urls.map((u: any) => ({url: u.url, baselineMs: u.baselineMs}))};
+  return {factor: raw.factor, requests: Number.isInteger(raw.requests) && raw.requests > 0 ? raw.requests : 5,
+    stopMs: Number.isFinite(raw.stopMs) && raw.stopMs > 0 ? raw.stopMs : DEFAULT_STOP_MS, urls: raw.urls.map((u: any) => ({url: u.url, baselineMs: u.baselineMs}))};
 }
 
 export function evaluate(baseline: Baseline, samples: Record<string, UrlSample[]>, at = new Date().toISOString()): Measurement {
@@ -29,18 +34,21 @@ export function evaluate(baseline: Baseline, samples: Record<string, UrlSample[]
     const non2xx = s.filter(x => x.code < 200 || x.code > 299).length;
     const medianMs = median(s.map(x => x.ms)), limitMs = baseline.factor * baselineMs;
     // No samples at all counts as slow and bad: a guard that cannot measure must not report health.
-    return {url, n: s.length, medianMs: Math.round(medianMs), limitMs, non2xx, slow: !s.length || medianMs > limitMs, bad: !s.length || non2xx * 2 > s.length};
+    return {url, n: s.length, medianMs: Math.round(medianMs), limitMs, non2xx, slow: !s.length || medianMs > limitMs,
+      over: !s.length || medianMs > baseline.stopMs, bad: !s.length || non2xx * 2 > s.length};
   });
-  const slow = urls.filter(u => u.slow).map(u => u.url), bad = urls.filter(u => u.bad).map(u => u.url);
-  return {at, urls, slow, bad, flagged: slow.length > 0 || bad.length > 0};
+  const slow = urls.filter(u => u.slow).map(u => u.url), over = urls.filter(u => u.over).map(u => u.url), bad = urls.filter(u => u.bad).map(u => u.url);
+  return {at, urls, slow, over, bad, flagged: slow.length > 0 || bad.length > 0, alarm: over.length > 0 || bad.length > 0, stopMs: baseline.stopMs};
 }
 
-/** First measurement clean: go on. Otherwise the caller waits and measures again; stop when the second is still slow, or a URL is mostly non-2xx in both. */
+/**
+ * D-39. No alarm in the first measurement: go on (a median above the 3x line is only recorded). An alarm: the caller
+ * waits 60 s and measures again; stop only when the second still shows a real failure (a median above stopMs: reason
+ * `slow`; a URL mostly non-2xx or timed out: reason `non-2xx`).
+ */
 export function decide(first: Measurement, second?: Measurement): GuardDecision {
-  if (!first.flagged || !second) return {stop: false, first};
-  if (second.slow.length) return {stop: true, reason: 'slow', first, second};
-  if (first.bad.some(u => second.bad.includes(u))) return {stop: true, reason: 'non-2xx', first, second};
-  return {stop: false, first, second};
+  if (!first.alarm || !second || !second.alarm) return second ? {stop: false, first, second} : {stop: false, first};
+  return {stop: true, reason: second.over.length ? 'slow' : 'non-2xx', first, second};
 }
 
 export type MeasureOpts = {requests: number; gapMs: number; timeoutMs: number; urlOverride?: string};
@@ -84,3 +92,9 @@ export async function measure(baseline: Baseline, opts: MeasureOpts, get: typeof
 }
 
 export const summarize = (m: Measurement) => m.urls.map(u => `${new URL(u.url).host}${new URL(u.url).pathname}=${u.medianMs}ms/${u.limitMs}${u.non2xx ? ` non2xx=${u.non2xx}/${u.n}` : ''}`).join(' ');
+
+/** One line of `<state>.capacity.jsonl` (D-39): latency against the number of device jobs running at that moment. */
+export type CapacityEntry = {at: string; slot: number | null; phase: 'check' | 'recheck'; runningJobs: number; alarm: boolean; aboveFactor: number;
+  urls: {url: string; medianMs: number; non2xx: number; n: number}[]};
+export const capacityEntry = (m: Measurement, slot: number | null, phase: CapacityEntry['phase'], runningJobs: number): CapacityEntry =>
+  ({at: m.at, slot, phase, runningJobs, alarm: m.alarm, aboveFactor: m.slow.length, urls: m.urls.map(u => ({url: u.url, medianMs: u.medianMs, non2xx: u.non2xx, n: u.n}))});

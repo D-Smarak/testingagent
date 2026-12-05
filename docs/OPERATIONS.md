@@ -61,6 +61,8 @@ Physical Android devices are the priority for team QA; local `ta-*` AVDs are use
   ```
   - System image: Android 35 Google APIs (`arm64-v8a` on ARM64 and `x86_64` on x64). The default GPU is `guest` on Linux and `host` on macOS. The worker requests ARM translation only for ARM-only Flutter APKs on an x86_64 emulator.
   - **Hard guard:** At most **one** AVD running at a time (only on `mac-lab` may `TESTINGAGENT_AVD_MAX_RUNNING`=2..4 allow more, D-36); each boot is refused below **2 GiB available host RAM** (D-33; `TESTINGAGENT_AVD_MIN_FREE_MIB` can only raise it); each AVD gets its own even console port 5554-5584 (`--port`, default first free).
+  - **Keep-alive (W11 self-care, `mac-lab` only):** `TESTINGAGENT_AVD_KEEP=ta-large-phone:5556,ta-small-phone:5554` (worker environment; `ta-*` names, even ports 5554-5584, at most `TESTINGAGENT_AVD_MAX_RUNNING` entries) makes the worker start a listed AVD that is not running, on its own port, at most once every 2 minutes, never while its emulator process is still booting, through `avdStart` (RAM floor, max-running, port checks, `oom-first.py`). 3 failed starts within 30 minutes pause that AVD for 30 minutes. It never stops, wipes, recreates or reconfigures an AVD. Every attempt is one `avd-keep` line in the worker log (no coordinator field).
+  - **Host disk floor:** before a device-class Flutter job (`mobile-explore`, `mobile-flow`, …) the worker checks free disk on the volume of `.state`; below `TESTINGAGENT_MIN_FREE_DISK_GIB` (default 10 on `mac-lab`, D-33; unset elsewhere = no check) the job ends `blocked` with `errorClass: host-disk-low` and the numbers. Nothing is deleted.
 
 ## 4. Running tests, investigations, profiling & dossiers
 

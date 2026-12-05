@@ -16,6 +16,8 @@ import {TargetClient} from './shared/http-client.ts';
 import {workerCapabilities} from './capabilities.ts';
 import {availableMemoryBytes} from './platform/memory.ts';
 import {exceptionOutcome} from './shared/error-class.ts';
+import {AvdKeeper, parseAvdKeep} from './android/avd-keep.ts';
+import {avdBootingPid, avdStart, runningAvds} from './android/avd.ts';
 
 let stopping = false;
 /** One running job per lane: `heavy` (device, builds, SDKs, containers, source) and `light` (browser, HTTP, model analysis). */
@@ -194,7 +196,17 @@ fs.mkdirSync(state, {recursive: true});
 credentials();
 fs.writeFileSync(path.join(state, 'worker.pid'), String(process.pid));
 console.log(`TestingAgent worker started; outbound only (dispatch ${DISPATCH}${DISPATCH === 'longpoll' ? `, wait ${LEASE_WAIT_MS} ms` : ''})`);
-const timer = setInterval(() => heartbeat().catch(e => console.error(new Date().toISOString(), 'Heartbeat:', safeText(String(e?.cause ?? e)))), 15000);
+// W11 self-care: emulator keep-alive (TESTINGAGENT_AVD_KEEP, mac-lab only). Runs beside the heartbeat, never blocks it.
+const avdKeepConfig = parseAvdKeep(process.env.TESTINGAGENT_AVD_KEEP, process.env.TESTINGAGENT_SITE || workerConfig.site, process.env.TESTINGAGENT_AVD_MAX_RUNNING);
+const avdKeepLog = (line: string) => console.error(new Date().toISOString(), safeText(line));
+for (const error of avdKeepConfig.errors) avdKeepLog('avd-keep config: ' + error);
+if (avdKeepConfig.enabled) avdKeepLog('avd-keep on: ' + avdKeepConfig.entries.map(e => `${e.name}:${e.port}`).join(','));
+const avdKeeper = avdKeepConfig.enabled ? new AvdKeeper(avdKeepConfig, {running: runningAvds, bootingPid: avdBootingPid,
+  start: (name, port) => avdStart(name, undefined, port), now: Date.now, log: avdKeepLog}) : undefined;
+const timer = setInterval(() => {
+  heartbeat().catch(e => console.error(new Date().toISOString(), 'Heartbeat:', safeText(String(e?.cause ?? e))));
+  if (!stopping) avdKeeper?.tick();
+}, 15000);
 timer.unref();
 let flushInFlight: Promise<void> | null = null;
 let lastHeartbeat = 0;

@@ -23,7 +23,7 @@ test('classifier table: each infrastructure class is recognised from this codeba
     [markErrorClass(fetchFailed('ECONNREFUSED'), 'upstream-unavailable'), 'upstream-unavailable'],
   ];
   for (const [error, expected] of rows) assert.equal(classifyEngineError(error), expected, String(error));
-  assert.deepEqual([...ERROR_CLASSES].sort(), ['coordinator-error', 'engine-exception', 'tool-crash', 'upstream-unavailable']);
+  assert.deepEqual([...ERROR_CLASSES].sort(), ['coordinator-error', 'engine-exception', 'host-disk-low', 'tool-crash', 'upstream-unavailable']);
 });
 
 test('classifier negatives: product signals and ambiguous errors stay unclassified', () => {

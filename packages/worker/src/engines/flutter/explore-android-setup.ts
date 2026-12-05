@@ -99,7 +99,10 @@ async function resolveVerifiedApk(job: any, target: ReturnType<typeof flutterTar
     }
     if (apk) break;
   }
-  if (!apk || await apkPackage(apk, signal) !== pkg) throw Error('Local build identity or package does not match the job');
+  // W11 self-care: a build that is not in this worker's spool at all is named `build-missing` (the night runner may
+  // retry it once); a build that is there but does not match stays an unnamed identity refusal.
+  if (!apk) throw Object.assign(Error('Local build identity or package does not match the job (no APK with the job\'s sha256 in the spool of build ' + buildJobId + ')'), {buildMissing: true});
+  if (await apkPackage(apk, signal) !== pkg) throw Error('Local build identity or package does not match the job');
   const identity = JSON.parse(fs.readFileSync(under(buildRoot, path.join(path.dirname(apk), 'build-identity.json')), 'utf8'));
   const url = new URL(job.environment.config.origin);
   // W11 (D-36): the staging lane checks the staging identity (sha256, package, public origin; no certificate pin, real
@@ -188,7 +191,7 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
   try {
     verified = await resolveVerifiedApk(job, target, pkg, input.buildJobId, input.buildSha256, signal);
   } catch (e: any) {
-    return {status: 'blocked' as const, summary: String(e?.message ?? e), evidence: []};
+    return {status: 'blocked' as const, summary: String(e?.message ?? e), evidence: [], ...(e?.buildMissing ? {details: {reason: 'build-missing'}} : {})};
   }
 
   const broker = new DeviceBroker(job.device_id, pkg, ctx.guard, signal, input.adbTransport ? {transport: input.adbTransport} : {});

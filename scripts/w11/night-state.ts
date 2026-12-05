@@ -4,7 +4,15 @@ import type {Measurement} from './night-guard.ts';
 import {assignmentKey, type SlotAssignment} from './night-rotation.ts';
 
 export type Outcome = 'finished' | 'failed' | 'blocked' | 'lost' | 'cancelled' | 'interrupted';
-export type Entry = SlotAssignment & {jobId?: string; startedAt?: string; endedAt?: string; outcome?: Outcome; class?: string; status?: string};
+/** One finished job of a slot cell that was replaced by a retry (W11 self-heal). */
+export type Attempt = {jobId?: string; startedAt?: string; endedAt?: string; outcome?: Outcome; class?: string; status?: string};
+/**
+ * A slot cell (slot x device). The top-level job fields always describe the LAST job; `retries` holds the job(s) it
+ * replaced (at most one). `maxMinutes` is set on a retry (cut to the slot's remaining time).
+ */
+export type Entry = SlotAssignment & Attempt & {retries?: Attempt[]; maxMinutes?: number};
+/** One self-heal action of the night runner: what was done, for which slot and device, and how it ended. */
+export type Recovery = {at: string; slot: number; device: string | null; kind: 'retry' | 'device-wait' | 'load-wait'; result: string; detail?: string};
 export type StateConfig = {hours: number; devices: string[]; roles: string[]; areas: string[]; buildJobId: string; buildSha256: string; slotMinutes: number; gapMinutes: number; hold: number; project: string};
 export type GuardStop = {at: string; reason: string; first: Measurement; second?: Measurement; cancelled: string[]};
 export type CampaignState = {
@@ -12,6 +20,7 @@ export type CampaignState = {
   entries: Record<string, Entry>;
   stoppedByGuard?: GuardStop; guardStopHistory?: GuardStop[];
   lastGuard?: Measurement; finishedAt?: string;
+  recoveries?: Recovery[];
 };
 
 export const plannedSlots = (hours: number, slotMinutes: number, gapMinutes: number) => Math.max(1, Math.floor((hours * 60) / (slotMinutes + gapMinutes)));
@@ -53,7 +62,9 @@ export function classify(job: any): {outcome: Outcome; class?: string; status: s
   const status = String(job?.status ?? 'unknown');
   if (status === 'passed') return {outcome: 'finished', status};
   const r = job?.result ?? {}, d = r.details ?? {};
-  const named = [r.errorClass, d.errorClass, d.reason, d.code, d.policyBlocked ? 'policy-blocked' : undefined].find(x => typeof x === 'string' && x.trim());
+  // W11 self-heal: the worker's own device-gone and lease-expiry markers name the class too.
+  const named = [r.errorClass, d.errorClass, d.reason, d.code, d.policyBlocked ? 'policy-blocked' : undefined,
+    d.recoverableDevice || d.interrupted ? 'device-offline' : undefined, d.localLeaseExpired ? 'worker-lost' : undefined].find(x => typeof x === 'string' && x.trim());
   if (status === 'interrupted') return {outcome: 'interrupted', class: 'interrupted', status};
   const outcome: Outcome = status === 'failed' ? 'failed' : status === 'blocked' ? 'blocked' : 'cancelled';
   return {outcome, class: named ? String(named).slice(0, 60) : status === 'cancelled' ? 'cancelled' : `${status}-unclassified`, status};
@@ -76,4 +87,17 @@ export function summarize(state: CampaignState): Summary {
   }
   const ratio = planned ? (finished + named) / planned : 0;
   return {planned, finished, closedWithClass: named, byClass, open: planned - es.filter(isClosed).length, ratio, barMet: ratio >= 0.9};
+}
+
+/** Infrastructure classes a night retries once in the same slot (W11 self-heal). `lost` and `interrupted` outcomes always qualify. */
+export const RETRY_CLASSES = ['device-offline', 'worker-lost', 'build-missing', 'host-disk-low'] as const;
+export const retryable = (e: Pick<Entry, 'outcome' | 'class'>) =>
+  e.outcome === 'lost' || e.outcome === 'interrupted' ||
+  ((e.outcome === 'failed' || e.outcome === 'blocked') && (RETRY_CLASSES as readonly string[]).includes(e.class ?? ''));
+
+/** Recovery counts by `kind:result-word` (the first word of the result), for the exit summary. */
+export function recoveryCounts(state: CampaignState): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of state.recoveries ?? []) { const k = `${r.kind}:${r.result.split(/[\s:]/, 1)[0]}`; out[k] = (out[k] ?? 0) + 1; }
+  return out;
 }

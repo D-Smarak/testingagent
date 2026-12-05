@@ -41,19 +41,68 @@ test('job body: w10 profile, clearState false, role only (no credentials), schem
   assert.ok(!/password|token|secret/i.test(JSON.stringify(body)));
 });
 
-test('Y0.1: the guard stops a dry-run campaign on a simulated slowdown, cancels its jobs, and refuses to restart', async () => {
+const realSleep = (ms: number, sig?: AbortSignal) => new Promise<void>(res => {
+  if (sig?.aborted) return res();
+  const t = setTimeout(res, ms);
+  sig?.addEventListener('abort', () => { clearTimeout(t); res(); }, {once: true});
+});
+
+test('D-39 (a): 400 ms latency is recorded as capacity data with the running-job count; the campaign goes on', async () => {
   const srv = await localServer();
   const file = tmpState();
   const log: string[] = [];
   try {
+    srv.ctl.delayMs = 400; // 8x the 50 ms baseline, below stopMs 2000
+    const sim = new SimClient(Date.now, 3000);
+    const probe = () => measure(baseline, {requests: 1, gapMs: 0, timeoutMs: 5000, urlOverride: srv.url});
+    const r = await runCampaign(newState(config), opts(), {client: sim, measure: probe, sleep: realSleep, now: Date.now, stateFile: file, save: saveState, log: l => log.push(l)});
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.state.stoppedByGuard, undefined);
+    assert.equal(sim.calls.filter(c => c.op === 'cancel').length, 0);
+    assert.ok(Object.values(r.state.entries).every(e => e.outcome === 'finished'));
+    const cap = fs.readFileSync(file + '.capacity.jsonl', 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    assert.ok(cap.length >= 2, 'one capacity entry per guard measurement');
+    assert.ok(cap.every(c => c.urls.length === 6 && c.urls.every((u: any) => u.medianMs >= 400 && u.non2xx === 0) && c.alarm === false && c.phase === 'check'));
+    assert.equal(cap[0].runningJobs, 0, 'the first check runs before any job');
+    assert.ok(cap.some(c => c.runningJobs === 2 && typeof c.slot === 'number'), 'a check while both devices ran records 2 running jobs');
+    assert.ok(cap.every(c => typeof c.at === 'string' && c.at.endsWith('Z')));
+    assert.ok(log.some(l => l.includes('guard capacity')));
+    assert.ok(!log.some(l => l.includes('GUARD STOP')));
+  } finally {
+    await srv.close();
+  }
+});
+
+test('D-39 (c): errors in both measurements stop the campaign (non-2xx)', async () => {
+  const file = tmpState();
+  const server = http.createServer((_req, res) => { res.statusCode = 503; res.end('down'); });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const sim = new SimClient(Date.now, 10);
+    const r = await runCampaign(newState(config), opts(), {client: sim, measure: () => measure(baseline, {requests: 2, gapMs: 0, timeoutMs: 5000, urlOverride: url}),
+      sleep: realSleep, now: Date.now, stateFile: file, save: saveState, log: () => {}});
+    assert.equal(r.exitCode, 3);
+    assert.equal(loadState(file)!.stoppedByGuard!.reason, 'non-2xx');
+    assert.equal(sim.calls.length, 0, 'stopped before the first slot');
+    const cap = fs.readFileSync(file + '.capacity.jsonl', 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    assert.deepEqual(cap.map(c => [c.phase, c.alarm]), [['check', true], ['recheck', true]]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(r => server.close(() => r()));
+  }
+});
+
+test('Y0.1 / D-39 (b): latency above stopMs in both measurements stops a dry-run campaign, cancels its jobs, and refuses to restart', async () => {
+  const srv = await localServer();
+  const file = tmpState();
+  const log: string[] = [];
+  const stopBaseline = {...baseline, stopMs: 300}; // a low stop line keeps the test fast; the rule is the same at 2000 ms
+  try {
     const sim = new SimClient(Date.now, 60_000); // jobs would run for a minute: only the guard can end them
-    const probe = () => measure(baseline, {requests: 2, gapMs: 0, timeoutMs: 5000, urlOverride: srv.url});
-    const deps: Deps = {client: sim, measure: probe, sleep: (ms, sig) => new Promise<void>(res => {
-      if (sig?.aborted) return res();
-      const t = setTimeout(res, ms);
-      sig?.addEventListener('abort', () => { clearTimeout(t); res(); }, {once: true});
-    }), now: Date.now, stateFile: file, save: saveState,
-    log: l => { log.push(l); if (l.includes('job=dry-2 started')) srv.ctl.delayMs = 200; /* 4x the 50 ms baseline */ }};
+    const probe = () => measure(stopBaseline, {requests: 1, gapMs: 0, timeoutMs: 5000, urlOverride: srv.url});
+    const deps: Deps = {client: sim, measure: probe, sleep: realSleep, now: Date.now, stateFile: file, save: saveState,
+    log: l => { log.push(l); if (l.includes('job=dry-2 started')) srv.ctl.delayMs = 400; /* above stopMs 300 */ }};
 
     const state = newState(config);
     const r = await runCampaign(state, opts(), deps);

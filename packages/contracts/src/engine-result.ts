@@ -31,6 +31,8 @@ export const ERROR_CLASSES = [
   'upstream-unavailable',
   /** The TestingAgent coordinator API rejected or did not answer a worker request (marked by worker `runtime.api`). */
   'coordinator-error',
+  /** W11: free disk on the worker's state volume was below `TESTINGAGENT_MIN_FREE_DISK_GIB` before a device job started. */
+  'host-disk-low',
 ] as const;
 export type ErrorClass = (typeof ERROR_CLASSES)[number];
 const KNOWN_ERROR_CLASSES = new Set<string>(ERROR_CLASSES);
