@@ -544,6 +544,10 @@ test('sign-in verdict without a readable route: the manifest sign-in controls de
   // explorer, and controls that change or verify the account's sign-in data are not tapped. The "Messages" tab stays.
   for (const label of ['Message', 'Verify', 'Verify email', 'Change email', 'Update Password', 'Change phone']) assert.match(label, deny, label);
   for (const label of ['Messages', 'Requests', 'Chats', 'Edit profile', 'Verified']) assert.doesNotMatch(label, deny, label);
+  // A control whose whole label is a number says nothing about what it does: on a person's profile two such taps
+  // ("8", then "3") started a private conversation (2026-12-05 17:46Z). Treated like an icon-only control: not tapped.
+  for (const label of ['8', '3', ' 12 ']) assert.match(label, deny, label);
+  for (const label of ['8 Posts', 'Level 3', '3 seconds', 'Top 10']) assert.doesNotMatch(label, deny, label);
   // First run with the bridge (2026-12-05): the create-live screen was opened (it showed an error; nothing started).
   for (const label of ['Like', 'Unlike', 'Start', 'Start Streaming', 'Start countdown', 'Go Live', 'Stream']) assert.match(label, deny, label);
   for (const label of ['Live', 'LIVE', 'Reels', 'Profile', 'Chats', 'Favourites', 'Recent', 'My sounds', '0 Likes']) assert.doesNotMatch(label, deny, label);
