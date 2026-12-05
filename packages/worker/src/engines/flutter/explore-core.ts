@@ -50,6 +50,7 @@ import {captureTargetMemorySnapshot, sliceTargetMemory} from './memory-reflect.t
 import type {NavGraph} from '../../../../contracts/src/route-unlockers.ts';
 import {planRouteUnlockers} from '../../../../contracts/src/route-unlockers.ts';
 import {annotateStep, buildRecipes, replayRecipe, type AddressedRecord} from './world-recipes.ts';
+import {CarryOver, loadMemory, memoryFileFor, mergeRun, saveMemory, targetGoals, type CarryOverSummary, type MemoryKey} from './explore-memory.ts';
 import {frontierHop, l1KeyFor, l2Candidates, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
 import {RealismScheduler, realismDeviceFor, realismOff, realismSleepFor, resolveRealismConfig, withLifecycle, type RealismLoopSummary} from './explore-realism.ts';
 import type {RealismDevice, RealismEnv} from './realism/index.ts';
@@ -84,6 +85,11 @@ export type ExploreCoreOptions = {
   initialDisplayMode: string;
   /** Target id used to name the C6 learner store (`learn/<target>-android.json`). */
   targetId?: string;
+  /** W11 exploration memory key parts (default: package `app`, version = the build SHA prefix). */
+  packageName?: string;
+  appVersion?: string;
+  /** W11 exploration memory file override (tests); `false` turns the memory off. */
+  exploreMemoryFile?: string | false;
   /** Host memory (MiB) sampled when the run started (default: now). */
   memStartMiB?: number;
   /**
@@ -137,10 +143,14 @@ export function createExploreSession(o: ExploreCoreOptions) {
   const {signal, dir, deviceProfile, job} = o;
 
   const memStartMiB = o.memStartMiB ?? Math.round(availableMemoryBytes() / 1024 / 1024);
+  const carry = openCarryOver(o);
   const s = {
     options: o,
     driver,
-    graph: new ScreenGraph({templateSaturation: o.profile !== 'm9-baseline'}),
+    graph: new ScreenGraph({templateSaturation: o.profile !== 'm9-baseline', ...(carry ? {deprioritize: (r: string, k: string) => carry.view.exhausted(r, k)} : {})}),
+    /** W11 exploration memory (`w10` only; undefined when off). */
+    carry,
+    carrySummary: undefined as CarryOverSummary | undefined,
     trace: [] as ExploreStepRecord[],
     visitedRoutes: new Map<string, VisitedRouteSnapshot>(),
     decisionCards: new DecisionCardCollector(),
@@ -558,7 +568,9 @@ export type ExploreLoopResult = {
  */
 export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResult> {
   const o = s.options;
-  const {input, cfg, ctx, signal, screen, deadline, maxSteps, maxMinutes, runStartMs, goals, creds, job} = o;
+  const {input, cfg, ctx, signal, screen, deadline, maxSteps, maxMinutes, runStartMs, creds, job} = o;
+  // W11: the memory's deeper targets are explicit goals of this run (AI arm); the rule walker reaches them through the carry-over frontier.
+  const goals = s.carry?.view.memory.targets.length ? [...o.goals, ...targetGoals(s.carry.view.memory.targets)] : o.goals;
   const {graph, trace, decisionCards, triedLinks, observe, performAction, maybeSnap} = s;
   const {ranker} = o.plugins;
 
@@ -1058,6 +1070,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
 
   await o.plugins.world.flush();
   s.finishReward();
+  if (s.carry) s.carrySummary = mergeCarryOver(s);
   return {unauthPrePassExecuted, bootstrapStepsExecuted, bootstrapEndStep, bootstrapSucceeded, exploreStartStep, fastCheckSummary, aiPlanner, m7,
     ...(o.startRoute || o.fence ? {frontier: {startRoute: o.startRoute ?? null, startReached, fenced: fenceRegions.length > 0, fenceReturns: fenceReturnsLog.length, fenceLifted, returns: fenceReturnsLog.slice(0, 200)}} : {})};
 }
@@ -1089,4 +1102,32 @@ export function learnerOptions(o: {tiered: boolean; route: string; actions: Expl
     ? (opt: LearnerOption) => tieredActionKey(o.route, opt.action, opt.control, o.screen)
     : (opt: LearnerOption) => abstractActionKey(o.route, opt.action, opt.control);
   return {options, keyOf};
+}
+
+/** W11 exploration memory: on for `w10` when configured (see `explorer.carryOver`); never for `m9-baseline`. */
+function openCarryOver(o: ExploreCoreOptions): {file: string; key: MemoryKey; view: CarryOver} | undefined {
+  if (o.profile !== 'w10' || o.exploreMemoryFile === false || o.cfg.carryOver === false || !o.targetId) return undefined;
+  if (o.cfg.carryOver !== true && !o.exploreMemoryFile && !o.job?.fence) return undefined;
+  const key: MemoryKey = {targetId: String(o.targetId), packageName: o.packageName ?? 'app', app: o.appVersion ?? String(o.input.buildSha256 ?? 'build').slice(0, 16)};
+  const file = o.exploreMemoryFile || memoryFileFor(state, key);
+  return {file, key, view: new CarryOver(loadMemory(file, key))};
+}
+
+/** Merge the run into the memory (re-read first, so a concurrent run on this worker is not lost), save, copy to evidence. */
+function mergeCarryOver(s: ExploreSession): CarryOverSummary | undefined {
+  const c = s.carry!;
+  const before = c.view.memory;
+  const reachedNow = [...s.graph.routes].filter((r) => r !== '/unknown');
+  try {
+    const merged = mergeRun(loadMemory(c.file, c.key), {runId: String(s.options.job?.id ?? 'run'), graph: s.graph, trace: s.trace});
+    saveMemory(c.file, merged);
+    try { fs.writeFileSync(path.join(s.options.dir, 'explore-memory.json'), JSON.stringify(merged)); } catch { /* evidence copy is best effort */ }
+    const known = new Set(Object.keys(before.routes));
+    return {enabled: true, store: 'worker-state', memoryFile: c.file, key: c.key, loadedRuns: before.runs.length, knownRoutesBefore: known.size,
+      routesReached: reachedNow.length, newRoutes: reachedNow.filter((r) => !known.has(r)).length, cumulativeRoutes: Object.keys(merged.routes).length,
+      targets: before.targets, targetsReached: before.targets.filter((t) => s.graph.routes.has(t.route)).length, nextTargets: merged.targets.length,
+      lowPrioritySkips: s.graph.lowPrioritySkipped.size, previousRoutesReached: before.runs.at(-1)?.routesReached ?? null};
+  } catch {
+    return undefined;
+  }
 }

@@ -525,7 +525,16 @@ export class ScreenGraph {
    * each new post/user/tag instance shows instance-labelled controls that are always "untried", so the rule walker and
    * BFS never run out of frontier there and never return to the untried tabs of the start screen (P2 1205 w10+L2L3).
    */
-  constructor(readonly opts: {templateSaturation?: boolean} = {}) {}
+  constructor(readonly opts: {templateSaturation?: boolean; deprioritize?: (route: string, key: string) => boolean} = {}) {}
+
+  /**
+   * W11 exploration memory (`deprioritize`, `w10` with a loaded memory only): controls an earlier run exhausted are
+   * lower-priority frontier. They are not untried while other frontier remains; once none does, this opens and they
+   * count again (`pickRuleAction`).
+   */
+  lowPriorityOpen = false;
+  /** Distinct route|control pairs the memory held back at least once. */
+  readonly lowPrioritySkipped = new Set<string>();
 
   readonly routeTriedSlots = new Map<string, Set<string>>();
 
@@ -613,6 +622,10 @@ export class ScreenGraph {
    */
   isUntried(node: GraphNode, key: string): boolean {
     if (node.triedActionKeys.has(key)) return false;
+    if (this.opts.deprioritize && !this.lowPriorityOpen && this.opts.deprioritize(node.route, key)) {
+      this.lowPrioritySkipped.add(`${node.route}|${key}`);
+      return false;
+    }
     if (!this.opts.templateSaturation || !isParameterizedRoute(node.route)) return true;
     if (this.routeTried.get(node.route)?.has(key)) return false;
     const slot = node.slots?.[key];
@@ -660,6 +673,7 @@ export class ScreenGraph {
     triedLinks?: Set<string>;
   }): {action: ExploreStepAction; reason: string} {
     const node = this.states.get(opts.stateId);
+    if (this.opts.deprioritize && !this.lowPriorityOpen && !this.hasUnvisitedFrontier()) this.lowPriorityOpen = true;
     const routeDone = this.routeTried.get(normalizeRoute(opts.route)) ?? new Set<string>();
     const untriedHere = opts.actions
       .filter(a => node ? this.isUntried(node, a.controlKey) : true)

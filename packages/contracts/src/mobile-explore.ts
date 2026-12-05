@@ -215,6 +215,12 @@ export const flutterExplorerConfigSchema = z.object({
     stallSteps: z.number().int().min(1).max(200).default(15),
     maxReturns: z.number().int().min(1).max(500).default(40),
   })]).default(false),
+  /**
+   * W11 exploration memory (`w10` profile only; `m9-baseline` ignores it): load what earlier runs on the same app learned
+   * and merge this run in at the end (`explore-memory.ts`). Absent = on for coordinator jobs that carry a target id;
+   * `true` forces it on (tests, local runs), `false` turns it off.
+   */
+  carryOver: z.boolean().optional(),
   /** W10 X7: ranking levels the `w10` profile turns on (default: every level the I2 measurement kept). Ignored by `m9-baseline`. */
   rankLevels: z.array(z.enum(['L0', 'L1', 'L2', 'L3', 'L4'])).max(5).optional(),
   /** W10 X6/X7: human input model of the `w10` profile (default fast mode, `careful` persona). Ignored by `m9-baseline`. */
