@@ -1,0 +1,1 @@
+ta-svc ALL=(root) NOPASSWD: /usr/local/sbin/ta-staging-logs
