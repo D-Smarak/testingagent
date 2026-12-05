@@ -266,6 +266,21 @@ export function l2KeyFor(route: string, action: ExploreStepAction, target?: Expl
 
 export function isLevelRanker(r: Ranker): r is LevelRanker { return r instanceof LevelRanker; }
 
+/**
+ * L2 candidate set: the controls the ranker may reorder in place of the rule pick `target`. L2 only reorders among
+ * actions the rule walker would count as progress: controls never tried on this route (nor in this state). When the
+ * rule pick is itself not route-new (a BFS hop toward the frontier, a back step, or a re-tap on a new state of a
+ * visited route), L2 keeps it: an already-exercised control whose reward came from earlier visits must not replace a
+ * frontier or BFS move (P9 `0179921a-seed-1`: L2 looped a post/comments/tag/user cluster and never reached the tabs).
+ */
+export function l2Candidates(graph: ScreenGraph, stateId: string, route: string, actions: readonly ExploreAction[], target: ExploreAction): ExploreAction[] {
+  const tried = graph.states.get(stateId)?.triedActionKeys;
+  const routeDone = graph.routeTried.get(normalizeRoute(route));
+  const fresh = (a: ExploreAction) => !tried?.has(a.controlKey) && !routeDone?.has(a.controlKey);
+  if (!fresh(target)) return [target];
+  return [target, ...actions.filter(a => a !== target && a.enabled && fresh(a))];
+}
+
 /** The rule pick wants to leave this screen (BFS hop, back or relaunch): the moment L1 may choose where to go. */
 export const RULE_LEAVES_SCREEN = /^Rule (BFS|backtrack|recovery)/;
 

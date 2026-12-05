@@ -59,7 +59,7 @@ export function pullToRefreshCoords(screen: {width: number; height: number}): {x
 export type ExploreStepRecord = {
   step: number;
   at: string;
-  source: 'bootstrap' | 'rule' | 'fast-check' | 'ai' | 'recovery' | 'recipe';
+  source: 'bootstrap' | 'rule' | 'l2' | 'fast-check' | 'ai' | 'recovery' | 'recipe';
   fromRoute: string;
   fromState: string;
   action: ExploreStepAction;
