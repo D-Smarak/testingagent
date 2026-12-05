@@ -119,7 +119,7 @@ With telemetry moved to GCP, Contabo stays comfortably at **~24–30 GB peak RAM
 - **Mode:** Strictly **`--worker-only`** under `launchd` (`scripts/macos-service.sh install --worker-only`), outbound over Tailscale (`testingagent worker join`), zero open inbound ports. Connected to a small UPS with `pmset -c sleep 0` and `pmset -a autorestart 1`.
 - **RAM Budget (~8.5 GB active / 7.5 GB free):**
   - Dropped: Local Coordinator, local Podman VM, and local LLMs/Ollama (would cause SSD swap and corrupt frame-timing measurements on 16 GB unified RAM).
-  - Concurrency policy: **Max 1 active virtual device** (`1 Android ta-* AVD XOR 1 iOS Simulator`, respecting the 6 GiB free RAM guard) + **parallel physical USB phones** (Android + iPhones, ~200 MB host RAM each).
+  - Concurrency policy: **Max 1 active virtual device by default** (`1 Android ta-* AVD XOR 1 iOS Simulator`; 2 GiB free RAM before every boot, D-33; on `mac-lab` up to 4 AVDs when configured, D-36) + **parallel physical USB phones** (Android + iPhones, ~200 MB host RAM each).
 - **Storage Split:**
   - **256 GB Internal SSD:** macOS, Xcode, 1 iOS Simulator runtime, Android SDK, 1 AVD image, active Flutter/CocoaPods/Gradle caches (~135–160 GB). Never place active builds/emulators on a spinning HDD.
   - **1 TB External HDD:** Cold archived IPAs/APKs, rotated logs, failed-run video spool, local cache backups. *(Optional upgrade: replace HDD with a USB4 NVMe SSD if storing multiple Xcode/iOS runtimes.)*
