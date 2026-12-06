@@ -29,7 +29,7 @@
 | Flutter | 3.47.9, Dart 3.13.7 (checkout reports channel `[user-branch]`) |
 | CocoaPods | installed (user gem) |
 | Git / gh | 2.56.1 / 2.106.0; `gh` signed in (keyring) as the **owner's own GitHub account**, not a separate fleet account |
-| Codex CLI | 0.172.0, "Logged in using ChatGPT" (subscription probe not run yet: M4.1) |
+| Codex CLI | 0.172.0, "Logged in using ChatGPT" (second owner account, 2026-12-06). **Subscription probe PASS 2026-12-06T08:17Z** (`codex:gpt-6-luna`: auth chatgpt, structured, nonce, arithmetic, injection ignored), after the Seatbelt fix in PR #131. |
 | Claude Code | 2.1.332 |
 | Tailscale | 1.104.7 (app bundle; `tailscale` CLI not on PATH) |
 | `socat` | not installed (only relevant for M4.2; tool choice is open) |
