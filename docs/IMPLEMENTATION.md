@@ -805,6 +805,12 @@ Slots now group recognizable per-item labels by role and position. Stable contro
 
 W10 can also replay its configured sign-in bootstrap once per run after a relaunch or recipe return lands on a declared auth route. The initial bootstrap must have succeeded. Recovery uses the remaining exploration budget and records redacted `bootstrap` steps in the trace. Synthetic tests cover both recovery paths, a second expiry, the step limit and the unchanged frozen M9 trace behavior.
 
+## 2026-12-06 — D-42 export and share for T3 Code
+
+- Single export (finding or run), batch export (selected findings or a filter: project, run, classification, severity, status, data class, dates) and a shared-folder drop, all as one layout: `INDEX.md`, `index.json`, and per item `summary.md`, JSON, `screenshots/`, `trace/`, `logs/` (excerpts). Built as a streamed tar.gz, one item in memory at a time, with size limits; what is left out is listed. Text and JSON are redacted (credentials, tokens, IPs, tailnet names, emails, phones; secret keys dropped).
+- Share tokens (`tas_…`, migration `0020_export_shares`): read-only, frozen scope, 1 h to 7 days, revocable, sha256 only, served under `/share/v1/` to on-host callers only (no proxy headers, loopback Host); handoffs readable through a share or the shared-folder mirror. Dashboard: bug page, run page, drawer, Findings checkboxes and the new **Export & share** page.
+- Host step not done (no host changes in this task): `scripts/host/ta-share-setup.sh` for the lead; `scripts/infra.py` mounts the folder into the coordinator container once it exists and mounts `docs/fleet/handoffs` read-only.
+- Evidence: `tests/unit/d42-export-share.test.ts` (13 tests: redaction, excerpts, tar round-trip with system `tar`, bundle contents and budget, admin exports, drop, share scope/expiry/revocation/on-host gate, handoffs) against a fake database and fake S3. Not yet exercised on the deployed coordinator; the on-host gate assumes the rootless-Podman source address is private (verify with one `curl` from the host after deploy).
 ## 2026-12-06 — W11 Y4.1 server errors joined to findings, Y2.1 nightly digest (`contabo`)
 
 Y4.1. Live run 36a0954c (log-correlate for f363243c, 46 findings) reported status `unavailable` and gave every finding the

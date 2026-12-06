@@ -3,6 +3,7 @@ import {api} from '../api.ts';
 import {Empty, LazyImg, TechToggle, BackBar, when, GalleryLightbox, Sheet, useTechMode} from '../friendly.tsx';
 import {bugBucket, confidenceOf, deviceName, featureAreaOf, paginate, plainSteps, plainTitle, screenName, bugReportText, routeFromShotName} from '../plain.ts';
 import {CopyButton} from '../components.tsx';
+import {ExportShareBar} from '../export-share.tsx';
 
 /**
  * Bugs: the calm home for non-technical bug finders. Each bug is a card in everyday words (title, screenshot, screen,
@@ -203,6 +204,7 @@ export function BugDetail({id, data, projectName, onRerun}: {id: string; data: a
             <CopyButton text={text} label="Copy as text" />
             {inc.sourceJob?.id && <a className="fr-btn" href={`#run/${inc.sourceJob.id}`}>See the test run</a>}
           </div>
+          <ExportShareBar kind="incident" id={inc.id} tone="friendly" />
         </section>
       </div>
       {items.length > 1 && (

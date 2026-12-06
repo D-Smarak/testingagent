@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
+import {ExportShareBar} from '../export-share.tsx';
 import {api, fmtDuration, humanEngine} from '../api.ts';
 import {BackBar, Empty, GalleryLightbox, LazyImg, TechToggle, useTechMode, when} from '../friendly.tsx';
 import {buildRunMap, explainBlocked, plainTitle, promptRunIdOf, routeCoverage, screenName, type RunMap} from '../plain.ts';
@@ -141,6 +142,7 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
         <button type="button" className="fr-btn fr-btn-primary" disabled={busy || active} onClick={async () => { setBusy(true); try { await onRetry(id); } finally { setBusy(false); } }}>Run this test again</button>
         <button type="button" className="fr-btn" onClick={onLaunch}>Start a different test</button>
       </div>
+      {!active && <ExportShareBar kind="job" id={id} tone="friendly" />}
 
       {tech && (
         <section className="fr-techbar" aria-label="Technical run tools">
