@@ -7,6 +7,7 @@
  * file names, versions and abbreviations (`shop.example.com`, `photo.jpg`, `v1.2.3`, `e.g.`).
  */
 import type {CheckFinding} from '../explore-driver.ts';
+import {maskUserText} from '../finding-text.ts';
 import {dedupe, finding, type CheckFamily} from './common.ts';
 
 export const TECHNICAL_TEXT = 'technical-text';
@@ -43,18 +44,22 @@ export function detectTechnicalText(input: TechnicalTextInput): CheckFinding[] {
   const {route, step} = input;
   const out: CheckFinding[] = [];
   if (input.uiHealth?.errorScreen) out.push(finding(TECHNICAL_TEXT, 'error-screen', 'critical', 'Flutter error screen is shown', route, step));
+  // D-42: quoted screen text is masked (handles, hashtags, quoted strings, long numbers) before it reaches a title.
   for (const raw of input.uiHealth?.rawErrorText ?? []) {
-    out.push(finding(TECHNICAL_TEXT, 'raw-exception', 'high', `Raw exception text on screen: "${raw.slice(0, 80)}"`, route, step, raw.slice(0, 80)));
+    const m = maskUserText(raw).slice(0, 80);
+    out.push(finding(TECHNICAL_TEXT, 'raw-exception', 'high', `Raw exception text on screen: "${m}"`, route, step, m));
   }
   for (const raw of input.labels) {
     const l = raw.trim();
     if (!l) continue;
     if (PLACEHOLDER_WHOLE.has(l) || PLACEHOLDER_IN.test(l) || TEMPLATE_SLOT.test(l)) {
-      out.push(finding(TECHNICAL_TEXT, 'placeholder-leak', 'high', `Placeholder value leaked into the UI: "${l.slice(0, 80)}"`, route, step, l.slice(0, 80)));
+      const m = maskUserText(l).slice(0, 80);
+      out.push(finding(TECHNICAL_TEXT, 'placeholder-leak', 'high', `Placeholder value leaked into the UI: "${m}"`, route, step, m));
       continue;
     }
     if (RAW_EXCEPTION.some(re => re.test(l))) {
-      out.push(finding(TECHNICAL_TEXT, 'raw-exception', 'high', `Raw exception text on screen: "${l.slice(0, 80)}"`, route, step, l.slice(0, 80)));
+      const m = maskUserText(l).slice(0, 80);
+      out.push(finding(TECHNICAL_TEXT, 'raw-exception', 'high', `Raw exception text on screen: "${m}"`, route, step, m));
       continue;
     }
     if (isUntranslatedKey(l)) out.push(finding(TECHNICAL_TEXT, 'untranslated-key', 'medium', `Untranslated localisation key shown: "${l}"`, route, step, l));

@@ -31,6 +31,17 @@ names (prefix `F<n>`).
 | 11 | `release-parity` | `releaseParity(bridgeRun, blackBoxRun)` (`f11-release-parity.ts`) | batch only | F11 plant (X4.3 contract): a crash only in release; passes with the bridge and fails without it | F11 clean + decoys: bridge-only steps; blocked; an unknown black-box route; a missing journey | — |
 | 12 | `network-faults` | `detectNetworkFaults` (`f12-network-faults.ts`) | batch only (fault schedule + request log) | F12 plant: an endless spinner after the fault clears; a duplicate order after a retry | F12 clean + decoys: a slow spinner that clears; offline with feedback; an idempotent retry; two real orders far apart | fault profiles from `fault-ux.ts` (input side) |
 
+## D-42 changes
+
+- `ui-backend` also exports `detectApiHealth`: HTTP 5xx/4xx after an action, identical repeated requests in one screen
+  visit, and slow responses. Input comes from the driver's per-action `apiOps`, or from logcat via `apiEventsFromAppLog`.
+- `accessibility` reports touch targets, contrast and clipped text once per screen route, with a count and three
+  examples. Touch targets are low severity, and a target within 2 dp of 48 dp does not count.
+- Titles never carry user content. A control is named by its role unless the label is plain app chrome. Free text
+  goes through `maskUserText` and endpoints through `endpointShape` (`../finding-text.ts`). A message states only what
+  was observed. A claim such as "no request in between" is made only when requests were observable.
+- Tests: `tests/unit/d42-findings-quality.test.ts`.
+
 ## What is not here
 
 - **Fixture plants.** Plants in fixture Suite C/D (X1) and scoring on the held-out set (bars B1 and B2) are separate

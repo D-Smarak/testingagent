@@ -7,6 +7,7 @@
  */
 import {routeShape} from '../../../../../contracts/src/finding-rank.ts';
 import type {CheckFinding} from '../explore-driver.ts';
+import {safeLabel} from '../finding-text.ts';
 import {asciiDigits, dedupe, finding, type ApiFact, type CheckFamily, type FactfulActResult, type ScreenSnapshot} from './common.ts';
 
 export const NAV_CONSISTENCY = 'nav-consistency';
@@ -76,7 +77,12 @@ export function detectNavConsistency(input: NavConsistencyInput): CheckFinding[]
     const bare = key.replace(/^\w+:/, '');
     if (volatile.has(key) || volatile.has(bare)) continue;
     const sev = key.startsWith('toggle:') || /cart|order|balance|basket/.test(key) ? 'high' : 'medium';
-    out.push(finding(NAV_CONSISTENCY, `changed-after-${via}`, sev, `${bare} was "${was}" and is "${now}" after ${via} with no change request in between`, after.route, input.step ?? after.step ?? 0, key));
+    // D-42: name the fact only when it is plain app chrome (a counter named after a user is "a counter"), and claim
+    // "no change request in between" only when the requests between the two views were observed.
+    const name = key.startsWith('toggle:') ? `The ${bare} toggle` : safeLabel(bare) ? `The "${bare}" ${key.startsWith('count:') ? 'count' : 'value'}` : key.startsWith('count:') ? 'A counter' : 'A field value';
+    const shown = (v: string) => (key.startsWith('value:') && !safeLabel(v) ? '<user content>' : v);
+    const why = input.between ? 'with no change request in between' : '(requests between the two views were not observed)';
+    out.push(finding(NAV_CONSISTENCY, `changed-after-${via}`, sev, `${name} on ${routeShape(after.route)} showed "${shown(was)}" and then "${shown(now)}" after ${via} ${why}`, after.route, input.step ?? after.step ?? 0, safeLabel(bare) || key.startsWith('toggle:') ? key : key.split(':', 1)[0] + ':user-content'));
   }
   return dedupe(out);
 }
@@ -90,17 +96,22 @@ export const navConsistencyFamily: CheckFamily<NavConsistencyInput> = {
     // The check's own memory: the last snapshot per route shape, and the requests seen since it.
     const memory = new Map<string, {snap: ScreenSnapshot; between: ApiFact[]}>();
     const seen = new Set<string>();
+    // Whether this driver reports requests at all (any act result carried them); otherwise "no request" is unknown.
+    let requestsObserved = false;
     return {
       family: NAV_CONSISTENCY,
       onAct(step, result, _before, after, index) {
-        const facts = (result as FactfulActResult).apiFacts ?? (result.apiOps ?? []).map(o => ({method: o.method, pathShape: o.pathShape, status: o.status}));
+        const r = result as FactfulActResult;
+        if (r.apiFacts !== undefined || r.apiOps !== undefined) requestsObserved = true;
+        const facts = r.apiFacts ?? (r.apiOps ?? []).map(o => ({method: o.method, pathShape: o.pathShape, status: o.status}));
         for (const m of memory.values()) m.between.push(...facts);
         const key = routeShape(after.route);
         const via = VIA[step.kind];
         const prev = memory.get(key);
         let found: CheckFinding[] = [];
         if (via && prev && result.performed) {
-          found = detectNavConsistency({before: prev.snap, after: {...after, step: index}, via, between: prev.between, step: index}).filter(f => !seen.has(f.signature));
+          found = detectNavConsistency({before: prev.snap, after: {...after, step: index}, via, ...(requestsObserved ? {between: prev.between} : {}), step: index})
+            .filter(f => !seen.has(f.signature));
           for (const f of found) seen.add(f.signature);
         }
         memory.set(key, {snap: {route: after.route, stateId: after.stateId, labels: after.labels, step: index}, between: []});
