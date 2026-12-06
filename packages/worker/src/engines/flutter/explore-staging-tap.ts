@@ -9,7 +9,7 @@
  * On the staging lane a tap therefore goes to the exact centre of the chosen control, and it is skipped when a control
  * that is never tapped there (deny pattern, or no real text) would take the touch at that point.
  */
-import {realControlTexts} from '../../../../contracts/src/index.ts';
+import {realControlTexts, STAGING_CREDENTIAL_FIELD, stagingTapRefusal, stagingTextEntryRefusal} from '../../../../contracts/src/index.ts';
 import {controlDenied} from './explore-graph.ts';
 
 export type TapBox = {left: number; top: number; right: number; bottom: number};
@@ -43,4 +43,30 @@ export function stagingTapPointRefusal(point: readonly [number, number], target:
   const [x, y] = point;
   const hit = forbidden.find(b => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom && area(b) <= area(target) && !sameBox(b, target));
   return hit ? 'The tap point lies on a control that is not tapped on the staging lane' : undefined;
+}
+
+type TouchStep = {kind: string; label?: string};
+type TouchTarget = {label?: string; hint?: string; identifier?: string; unlabeled?: boolean; box: TapBox; center: [number, number]};
+
+/**
+ * Staging lane, for an explorer that sends its touches itself (the iOS explorer): where a tap-like step touches, or
+ * why it is skipped. The same rules as the Android driver (`stagingInputRefusal` and `act`): the exact centre of the
+ * chosen control, never a human-model point; no touch without a located control; no icon-only control; no text into an
+ * unlabeled, phone, composer or sign-in data field; no touch that a forbidden control of the same snapshot would take.
+ * Undefined for steps that touch no control (scroll, swipe, back, relaunch).
+ */
+export function stagingTouchPlan(step: TouchStep, target: TouchTarget | undefined, forbidden: readonly TapBox[]): {point: [number, number]} | {skip: string} | undefined {
+  if (step.kind === 'double-tap') return {skip: 'A double tap is skipped on the staging lane (on a reel or a message it is a like)'};
+  if (step.kind === 'ime-submit') return {skip: 'IME submit (ENTER/SEARCH) is skipped on the staging lane'};
+  if (step.kind !== 'tap' && step.kind !== 'long-press' && step.kind !== 'type') return undefined;
+  if (!target) return {skip: 'A touch with no located control is skipped on the staging lane'};
+  let refusal: string | undefined;
+  if (step.kind === 'type') {
+    const texts = [target.label, target.hint, target.identifier, step.label];
+    refusal = realControlTexts(texts).some(t => STAGING_CREDENTIAL_FIELD.test(t))
+      ? 'Text entry into a sign-in data field is skipped on the staging lane'
+      : stagingTextEntryRefusal(texts);
+  } else refusal = stagingTapRefusal(target);
+  refusal ??= stagingTapPointRefusal(target.center, target.box, forbidden);
+  return refusal ? {skip: refusal} : {point: target.center};
 }
