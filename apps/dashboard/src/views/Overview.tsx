@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {buildIncidentAgentPrompt} from '../agent-export.ts';
 import {ago, humanEngine, humanStatus, humanSurface} from '../api.ts';
 import {Badge, CopyButton, EmptyState, Lightbox, Severity, StatCard} from '../components.tsx';
+import {DigestCard} from './DigestCard.tsx';
 import {
   IconAlert,
   IconBoard,
@@ -361,6 +362,8 @@ export function Overview({
           </div>
         </section>
       )}
+
+      <DigestCard api={api} action={action} />
 
       {/* Quick Start a Test */}
       <section className="card">

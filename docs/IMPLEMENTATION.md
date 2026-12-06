@@ -805,6 +805,28 @@ Slots now group recognizable per-item labels by role and position. Stable contro
 
 W10 can also replay its configured sign-in bootstrap once per run after a relaunch or recipe return lands on a declared auth route. The initial bootstrap must have succeeded. Recovery uses the remaining exploration budget and records redacted `bootstrap` steps in the trace. Synthetic tests cover both recovery paths, a second expiry, the step limit and the unchanged frozen M9 trace behavior.
 
+## 2026-12-06 — W11 Y4.1 server errors joined to findings, Y2.1 nightly digest (`contabo`)
+
+Y4.1. Live run 36a0954c (log-correlate for f363243c, 46 findings) reported status `unavailable` and gave every finding the
+same reason and the same first ten window lines. Causes found in the code: (1) one 30 s abort budget was shared by all ten
+sequential container reads, so a busy window left the last containers `aborted`; (2) a container whose output passed the
+runner's 4 MB capture limit was reported as cut off; (3) the 500-line file cap (`total ≠ kept`) alone marked the logs
+incomplete; (4) findings had no time, so every UI finding was joined to all server errors of the window. Changes: a
+4-minute budget for all reads (30 s per read); a cut-off read is read again in half windows (down to 1 min, at most 16
+reads per container); completeness means "every container read", not "fits the file"; explore assertions carry
+`observedAt`; a timed finding is joined only to server lines from 10 s before to 5 s after it, on its run id, its endpoint
+or an endpoint the app called right then: `backend` for a 5xx/4xx/exception there, `frontend` when those calls got 2xx, an
+unattributed exception is shown but stays `unknown`. Each finding carries a redacted `serverExcerpt` (no IPs, query
+strings, ids, tokens, emails), copied onto its incident (`details.serverSide`) and shown on the bug page. Synthetic tests:
+`tests/unit/w11-y41-server-join.test.ts`. Not yet proven on staging: the next log-correlate run must show status
+`matched` and the share of server-side findings with an excerpt (bar ≥ 50%).
+
+Y2.1. `bin/testingagent digest [--since 24h]` and a daily coordinator timer (`settings.digest`: on by default, 02:00 UTC,
+24 h) build the developer digest of the staging runs: new vs repeat finding groups by cluster, ranked by evidence level,
+severity, server-side label and sightings, each with a one-line recipe, the Y4.1 label and excerpt, bug/run/evidence links;
+a "TestingAgent's own issues" section (`testingagent-issue`); accessibility/touch-target findings only in an appendix.
+Stored in `nightly_digests` (migration 0018), shown on Overview → Nightly Digest. Tests:
+`tests/unit/w11-y21-nightly-digest.test.ts`. The bar (a digest on 3 mornings) starts with the first scheduled run after deploy.
 ## 2026-12-06 — D-42 findings quality (touch targets, wording, app-side API health)
 
 The owner reviewed one day of staging findings: 253 of 321 incidents were one-per-control touch-target items, many titled with real users' names, hashtags or song titles, and some titles claimed more than was observed. Changes:

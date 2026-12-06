@@ -10,6 +10,7 @@ import {loadBreakers} from './models.ts';
 import {sweepSessionSecrets} from './services/session-secrets.ts';
 import {startScheduler} from './services/scheduler.ts';
 import {startCampaignEngine} from './services/campaigns.ts';
+import {startDigestTimer} from './services/nightly-digest.ts';
 
 const deps = await defaultDeps();
 const app = await buildApp(deps);
@@ -37,6 +38,8 @@ console.log(`Restored ${await loadBreakers(deps.db)} model cooldown/quota breake
 const stopScheduler = startScheduler(deps.db, message => console.log(new Date().toISOString(), message));
 // W10 X2.4: off unless settings.campaigns.enabled.
 const stopCampaigns = startCampaignEngine(deps.db, deps.events, message => console.log(new Date().toISOString(), message));
+// W11 Y2.1: the morning digest of the staging runs, once per UTC day (settings.digest; on unless enabled=false).
+const stopDigest = startDigestTimer(deps.db, message => console.log(new Date().toISOString(), message));
 
 await app.listen({port: config.port, host: config.host});
 fs.writeFileSync(path.join(state, 'coordinator.pid'), String(process.pid));
@@ -47,6 +50,7 @@ async function close() {
   stopRenewal();
   stopScheduler();
   stopCampaigns();
+  stopDigest();
   await app.close();
   await deps.db.end();
   process.exit(0);
