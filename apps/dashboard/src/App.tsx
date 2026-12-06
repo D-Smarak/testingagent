@@ -50,6 +50,7 @@ import {KnowledgePanel} from './views/Knowledge.tsx';
 import {BookOpen, ChevronDown, ChevronRight, CircleDot, LayoutList, Plus} from 'lucide-react';
 import {Settings} from './views/Settings.tsx';
 import {DetailDrawer} from './views/DetailDrawer.tsx';
+import {OwnBugs} from './views/OwnBugs.tsx';
 
 export type TabId =
   | 'Bugs'
@@ -74,12 +75,13 @@ export type TabId =
   | 'Schedules'
   | 'Projects'
   | 'Integrations'
+  | 'OwnBugs'
   | 'Settings';
 
 const VALID_TABS: readonly TabId[] = [
   'Bugs', 'Gallery', 'New', 'Sessions', 'Findings', 'Knowledge', 'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
   'Runs', 'Coverage', 'Matrix', 'Analytics', 'Experiments', 'Usage',
-  'Devices', 'Schedules', 'Projects', 'Integrations', 'Settings',
+  'Devices', 'Schedules', 'Projects', 'Integrations', 'OwnBugs', 'Settings',
 ];
 
 type NavEntry = {
@@ -406,6 +408,7 @@ export function App() {
     {id: 'Dossier', label: 'Dossier', icon: <IconSparkles size={16} />},
     {id: 'Matrix', label: 'Matrix', icon: <IconShield size={16} />},
     {id: 'Projects', label: 'Projects', icon: <IconFolder size={16} />},
+    {id: 'OwnBugs', label: "TestingAgent's own bugs", icon: <IconBug size={16} />},
   ];
   const navGroups: {label: string; items: NavEntry[]}[] = [
     {label: 'Main', items: [{id: 'New', label: 'New test', icon: <Plus size={16} />}, ...primaryNav]},
@@ -665,6 +668,7 @@ export function App() {
           {!detailRoute && tab === 'Integrations' && <Integrations data={data} projectName={activeProject} />}
           {!detailRoute && tab === 'Experiments' && <Experiments api={api} projectName={activeProject} />}
           {!detailRoute && tab === 'Usage' && <Usage api={api} projectName={activeProject} />}
+          {!detailRoute && tab === 'OwnBugs' && <OwnBugs api={api} openRun={openRun} />}
           {!detailRoute && tab === 'Settings' && <Settings data={data} action={action} api={api} projectName={activeProject} />}
         </main>
         <nav className="fr-tabbar" aria-label="Quick navigation">

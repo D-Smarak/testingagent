@@ -111,6 +111,7 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
       <div className="fr-card-top"><span className={`fr-pill ${st.tone}`}>{st.label}</span><span className="fr-muted">Started {when(job.created_at)}{!active && ` · took ${dur}`}</span></div>
       {active && <p className="fr-muted" role="status">This page updates by itself while the test runs.</p>}
       {job.result?.summary && <p className="fr-lead">{job.result.summary}</p>}
+      {typeof job.result?.details?.learnedThisRun === 'string' && <p className="fr-muted">{job.result.details.learnedThisRun}</p>}
       <div className="fr-actions">
         <button type="button" className="fr-btn fr-btn-primary" disabled={busy || active} onClick={async () => { setBusy(true); try { await onRetry(id); } finally { setBusy(false); } }}>Run this test again</button>
         <button type="button" className="fr-btn" onClick={onLaunch}>Start a different test</button>
