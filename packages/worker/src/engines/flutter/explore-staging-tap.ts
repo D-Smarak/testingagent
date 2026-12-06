@@ -63,10 +63,45 @@ export function stagingTouchPlan(step: TouchStep, target: TouchTarget | undefine
   let refusal: string | undefined;
   if (step.kind === 'type') {
     const texts = [target.label, target.hint, target.identifier, step.label];
-    refusal = realControlTexts(texts).some(t => STAGING_CREDENTIAL_FIELD.test(t))
-      ? 'Text entry into a sign-in data field is skipped on the staging lane'
+    // An unlabeled field fails closed before any text is looked at (as the Android driver does).
+    refusal = target.unlabeled ? 'Text entry into an unlabeled field is skipped on the staging lane'
+      : realControlTexts(texts).some(t => STAGING_CREDENTIAL_FIELD.test(t)) ? 'Text entry into a sign-in data field is skipped on the staging lane'
       : stagingTextEntryRefusal(texts);
   } else refusal = stagingTapRefusal(target);
   refusal ??= stagingTapPointRefusal(target.center, target.box, forbidden);
   return refusal ? {skip: refusal} : {point: target.center};
+}
+
+export type StagingRefusedControl = {controlKey: string; kind: 'tap' | 'type'; reason: string};
+
+/**
+ * Staging lane: the controls of one snapshot that are never touched there, with the reason. A text field is judged by
+ * its `type` plan, every other control by its `tap` plan.
+ */
+export function stagingRefusedControls(actions: readonly (TouchTarget & {controlKey: string; kind: string})[], forbidden: readonly TapBox[]): StagingRefusedControl[] {
+  const refused: StagingRefusedControl[] = [];
+  for (const a of actions) {
+    const kind = a.kind === 'textField' ? 'type' as const : 'tap' as const;
+    const plan = stagingTouchPlan({kind, label: a.label}, a, forbidden);
+    if (plan && 'skip' in plan) refused.push({controlKey: a.controlKey, kind, reason: plan.skip});
+  }
+  return refused;
+}
+
+/**
+ * Staging lane, for an explorer that takes refused controls out before it chooses: marks them as tried in the screen
+ * graph's node of the state, and returns the ones newly marked. Without this a refused control stays "untried" for
+ * ever, the rule policy offers it at every step on that state and never reaches scroll, the hop to another state, back
+ * or relaunch. No transition is recorded, so a refused control is never counted as a dead control.
+ */
+export function markStagingRefused(node: {triedActionKeys: Set<string>} | undefined, actions: readonly (TouchTarget & {controlKey: string; kind: string})[],
+  forbidden: readonly TapBox[]): StagingRefusedControl[] {
+  if (!node) return [];
+  const marked: StagingRefusedControl[] = [];
+  for (const r of stagingRefusedControls(actions, forbidden)) {
+    if (node.triedActionKeys.has(r.controlKey)) continue;
+    node.triedActionKeys.add(r.controlKey);
+    marked.push(r);
+  }
+  return marked;
 }

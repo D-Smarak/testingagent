@@ -3,7 +3,7 @@ import path from 'node:path';
 import type {BridgeStepSnapshot, FlutterBridge} from '../android/flutter-bridge.ts';
 import {abstractStateHash, extractBridgeActions, normalizeRoute, ScreenGraph, type ExploreAction, type ExploreStepAction} from '../engines/flutter/explore-graph.ts';
 import {abstractActionKey, ActionValueLearner, BehaviourOptimizer, humanSwipePath, humanTapPoint, LearnStore, stepReward, type BehaviourParams, type StepOutcome} from '../engines/flutter/explore-learn.ts';
-import {stagingForbiddenBoxes, stagingTouchPlan, type TapBox} from '../engines/flutter/explore-staging-tap.ts';
+import {markStagingRefused, stagingForbiddenBoxes, stagingTouchPlan, type TapBox} from '../engines/flutter/explore-staging-tap.ts';
 import {safeText as redact} from '../runtime.ts';
 import {IosAppSession, type IosDeviceKind} from './session.ts';
 
@@ -71,13 +71,15 @@ export async function exploreIos(opts: IosExploreOptions) {
   let logCursor = 0, frameCursor = 0, jank = 0, frames = 0, relaunches = 0;
   const staging = opts.lane === 'staging-live';
   /**
-   * Staging lane, for the summary: candidates the staging rules took out before ranking, steps skipped at the last
-   * guard in `act`, and one sample per distinct kind and reason (bounded).
+   * Staging lane, for the summary: controls the staging rules refused (counted once per state), steps skipped at the
+   * last guard in `act`, and one sample per distinct kind and reason (bounded).
    */
-  const stagingSkips = {refusedCandidates: 0, skippedSteps: 0, samples: [] as {kind: string; reason: string}[]};
+  const stagingSkips = {refusedControls: 0, skippedSteps: 0, samples: [] as {kind: string; reason: string}[]};
   const noteStagingSkip = (kind: string, reason: string) => {
     if (stagingSkips.samples.length < 20 && !stagingSkips.samples.some(x => x.kind === kind && x.reason === reason)) stagingSkips.samples.push({kind, reason});
   };
+  /** Set by `act` when its last guard skipped the step: nothing was touched, so no transition is recorded for it. */
+  let actSkipped = false;
 
   const session = new IosAppSession(opts.udid, opts.bundleId, opts.kind);
   /** (Re)launch and wait until the router reports a route (splash finished) or 12 s pass. */
@@ -140,6 +142,7 @@ export async function exploreIos(opts: IosExploreOptions) {
     if (touch && 'skip' in touch) {
       stagingSkips.skippedSteps++;
       noteStagingSkip(step.kind, touch.skip);
+      actSkipped = true;
       return;
     }
     switch (step.kind) {
@@ -182,7 +185,19 @@ export async function exploreIos(opts: IosExploreOptions) {
 
   let cur = await observe();
   let prev = cur;
+  /**
+   * Staging lane: the controls of this observation that the staging rules refuse are marked as tried in the graph, so
+   * the rule policy and the frontier search move on (scroll, hop, back, relaunch). Counted once per state.
+   */
+  const markRefused = (o: {stateId: string; extracted: {actions: ExploreAction[]}; forbidden: TapBox[]}) => {
+    if (!staging) return;
+    for (const r of markStagingRefused(graph.states.get(o.stateId), o.extracted.actions, o.forbidden)) {
+      stagingSkips.refusedControls++;
+      noteStagingSkip(r.kind, r.reason);
+    }
+  };
   graph.observe(cur.route, cur.stateId, cur.extracted.actions, cur.imeShown, 0);
+  markRefused(cur);
   const shoot = async (stateId: string, route: string, step: number) => {
     const shot = await bridge.screenshot(opts.screenshotScale ?? 0.4);
     if (!shot.ok || !shot.png) return;
@@ -218,12 +233,11 @@ export async function exploreIos(opts: IosExploreOptions) {
     // Staging lane: a step the staging rules would skip is not a candidate (`act` still checks, as the last guard).
     const usable = !staging ? candidates : candidates.filter(c => {
       const t = iosTouch(opts.lane, c.step, c.action, cur.forbidden, rand);
-      if (!(t && 'skip' in t)) return true;
-      stagingSkips.refusedCandidates++;
-      noteStagingSkip(c.step.kind, t.skip);
-      return false;
+      return !(t && 'skip' in t);
     });
-    if (!usable.length) usable.push({step: {kind: 'scroll', direction: 'DOWN'}, reason: 'Staging: no control may be touched here; scroll'});
+    if (!usable.length) usable.push(node?.scrolledDown
+      ? {step: {kind: 'back', count: 1}, reason: 'Staging: no control may be touched here; back'}
+      : {step: {kind: 'scroll', direction: 'DOWN'}, reason: 'Staging: no control may be touched here; scroll'});
     const ranked = learner.rank(usable, keyOf);
     const chosen = ranked.best!;
     const key = keyOf(chosen);
@@ -232,6 +246,7 @@ export async function exploreIos(opts: IosExploreOptions) {
     await sleep(params.thinkMs);
     const tAct = Date.now();
     let leftApp = false;
+    actSkipped = false;
     try {
       await act(chosen.step, chosen.action, params, cur.screen, cur.forbidden);
       await sleep(params.settleMs);
@@ -248,8 +263,11 @@ export async function exploreIos(opts: IosExploreOptions) {
     prev = cur;
     cur = await observe();
     const obs = graph.observe(cur.route, cur.stateId, cur.extracted.actions, cur.imeShown, step + 1);
+    markRefused(cur);
     const changed = cur.stateId !== prev.stateId || cur.route !== prev.route;
-    graph.recordTransition(prev.stateId, cur.stateId, prev.route, chosen.action?.controlKey ?? chosen.step.kind, 'label' in chosen.step ? chosen.step.label : chosen.step.kind, chosen.step.kind, changed, step);
+    // A step the last guard skipped touched nothing: it is marked as tried, but no transition (and no dead-control count) is recorded.
+    if (actSkipped) graph.states.get(prev.stateId)?.triedActionKeys.add(chosen.action?.controlKey ?? chosen.step.kind);
+    else graph.recordTransition(prev.stateId, cur.stateId, prev.route, chosen.action?.controlKey ?? chosen.step.kind, 'label' in chosen.step ? chosen.step.label : chosen.step.kind, chosen.step.kind, changed, step);
     const drained = await drain(step + 1, cur.route);
     let health = 0;
     const h = cur.snap.uiHealth;

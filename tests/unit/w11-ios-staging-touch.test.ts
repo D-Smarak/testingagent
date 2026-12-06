@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {root} from '../../packages/worker/src/config.ts';
 import {humanTapPoint} from '../../packages/worker/src/engines/flutter/explore-learn.ts';
-import {stagingTouchPlan} from '../../packages/worker/src/engines/flutter/explore-staging-tap.ts';
+import {ScreenGraph} from '../../packages/worker/src/engines/flutter/explore-graph.ts';
+import {markStagingRefused, stagingRefusedControls, stagingTouchPlan} from '../../packages/worker/src/engines/flutter/explore-staging-tap.ts';
 import {iosTouch, STAGING_EXTRA_DENY} from '../../packages/worker/src/ios/explore-ios.ts';
 import {iosDenyPattern} from '../../scripts/ios-explore.ts';
 
@@ -47,6 +48,8 @@ test('staging touch plan: text goes only into a labelled search-like field; comp
   for (const label of ['Email address', 'New password', 'Old Password']) assert.match(skipOf(stagingTouchPlan(type(field(label)), field(label), [])), /sign-in data field/, label);
   const blank = field('', {unlabeled: true});
   assert.match(skipOf(stagingTouchPlan({kind: 'type', label: 'textField@(258,240)'}, blank, [])), /unlabeled field/);
+  // The explicit check: an unlabeled field is refused before any text is looked at, whatever its label carries.
+  assert.match(skipOf(stagingTouchPlan(type(field('Search users', {unlabeled: true})), field('Search users', {unlabeled: true}), [])), /unlabeled field/);
   assert.match(skipOf(stagingTouchPlan(type(search), undefined, [])), /no located control/);
 });
 
@@ -84,4 +87,54 @@ test('iOS explorer deny pattern: on staging-live the staging target\'s own patte
   // plain substring, so the iOS staging lane has always denied it.)
   for (const text of ['Search', 'Profile', 'Home']) assert.doesNotMatch(text, deny, text);
   assert.throws(() => iosDenyPattern({targets: [{kind: 'web'}]}, 'staging-live'), /No Flutter explorer config/);
+});
+
+test('staging refused controls: marked as tried in the graph, so the rule policy moves on instead of offering a refused control for ever', () => {
+  const icon = control({id: 'a1', controlKey: 'button:icon', kind: 'button', label: 'button@(660,80)', unlabeled: true, box: {left: 640, top: 60, right: 680, bottom: 100}, center: [660, 80]});
+  const covered = control({id: 'a2', controlKey: 'button:row', kind: 'button', label: 'Some name'});
+  const open = control({id: 'a3', controlKey: 'button:settings', kind: 'button', label: 'Settings', box: {left: 20, top: 400, right: 280, bottom: 460}, center: [150, 430]});
+  const composer = field('Add a comment', {id: 'a4', controlKey: 'textField:comment'});
+  const search = field('Search users', {id: 'a5', controlKey: 'textField:search', box: {left: 20, top: 600, right: 700, bottom: 680}, center: [258, 640]});
+  const actions = [icon, covered, open, composer, search];
+  // A smaller forbidden control sits on the centre of "Some name".
+  const forbidden = [{left: 120, top: 110, right: 180, bottom: 150}];
+
+  const refused = stagingRefusedControls(actions, forbidden);
+  assert.deepEqual(refused.map(r => [r.controlKey, r.kind]), [['button:icon', 'tap'], ['button:row', 'tap'], ['textField:comment', 'type']]);
+  assert.match(refused[0].reason, /icon-only/);
+  assert.match(refused[1].reason, /tap point lies on a control/);
+  assert.match(refused[2].reason, /composer/);
+
+  const rule = (graph: ScreenGraph, step: number) => graph.pickRuleAction({stateId: 's1', route: '/home', actions, screenHeight: 1280, imeShown: false, step});
+  const actionIdOf = (r: {action: any}) => r.action.actionId as string | undefined;
+
+  // Without the marking: once the open controls are done, the rule offers a refused control at every step.
+  const stuck = new ScreenGraph();
+  stuck.observe('/home', 's1', actions, false, 0);
+  for (const key of ['button:settings', 'textField:search']) stuck.states.get('s1')!.triedActionKeys.add(key);
+  const offered = [1, 2, 3, 4].map(step => actionIdOf(rule(stuck, step)));
+  assert.equal(new Set(offered).size, 1, 'the same control at every step');
+  assert.ok(['a1', 'a2', 'a4'].includes(offered[0]!), 'and it is one the staging rules refuse');
+
+  // With the marking: the rule offers only the open controls, then leaves the screen's controls (scroll).
+  const graph = new ScreenGraph();
+  graph.observe('/home', 's1', actions, false, 0);
+  const node = graph.states.get('s1')!;
+  assert.deepEqual(markStagingRefused(node, actions, forbidden).map(r => r.controlKey), ['button:icon', 'button:row', 'textField:comment']);
+  assert.deepEqual(markStagingRefused(node, actions, forbidden), [], 'counted once per state');
+  assert.deepEqual(markStagingRefused(undefined, actions, forbidden), []);
+  const seen: string[] = [];
+  for (let step = 1; step <= 2; step++) {
+    const r = rule(graph, step);
+    const id = actionIdOf(r)!;
+    assert.ok(['a3', 'a5'].includes(id), `an open control, got ${id} (${r.reason})`);
+    seen.push(id);
+    const a = actions.find(x => x.id === id)!;
+    graph.recordTransition('s1', 's1', '/home', a.controlKey, a.label, r.action.kind, false, step);
+  }
+  assert.deepEqual([...seen].sort(), ['a3', 'a5'], 'the labelled search field is reached');
+  const after = rule(graph, 3);
+  assert.equal(after.action.kind, 'scroll', after.reason);
+  // No transition was recorded for a refused control: none of them can become a dead control.
+  assert.deepEqual(graph.confirmedDeadControls().filter(c => ['button:icon', 'button:row'].includes(c.controlKey)), []);
 });
