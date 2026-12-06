@@ -879,7 +879,8 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
     assertions: allAssertions,
     coverage,
     details: {
-      ...(s.carrySummary ? {explorationMemory: s.carrySummary} : {}),
+      // D-42: the run-level line the dashboard and the next agent read ("learned this run: …").
+      ...(s.carrySummary ? {explorationMemory: s.carrySummary, learnedThisRun: s.carrySummary.learned} : {}),
       strategy: input.strategy,
       persona: input.persona,
       seed: input.seed,

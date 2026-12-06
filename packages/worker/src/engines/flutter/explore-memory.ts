@@ -134,4 +134,24 @@ export type CarryOverSummary = {
   targets: MemoryTarget[];
   targetsReached: number;
   nextTargets: number | null;
+  /** D-42: what the run started from (memory loaded before the first step). */
+  startedFrom: {runs: number; routes: number; lastRunId: string | null};
+  /** D-42: controls this run tried, and dead controls it confirmed that the memory did not know yet. */
+  controlsTried: number;
+  newDeadControls: number;
+  /** D-42: one line for the run summary and the dashboard: `learned this run: …`. */
+  learned: string;
 };
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** D-42: the run-level `learned this run: …` line. Every number comes from the carry-over summary itself. */
+export function learnedLine(s: Omit<CarryOverSummary, 'learned'>): string {
+  const from = `started from ${plural(s.startedFrom.routes, 'route')} of ${plural(s.startedFrom.runs, 'earlier run')}`;
+  if (s.status === 'merge-failed') return `learned this run: nothing saved, the memory merge failed (${plural(s.routesReached, 'route')} reached)`;
+  if (s.status === 'load-failed') return `learned this run: ${plural(s.routesReached, 'route')} reached and saved, but the earlier memory could not be loaded, ` +
+    `so this run did not start from it; memory now ${plural(s.cumulativeRoutes ?? 0, 'route')} after run ${s.runIndex ?? '?'}`;
+  return `learned this run: ${s.newRoutes ?? 0} new of ${plural(s.routesReached, 'route')} reached, ${plural(s.controlsTried, 'control')} tried, ` +
+    `${plural(s.newDeadControls, 'new dead control')}, ${s.targetsReached}/${s.targets.length} memory targets reached; ` +
+    `memory now ${plural(s.cumulativeRoutes ?? 0, 'route')} after run ${s.runIndex ?? '?'} with ${plural(s.nextTargets ?? 0, 'target')} for the next run (${from})`;
+}

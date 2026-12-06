@@ -4,6 +4,7 @@ import {digest} from '../config.ts';
 import {applyAssertions, parseAssertions, resolveDeferredPasses, resolveLegacy} from './incidents.ts';
 import {recordDiagnoses, recordUxReviews} from './analysis.ts';
 import {recordTargetHealth} from './scheduler.ts';
+import {selfReportJob} from './own-issues.ts';
 import {
   ENGINE_POLICY,
   CORRELATED_LOG_NAME,
@@ -51,6 +52,9 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
     await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'device_interrupted',$2)", [job.id, {retryScheduled: job.attempts < job.max_attempts}]);
   await c.query('DELETE FROM resource_leases WHERE job_id=$1 AND fence=$2', [job.id, fence]);
   await c.query('UPDATE model_tokens SET revoked=true WHERE job_id=$1', [job.id]);
+  // D-42: a job that ended because of TestingAgent itself is filed as a `testingagent-issue` (a requeued retry has not
+  // ended yet). App verdicts are never filed here; they become incidents below.
+  if (!recoverable) await selfReportJob(c, job, clean.status, clean);
   if (logFollowUp) {
     // Pending uploads are retried by the existing worker spool and attached during evidence finalization.
     if (!clean.details?.evidencePending) await recordLogCorrelation(c, job, clean);
