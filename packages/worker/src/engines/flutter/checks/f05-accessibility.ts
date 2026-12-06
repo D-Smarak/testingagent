@@ -76,7 +76,8 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /**
  * Accessibility findings. D-42 (owner, 2026-12-06): touch-target, contrast and clipped-text problems are reported once
  * per screen route with a count and up to three examples, never once per control, and never with user content (a
- * label is shown only when it is plain app chrome, otherwise the control's role). Touch targets are low severity, and
+ * label is shown only when it is plain app chrome, otherwise the control's role). Unlabelled controls are grouped the
+ * same way (count by role, no coordinates). Touch targets and unlabelled controls are low severity, and
  * a size within `TARGET_TOLERANCE_DP` of the minimum is not a finding.
  */
 export function detectAccessibility(input: A11yInput): CheckFinding[] {
@@ -85,6 +86,7 @@ export function detectAccessibility(input: A11yInput): CheckFinding[] {
   const where = routeShape(route);
   const out: CheckFinding[] = [];
   const small: Example[] = [], lowContrast: (Example & {need: number})[] = [], clipped: Example[] = [];
+  const unlabeled = new Map<string, number>();
   for (const n of input.nodes) {
     const enabled = n.enabled !== false;
     const who = controlShort(n.label, n.role);
@@ -97,9 +99,7 @@ export function detectAccessibility(input: A11yInput): CheckFinding[] {
       const s = size(n.hitRectDp ?? n.rectDp);
       const floor = minDp - TARGET_TOLERANCE_DP;
       if (s.w < floor || s.h < floor) small.push({text: `${who} ${Math.round(s.w)}×${Math.round(s.h)} dp`, rank: Math.min(s.w, s.h)});
-      if (!n.label.trim() && !n.decorative) {
-        out.push(finding(ACCESSIBILITY, 'unlabeled-control', 'high', `An unlabelled ${roleNoun(n.role)} at [${Math.round(n.rectDp.left)},${Math.round(n.rectDp.top)}] on ${where} has no accessible label`, route, step, n.role));
-      }
+      if (!n.label.trim() && !n.decorative) { const noun = roleNoun(n.role); unlabeled.set(noun, (unlabeled.get(noun) ?? 0) + 1); }
     }
     const clippedAt = (n.clippedAtScales ?? []).filter(s => s >= 1 && s <= scale + 1e-9);
     if (clippedAt.length && !n.ellipsisByDesign) clipped.push({text: `${who} at ${Math.min(...clippedAt)}×`, rank: Math.min(...clippedAt)});
@@ -107,6 +107,14 @@ export function detectAccessibility(input: A11yInput): CheckFinding[] {
   if (small.length) {
     out.push(finding(ACCESSIBILITY, 'target-size', 'low',
       `${plural(small.length, 'tappable control')} on ${where} measured under ${minDp}×${minDp} dp (e.g. ${examples(small)})`, route, step));
+  }
+  if (unlabeled.size) {
+    // D-42 (2026-12-06): one finding per route, never per control and never with coordinates (11 per-control P1s on one
+    // /profile run were noise). Examples are counts by role, most frequent first.
+    const total = [...unlabeled.values()].reduce((a, b) => a + b, 0);
+    const byRole = [...unlabeled].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([noun, k]) => plural(k, noun)).join(', ');
+    out.push(finding(ACCESSIBILITY, 'unlabeled-control', 'low',
+      `${plural(total, 'tappable control')} on ${where} ${total === 1 ? 'has' : 'have'} no accessible label (e.g. ${byRole})`, route, step));
   }
   if (lowContrast.length) {
     out.push(finding(ACCESSIBILITY, 'contrast', 'medium',

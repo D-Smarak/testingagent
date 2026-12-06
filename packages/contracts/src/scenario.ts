@@ -2,6 +2,7 @@ import {z} from 'zod';
 import {sessionStepSchema} from './session.ts';
 import {monotonicStatusRuleSchema} from './temporal-invariants.ts';
 import {routePrefixScore} from './target-knowledge.ts';
+import {TEST_ACCOUNT_USERNAME, testAccountUsername} from './peer-guard.ts';
 
 /**
  * W10 X5.1 — multi-device scenario contract (`ta-scenario/v1`).
@@ -505,6 +506,12 @@ export const mobileScenarioInputSchema = z.strictObject({
   resourceLeases: z.array(z.strictObject({name: z.string(), mode: z.enum(['shared', 'exclusive'])})).max(8).optional(),
   clearState: z.boolean().optional(),
   teamKnowledge: z.unknown().optional(),
+  /**
+   * D-42: the staging test-account usernames by account (`{user1: 'ta_w11_user1'}`), passed by a prompt run. Only names
+   * that pass the peer gate's test-account check (`ta_w11_<account>`, the account's own) are accepted.
+   */
+  usernames: z.record(z.string().regex(/^[a-z][a-z0-9]{0,19}$/), z.string().regex(TEST_ACCOUNT_USERNAME)).optional()
+    .refine(u => !u || Object.entries(u).every(([account, name]) => testAccountUsername(account) === name), 'usernames must be the staging test-account username of each account (ta_w11_<account>)'),
 });
 export type MobileScenarioInput = z.infer<typeof mobileScenarioInputSchema>;
 

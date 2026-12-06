@@ -878,6 +878,7 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
     fastCheck: fastCheckSummary ? {seed: fastCheckSummary.seed, commandsExecuted: fastCheckSummary.commandsExecuted} : undefined,
     graph: graph.summary(),
     ...(s.carrySummary ? {explorationMemory: s.carrySummary} : {}),
+    ...(rc.loop.goalCoverage ? {goalCoverage: rc.loop.goalCoverage} : {}),
   };
 
   capturedEvidence.push(
@@ -921,6 +922,8 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
     details: {
       // D-42: the run-level line the dashboard and the next agent read ("learned this run: …").
       ...(s.carrySummary ? {explorationMemory: s.carrySummary, learnedThisRun: s.carrySummary.learned} : {}),
+      // D-42: how far the goal steering got (goal routes and controls reached); absent without job goals/areas/peer.
+      ...(rc.loop.goalCoverage ? {goalCoverage: rc.loop.goalCoverage} : {}),
       strategy: input.strategy,
       persona: input.persona,
       seed: input.seed,

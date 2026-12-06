@@ -50,6 +50,7 @@ import {captureTargetMemorySnapshot, sliceTargetMemory} from './memory-reflect.t
 import type {NavGraph} from '../../../../contracts/src/route-unlockers.ts';
 import {planRouteUnlockers} from '../../../../contracts/src/route-unlockers.ts';
 import {annotateStep, buildRecipes, replayRecipe, type AddressedRecord} from './world-recipes.ts';
+import {GoalSteer, type GoalCoverage} from './explore-goals.ts';
 import {CarryOver, collectRun, coordinatorExploreMemory, learnedLine, type CarryOverSummary, type ExploreMemoryStore} from './explore-memory.ts';
 import {frontierHop, l1KeyFor, l2Candidates, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
 import {RealismScheduler, realismDeviceFor, realismOff, realismSleepFor, resolveRealismConfig, withLifecycle, type RealismLoopSummary} from './explore-realism.ts';
@@ -569,6 +570,8 @@ export type ExploreLoopResult = {
   m7: M7Explore;
   /** X2.5/X5.5: only with a `fence` or a `startRoute` (absent otherwise, so frontier-less reports do not change). */
   frontier?: {startRoute: string | null; startReached: boolean; fenced: boolean; fenceReturns: number; fenceLifted: 'jump-failed' | 'max-returns' | null; returns: {afterStep: number; fromRoute: string}[]};
+  /** D-42: goal steering of the rule walker (only when the job input names goals, prompt-run areas or a peer). */
+  goalCoverage?: GoalCoverage;
 };
 
 /**
@@ -592,6 +595,12 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
   // `tiered` (opt-in): overrides stay inside the rule pick's priority tier and keys carry no label text (see `learnerOptions`).
   const learnTiered = cfg.learning === 'tiered';
   const learner = learnStore ? new ActionValueLearner(learnStore) : undefined;
+  /**
+   * D-42 goal steering (see `explore-goals.ts`): from the job's own goals, the prompt run's areas and the peer, never from
+   * the target manifest's standing goals (they would steer every run). Off in `m9-baseline`.
+   */
+  const goalSteer = o.profile === 'm9-baseline' ? undefined
+    : GoalSteer.from({goals: input.goals ?? [], areas: input.promptRun?.areas ?? [], featureMap: job?.project?.config?.featureMap, peerUsername: input.peer?.username});
   /** L2 ranker over the live candidates (identity in `m9-baseline`). */
   const ranked = (snap: WalkerSnapshot) => o.profile === 'm9-baseline'
     ? snap.actions
@@ -931,6 +940,8 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
 
       let chosen: {action: ExploreStepAction; reason: string; source: ExploreStepRecord['source']} | undefined;
       let learnKey: string | undefined;
+      let goalTarget: ExploreAction | undefined;
+      goalSteer?.observe(cur.stateId, cur.route, cur.actions, cur.rawLabels);
 
       if (input.strategy === 'ai' && aiPlanner) {
         // Consume validated follow-up actions from an active multi-step mini-plan before making another model call.
@@ -1061,6 +1072,13 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
         }
       }
 
+      // D-42 goal steering: goal controls (peer, topic words, people search) and hops towards them come before the rule
+      // walker's own pick, its stall returns and its exploration-memory targets. The driver's staging rules still apply.
+      if (!chosen && goalSteer) {
+        const g = goalSteer.pick({stateId: cur.stateId, route: cur.route, actions: cur.actions, labels: cur.rawLabels}, graph.edges);
+        if (g) { chosen = {action: g.action, reason: g.reason, source: 'rule'}; goalTarget = g.target; }
+      }
+
       if (!chosen && rbrCfg) {
         const back = await tryReturn(cur, 'stall');
         if (back) { cur = await recoverAuth(back); aiQueue.length = 0; continue; }
@@ -1102,6 +1120,10 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
       const prevRoute = cur.route;
       const before = cur;
       const res = await performAction(chosen.action, chosen.source, chosen.reason, cur);
+      if (goalSteer && res.changed) {
+        const acted = goalTarget ?? ('actionId' in chosen.action ? cur.actions.find(a => a.id === (chosen!.action as {actionId: string}).actionId) : undefined);
+        goalSteer.noteActed(cur.route, acted, cur.rawLabels);
+      }
       if (learner && learnKey) {
         learner.observe(learnKey, stepReward({newState: graph.stepsSinceNewState === 0, newRoute: graph.stepsSinceNewRoute === 0, changed: res.changed, newFindings: res.defects.length}));
         learnStore?.save();
@@ -1116,6 +1138,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
         if (back !== cur) aiQueue.length = 0;
         cur = fenceView(back);
       }
+      goalSteer?.observe(cur.stateId, cur.route, cur.actions, cur.rawLabels);
     }
   }
 
@@ -1123,6 +1146,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
   s.finishReward();
   if (s.carry && !signal?.aborted) s.carrySummary = await mergeCarryOver(s, s.carry, exploreStartStep);
   return {unauthPrePassExecuted, bootstrapStepsExecuted, bootstrapEndStep, bootstrapSucceeded, exploreStartStep, fastCheckSummary, aiPlanner, m7,
+    ...(goalSteer ? {goalCoverage: goalSteer.coverage()} : {}),
     ...(o.startRoute || o.fence ? {frontier: {startRoute: o.startRoute ?? null, startReached, fenced: fenceRegions.length > 0, fenceReturns: fenceReturnsLog.length, fenceLifted, returns: fenceReturnsLog.slice(0, 200)}} : {})};
 }
 
