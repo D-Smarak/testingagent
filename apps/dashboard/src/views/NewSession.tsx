@@ -1,4 +1,5 @@
 import {goalTargetsSignIn} from '../../../../packages/contracts/src/web-goal.ts';
+import {planPrompt} from '../../../../packages/contracts/src/prompt-plan.ts';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Bug, FileText, FlaskConical, GitPullRequest, Globe, Rocket, ShieldCheck, Smartphone, Apple, ArrowUp, Hammer, KeyRound, Plug, Upload} from 'lucide-react';
 import {ago, connectedAndroidDevices, parseDeviceInfo, pickAndroidDevice} from '../api.ts';
@@ -85,6 +86,10 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
   const [deviceId, setDeviceId] = useState('');
   const device = pickAndroidDevice(granted, deviceId);
 
+  // D-42 item 2: the prompt bar plans the run from the words (platform, environment, devices, accounts, areas). The
+  // same deterministic planner runs on the coordinator, which starts the run; this copy only shows the plan first.
+  const plan = useMemo(() => (template === 'flow' && project && text.trim().length >= 4 ? planPrompt(text, project, {platformHint: platform, effort}) : null), [template, project, text, platform, effort]);
+
   const pick = (t: Template) => {
     setTemplate(t);
     setError('');
@@ -129,7 +134,16 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
         const goal = goalFor();
         if (!goal) throw Error(template === 'bugbash' ? 'Pick an area to explore.' : template === 'spec' ? 'Pick a rule to test.' : 'Describe what to test.');
         const feature = featureMap.find(x => x.id === featureId);
-        if (platform === 'web') {
+        // The prompt bar: the coordinator plans and starts a mobile run (devices, build, accounts, areas) or hands a web
+        // plan back. A run that cannot start comes back as an error that says why and what fixes it.
+        let webPlanned = false;
+        if (template === 'flow' && !secretIds.length) {
+          const r = await api(`/projects/${encodeURIComponent(projectName)}/prompt-runs`, {text: goal, platformHint: platform, effort});
+          if (r.status === 'started') ids.push(...(r.jobs ?? []).map((j: any) => j.id));
+          else webPlanned = r.status === 'web';
+        }
+        if (ids.length) { /* started by the planner */ }
+        else if (platform === 'web' || webPlanned) {
           if (!webTarget) throw Error('This project has no local web target.');
           const routes = template === 'bugbash' && feature ? feature.routes.filter((r: string) => !r.includes('*') && !r.includes(':')) : undefined;
           ids.push(await job('web', {targetId: webTarget.id, input: {mode: 'explore', goal, ...EFFORT.web[effort], ...(routes?.length ? {routes} : {}), ...(secretIds.length ? {secrets: secretIds} : {}), ...(signedOut ? {signedOut: true} : {})}}));
@@ -216,8 +230,18 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
               <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
             </select>
           </label>
-          <button type="button" className="btn btn-primary btn-icon" aria-label="Start session" disabled={busy || platform === 'ios'} onClick={() => void start()}><ArrowUp size={16} /></button>
+          <button type="button" className="btn btn-primary btn-icon" aria-label="Start session" disabled={busy || (platform === 'ios' && template !== 'flow')} onClick={() => void start()}><ArrowUp size={16} /></button>
         </div>
+        {plan && (
+          <details className="text-sm muted" aria-label="Planned run">
+            <summary>
+              Plan: {plan.platform === 'web' ? 'Web' : plan.platform === 'ios' ? 'iOS' : 'Android'} · {plan.environment}
+              {plan.engine !== 'web' && <> · {plan.deviceCount} device{plan.deviceCount > 1 ? 's' : ''}{plan.host === 'mac' ? ' on the Mac' : ''} · {plan.roles.join(', ') || 'no account'}</>}
+              {plan.areas.length > 0 && <> · {plan.areas.map(a => a.name).join('; ')}</>} · {plan.maxMinutes} min
+            </summary>
+            <ul>{[...plan.reasons, ...plan.warnings.map(w => 'Warning: ' + w)].map(r => <li key={r}>{r}</li>)}</ul>
+          </details>
+        )}
       </div>
 
       {platform === 'android' && (

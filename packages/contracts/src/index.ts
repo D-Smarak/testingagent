@@ -40,3 +40,5 @@ export * from './scenario-checks.ts';
 export * from './fixture-lane.ts';
 export * from './staging-lane.ts';
 export * from './own-issues.ts';
+export * from './peer-guard.ts';
+export * from './prompt-plan.ts';

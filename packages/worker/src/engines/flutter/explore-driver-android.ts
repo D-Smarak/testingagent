@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {ADB_TEXT, PERMISSION_GROUPS, stagingTapRefusal, realControlTexts, STAGING_CREDENTIAL_FIELD, stagingTextEntryRefusal} from '../../../../contracts/src/index.ts';
+import {ADB_TEXT, PERMISSION_GROUPS, peerStepDecision, stagingTapRefusal, realControlTexts, STAGING_CREDENTIAL_FIELD, stagingTextEntryRefusal, type PeerContext} from '../../../../contracts/src/index.ts';
 import {stagingForbiddenBoxes, stagingTapPointRefusal, type TapBox} from './explore-staging-tap.ts';
 import {androidCapture, deviceGone, deviceReady} from '../../android/adb.ts';
 import type {DeviceBroker} from '../../android/broker.ts';
@@ -113,6 +113,12 @@ export type AndroidDriverOptions = {
    * label, hint or description reads like a composer (`stagingTextEntryRefusal`). Both are skipped with a reason.
    */
   stagingInputRules?: boolean;
+  /**
+   * D-42 item 7: the peer test account of a two-user run. Contact actions (call, message, send, chat) run only towards
+   * it, a search field is filled with its username, and on staging a composer takes one synthetic `TA-` line only on a
+   * screen that shows the peer alone (`peerStepDecision`). Absent: no peer gate.
+   */
+  peer?: PeerContext;
 };
 
 /** Bridge attempts in a row that must find no bridge before a latching driver stops probing. */
@@ -153,6 +159,10 @@ export class AndroidExploreDriver implements ExploreDriver {
   private stagingForbidden: TapBox[] = [];
   /** The same skips split into taps (unlabeled controls) and typing/IME submits, with samples, for the run's details. */
   readonly stagingSkips = {taps: 0, typing: 0, tapSamples: [] as {label: string; reason: string}[], typingSamples: [] as {label: string; reason: string}[]};
+  /** Labels of the last observed screen (the peer gate checks who the screen shows). */
+  private screenLabels: string[] = [];
+  /** Peer gate decisions of a two-user run (counts and bounded samples), for the run's details. */
+  readonly peerGate = {allowed: 0, refused: 0, rewritten: 0, messages: 0, samples: [] as {kind: string; verdict: string; label: string}[]};
 
   constructor(readonly broker: DeviceBroker, private readonly opts: AndroidDriverOptions) {
     this.deviceId = broker.serial;
@@ -393,6 +403,7 @@ export class AndroidExploreDriver implements ExploreDriver {
       }
     }
 
+    this.screenLabels = rawLabels.slice(0, 400);
     const {stateId} = abstractStateHash(route, actions, ime.shown, this.screen.height);
     return {
       route,
@@ -415,7 +426,7 @@ export class AndroidExploreDriver implements ExploreDriver {
   }
 
   /** The staging input rules' verdict for an action: a skip reason, or undefined when the action may run. */
-  stagingInputRefusal(action: ExploreStepAction, target: ExploreAction | undefined): string | undefined {
+  stagingInputRefusal(action: ExploreStepAction, target: ExploreAction | undefined, peerComposer = false): string | undefined {
     if (!this.opts.stagingInputRules) return undefined;
     if (action.kind === 'ime-submit') return 'IME submit (ENTER/SEARCH) is skipped on the staging lane';
     if (action.kind === 'double-tap') return 'A double tap is skipped on the staging lane (on a reel or a message it is a like)';
@@ -430,10 +441,27 @@ export class AndroidExploreDriver implements ExploreDriver {
         const cred = realControlTexts([target?.label, target?.hint, target?.identifier, action.label]).find(t => STAGING_CREDENTIAL_FIELD.test(t));
         if (cred) return `Text entry into a sign-in data field ("${cred.slice(0, 60)}") outside the sign-in steps is skipped on the staging lane`;
       }
+      // D-42 item 7: the peer gate already allowed this composer (the screen shows the peer alone; the text is synthetic).
+      if (peerComposer) return undefined;
       return stagingTextEntryRefusal([target?.label, target?.hint, target?.identifier, action.label]);
     }
     if (action.kind === 'tap' || action.kind === 'long-press') return stagingTapRefusal(target);
     return undefined;
+  }
+
+  /** D-42 item 7: the peer gate of a two-user run (no-op without `opts.peer`). May rewrite a text step's text. */
+  applyPeerGate(action: ExploreStepAction, target: ExploreAction | undefined): {action: ExploreStepAction; refusal?: string; composer: boolean} {
+    const peer = this.opts.peer;
+    if (!peer || !(action.kind === 'tap' || action.kind === 'long-press' || action.kind === 'type')) return {action, composer: false};
+    const d = peerStepDecision(peer, {kind: action.kind, targetTexts: [target?.label, target?.hint, target?.identifier, action.label], screenLabels: this.screenLabels});
+    if (d.verdict === 'pass') return {action, composer: false};
+    const note = (verdict: string) => { if (this.peerGate.samples.length < 30) this.peerGate.samples.push({kind: action.kind, verdict, label: String(target?.label ?? action.label ?? '').slice(0, 60)}); };
+    note(d.verdict);
+    if (d.verdict === 'refuse') { this.peerGate.refused++; return {action, refusal: d.reason, composer: false}; }
+    if (action.kind !== 'type') { this.peerGate.allowed++; return {action, composer: false}; }
+    if (d.verdict === 'rewrite') { this.peerGate.rewritten++; return {action: {...action, text: d.text, redactedText: d.text, isSecret: false}, composer: false}; }
+    this.peerGate.messages++;
+    return {action: {...action, text: d.text, redactedText: d.text, isSecret: false}, composer: true};
   }
 
   async act(action: ExploreStepAction, target: ExploreAction | undefined, signal: AbortSignal | undefined = this.signal, ctx?: DriverActContext): Promise<DriverActResult> {
@@ -443,7 +471,9 @@ export class AndroidExploreDriver implements ExploreDriver {
     // A `type` step is under the same rule: it focuses its field with a tap at `center`.
     const stagingTap = this.opts.stagingInputRules && target && (action.kind === 'tap' || action.kind === 'long-press' || action.kind === 'type');
     if (stagingTap) action = atCentre(action, target.center);
-    const skip = this.stagingInputRefusal(action, target)
+    const peer = this.applyPeerGate(action, target);
+    action = peer.action;
+    const skip = peer.refusal ?? this.stagingInputRefusal(action, target, peer.composer)
       ?? (stagingTap ? stagingTapPointRefusal(target.center, target.box, this.stagingForbidden) : undefined);
     if (skip) {
       this.stagingSkippedTotal++;
