@@ -313,3 +313,16 @@ Under D-36 and D-38. Agreed by message with the session that runs the night: the
   - `project add` at 22:02:30Z, exit 0. Read back from the database: the staging target's deny pattern has 919 characters and ends with the entries of PR #118, the same as the file on `master`.
   - Worker unit restarted at 22:02:30Z; both units active; `/health` answers 200. The stack unit was not restarted.
   - **Not recorded before, written now:** a third move of this checkout at 20:47:56Z, from `1a8c23c` to `d3738f4` (PR #114: a control labelled only with a number is not tapped on staging), with `project add` at 20:47:59Z and no restart. No job was open. The steps and the rollback were the same as in the entry above.
+
+## 2026-12-06 — W11 — end of the first staging night: what ran on this host and what is left
+
+Under D-36, D-38 and D-39. No change to staging, `qa-clone` or any container; this entry records read-only work and the end state.
+
+- **What ran on this host during the night (2026-12-05 13:47Z to 2026-12-06 00:45Z):**
+  - The staging capacity record (started 13:47Z, see the entry above): one reading every 15 minutes.
+  - From 20:46Z to 00:40Z a second read-only watch, every five minutes: the web server's log of the last five minutes (calls per minute, write calls by path) and the messaging service's log (conversation starts). It printed and stored counts only. It woke the lead twice: 21:31Z (143 API calls in a minute) and 21:37Z (a follow call), which led to the stop of the campaign and PRs #116 to #118.
+  - Reads of the staging web server's and messaging service's logs by hand for each job's window (counts, methods, statuses and paths with every id and name masked). Tester data stays on this host (D-27); nothing of it is in git.
+  - Full suite, typecheck and architecture lint for each code PR between #107 and #118, at low priority on four CPUs.
+- **End state, 00:45Z:** runtime checkout `cdffbd9` (PR #117's merge commit) with the two local edits; coordinator image still the one built from `ba2f9de`; both units active; no job queued, leased or running; after 00:38:30Z the staging API received no call. PR #106 (container logs for `staging-live`) stays open and the host helper is not installed: the owner's OK on the exact rule is still missing.
+- **Not done:** no image rebuild this night (nothing merged needed one). The second watch is stopped; its record and the capacity record are local files under `.state/reports/fleet/w11/` (git-ignored).
+- **One slip, no effect outside this host:** at 22:13Z one of my log reads printed raw warning lines of the web server into my session's output instead of counting them (a wrong redirection). Nothing of it was written to a file, git or a message.
