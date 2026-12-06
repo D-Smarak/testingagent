@@ -182,6 +182,8 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
         </section>
       )}
 
+      <FeatureCoverageSection fc={job.result?.details?.featureCoverage} />
+
       <section>
         <h2 className="fr-h2">Problems found {found.length ? `(${found.length})` : ''}</h2>
         {found.length ? <ul className="fr-list">{found.map(b => <li key={b.id}><a href={`#bug/${b.id}`}>{plainTitle(b)}</a><span className="fr-muted"> · {screenName(b.location)}</span></li>)}</ul>
@@ -227,5 +229,30 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
       </TechToggle>
       <GalleryLightbox items={lightItems} index={zoom} onIndex={setZoom} onClose={() => setZoom(null)} />
     </div>
+  );
+}
+
+/** D-43: product feature coverage of the run (from the feature catalogue): reached, exercised, not reached, inactive by design. */
+export function FeatureCoverageSection({fc}: {fc: any}) {
+  if (!fc || typeof fc !== 'object' || !Array.isArray(fc.features)) return null;
+  const notReached = fc.features.filter((f: any) => f?.state === 'not-reached');
+  const inactive: any[] = Array.isArray(fc.inactiveByDesign) ? fc.inactiveByDesign : [];
+  return (
+    <section aria-label="Feature coverage">
+      <h2 className="fr-h2">Features covered</h2>
+      <p className="fr-muted">{typeof fc.line === 'string' ? fc.line : `${fc.reached ?? 0} of ${fc.inScope ?? 0} features reached`}</p>
+      {notReached.length > 0 && (
+        <details>
+          <summary>Not reached in this run ({notReached.length})</summary>
+          <ul className="fr-list">{notReached.slice(0, 40).map((f: any) => <li key={f.id}>{f.name}</li>)}</ul>
+        </details>
+      )}
+      {inactive.length > 0 && (
+        <details>
+          <summary>Not filed: inactive by design ({inactive.length})</summary>
+          <ul className="fr-list">{inactive.slice(0, 20).map((x: any, i: number) => <li key={i}>{x.title} <span className="fr-muted">· {x.feature} ({String(x.status ?? '').replace(/-/g, ' ')})</span></li>)}</ul>
+        </details>
+      )}
+    </section>
   );
 }

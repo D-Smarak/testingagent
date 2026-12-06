@@ -11,6 +11,7 @@
  * returns the loop's own record instead: trace, routes, states, driver defects and check findings, reward summary.
  */
 import type {GoalCoverage} from './explore-goals.ts';
+import type {FeatureCoverage} from '../../../../contracts/src/index.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import {flutterExplorerConfigSchema, mobileExploreInputSchema, type ExplorerProfile, type MobileBootstrapStep} from '../../../../contracts/src/index.ts';
@@ -68,6 +69,8 @@ export type DirectExploreOptions = {
   /** D-42: job goals and a peer test account (goal steering of the rule walker). */
   goals?: string[];
   peer?: {role: string; username: string};
+  /** D-43: a product feature brief (`buildFeatureBrief`): feature steering, coverage and finding attribution. */
+  featureBrief?: unknown;
   profile: ExplorerProfile;
   seed: number;
   maxSteps: number;
@@ -114,6 +117,7 @@ export type DirectExploreResult = {
   reward?: RewardSummary;
   w10?: ExploreSession['w10'] & {info: W10RunInfo};
   goalCoverage?: GoalCoverage;
+  featureCoverage?: FeatureCoverage;
   ms: number;
   session: ExploreSession;
 };
@@ -138,7 +142,7 @@ export async function exploreDirect(o: DirectExploreOptions): Promise<DirectExpl
     buildJobId: '00000000-0000-4000-8000-000000000020', buildSha256: buildId, strategy: 'rule', explorerProfile: o.profile,
     maxSteps: o.maxSteps, maxMinutes: o.maxMinutes, seed: o.seed, authenticate: Boolean(o.authenticate && o.authSteps?.length),
     exportDartTest: false, updateMemory: false, shrinkOnFailure: false, autoUxReview: false,
-    ...(o.goals?.length ? {goals: o.goals} : {}), ...(o.peer ? {peer: o.peer} : {}),
+    ...(o.goals?.length ? {goals: o.goals} : {}), ...(o.peer ? {peer: o.peer} : {}), ...(o.featureBrief ? {featureBrief: o.featureBrief} : {}),
   };
   const input = mobileExploreInputSchema.parse(rawInput);
   const runId = o.runId ?? crypto.randomUUID();
@@ -170,6 +174,7 @@ export async function exploreDirect(o: DirectExploreOptions): Promise<DirectExpl
     ...(s.w10.summary ? {reward: s.w10.summary} : {}),
     ...(set ? {w10: {...s.w10, info: set.info}} : {}),
     ...(loop.goalCoverage ? {goalCoverage: loop.goalCoverage} : {}),
+    ...(s.features ? {featureCoverage: s.features.coverage()} : {}),
     ms: Date.now() - t0,
     session: s,
   };

@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type pg from 'pg';
-import {chooseDevices, DEFAULT_IOS_SIMULATOR, planIosExplore, planPrompt, promptRunConcurrent, testAccountUsername, validateScenario, type ChosenDevice, type PromptDeviceRow, type PromptEffort, type PromptPlan, type PromptPlatform, type Scenario} from '../../../../packages/contracts/src/index.ts';
+import {applyFeatureKnowledge, chooseDevices, DEFAULT_IOS_SIMULATOR, planIosExplore, planPrompt, type FeatureBrief, type FeatureCatalogue, promptRunConcurrent, testAccountUsername, validateScenario, type ChosenDevice, type PromptDeviceRow, type PromptEffort, type PromptPlan, type PromptPlatform, type Scenario} from '../../../../packages/contracts/src/index.ts';
 import {root} from '../config.ts';
 import {audit} from './audit.ts';
+import {featureReachCounts, loadFeatureCatalogue} from './feature-knowledge.ts';
 import {createJob} from './job-create.ts';
 
 /**
@@ -39,6 +40,8 @@ export type PromptRunDeps = {
   loadScenarios?: (project: string, environment: string) => unknown[];
   now?: () => number;
   createJob?: typeof createJob;
+  /** D-43: the project's product feature catalogue (default: `.state/knowledge/<project>/features.json`, absent = none). */
+  loadFeatures?: (project: string) => FeatureCatalogue | undefined;
 };
 
 const fail = (plan: PromptPlan, reason: string, fix: string, notes: string[] = []): PromptRunResult => ({status: 'refused', plan, reason, fix, notes});
@@ -71,7 +74,9 @@ export function scenariosForPlan(plan: Pick<PromptPlan, 'areas' | 'roles' | 'env
 }
 
 /** Bodies of the run's jobs (pure; tested). Explore jobs first (they install the build and sign each account in), then scenarios. */
-export function promptRunJobBodies(plan: PromptPlan, ctx: {projectId: string; runId: string; devices: ChosenDevice[]; build: PromptBuild; scenarios: Scenario[]; seed: number; together?: boolean}) {
+export function promptRunJobBodies(plan: PromptPlan, ctx: {projectId: string; runId: string; devices: ChosenDevice[]; build: PromptBuild; scenarios: Scenario[]; seed: number; together?: boolean;
+  /** D-43: the feature brief (target features, inactive-by-design ones) every explore job of the run carries. */
+  featureBrief?: FeatureBrief}) {
   const goalsFor = (role: string) => {
     const peer = plan.peerMessaging ? plan.roles.filter(r => r !== role) : [];
     const peerGoal = peer.length ? [`Message and call only the other test account ${peer.map(r => plan.usernames[r] ? '@' + plan.usernames[r] : r).join(', ')}; never anyone else`] : [];
@@ -101,6 +106,7 @@ export function promptRunJobBodies(plan: PromptPlan, ctx: {projectId: string; ru
         ...(staging ? {clearState: false} : {}), authRole: role, persona: 'default', goals: goalsFor(role),
         ...(peerRole && peerName ? {peer: {role: peerRole, username: peerName}} : {}),
         promptRun: {id: ctx.runId, role, roles: plan.roles, areas: plan.areas.map(a => a.id), text: plan.text.slice(0, 500), ...(ctx.together ? {together: true} : {})},
+        ...(ctx.featureBrief ? {featureBrief: ctx.featureBrief} : {}),
       },
     }});
   });
@@ -129,8 +135,16 @@ async function newestBuild(db: pg.Pool | pg.PoolClient, projectId: string, envir
 }
 
 export async function startPromptRun(db: pg.Pool, project: any, req: PromptRunRequest, actor: string, deps: PromptRunDeps = {}): Promise<PromptRunResult> {
-  const plan = planPrompt(req.text, project, {platformHint: req.platformHint, effort: req.effort});
+  let plan = planPrompt(req.text, project, {platformHint: req.platformHint, effort: req.effort});
   if (plan.engine === 'web') return {status: 'web', plan};
+  // D-43: prompt words -> product features (and their areas); the brief goes into every explore job of the run.
+  let featureBrief: FeatureBrief | undefined;
+  const catalogue = plan.text ? (deps.loadFeatures ?? loadFeatureCatalogue)(String(project.name ?? '')) : undefined;
+  if (catalogue) {
+    let reachCounts: Record<string, number> = {};
+    try { reachCounts = await featureReachCounts(db, project.id); } catch { /* catalogue order only */ }
+    ({plan, brief: featureBrief} = applyFeatureKnowledge(plan, catalogue, project.config?.featureMap, {reachCounts}));
+  }
   if (!plan.text) return fail(plan, 'The request is empty.', 'Describe what to test, for example "Test messaging between two users on two emulators".');
   if (plan.platform === 'ios') return startIosPromptRun(db, project, plan, req, actor, deps);
   if (!plan.targetId) return fail(plan, `This project has no Android app target for ${plan.environment}.`, 'Add a Flutter target for this environment to the project manifest.');
@@ -184,7 +198,7 @@ export async function startPromptRun(db: pg.Pool, project: any, req: PromptRunRe
 
   const runId = crypto.randomUUID();
   const seed = Math.floor((deps.now ?? Date.now)() / 1000) % 2_000_000_000;
-  const bodies = promptRunJobBodies(plan, {projectId: project.id, runId, devices: choice.devices, build, scenarios, seed, together});
+  const bodies = promptRunJobBodies(plan, {projectId: project.id, runId, devices: choice.devices, build, scenarios, seed, together, featureBrief});
   if (req.dryRun) return {status: 'planned', plan, runId, devices: choice.devices, build, jobs: bodies.map(b => ({id: '', engine: b.body.engine, role: b.role, deviceId: b.body.deviceId, peer: b.peer, ...(b.scenarioId ? {scenarioId: b.scenarioId} : {})})), notes};
 
   const create = deps.createJob ?? createJob;

@@ -51,6 +51,8 @@ export type PromptPlan = {
   /** Why each choice was made, in plain words (shown before the run starts). */
   reasons: string[];
   warnings: string[];
+  /** D-43: the product feature catalogue's part (`applyFeatureKnowledge`); absent without a catalogue. */
+  features?: {matched: number; inScope: number; inactive: number};
 };
 
 type Manifest = {name?: string; config?: any} | any;
@@ -75,6 +77,11 @@ export function stem(word: string): string {
   return w;
 }
 const words = (s: string) => String(s ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+
+/** Content words of a prompt (plumbing words left out), unstemmed. */
+export function contentWords(text: string): string[] {
+  return [...new Set(words(text).filter(w => w.length >= 2 && !STOP.has(w) && !/^\d+$/.test(w)))];
+}
 
 /** Content stems of a prompt (plumbing words such as "test", "users", "emulators" left out). */
 export function contentStems(text: string): string[] {

@@ -893,3 +893,28 @@ coordinator database. This change removes its code paths and re-targets every W1
 - **Tests:** `tsc` passes; the full `npm test` after merging master (#143): 927 tests, 926 pass, 0 fail, 1 skipped (the existing macOS-only skip). New:
   `tests/unit/w10-d43-nepolive.test.ts`. Fixture-only tests were deleted or moved to NepoLive or synthetic inputs;
   the branch report lists each one.
+
+
+## 2026-12-06 — D-43: product feature catalogue steers exploration, measures feature coverage and words findings (`contabo`)
+
+Owner: use the NepoLive product feature inventory to make exploration smarter and bug reports more legitimate. The
+inventory is product-confidential: the repository holds only generic code and an invented test inventory; the real
+catalogue lives in the git-ignored `.state/knowledge/<project>/features.json` on the coordinator host.
+- **Distiller** (`packages/contracts/src/feature-inventory.ts`, `scripts/feature-inventory.ts`, model-free): parses
+  the two-column `pdftotext -layout` text (wrapped cells, status above or below its row, page-break headers) into
+  features with a normalised status, activation (`active`, `may-be-active`, `incomplete`, `inactive`), surface
+  (`app` / `service`), Feature Map area (host rule file, else Feature Map vocabulary), keywords and machine-checkable
+  constraints (sizes, lengths, dimensions, counts).
+- **Coordinator:** `services/feature-knowledge.ts` loads the catalogue (`TESTINGAGENT_KNOWLEDGE_DIR`, default
+  `.state/knowledge`; absent = old behaviour). The prompt planner maps prompt words to features, adds their areas and
+  puts `input.featureBrief` (target features with behaviour and keywords, inactive-by-design features) into every
+  explore job; other mobile jobs (schedules, W10 arms) get a default brief, least-reached features first.
+- **Explorer:** `explore-features.ts` (FeatureTracker). Goal steering ranks never-reached active features first and
+  never steers into inactive ones. The exploration memory keeps per-feature counts, and the routes of features a run
+  did not exercise lead the next run's targets. `details.featureCoverage` records the features in scope, reached,
+  exercised and not reached, and the run page shows it.
+- **Findings:** each finding carries its feature and expected behaviour (incident `details.feature`, shown on the bug
+  page). A finding on an inactive-by-design feature is recorded in the run details, not filed (an app crash is still
+  filed). A stated limit that contradicts a catalogue constraint is filed with both values. The daily digest adds
+  feature coverage and lists each coverage gap ("not found in the app") once, after `featureGapRuns` (default 3) runs.
+- **Status:** not yet exercised on a device run. Tests: `tests/unit/d43-feature-inventory.test.ts` (invented inventory).

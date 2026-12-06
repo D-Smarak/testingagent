@@ -486,10 +486,15 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
     })
     : {outcomes: [], findings: []};
 
-  const allAssertions: Assertion[] = [
+  const rawAssertions: Assertion[] = [
     ...stepAssertions,
     ...oracleFindingsToAssertions(oracleResult.findings, deviceProfile),
+    // D-43: a limit the app states that contradicts the product feature catalogue (only contradictions are findings).
+    ...(s.features?.contradictionFindings(deviceProfile) ?? []),
   ];
+  // D-43: findings on inactive-by-design features are recorded, not filed; the others carry their feature (expected behaviour).
+  const allAssertions: Assertion[] = s.features ? s.features.applyToFindings(rawAssertions) : rawAssertions;
+  const featureCoverage = s.features?.coverage();
 
   // Shrink & export deterministic Maestro-subset YAML replays (0 LLM calls) + optional Flutter integration_test Dart.
   // Use `stableOnly: true` so journey exports prefer deterministic chrome/nav selectors over volatile feed/product strings.
@@ -879,6 +884,7 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
     graph: graph.summary(),
     ...(s.carrySummary ? {explorationMemory: s.carrySummary} : {}),
     ...(rc.loop.goalCoverage ? {goalCoverage: rc.loop.goalCoverage} : {}),
+    ...(featureCoverage ? {featureCoverage} : {}),
   };
 
   capturedEvidence.push(
@@ -924,6 +930,8 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
       ...(s.carrySummary ? {explorationMemory: s.carrySummary, learnedThisRun: s.carrySummary.learned} : {}),
       // D-42: how far the goal steering got (goal routes and controls reached); absent without job goals/areas/peer.
       ...(rc.loop.goalCoverage ? {goalCoverage: rc.loop.goalCoverage} : {}),
+      // D-43: product feature coverage (in scope, reached, exercised, not reached) and findings kept out as inactive by design.
+      ...(featureCoverage ? {featureCoverage} : {}),
       strategy: input.strategy,
       persona: input.persona,
       seed: input.seed,
