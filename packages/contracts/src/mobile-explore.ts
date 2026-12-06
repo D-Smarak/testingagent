@@ -247,6 +247,17 @@ export const flutterExplorerConfigSchema = z.object({
 });
 export type FlutterExplorerConfig = z.infer<typeof flutterExplorerConfigSchema>;
 
+/**
+ * D-43: one W10 bar arm's explorer overrides for a single job (the W10 bar runner in `scripts/x10/`), merged over the target's
+ * explorer config. Only the knobs the W10 bars compare (learner, ranking levels, human model, realism, memory carry-over)
+ * plus a learner store tag, so each learning arm keeps its own store (`learn/<target>-<tag>[-tiered]-android.json`).
+ * Every lane rule still applies (the realism catalogue's gate refuses non-synthetic lanes).
+ */
+export const w10ArmOverrideSchema = flutterExplorerConfigSchema.pick({learning: true, rankLevels: true, human: true, realism: true, carryOver: true}).partial().extend({
+  learnerStore: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional(),
+}).strict();
+export type W10ArmOverride = z.infer<typeof w10ArmOverrideSchema>;
+
 /** Job input schema for the `mobile-explore` engine. */
 export const mobileExploreInputSchema = z.object({
   buildJobId: z.string().regex(/^[a-f0-9-]{36}$/),
@@ -302,6 +313,8 @@ export const mobileExploreInputSchema = z.object({
   sessionSecrets: z.array(z.object({id: z.string().uuid(), name: z.string().min(1).max(60), kind: z.enum(['password', 'api-key', 'token', 'otp', 'other'])})).max(10).optional(),
   /** X2.5/X5.5: a campaign slot's frontier part (start route, region fence, seeded flag); absent outside campaigns. */
   campaign: campaignSlotInputSchema.optional(),
+  /** D-43: a W10 bar arm's explorer overrides for this job only (see `w10ArmOverrideSchema`). */
+  w10Arm: w10ArmOverrideSchema.optional(),
   /**
    * D-42 item 7: a two-user prompt run's peer, the other test account. Messaging and calling reach only this account
    * (`peer-guard.ts`); on staging the worker checks that it is a test account of the environment, not the signed-in one.

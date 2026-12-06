@@ -9,7 +9,7 @@
  *  - the engine is `apk-import` (registration) or one of the D-36 device engines;
  *  - the origin is `https://<public host>` (no loopback host, no credentials, path, query or fragment);
  *  - the package is on the exact Android allowlist, is a flavor of the project's Flutter target, and is not the
- *    loopback-HTTP fixture package;
+ *    TestingAgent pilot package (`internal.testingagent.pilot`, synthetic lanes only);
  *  - the build identity pins the APK by sha256 and records `environmentKind: 'staging'`, `transport: 'staging-tls'`,
  *    the origin, no certificate pin and `syntheticEnvironmentVerified: false` (it is not a synthetic environment).
  *
@@ -20,8 +20,8 @@ import {isAllowlistedPackage} from './android.ts';
 import type {Engine} from './engines.ts';
 import {isLoopbackHost} from './environment.ts';
 
-/** The loopback-HTTP fixture's package (`fixture-lane.ts` FIXTURE_PACKAGE; repeated here so the two modules do not import each other). */
-const FIXTURE_PACKAGE = 'internal.testingagent.pilot';
+/** The TestingAgent pilot package (on the Android allowlist for synthetic lanes only): never on staging. */
+export const PILOT_PACKAGE = 'internal.testingagent.pilot';
 
 export const STAGING_TRANSPORT = 'staging-tls';
 
@@ -51,7 +51,7 @@ export function stagingLaneDecision(o: {environmentKind: unknown; engine: unknow
   if (!STAGING_FLUTTER_ENGINES.includes(o.engine as Engine)) return {allowed: false, reason: `Engine ${String(o.engine ?? 'none')} does not run on the staging device lane`};
   const url = stagingHttpsOrigin(o.origin);
   if (!url) return {allowed: false, reason: 'The staging device lane needs a public https:// origin with nothing else (no loopback host, path, query or credentials)'};
-  if (typeof o.packageName !== 'string' || !isAllowlistedPackage(o.packageName) || o.packageName === FIXTURE_PACKAGE)
+  if (typeof o.packageName !== 'string' || !isAllowlistedPackage(o.packageName) || o.packageName === PILOT_PACKAGE)
     return {allowed: false, reason: `Package ${String(o.packageName ?? 'none')} is not an allowlisted app package for the staging lane`};
   if (!o.flavorPackages.includes(o.packageName)) return {allowed: false, reason: `Package ${o.packageName} is not a flavor of this project's Flutter target`};
   return {allowed: true, origin: url.origin};

@@ -38,7 +38,7 @@ export * from './finding-rank.ts';
 export * from './reward.ts';
 export * from './scenario.ts';
 export * from './scenario-checks.ts';
-export * from './fixture-lane.ts';
+export * from './build-identity.ts';
 export * from './staging-lane.ts';
 export * from './own-issues.ts';
 export * from './peer-guard.ts';

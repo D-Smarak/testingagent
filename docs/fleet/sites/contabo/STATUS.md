@@ -17,7 +17,7 @@ Owned by the `contabo` agent; nobody else edits this file. Keep it ≤ 60 lines 
   4. Yes or no: a pinned older Compose in `ta-svc`'s home, to stop the container recreation on every restart. Recommended: yes.
 - **Open PRs (2026-12-06 07:35 UTC):** #43 (`mac-lab`, W10 finish run). Merged on 2026-12-05 and in the night: #82, #83, #85 to #105 and #106 to #127 (W11 and W10 work; see the W11 line and CHANGELOG.md).
 - **Next for this site:**
-  0. W10: score the `mac-lab` packet bundle into the scorecard; register `targets/ta-bench-mobile/project.json` after the runtime moves to the W10 commit; integration suite on a host with an isolated DB (S1); then X7 fixture cycles, realism in the loop, plain-agent arm (I4).
+  0. W10: score the `mac-lab` packet bundle into the scorecard; (D-43: the fixture project is removed; W10 bars run on NepoLive with `scripts/x10/nepolive.ts`); integration suite on a host with an isolated DB (S1); then X7 fixture cycles, realism in the loop, plain-agent arm (I4).
   1. Confirm the Mac's join in `worker status --fleet`; write the tailnet proof here when `mac-lab` reports it.
   2. F1.2: take the result of scan run 4 from `mac-lab`. Run 3: five expected ports open, 400 ports unverified.
   3. Lead tasks, in order: C3, C1 (W2), then F2.1 (first release tag; all checks passed on `167df80` on the Fedora workstation).

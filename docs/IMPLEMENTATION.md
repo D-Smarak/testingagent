@@ -849,3 +849,29 @@ A job that ends because of TestingAgent itself is now filed as an issue of Testi
 The lead works from `bin/testingagent own-bugs [--open]` and `own-bug <id> --state new|labelled|fixing|fixed [--label …] [--commit sha]` (`fixed` requires the commit). The same queue is in the dashboard under Advanced → "TestingAgent's own bugs". The API is `GET /api/v1/own-bugs` and `POST /api/v1/own-bugs/:id/state`, admin only and audited.
 
 Exploration memory already merged every W10 mobile-explore run and loaded it at the start of the next run on the same app, lane and data class. Each run now also reports `details.learnedThisRun` ("learned this run: …"), which the worker log and the run page show. Synthetic tests cover app-versus-ours classification, fingerprint stability, merging and reopening, redaction, the savepoint and the next run starting from the saved memory (`tests/unit/d42-*.test.ts`). Nothing has been tested against a live database or device yet.
+
+## 2026-12-06 — D-43 part 1: W10 moves to NepoLive; the bench fixture app is removed (`contabo`)
+
+Owner: "Yes use W10 on nepolive removing prev app." The `ta-bench-mobile` project was already deleted from the
+coordinator database. This change removes its code paths and re-targets every W10 bar.
+- **Removed:** `targets/ta-bench-mobile/`, `fixtures/ta-bench-mobile/`, `fixtures/ta-bench-social/`, the
+  direct-mode proof packets (`scripts/x10/` packet, packets, harness, harness-ios, fixture, fixture-probes, policy,
+  host, evidence, slot-env, score, capabilities) and the frozen Suite C/D matcher (`scripts/ta-bench/suite-cd.ts`).
+  Suites C and D move to `retiredSuites` in `scripts/ta-bench/manifest.json`; their pins stay as the record.
+- **Fixture lane removed:** the loopback-HTTP exception for `internal.testingagent.pilot`. `fixture-lane.ts` becomes
+  `build-identity.ts`, and a `loopback-http` identity is now refused on every lane. The Android allowlist is unchanged,
+  and the pilot id is still refused on staging (`PILOT_PACKAGE`). `ios-explore.ts --auth fixture` is removed.
+- **New:** `scripts/x10/nepolive.ts` runs the W10 arm and scenario bars as coordinator jobs on `staging-live` (the
+  `.dev` `prod_phase1` build, test accounts) or `qa-clone`. It covers R2, R5, I2, I3, I6, H3, M2 and M3, and its
+  `plan` names what the other bars still need.
+- **Per-job arm overrides:** `input.w10Arm` (`w10ArmOverrideSchema`) can set only `learning`, `rankLevels`, `human`,
+  `realism`, `carryOver` and a learner store tag. The tag gives `learn/<target>-<tag>[-tiered]-android.json`.
+- **Campaign simulator:** it now registers a synthetic gym project (`gymSimProject()`, loopback HTTPS) in place of the
+  deleted fixture project.
+- **Scorecard:** every bar now has its NepoLive form. R1, A1, I2, I3 and H3 name NepoLive in place of the fixture.
+  B1, B2, M1, M2 and H2 are replaced by their closest NepoLive equivalent (planted defects need a qa-clone build made
+  through T3 Code, D-40). No bar was lowered. The fixture results are kept as history.
+- **Status:** no NepoLive W10 bar has been measured since this change. No bar moved.
+- **Tests:** `tsc` passes, and the full `npm test` passes (counts in the PR). New:
+  `tests/unit/w10-d43-nepolive.test.ts`. Fixture-only tests were deleted or moved to NepoLive or synthetic inputs;
+  the branch report lists each one.
