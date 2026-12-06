@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {run} from '../runtime.ts';
+import {keepIOSSimulator} from './keep.ts';
 
 type IOSDevice = {
   id: string;
@@ -10,6 +11,19 @@ type IOSDevice = {
   info: {status: 'connected' | 'disconnected'; model?: string};
 };
 const identifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9-]{8,80}$/.test(value);
+
+export async function readSimulatorReport(runCommand = run) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-simctl-'));
+  try {
+    const report = path.join(scratch, 'devices.json');
+    // Read the inventory before log redaction can turn numeric fields into invalid JSON.
+    const result = await runCommand('/bin/sh', ['-c', '/usr/bin/xcrun simctl list -j devices > "$1"', 'ta-simctl', report], {timeout: 4500});
+    if (result.code !== 0) throw Error(`simctl list exited ${result.code}`);
+    return JSON.parse(fs.readFileSync(report, 'utf8'));
+  } finally {
+    fs.rmSync(scratch, {recursive: true, force: true});
+  }
+}
 
 export function simulatorDevices(report: any): IOSDevice[] {
   const devices: IOSDevice[] = [];
@@ -44,7 +58,7 @@ export function physicalIOSDevices(report: any): IOSDevice[] {
 let lastScan = -Infinity;
 let cached: Promise<IOSDevice[]> | undefined;
 
-/** Discovery only. Share one bounded Xcode inventory across worker heartbeats. */
+/** Share one bounded Xcode inventory across worker heartbeats. */
 export async function iosDevices(): Promise<IOSDevice[]> {
   if (process.platform !== 'darwin') return [];
   if (!cached || performance.now() - lastScan >= 15_000) {
@@ -59,8 +73,11 @@ async function scan(): Promise<IOSDevice[]> {
   try {
     const report = path.join(scratch, 'devices.json');
     const [simulators, physical] = await Promise.all([
-      run('/usr/bin/xcrun', ['simctl', 'list', 'devices', '--json'], {timeout: 4500})
-        .then(result => result.code === 0 ? simulatorDevices(JSON.parse(result.stdout)) : []).catch(() => []),
+      readSimulatorReport()
+        .then(inventory => {
+          keepIOSSimulator(inventory);
+          return simulatorDevices(inventory);
+        }).catch(() => []),
       run('/usr/bin/xcrun', ['devicectl', 'list', 'devices', '--json-output', report], {timeout: 4500})
         .then(result => result.code === 0 ? physicalIOSDevices(JSON.parse(fs.readFileSync(report, 'utf8'))) : []).catch(() => []),
     ]);

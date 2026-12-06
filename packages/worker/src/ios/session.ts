@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {FlutterBridge, type BridgeHost} from '../android/flutter-bridge.ts';
 import {run, state} from '../runtime.ts';
+import {readSimulatorReport} from './devices.ts';
 import {assertIOSBundleId} from './policy.ts';
 import {openUsbTunnel, type UsbTunnel} from './usbmux.ts';
 import {spawnAppWithConsole} from './xcrun.ts';
@@ -129,8 +130,8 @@ export async function simctl(args: string[], timeoutMs = 120_000) {
 }
 
 export async function ensureTaSimulator(name = 'ta-iphone', deviceType = 'iPhone 17'): Promise<string> {
-  const {stdout} = await simctl(['list', '-j', 'devices']);
-  const all = Object.values(JSON.parse(stdout).devices as Record<string, any[]>).flat();
+  const report = await readSimulatorReport();
+  const all = Object.values(report.devices as Record<string, any[]>).flat();
   const existing = all.find(d => d.name === name && d.isAvailable);
   const udid = existing?.udid ?? (await simctl(['create', name, deviceType])).stdout.trim();
   if (existing?.state !== 'Booted') await simctl(['bootstatus', udid, '-b'], 300_000);

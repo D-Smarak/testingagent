@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {ago, humanEngine, parseDeviceInfo, v2Projects} from '../api.ts';
+import {ago, connectedAndroidDevices, humanEngine, parseDeviceInfo, pickAndroidDevice, v2Projects} from '../api.ts';
 import {Badge, EmptyState, Scroll} from '../components.tsx';
 import {
   IconAlert,
@@ -108,17 +108,6 @@ const OBSERVE_ENGINE_SET = new Set([
   'playwright',
 ]);
 
-function deviceInfoOf(d: any) {
-  return parseDeviceInfo({
-    ...d,
-    status: d?.status ?? d?.info?.status,
-    info: {
-      ...(d?.info ?? {}),
-      avd_name: d?.info?.avd_name ?? d?.avd_name,
-    },
-  });
-}
-
 function engineCategory(engine?: string | null): 'Mobile' | 'Web' | 'API' | 'UX' | 'Analysis' {
   switch (engine) {
     case 'mobile-explore':
@@ -213,7 +202,7 @@ export function Runs({
   const [engine, setEngine] = useState<string>('mobile-explore');
   const [environment, setEnvironment] = useState<string>('local');
   const [targetId, setTargetId] = useState<string>('');
-  const [deviceId, setDeviceId] = useState<string>('');
+  const [preferredDeviceId, setDeviceId] = useState<string>('');
   const [selectedBuildKey, setSelectedBuildKey] = useState<string>('');
 
   // Advanced engineering controls
@@ -293,20 +282,6 @@ export function Runs({
       setTargetId('');
     }
   }, [matchingTargets, targetId]);
-
-  const devices: any[] = data.devices ?? [];
-  useEffect(() => {
-    if (!needsDevice) return;
-    if (deviceId && devices.some(d => d.id === deviceId)) return;
-    const preferred =
-      (engine === 'android-profile'
-        ? devices.find(d => d.kind === 'emulator' && String(d.avd_name ?? '').startsWith('ta-') && deviceInfoOf(d).connected)
-        : null) ??
-      devices.find(d => deviceInfoOf(d).connected && (d.grants?.length ?? 0) > 0) ??
-      devices.find(d => deviceInfoOf(d).connected) ??
-      devices[0];
-    if (preferred?.id) setDeviceId(preferred.id);
-  }, [needsDevice, engine, devices, deviceId]);
 
   const availableBuilds = useMemo(() => {
     const seen = new Map<string, {buildJobId: string; buildSha256: string; packageName?: string; mode?: string; label: string}>();
@@ -389,10 +364,13 @@ export function Runs({
       if ((devFlavor as any)?.packageName) return (devFlavor as any).packageName as string;
     }
     if (selectedProject?.config?.packageName) return selectedProject.config.packageName as string;
-    const dev = devices.find(d => d.id === deviceId);
-    if (dev?.grants?.length) return dev.grants[0] as string;
     return undefined;
   };
+  const packageName = inferPackageName();
+  const devices = connectedAndroidDevices(data.devices ?? []).filter(d =>
+    packageName ? d.grants?.includes(packageName) : d.grants?.length);
+  const selectedDeviceObj = pickAndroidDevice(devices, preferredDeviceId, engine === 'android-profile');
+  const deviceId = selectedDeviceObj?.id ?? '';
 
   const launchRun = (e: React.FormEvent) => {
     e.preventDefault();
@@ -403,7 +381,7 @@ export function Runs({
       return;
     }
     if (needsDevice && !deviceId) {
-      setLaunchError('Select a connected Android phone or TestingAgent emulator for this check.');
+      setLaunchError('Connect an Android phone or TestingAgent emulator with a grant for this app.');
       return;
     }
 
@@ -499,7 +477,7 @@ export function Runs({
     if (scenarioIdOverride) payload.scenarioId = scenarioIdOverride;
     if (needsDevice) {
       payload.deviceId = deviceId;
-      const pkg = inferPackageName();
+      const pkg = packageName ?? selectedDeviceObj?.grants?.[0];
       if (pkg) payload.packageName = pkg;
     }
 
@@ -539,7 +517,6 @@ export function Runs({
   }, [allJobs, statusFilter, categoryFilter, search, projectById]);
 
   const selectedPreset = QUICK_PRESETS.some(p => p.id === engine);
-  const selectedDeviceObj = devices.find(d => d.id === deviceId);
 
   return (
     <div className="stack-lg">
@@ -664,9 +641,9 @@ export function Runs({
                 <label className="field">
                   Phone or Emulator
                   <select value={deviceId} onChange={e => setDeviceId(e.target.value)}>
-                    {!devices.length && <option value="">No Android devices connected</option>}
+                    {!devices.length && <option value="">No connected Android device with a grant</option>}
                     {devices.map((d: any) => {
-                      const info = deviceInfoOf(d);
+                      const info = parseDeviceInfo(d);
                       const grantsCount = d.grants?.length ?? 0;
                       return (
                         <option key={d.id} value={d.id}>
@@ -679,7 +656,7 @@ export function Runs({
                   </select>
                   {selectedDeviceObj && (
                     <span className="field-hint">
-                      {deviceInfoOf(selectedDeviceObj).title} · {deviceInfoOf(selectedDeviceObj).serial}
+                      {parseDeviceInfo(selectedDeviceObj).title} · {parseDeviceInfo(selectedDeviceObj).serial}
                     </span>
                   )}
                 </label>
