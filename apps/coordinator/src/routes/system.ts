@@ -10,6 +10,7 @@ import path from 'node:path';
 import {root} from '../config.ts';
 import {buildDossier, renderDossierHtml, renderSarif} from '../services/dossier.ts';
 import {buildDigest, digestMarkdown} from '../services/digest.ts';
+import {generateNightlyDigest} from '../services/nightly-digest.ts';
 import {config} from '../config.ts';
 import {CLASS1_SUBSCRIPTION_SETTING, MODEL_PROVIDERS, MODEL_TIERS, ROLE_TIER, SUBSCRIPTION_ROLES, class1SubscriptionSchema, isSubscriptionModel, modelProvidersSchema, modelTierSchema, modelTiersSchema, providerOf} from '../../../../packages/contracts/src/models.ts';
 import {baoSealed, baoStatus} from '../secrets/bao.ts';
@@ -289,6 +290,30 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     admin(req);
     const digest = await buildDigest(db, {days: Number(req.query?.days ?? 7), project: req.query?.project});
     return req.query?.format === 'markdown' ? reply.type('text/markdown; charset=utf-8').send(digestMarkdown(digest)) : digest;
+  });
+
+  /** W11 Y2.1: nightly digests of the staging runs (Markdown + summary), newest first. */
+  app.get('/api/v1/digests', async (req: any) => {
+    admin(req);
+    const limit = Math.min(Math.max(1, Number(req.query?.limit ?? 14) || 14), 60);
+    return (await db.query('SELECT id,digest_day,trigger,since_at,until_at,summary,created_at FROM nightly_digests ORDER BY created_at DESC LIMIT $1', [limit])).rows;
+  });
+  app.get('/api/v1/digests/:id', async (req: any, reply) => {
+    admin(req);
+    const latest = req.params.id === 'latest';
+    if (!latest && !/^[0-9a-f-]{36}$/i.test(req.params.id)) throw Object.assign(Error('Unknown digest'), {statusCode: 404});
+    const row = (await db.query(`SELECT * FROM nightly_digests ${latest ? '' : 'WHERE id=$1'} ORDER BY created_at DESC LIMIT 1`, latest ? [] : [req.params.id])).rows[0];
+    if (!row) throw Object.assign(Error('No digest yet'), {statusCode: 404});
+    return req.query?.format === 'markdown' ? reply.type('text/markdown; charset=utf-8').send(row.markdown) : row;
+  });
+  app.post('/api/v1/digests', async (req: any) => {
+    admin(req);
+    const b = req.body ?? {};
+    const trigger = b.trigger === 'dashboard' ? 'dashboard' : 'cli';
+    const r = await generateNightlyDigest(db, trigger, {since: typeof b.since === 'string' ? b.since : undefined,
+      environment: typeof b.environment === 'string' ? b.environment : undefined, project: typeof b.project === 'string' ? b.project : undefined});
+    await audit(db, 'admin', 'digest.generate', r.id ?? 'unsaved', {trigger, since: r.digest.sinceIso});
+    return {id: r.id, markdown: r.markdown, digest: r.digest};
   });
 
   app.post('/api/v1/integrations/:tool', async (req: any) => {
