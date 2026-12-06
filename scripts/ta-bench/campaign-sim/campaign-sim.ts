@@ -18,7 +18,6 @@ import path from 'node:path';
 import pg from 'pg';
 import {campaignPolicySchema, clusterFindings, duplicateVisitShare, frontierExploreOptions, rankClusters, type SlotFinding} from '../../../packages/contracts/src/campaigns.ts';
 import {mobileExploreInputSchema} from '../../../packages/contracts/src/mobile-explore.ts';
-import {fixtureIdentityTransport} from '../../../packages/contracts/src/fixture-lane.ts';
 import {reproCandidateSchema, type ReproCandidate, type ReproSignal} from '../../../packages/contracts/src/reproducer.ts';
 import {worldMergeBatchSchema} from '../../../packages/contracts/src/world-graph.ts';
 import {attachCampaignEngine, campaignTick, onBuildReady, onJobFinished} from '../../../apps/coordinator/src/services/campaigns.ts';
@@ -37,7 +36,26 @@ import type {GymShape} from '../../../packages/worker/src/gym/shape-model.ts';
 import {SimCoordinatorDb} from './coordinator-db.ts';
 
 export const SIM_WORKER = '00000000-0000-4000-8000-00000000c0de';
-export const FIXTURE_PROJECT_FILE = 'targets/ta-bench-mobile/project.json';
+/** A pinned loopback certificate for the simulated synthetic lane (sim only: nothing here dials a socket). */
+const SIM_CERT_SHA256 = 'c'.repeat(64);
+
+/**
+ * The simulated project's registration (Tier S only): a synthetic `local` lane on a loopback-HTTPS origin and the
+ * TestingAgent pilot package. D-43 removed the W10 fixture project this used to read (`targets/ta-bench-mobile`); the
+ * gym shape supplies the routes, so no app or backend is needed.
+ */
+export function gymSimProject() {
+  return {
+    schemaVersion: 2, name: 'ta-gym-sim', requirements: 'Tier S campaign simulator: a ta-gym shape behind the real coordinator campaign engine. Synthetic only.', repos: [],
+    environments: [{name: 'local', kind: 'local', origin: 'https://127.0.0.1:18443', healthPath: '/healthz', safety: {allowMutatingHttp: true, allowClearState: true},
+      accounts: {userA: 'bao:testingagent/targets/ta-gym-sim/local/accounts/user-a', userB: 'bao:testingagent/targets/ta-gym-sim/local/accounts/user-b'}}],
+    targets: [{kind: 'flutter', id: 'gym-android', environment: 'local', repo: 'ta-gym-sim', androidPlatforms: ['android-arm64'],
+      flavors: {sim: {packageName: 'internal.testingagent.pilot', entrypoint: 'lib/main.dart'}},
+      explorer: {enabled: true, profile: 'm9-baseline', maxSteps: 300, maxMinutes: 10, denyActionPattern: 'delete|remove|logout|sign out|log out|deactivate|permanently|uninstall|pay now|block',
+        authRole: 'userA', authSteps: [], authRoutePrefixes: ['/sign-in']}}],
+    featureMap: [] as unknown[],
+  };
+}
 
 /** World graph for one slot: records cells (with their latest untried count) for the coordinator merge. */
 class SlotWorld implements WorldGraph {
@@ -90,8 +108,8 @@ export async function runCampaignE2E(o: SimOptions) {
   bus.on('event', (e: BusEvent) => events.push(e));
   const db = new SimCoordinatorDb(bus);
   const q = db as unknown as pg.Pool;
-  // The fixture project's registration (lane, package, policy), with the gym shape's route catalog as its Feature Map.
-  const registered = JSON.parse(fs.readFileSync(path.resolve(FIXTURE_PROJECT_FILE), 'utf8'));
+  // The simulated project's registration (lane, package, policy), with the gym shape's route catalog as its Feature Map.
+  const registered = gymSimProject();
   const guest = o.shape.routes.filter(r => r.gate === 'guest').map(r => r.pattern);
   const project = {...registered, featureMap: gymFeatureMap(o.shape),
     targets: registered.targets.map((t: any) => (t.kind === 'flutter' ? {...t, explorer: {...t.explorer, authRoutePrefixes: guest}} : t))};
@@ -129,9 +147,9 @@ export async function runCampaignE2E(o: SimOptions) {
     const input = job.input ?? {};
     let result: {status: 'passed' | 'failed' | 'blocked'; summary: string; details?: Record<string, unknown>};
     if (job.engine === 'apk-import') {
-      // The upload's identity (fixture lane: APK sha256 pinned, loopback-http, no certificate).
-      result = {status: 'passed', summary: 'sim: imported the fixture APK', details: {sha256: input.sha256, mode: 'uploaded', source: 'upload', packageName: 'internal.testingagent.pilot',
-        origin: 'http://127.0.0.1:18490', syntheticEnvironmentVerified: true, ...fixtureIdentityTransport()}};
+      // The upload's identity (synthetic lane: APK sha256 and the loopback certificate pinned).
+      result = {status: 'passed', summary: 'sim: imported the simulated APK', details: {sha256: input.sha256, mode: 'uploaded', source: 'upload', packageName: 'internal.testingagent.pilot',
+        origin: 'https://127.0.0.1:18443', syntheticEnvironmentVerified: true, pinnedSha256: SIM_CERT_SHA256}};
     } else if (job.engine === 'mobile-explore') {
       const seed = Number(input.seed);
       const gym = createGym(o.shape, seed);

@@ -12,8 +12,8 @@
  *  - the device is an iOS simulator reported as `ios:simulator:<udid>` or an iOS phone reported as
  *    `ios:physical:<udid>` (the ids `packages/worker/src/ios/devices.ts` reports), with the matching kind;
  *  - the grant is a row of `device_package_grants`. That table's CHECK holds only the Android package allowlist, so
- *    today the coordinator list is the TestingAgent fixture app alone (the same id on both platforms, see
- *    `fixtures/ta-bench-mobile/README.md`). Adding the owner-approved dev/stg iOS bundle ids (D-22) needs a reviewed
+ *    today the coordinator list is the TestingAgent pilot id `internal.testingagent.pilot` alone (the same id on both
+ *    platforms; the W10 fixture app that used it was removed by D-43). Adding the owner-approved dev/stg iOS bundle ids (D-22) needs a reviewed
  *    migration that widens that CHECK; until then they are refused here (fail-closed), not stored elsewhere.
  *  - D-42: migration 0021 adds exactly one iOS id to that CHECK, the D-28 bundle, and only in the D-28 scope below.
  */

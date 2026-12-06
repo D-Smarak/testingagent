@@ -4,7 +4,8 @@ import {actionPriority, RELAUNCH_COOLDOWN_STEPS, ScreenGraph, type ExploreAction
 import {abstractActionKey, tieredActionKey} from '../../packages/worker/src/engines/flutter/explore-learn.ts';
 import {learnerOptions} from '../../packages/worker/src/engines/flutter/explore-core.ts';
 import {flutterExplorerConfigSchema} from '../../packages/contracts/src/index.ts';
-import {P3_ARMS} from '../../scripts/x10/packets.ts';
+import {I6_ARMS} from '../../scripts/x10/nepolive.ts';
+import {mobileExploreInputSchema} from '../../packages/contracts/src/index.ts';
 
 const screen = {width: 720, height: 1280};
 const ctl = (id: string, label: string, center: [number, number], kind: ExploreAction['kind'] = 'button'): ExploreAction => ({
@@ -101,12 +102,15 @@ test('(a) tiered candidates stay inside the rule pick tier; non-tap rule picks a
   }
 });
 
-test('(a) the contract accepts learning: tiered next to the booleans; P3 measures three arms with separate stores', () => {
+test('(a) the contract accepts learning: tiered next to the booleans; I6 on NepoLive measures three arms with separate stores', () => {
   assert.equal(flutterExplorerConfigSchema.parse({learning: 'tiered'}).learning, 'tiered');
   assert.equal(flutterExplorerConfigSchema.parse({learning: true}).learning, true);
   assert.equal(flutterExplorerConfigSchema.parse({}).learning, false);
   assert.equal(flutterExplorerConfigSchema.safeParse({learning: 'always'}).success, false);
-  const arms = P3_ARMS('x10-p3-run');
+  // D-43: the arms are per-job overrides of coordinator jobs (scripts/x10/nepolive.ts), not packet options.
+  const arms = I6_ARMS('w10-i6-run');
   assert.deepEqual(arms.map(a => a.name), ['learner-off', 'learner-on', 'learner-tiered']);
-  assert.deepEqual(arms.map(a => a.over.learning), [false, true, 'tiered']);
+  assert.deepEqual(arms.map(a => a.w10Arm?.learning), [false, true, 'tiered']);
+  assert.deepEqual(arms.map(a => a.w10Arm?.learnerStore), [undefined, 'w10-i6-run', 'w10-i6-run'], 'each learning arm has its own store; the tiered store is suffixed');
+  for (const a of arms) assert.equal(mobileExploreInputSchema.safeParse({buildJobId: '00000000-0000-4000-8000-000000000001', buildSha256: '0'.repeat(64), w10Arm: a.w10Arm}).success, true, a.name);
 });

@@ -16,83 +16,33 @@
       "requirements": "fixtures/ta-bench-shop/requirements.md",
       "groundTruth": "fixtures/ta-bench-shop/ground-truth.json",
       "groundTruthSha256": "1b5d4025846b7c814ba65cfa5134e5cf709d34eaa0625260146c816113cef55a"
-    },
+    }
+  },
+  "retiredSuites": {
     "C": {
       "name": "Mobile fixture, single device (W10)",
-      "app": "fixtures/ta-bench-mobile (Flutter; Android and iOS id internal.testingagent.pilot)",
-      "fixture": "fixtures/ta-bench-social/server.mjs",
-      "requirements": "fixtures/ta-bench-mobile/requirements.md",
-      "requirementsSha256": "74b0820afb8b916df625ef093389ba3024bed7a8761b1085aca4ec2bb6853c33",
-      "groundTruth": "fixtures/ta-bench-mobile/ground-truth.json",
+      "retired": "2026-12-06, D-43: the owner removed the mobile fixture app (ta-bench-mobile) and moved W10 to NepoLive. The fixture, its backend, its ground truth and the frozen matcher (scripts/ta-bench/suite-cd.ts) were deleted; the pins below stay as the historical record. The held-out file on branch fleet/contabo/W10-X1-heldout was never opened and is never scored.",
       "groundTruthSha256": "8cf7713cb828904775ac7173fd447030d1659e473f0b61495e5228c8d68d2a77",
-      "heldOut": {
-        "groundTruth": "fixtures/ta-bench-mobile/ground-truth.heldout.json",
-        "groundTruthSha256": "b52f95a1b0c5436d9e5fbaaf5c2c516c042fb10c5679a8d9765d5cbaae0b93e9",
-        "branch": "fleet/contabo/W10-X1-heldout",
-        "mergeAfter": "scoring (W10 sealed bench)"
-      },
-      "recorded": "2026-11-29, W10 X1.2, before X4 and X5 start",
-      "select": {
-        "crossDevice": false
-      },
+      "requirementsSha256": "74b0820afb8b916df625ef093389ba3024bed7a8761b1085aca4ec2bb6853c33",
+      "heldOutGroundTruthSha256": "b52f95a1b0c5436d9e5fbaaf5c2c516c042fb10c5679a8d9765d5cbaae0b93e9",
+      "matcherSha256": "038de252643d4d149c8ab3c5708d228c5b048deddd5ca18c06634547cfc1938f",
       "counts": {
         "open": 19,
         "heldOut": 9,
         "decoys": 11
-      },
-      "revisions": [
-        {
-          "version": 2,
-          "recorded": "2026-11-29, W10 X8 gaps",
-          "change": "Added the diagnostics-only plants (ground-truth key `diagnostic`, requirements.md section 11). The 24 open plants, the 12 decoys, the suite counts and the held-out pin are unchanged; diagnostic plants are never scored.",
-          "supersededRequirementsSha256": "bc33f3e5d0fec6ffeec5f01be7105a87c1ef9a2d41c995f008105b8d2ce19ead",
-          "supersededGroundTruthSha256": "f9554f7af48ae4403ecd2a31e3e58d20d504bf4324934d044f212b983512b552"
-        }
-      ],
-      "matcher": {
-        "file": "scripts/ta-bench/suite-cd.ts",
-        "version": 1,
-        "sha256": "038de252643d4d149c8ab3c5708d228c5b048deddd5ca18c06634547cfc1938f",
-        "recorded": "2026-11-29, W10 X8 gaps, before any held-out scoring"
       }
     },
     "D": {
       "name": "Mobile fixture, cross-device: two accounts on two devices (W10)",
-      "app": "fixtures/ta-bench-mobile (Flutter; Android and iOS id internal.testingagent.pilot)",
-      "fixture": "fixtures/ta-bench-social/server.mjs",
-      "requirements": "fixtures/ta-bench-mobile/requirements.md",
-      "requirementsSha256": "74b0820afb8b916df625ef093389ba3024bed7a8761b1085aca4ec2bb6853c33",
-      "groundTruth": "fixtures/ta-bench-mobile/ground-truth.json",
+      "retired": "2026-12-06, D-43: the owner removed the mobile fixture app (ta-bench-mobile) and moved W10 to NepoLive. The fixture, its backend, its ground truth and the frozen matcher (scripts/ta-bench/suite-cd.ts) were deleted; the pins below stay as the historical record. The held-out file on branch fleet/contabo/W10-X1-heldout was never opened and is never scored.",
       "groundTruthSha256": "8cf7713cb828904775ac7173fd447030d1659e473f0b61495e5228c8d68d2a77",
-      "heldOut": {
-        "groundTruth": "fixtures/ta-bench-mobile/ground-truth.heldout.json",
-        "groundTruthSha256": "b52f95a1b0c5436d9e5fbaaf5c2c516c042fb10c5679a8d9765d5cbaae0b93e9",
-        "branch": "fleet/contabo/W10-X1-heldout",
-        "mergeAfter": "scoring (W10 sealed bench)"
-      },
-      "recorded": "2026-11-29, W10 X1.2, before X4 and X5 start",
-      "select": {
-        "crossDevice": true
-      },
+      "requirementsSha256": "74b0820afb8b916df625ef093389ba3024bed7a8761b1085aca4ec2bb6853c33",
+      "heldOutGroundTruthSha256": "b52f95a1b0c5436d9e5fbaaf5c2c516c042fb10c5679a8d9765d5cbaae0b93e9",
+      "matcherSha256": "038de252643d4d149c8ab3c5708d228c5b048deddd5ca18c06634547cfc1938f",
       "counts": {
         "open": 5,
         "heldOut": 3,
         "decoys": 1
-      },
-      "revisions": [
-        {
-          "version": 2,
-          "recorded": "2026-11-29, W10 X8 gaps",
-          "change": "Added the diagnostics-only plants (ground-truth key `diagnostic`, requirements.md section 11). The 24 open plants, the 12 decoys, the suite counts and the held-out pin are unchanged; diagnostic plants are never scored.",
-          "supersededRequirementsSha256": "bc33f3e5d0fec6ffeec5f01be7105a87c1ef9a2d41c995f008105b8d2ce19ead",
-          "supersededGroundTruthSha256": "f9554f7af48ae4403ecd2a31e3e58d20d504bf4324934d044f212b983512b552"
-        }
-      ],
-      "matcher": {
-        "file": "scripts/ta-bench/suite-cd.ts",
-        "version": 1,
-        "sha256": "038de252643d4d149c8ab3c5708d228c5b048deddd5ca18c06634547cfc1938f",
-        "recorded": "2026-11-29, W10 X8 gaps, before any held-out scoring"
       }
     }
   }

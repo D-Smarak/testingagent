@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import tls from 'node:tls';
-import {EXPLICITLY_FORBIDDEN_PACKAGES, fixtureHttpLaneDecision, fixtureIdentityTransport, isAllowlistedPackage, stagingHttpsOrigin, stagingIdentityFields, stagingLaneDecision, type EngineResult} from '../../../../contracts/src/index.ts';
+import {EXPLICITLY_FORBIDDEN_PACKAGES, isAllowlistedPackage, stagingHttpsOrigin, stagingIdentityFields, stagingLaneDecision, type EngineResult} from '../../../../contracts/src/index.ts';
 import {downloadBuildUpload, evidenceDir, hashFile, logEvidence, root, run} from '../../runtime.ts';
 import {apkBadging} from '../install.ts';
 import type {EngineContext} from '../types.ts';
@@ -90,16 +90,14 @@ export async function apkImport(job: any, signal?: AbortSignal, ctx: EngineConte
   let target;
   try { target = flutterTarget(job); } catch (e: any) { return blocked(String(e.message ?? e)); }
   let origin: URL;
-  // W10: the fixture's loopback-HTTP lane (local environment, every flavor internal.testingagent.pilot). Every other
-  // project keeps the loopback-HTTPS origin and certificate pin below, unchanged.
-  const flavorPackages = Object.values(target.flavors).map(f => f!.packageName);
-  const fixtureLane = fixtureHttpLaneDecision({environmentKind: job.environment?.kind, origin: job.environment?.config?.origin, flavorPackages, packageName: flavorPackages[0]});
+  // Synthetic lanes need a loopback-HTTPS origin and certificate pin (below). D-43 removed the W10 fixture's
+  // loopback-HTTP exception.
   // W11: a staging environment (flutterTarget already limited it to this engine) needs a public HTTPS origin.
   const staging = job.environment?.kind === 'staging';
   if (staging && !stagingHttpsOrigin(job.environment?.config?.origin)) return blocked('This staging environment has no public https:// origin, so a build cannot be checked against it.');
   try {
     origin = new URL(job.environment.config.origin);
-    if (!fixtureLane.allowed && !staging && (origin.protocol !== 'https:' || !['localhost', '127.0.0.1'].includes(origin.hostname) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash)) throw Error();
+    if (!staging && (origin.protocol !== 'https:' || !['localhost', '127.0.0.1'].includes(origin.hostname) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash)) throw Error();
   } catch { return blocked('This environment has no loopback HTTPS origin, so a build cannot be checked against it.'); }
 
   const dir = evidenceDir(job.id);
@@ -125,7 +123,7 @@ export async function apkImport(job: any, signal?: AbortSignal, ctx: EngineConte
   }
 
   let pinnedSha256: string | null = null;
-  if (!fixtureLane.allowed && !staging) {
+  if (!staging) {
     try { pinnedSha256 = await loopbackCertificate(origin); } catch { return blocked(`The local test stack (${origin.origin}) is not reachable, so the build cannot be pinned to it. Start the stack and upload again.`, [], {sha256, packageName: pkg}); }
   }
   const hosts: string[] = (job.environment?.config?.forbiddenExternalHosts ?? []).filter((h: unknown) => typeof h === 'string');
@@ -137,7 +135,7 @@ export async function apkImport(job: any, signal?: AbortSignal, ctx: EngineConte
   const abis = flutterEngineAbis(apk);
   const {versionName, versionCode} = parseBadging(badging);
   const identity = {...importIdentity({sha256, bytes: size, packageName: pkg!, flavor: flavors.find(f => f.packageName === pkg)?.name, origin: origin.origin, pinnedSha256: pinnedSha256 ?? '', fileName, abis, versionName, versionCode, uploadId}),
-    ...(fixtureLane.allowed ? fixtureIdentityTransport() : {}), ...(staging ? stagingIdentityFields(origin.origin) : {})};
+    ...(staging ? stagingIdentityFields(origin.origin) : {})};
   const identityEvidence = await logEvidence(dir, 'build-identity.json', JSON.stringify(identity));
   return {
     status: 'passed', summary: `Imported ${fileName} (${pkg}${versionName ? ' v' + versionName : ''}); it points at ${staging ? 'the staging server' : 'the local test stack'}`,

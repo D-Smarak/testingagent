@@ -87,6 +87,8 @@ export type ExploreCoreOptions = {
   initialDisplayMode: string;
   /** Target id used to name the C6 learner store (`learn/<target>-android.json`). */
   targetId?: string;
+  /** D-43: learner store name for a W10 arm (`<target>-<tag>`); default `targetId`. */
+  learnerStore?: string;
   /** Store override for driver-neutral runs. Coordinator jobs use the private artifact store by default. */
   explorationMemory?: ExploreMemoryStore;
   /** Host memory (MiB) sampled when the run started (default: now). */
@@ -591,7 +593,7 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
   const {ranker} = o.plugins;
 
   // C6 reward learner (opt-in): shared with the iOS companion explorer; persisted per target and platform.
-  const learnStore = cfg.learning ? new LearnStore(path.join(state, 'learn', `${String(o.targetId ?? 'target').replace(/[^A-Za-z0-9_-]/g, '_')}${cfg.learning === 'tiered' ? '-tiered' : ''}-android.json`)) : undefined;
+  const learnStore = cfg.learning ? new LearnStore(path.join(state, 'learn', `${String(o.learnerStore ?? o.targetId ?? 'target').replace(/[^A-Za-z0-9_-]/g, '_')}${cfg.learning === 'tiered' ? '-tiered' : ''}-android.json`)) : undefined;
   // `tiered` (opt-in): overrides stay inside the rule pick's priority tier and keys carry no label text (see `learnerOptions`).
   const learnTiered = cfg.learning === 'tiered';
   const learner = learnStore ? new ActionValueLearner(learnStore) : undefined;

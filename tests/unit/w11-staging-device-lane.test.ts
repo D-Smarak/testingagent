@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  FIXTURE_PACKAGE, STAGING_BUILD_MODE, STAGING_DEVICE_LANE_ENGINES, STAGING_FLUTTER_ENGINES, STAGING_TRANSPORT, checkBuildIdentity, checkStagingBuildIdentity,
-  fixtureIdentityTransport, isStagingIdentity, parseProject, stagingClearStateRefusal, stagingHttpsOrigin, stagingIdentityFields, stagingLaneDecision,
+  PILOT_PACKAGE, STAGING_BUILD_MODE, STAGING_DEVICE_LANE_ENGINES, STAGING_FLUTTER_ENGINES, STAGING_TRANSPORT, checkBuildIdentity, checkStagingBuildIdentity,
+  RETIRED_LOOPBACK_HTTP_TRANSPORT, isStagingIdentity, parseProject, stagingClearStateRefusal, stagingHttpsOrigin, stagingIdentityFields, stagingLaneDecision,
   STAGING_COMPOSER_FIELD, stagingTapRefusal, stagingTextEntryRefusal, WORKER_TOOLS, engineToolRequirements, matchesWorkerRequirements, resolveWorkerRequirements, routableWorker,
 } from '../../packages/contracts/src/index.ts';
 import os from 'node:os';
@@ -54,7 +54,7 @@ test('lane decision: only staging, only the D-36 engines plus apk-import, only a
     ['credentials', {origin: 'https://u:p@dev.nepolive.com'}], ['query', {origin: 'https://dev.nepolive.com/?x=1'}], ['not a url', {origin: 'nope'}],
     ['production package', {packageName: 'com.nepolive.nepo_live', flavorPackages: [STG, 'com.nepolive.nepo_live']}],
     ['package not a flavor', {packageName: DEV}], ['system package', {packageName: 'com.android.settings', flavorPackages: ['com.android.settings']}],
-    ['fixture package', {packageName: FIXTURE_PACKAGE, flavorPackages: [FIXTURE_PACKAGE]}], ['no package', {packageName: undefined as any}],
+    ['pilot package', {packageName: PILOT_PACKAGE, flavorPackages: [PILOT_PACKAGE]}], ['no package', {packageName: undefined as any}],
   ];
   for (const [label, over] of refused) assert.equal(stagingLaneDecision({...ok, ...over} as any).allowed, false, label);
   assert.equal(stagingHttpsOrigin('https://dev.nepolive.com/')?.origin, ORIGIN);
@@ -76,7 +76,7 @@ test('build identity: a staging identity passes only on staging with matching ki
   assert.equal(identity.mode, STAGING_BUILD_MODE, 'never picked by the coordinator\'s buildJobId "latest" (debug/uploaded only)');
   assert.notEqual(identity.mode, 'uploaded');
   assert.equal(isStagingIdentity(identity), true);
-  const want = {buildSha256: SHA, packageName: STG, origin: ORIGIN, fixtureLane: false, environmentKind: 'staging'};
+  const want = {buildSha256: SHA, packageName: STG, origin: ORIGIN, environmentKind: 'staging'};
   assert.deepEqual(checkBuildIdentity(identity, want), {ok: true});
   assert.deepEqual(checkStagingBuildIdentity(identity, want), {ok: true});
   const cases: [string, Record<string, unknown>, Partial<typeof want>][] = [
@@ -99,21 +99,24 @@ test('build identity: a staging identity passes only on staging with matching ki
 test('build identity: a synthetic identity is refused on staging, a staging identity on local/qa, and production refuses both', () => {
   const cert = 'c'.repeat(64);
   const synthetic = {sha256: SHA, packageName: STG, origin: ORIGIN, syntheticEnvironmentVerified: true, pinnedSha256: cert};
-  assert.equal(checkBuildIdentity(synthetic, {buildSha256: SHA, packageName: STG, origin: ORIGIN, fixtureLane: false, environmentKind: 'staging', liveCertificateSha256: cert}).ok, false);
-  const fixture = {sha256: SHA, packageName: FIXTURE_PACKAGE, origin: 'http://127.0.0.1:18490', syntheticEnvironmentVerified: true, ...fixtureIdentityTransport()};
-  assert.equal(checkBuildIdentity(fixture, {buildSha256: SHA, packageName: FIXTURE_PACKAGE, origin: 'http://127.0.0.1:18490', fixtureLane: true, environmentKind: 'staging'}).ok, false);
+  assert.equal(checkBuildIdentity(synthetic, {buildSha256: SHA, packageName: STG, origin: ORIGIN, environmentKind: 'staging', liveCertificateSha256: cert}).ok, false);
+  // D-43: the retired W10 fixture lane's loopback-http identity is refused on every lane, staging and synthetic.
+  const retired = {sha256: SHA, packageName: PILOT_PACKAGE, origin: 'http://127.0.0.1:18490', syntheticEnvironmentVerified: true, transport: RETIRED_LOOPBACK_HTTP_TRANSPORT, pinnedSha256: null};
+  for (const environmentKind of ['staging', 'local', 'qa'])
+    assert.equal(checkBuildIdentity(retired, {buildSha256: SHA, packageName: PILOT_PACKAGE, origin: 'http://127.0.0.1:18490', environmentKind, liveCertificateSha256: cert}).ok, false, `loopback-http on ${environmentKind}`);
+  assert.equal(checkBuildIdentity({...retired, pinnedSha256: cert}, {buildSha256: SHA, packageName: PILOT_PACKAGE, origin: 'http://127.0.0.1:18490', environmentKind: 'local', liveCertificateSha256: cert}).ok, false, 'even with a matching pin');
 
   const staged = {sha256: SHA, packageName: DEV, ...stagingIdentityFields('https://localhost:8443')};
   for (const environmentKind of ['local', 'qa', undefined]) {
     const r = checkBuildIdentity({...staged, pinnedSha256: cert, syntheticEnvironmentVerified: true},
-      {buildSha256: SHA, packageName: DEV, origin: 'https://localhost:8443', fixtureLane: false, environmentKind, liveCertificateSha256: cert});
+      {buildSha256: SHA, packageName: DEV, origin: 'https://localhost:8443', environmentKind, liveCertificateSha256: cert});
     assert.equal(r.ok, false, `staging identity on ${environmentKind}`);
     assert.match((r as any).reason, /staging build cannot run on a synthetic lane/);
   }
   const httpsId = {sha256: SHA, packageName: DEV, origin: 'https://localhost:8443', syntheticEnvironmentVerified: true, pinnedSha256: cert};
-  assert.deepEqual(checkBuildIdentity(httpsId, {buildSha256: SHA, packageName: DEV, origin: 'https://localhost:8443', fixtureLane: false, environmentKind: 'local', liveCertificateSha256: cert}), {ok: true}, 'local rules unchanged');
+  assert.deepEqual(checkBuildIdentity(httpsId, {buildSha256: SHA, packageName: DEV, origin: 'https://localhost:8443', environmentKind: 'local', liveCertificateSha256: cert}), {ok: true}, 'local rules unchanged');
   for (const id of [httpsId, {...httpsId, ...stagingIdentityFields(ORIGIN), origin: ORIGIN}])
-    assert.equal(checkBuildIdentity(id, {buildSha256: SHA, packageName: DEV, origin: id.origin, fixtureLane: false, environmentKind: 'production', liveCertificateSha256: cert}).ok, false, 'production');
+    assert.equal(checkBuildIdentity(id, {buildSha256: SHA, packageName: DEV, origin: id.origin, environmentKind: 'production', liveCertificateSha256: cert}).ok, false, 'production');
 });
 
 test('flutterTarget: staging resolves for apk-import and the D-36 device engines only; production and other engines stay refused', () => {

@@ -165,6 +165,10 @@ Packets: P0 refactor parity; P1 false-signal fixes on a phone; P2 routes; P3 lea
 
 ## 6. Gate G10: the completion threshold
 
+> **D-43 (owner, 2026-12-06):** the fixture app (X1.2) and the proof packets (X8.1) were removed and W10 runs on
+> NepoLive. The current form of each bar, and the replaced fixture-only bars, are in `docs/fleet/W10_SCORECARD.md`.
+> This plan is kept as written.
+
 A bar is met only with recorded evidence. Only the owner can change a bar. **D** needs devices; **O** needs one step from the owner; all other rows form G10-code.
 
 | # | Bar |
