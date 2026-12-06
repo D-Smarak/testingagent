@@ -158,7 +158,10 @@ test('X2.5 iOS grants: only an exact allowlisted bundle id on a well-formed iOS 
   const {db, call, grant} = env;
   // The CLI builds the request for `ios:*` ids from --bundle-id, exact match, fail-closed.
   assert.deepEqual(deviceGrantRequest(IOS_SIM, {bundleId: PKG}), {packageName: PKG});
-  assert.throws(() => deviceGrantRequest(IOS_SIM, {bundleId: 'com.nepolive.nepoLive'}), /allowlisted TestingAgent iOS bundle/);
+  // D-42/D-28: the CLI passes the exact D-28 bundle through for a simulator (the coordinator decides its scope below);
+  // for an iPhone it stays refused.
+  assert.deepEqual(deviceGrantRequest(IOS_SIM, {bundleId: 'com.nepolive.nepoLive'}), {packageName: 'com.nepolive.nepoLive'});
+  assert.throws(() => deviceGrantRequest('ios:physical:A1B2C3D4-0000-4000-8000-0000000000E9', {bundleId: 'com.nepolive.nepoLive'}), /allowlisted TestingAgent iOS bundle/);
   assert.throws(() => deviceGrantRequest(IOS_SIM, {bundleId: 'com.nepolive.nepoLive.dev'}), /allowlisted TestingAgent iOS bundle/);
   assert.throws(() => deviceGrantRequest(IOS_SIM, {bundleId: 'Internal.testingagent.pilot'}), /allowlisted TestingAgent iOS bundle/);
   assert.throws(() => deviceGrantRequest(IOS_SIM, {bundleId: ' internal.testingagent.pilot'}), /allowlisted TestingAgent iOS bundle/);
@@ -168,7 +171,8 @@ test('X2.5 iOS grants: only an exact allowlisted bundle id on a well-formed iOS 
 
   // The admin route: production and unknown ids are refused before anything else; Android-only ids, malformed iOS
   // devices and an id/kind mismatch are refused for iOS; nothing is stored.
-  assert.equal((await grant(IOS_SIM, {packageName: 'com.nepolive.nepoLive'})).statusCode, 400);
+  // D-28 bundle: refused (403) on this simulator, which reports no ta-* name and belongs to no mac-lab worker.
+  assert.equal((await grant(IOS_SIM, {packageName: 'com.nepolive.nepoLive'})).statusCode, 403);
   assert.equal((await grant(IOS_SIM, {packageName: 'com.nepolive.nepo_live'})).statusCode, 400);
   assert.equal((await grant(IOS_SIM, {packageName: 'com.nepolive.nepoLive.dev'})).statusCode, 400, 'dev/stg iOS ids need the CHECK migration first');
   assert.equal((await grant(IOS_SIM, {packageName: 'com.nepolive.nepo_live.dev'})).statusCode, 403, 'an Android-only package is not an iOS grant');
@@ -178,7 +182,7 @@ test('X2.5 iOS grants: only an exact allowlisted bundle id on a well-formed iOS 
   assert.equal((await grant('ios:physical:A1B2C3D4-0000-4000-8000-0000000000E7', {packageName: PKG})).statusCode, 403, 'id and kind disagree');
   assert.equal((await grant('ios:simulator:unknown-0001', {packageName: PKG})).statusCode, 404);
   assert.equal(db.t.device_package_grants.filter(g => g.device_id.startsWith('ios:') || g.device_id.startsWith('A1B2')).length, 0);
-  // The table's CHECK still holds only the Android allowlist (a bundle id outside it cannot be stored at all).
+  // The table's CHECK holds the Android allowlist plus the D-28 bundle only (any other id cannot be stored at all).
   await assert.rejects(db.query("INSERT INTO device_package_grants(device_id,package_name,granted_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [IOS_SIM, 'com.nepolive.nepoLive.dev', 'sql']), /check constraint/);
   // A grant row on a malformed iOS device never counts (fail-closed in hasGrant as well as in the route).
   db.addDevice({id: 'A1B2C3D4-0000-4000-8000-0000000000E8', workerId: WORKER_C, platform: 'ios', kind: 'simulator', grants: [PKG]});

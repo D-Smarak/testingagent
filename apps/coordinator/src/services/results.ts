@@ -76,7 +76,7 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
         `INSERT INTO screen_coverage(project_id,environment_id,surface,location,device_profile,last_visited_at,visit_count,last_job_id,content_hash,discovered_by)
          VALUES($1,$2,$3,$4,$5,now(),1,$6,$7,$8)
          ON CONFLICT(project_id,environment_id,surface,location,device_profile) DO UPDATE SET last_visited_at=now(),visit_count=screen_coverage.visit_count+1,last_job_id=excluded.last_job_id,content_hash=COALESCE(excluded.content_hash,screen_coverage.content_hash)`,
-        [job.project_id, job.environment_id, cov.surface.slice(0, 40), cov.location.slice(0, 300), String(cov.deviceProfile ?? 'any').slice(0, 80), job.id, cov.contentHash ?? null, job.engine === 'mobile-explore' || (job.engine === 'web' && clean.details?.mode === 'explore') ? 'explorer' : 'scenario'],
+        [job.project_id, job.environment_id, cov.surface.slice(0, 40), cov.location.slice(0, 300), String(cov.deviceProfile ?? 'any').slice(0, 80), job.id, cov.contentHash ?? null, job.engine === 'mobile-explore' || job.engine === 'ios-explore' || (job.engine === 'web' && clean.details?.mode === 'explore') ? 'explorer' : 'scenario'],
       );
     }
 

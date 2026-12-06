@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
-import {ENGINE_POLICY, knowledgePromptBlock, investigationInputSchema, investigationPlan, jobSchema, laneOf, planScenarioJob, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, iosExploreInputSchema, isIOSDeviceEngine, knowledgePromptBlock, investigationInputSchema, investigationPlan, jobSchema, laneOf, planScenarioJob, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
 import {audit} from './audit.ts';
-import {assertDevicePackage, isDeviceEngine, jobPackage} from './devices.ts';
+import {assertDevicePackage, assertIOSDeviceBundle, isDeviceEngine, jobPackage} from './devices.ts';
 import {declaredLeasesSchema} from './leases.ts';
 import {decideJob, jobDataClass, resolveEnvironment} from './policy.ts';
 
@@ -21,6 +21,13 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
   const project = (await db.query('SELECT * FROM projects WHERE id=$1', [job.projectId])).rows[0];
   if (!project) throw Object.assign(Error('Unknown project'), {statusCode: 400});
   const env = await resolveEnvironment(db, project, job.environment);
+  // D-42: `ios-explore` input is strict (no secrets, no clearState, rule walker only); the bundle id and the device go
+  // into the input so `decideJob` checks the iOS lane (bundle scope, staging origin, test account) here and at lease.
+  if (isIOSDeviceEngine(job.engine)) {
+    const parsed = iosExploreInputSchema.safeParse(job.input);
+    if (!parsed.success) throw Object.assign(Error('Invalid ios-explore input: ' + (parsed.error.issues[0]?.path.join('.') || '') + ' ' + parsed.error.issues[0]?.message), {statusCode: 400});
+    job.input = {...parsed.data, bundleId: job.packageName ?? null, deviceId: job.deviceId ?? null};
+  }
   // Data class (CONTRACTS.md §6): from the environment and the evidence the job references, never from the job's claim.
   const dataClass = await jobDataClass(db, env, project.id, job.input as Record<string, unknown>, extra.parentJobId);
   const developer = extra.developer;
@@ -59,7 +66,14 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
     job.input = {...(job.input as any), resourceLeases: declared};
   }
   let packageName: string | undefined;
-  if (isDeviceEngine(job.engine)) {
+  if (isIOSDeviceEngine(job.engine)) {
+    try {
+      packageName = await assertIOSDeviceBundle(db, job.engine, job.deviceId, job.packageName);
+    } catch (e: any) {
+      await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, deviceId: job.deviceId, packageName: job.packageName, code: e.code || 'package-denied'});
+      throw e;
+    }
+  } else if (isDeviceEngine(job.engine)) {
     try {
       packageName = await assertDevicePackage(db, job.deviceId, jobPackage(job.engine, job.packageName, project.config));
       for (const id of scenarioDevices) await assertDevicePackage(db, id, packageName);

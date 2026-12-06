@@ -12,6 +12,13 @@ export const ANDROID_PACKAGE_ALLOWLIST = [
 ] as const;
 export type AllowlistedPackage = (typeof ANDROID_PACKAGE_ALLOWLIST)[number];
 
+/**
+ * D-28 (owner, 2026-11-28/29; D-42 job path): the app's `prod_phase1` iOS build carries its production iOS bundle id and
+ * talks to `staging-live`. The one iOS id the grants CHECK holds besides this allowlist (migration 0021). Its scope is
+ * enforced in `ios-grants.ts` (`d28DeviceRefusal`) and `ios-explore.ts` (`iosExploreLaneDecision`). Not an Android package.
+ */
+export const D28_IOS_BUNDLE_ID = 'com.nepolive.nepoLive';
+
 /** Explicitly named so error messages and tests are unambiguous. */
 export const EXPLICITLY_FORBIDDEN_PACKAGES = ['com.nepolive.nepo_live'] as const;
 

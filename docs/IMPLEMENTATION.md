@@ -849,6 +849,24 @@ A job that ends because of TestingAgent itself is now filed as an issue of Testi
 The lead works from `bin/testingagent own-bugs [--open]` and `own-bug <id> --state new|labelled|fixing|fixed [--label …] [--commit sha]` (`fixed` requires the commit). The same queue is in the dashboard under Advanced → "TestingAgent's own bugs". The API is `GET /api/v1/own-bugs` and `POST /api/v1/own-bugs/:id/state`, admin only and audited.
 
 Exploration memory already merged every W10 mobile-explore run and loaded it at the start of the next run on the same app, lane and data class. Each run now also reports `details.learnedThisRun` ("learned this run: …"), which the worker log and the run page show. Synthetic tests cover app-versus-ours classification, fingerprint stability, merging and reopening, redaction, the savepoint and the next run starting from the saved memory (`tests/unit/d42-*.test.ts`). Nothing has been tested against a live database or device yet.
+## 2026-12-06 — D-42 iOS exploration job (`ios-explore`)
+
+The dashboard refused iOS because the coordinator had no iOS job. The C6 companion explorer (`packages/worker/src/ios/explore-ios.ts`) is now a device-class engine, `ios-explore` (`packages/contracts/src/ios-explore.ts`, worker `packages/worker/src/ios/explore-engine.ts`).
+
+- Routing: only to a darwin worker that reports iOS devices and owns the job's iOS device (`requiredDevicePlatform`, `worker-routing.ts`).
+- Bundle scope (D-28): the app's `prod_phase1` bundle (`D28_IOS_BUNDLE_ID`, `android.ts`) is grantable only on an `ios:simulator:*` with a `ta-*` name (the worker now reports `ta-*` simulator names only), owned by a `mac-lab` worker, and usable only by `ios-explore` on a `staging` environment. Migration 0021 widens the grants CHECK by exactly that id; the portability guard lists 0021 with 0002 as reviewed app policy. The TestingAgent fixture id keeps its `local`/`qa` path; every other bundle (Android production app, `.dev`/`.stg` iOS ids) stays refused.
+- Lanes: `staging-live` is in the staging device row with the other device engines (`decide()`: test accounts, clearState=false), plus `iosExploreLaneDecision` at creation, lease and on the worker: simulator only, public https origin, a test-account sign-in role. Data class 1 comes from the environment. The input is strict: rule walker only, no secrets, no clearState. On staging the explorer uses the staging Flutter target's deny pattern and the PR #125 touch rules, and steps are paced to stay under the environment's request ceiling (`iosStepFloorMs`, assuming up to 4 requests per step). The fleet health gate remains the hard limit.
+- Results use the `mobile-explore` shapes: failed assertions with a `flutter` probe and an `ios-simulator` device profile, touch targets grouped per route at P3 with no labels, coverage rows, `capturedScreens`, screenshots and the trace as evidence.
+- Prompt bar: when `planPrompt` (prompt-plan.ts) picks iOS, `startPromptRun` (prompt-runs.ts) now creates one `ios-explore` job through `planIosExplore`: the D-28 build on the staging environment, on a granted `ta-iphone` (or another granted `ta-*` simulator), through `createJob`. The old iOS refusal is gone; a refusal with a fix remains only when no granted `ta-*` simulator is connected. The dashboard's iOS tab shows that refusal and has an "Allow TestingAgent" button for a connected `ta-*` simulator. Migration renumbered to 0021 after the merge with #135–#141.
+- Tests: `tests/unit/d42-ios-explore-job.test.ts` (7) and two iOS cases in `d42-prompt-runs.test.ts`. Two existing assertions were restated for the D-28 owner decision. The CLI now passes the exact D-28 id through for a simulator, and the grant route refuses it with 403 instead of 400 off `mac-lab`. `c3-lanes-data-classes` lists `ios-explore` among the staging device engines. Nothing has run on the Mac or against a live database yet.
+
+## 2026-12-06 — D-43 digest at 10:00 Kathmandu, run digests, handover docs
+
+- **Digest time.** `settings.digest` now takes `time` (HH:MM) and `timeZone` (IANA). The default is 10:00 Asia/Kathmandu (04:15 UTC). A setting with only the old `hourUtc` keeps its meaning (read as UTC). A scheduled digest is stored once per local day. `PUT /api/v1/settings/digest` validates and stores it; `GET /api/v1/settings/digest/effective` shows what is in force.
+- **Run digests.** The same timer finds prompt runs whose jobs have all finished (linked by `input.promptRun.id` or the idempotency key `prompt-run:<id>:<n>`, so iOS runs count too) and stores one digest of just that run (trigger `run`, unique `prompt_run_id`, migration `0022_run_digests`, additive). It covers only the run's jobs and the findings seen in them, from the run's start. `runDigests: false` turns it off. The run page shows it; *Overview → Digest* lists daily and run digests together; `GET /api/v1/digests/run/:runId` and `bin/testingagent digest --run <id>` read it. `/digests/latest` stays the newest daily digest.
+- **Docs.** `docs/HANDOVER.md` (whole system for a move to another workflow), README pointer, `ARCHITECTURE.md` §9 and `OPERATIONS.md` §11 for prompt runs, device slots, iOS jobs, own bugs, digests and export/share. D-43 recorded in `docs/fleet/DECISIONS.md`.
+- **Tests.** `tests/unit/d43-digest-time-run.test.ts` (8): default and legacy settings, the Kathmandu clock, once per local day, run digest scope, once per run, opt-out, wording, migration. Typecheck clean; full `npm test` 991 tests, 990 pass, 1 skipped. Nothing has run against a live database yet.
+
 
 ## 2026-12-06 — D-43 part 1: W10 moves to NepoLive; the bench fixture app is removed (`contabo`)
 
@@ -872,6 +890,6 @@ coordinator database. This change removes its code paths and re-targets every W1
   B1, B2, M1, M2 and H2 are replaced by their closest NepoLive equivalent (planted defects need a qa-clone build made
   through T3 Code, D-40). No bar was lowered. The fixture results are kept as history.
 - **Status:** no NepoLive W10 bar has been measured since this change. No bar moved.
-- **Tests:** `tsc` passes, and the full `npm test` passes (counts in the PR). New:
+- **Tests:** `tsc` passes; the full `npm test` after merging master (#143): 927 tests, 926 pass, 0 fail, 1 skipped (the existing macOS-only skip). New:
   `tests/unit/w10-d43-nepolive.test.ts`. Fixture-only tests were deleted or moved to NepoLive or synthetic inputs;
   the branch report lists each one.

@@ -2,7 +2,7 @@
  * W10 X3.4 — run the explore core loop (`explore-core.ts`) over any `ExploreDriver` outside the job engine.
  *
  * Used where no coordinator job exists: `scripts/ios-explore.ts --profile` (companion driver on an iOS simulator or
- * iPhone), the X10 proof packets' iOS rows (`scripts/x10/harness-ios.ts`) and the driver unit tests. The profile picks
+ * iPhone), the former X10 proof packets' iOS rows (removed by D-43) and the driver unit tests. The profile picks
  * the plug-ins exactly as the Android setup does: `m9-baseline` keeps the frozen no-op plug-ins; `w10` builds the
  * reward ledger v2, world graph (in memory: a direct run has no job fence), ranking levels, human model and the X4
  * check families through `buildW10PluginSet` for the driver's kind.

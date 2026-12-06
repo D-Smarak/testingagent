@@ -34,6 +34,7 @@ import {sessionEngine} from '../sessions/manager.ts';
 import {reproGate} from './repro-gate.ts';
 import {mobileScenario} from './scenario/index.ts';
 import {logCorrelate} from './logs/correlate.ts';
+import {iosExplore} from '../ios/explore-engine.ts';
 
 import {admitJob, registerEngines, type EngineFn} from './registry.ts';
 
@@ -81,6 +82,7 @@ export const ENGINES = registerEngines([
   [m('prompt-tune', 'model', ['project'], 'Offline Harness² prompt probes: golden floor, decision-point corpus replay, guidance proposals', {timeoutMinutes: 30, memoryMiB: 256}, {modelGateway: true}), promptTune as EngineFn],
   [m('log-correlate', 'observe', ['api', 'flutter', 'project'], 'W11: read the host\'s container logs for a device job that ran on another site and label its findings frontend/backend', {timeoutMinutes: 5, memoryMiB: 256}), logCorrelate as EngineFn],
   [m('apk-audit', 'observe', ['flutter'], 'Deterministic manifest, signing and bundled-content audit of a local APK', {timeoutMinutes: 20, memoryMiB: 2048}), apkAudit as EngineFn],
+  [m('ios-explore', 'device', ['flutter'], 'D-42 iOS companion explorer on a granted ta-* simulator (rule frontier, staging touch rules, D-28 bundle scope)', {timeoutMinutes: 35, memoryMiB: 768}, {device: true}), iosExplore as EngineFn],
   [m('apk-import', 'observe', ['flutter'], 'Verify an uploaded dev/staging APK (package allowlist, synthetic environment, identity) so mobile jobs can use it', {timeoutMinutes: 20, memoryMiB: 1024}, {androidSdk: true}), apkImport as EngineFn],
 ]);
 
