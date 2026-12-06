@@ -35,7 +35,7 @@ Written 2026-12-06T00:38Z by `contabo`, which ran the night on the Mac over SSH 
 **What went wrong on the staging lane, and the fix.**
 - Two follow calls to accounts outside the test accounts (17:58 and 21:37). Cause: in `human` mode the tap point is moved off the control's centre and landed on the follow control beside a name and inside a person's row. Fixed in PR #117 (exact centre on staging, tap skipped when a forbidden control would take the touch); PR #116 tests every text of a control against the deny pattern. No such call after the fix (6 jobs).
 - One private conversation started, nothing sent (17:46; a control labelled only with a number; PR #114). Three like calls at 18:13 and one bookmark toggle at 21:41 whose control could not be shown.
-- The app kept calling the server when left open after a job (PR #111 stops it; PR #117 also after a cancel). Three recorded minutes above 120 API calls came from the app sending its stored view events in one burst; the explorer's own share stayed under the limit.
+- The app kept calling the server when left open after a job (PR #111 stops it; PR #117 also after a cancel). Minutes above 120 API calls: seven in part 1 (both apps open, all clients counted together); two after the fix (21:31 with 143 and 22:57 with 147), each the app sending about 100 stored view events in one burst while the explorer's own share was 39 and 45. The lead did not stop the run for these two and recorded them.
 - Other rules added during the night: PRs #110, #112, #114, #118 (deny pattern, sign-in data fields).
 
 **Limits of this night.**
