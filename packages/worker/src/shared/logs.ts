@@ -55,12 +55,15 @@ export function logEngine(source: any): 'podman' | 'docker' {
  * Read each declared container (at most 10, names validated) using the selected engine or the approved helper.
  * The helper requires both UTC window bounds. A non-zero exit or spawn error is recorded as a failure with a short
  * reason. Raw stdout+stderr is only passed to `visit`.
+ * With `split` and an `until`, a read whose output hit the runner's capture limit is read again as two half windows
+ * (in time order, down to `split.minMs`, at most `split.maxCalls` reads per container), so a busy container's window is
+ * read whole instead of being reported as cut off. The cut-off read itself is not visited (its lines are read again).
  */
 export async function readContainerLogs(
   source: any,
   since: string,
   visit: (container: string, text: string) => void,
-  opts: {timeoutMs: number; signal?: AbortSignal; runner?: LogRunner; until?: string; reportTruncation?: boolean},
+  opts: {timeoutMs: number; signal?: AbortSignal; runner?: LogRunner; until?: string; reportTruncation?: boolean; split?: {minMs: number; maxCalls: number}},
 ): Promise<{engine: 'podman' | 'docker'; read: string[]; failures: LogReadFailure[]}> {
   const engine = logEngine(source);
   const runner = opts.runner ?? run;
@@ -70,34 +73,50 @@ export async function readContainerLogs(
   const failures: LogReadFailure[] = [];
   for (const name of (source?.containers ?? []).slice(0, 10)) {
     if (typeof name !== 'string' || !/^[a-zA-Z0-9_.-]+$/.test(name)) continue;
-    if (opts.signal?.aborted) {
-      failures.push({container: name, reason: 'aborted'});
+    if (helper && (!until || !UTC_LOG_TIMESTAMP.safeParse(since).success || !UTC_LOG_TIMESTAMP.safeParse(until).success || Date.parse(since) > Date.parse(until))) {
+      failures.push({container: name, reason: 'helper requires a valid UTC log window'});
       continue;
     }
-    let args: string[];
-    if (helper) {
-      if (!until || !UTC_LOG_TIMESTAMP.safeParse(since).success || !UTC_LOG_TIMESTAMP.safeParse(until).success || Date.parse(since) > Date.parse(until)) {
-        failures.push({container: name, reason: 'helper requires a valid UTC log window'});
+    const windows: [string, string | undefined][] = [[since, until]];
+    let calls = 0, ok = true;
+    while (windows.length) {
+      const [from, to] = windows.shift()!;
+      if (opts.signal?.aborted) {
+        failures.push({container: name, reason: 'aborted'});
+        ok = false;
+        break;
+      }
+      const args = helper ? ['-n', '/usr/local/sbin/ta-staging-logs', name, from, to!] : ['logs', '--since', from, ...(to ? ['--until', to] : []), name];
+      let r: Awaited<ReturnType<LogRunner>>;
+      calls++;
+      try {
+        r = await runner(helper ? 'sudo' : engine, args, {
+          timeout: opts.timeoutMs, signal: opts.signal, ...(opts.reportTruncation || opts.split ? {reportTruncation: true} : {}),
+        });
+      } catch (e: any) {
+        failures.push({container: name, reason: `spawn failed (${String(e?.code ?? e?.name ?? 'Error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'Error'})`});
+        ok = false;
         continue;
       }
-      args = ['-n', '/usr/local/sbin/ta-staging-logs', name, since, until];
-    } else {
-      args = ['logs', '--since', since, ...(until ? ['--until', until] : []), name];
+      const start = Date.parse(from), end = to ? Date.parse(to) : NaN;
+      if (r.truncated && r.code === 0 && opts.split && Number.isFinite(start) && Number.isFinite(end) && end - start >= 2 * opts.split.minMs &&
+          calls + windows.length + 2 <= opts.split.maxCalls) {
+        const mid = new Date(Math.floor((start + end) / 2)).toISOString();
+        windows.unshift([from, mid], [mid, to!]);
+        continue;
+      }
+      // Lines are still scanned on a failed exit (as before): a timed-out read can carry partial output.
+      visit(name, r.stdout + '\n' + r.stderr);
+      if (r.code !== 0) {
+        failures.push({container: name, reason: opts.signal?.aborted ? 'aborted' : `exit code ${r.code}`});
+        ok = false;
+      }
+      if ((opts.reportTruncation || opts.split) && r.truncated) {
+        failures.push({container: name, reason: 'container output exceeded the capture limit'});
+        ok = false;
+      }
     }
-    let r: Awaited<ReturnType<LogRunner>>;
-    try {
-      r = await runner(helper ? 'sudo' : engine, args, {
-        timeout: opts.timeoutMs, signal: opts.signal, ...(opts.reportTruncation ? {reportTruncation: true} : {}),
-      });
-    } catch (e: any) {
-      failures.push({container: name, reason: `spawn failed (${String(e?.code ?? e?.name ?? 'Error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'Error'})`});
-      continue;
-    }
-    // Lines are still scanned on a failed exit (as before): a timed-out read can carry partial output.
-    visit(name, r.stdout + '\n' + r.stderr);
-    if (r.code === 0) read.push(name);
-    else failures.push({container: name, reason: opts.signal?.aborted ? 'aborted' : `exit code ${r.code}`});
-    if (opts.reportTruncation && r.truncated) failures.push({container: name, reason: 'container output exceeded the capture limit'});
+    if (ok) read.push(name);
   }
   return {engine, read, failures};
 }
@@ -140,18 +159,21 @@ export async function captureCorrelatedLogs(env: any, runId: string, dir: string
 
 /**
  * W11 cross-site correlation: read the declared containers for an explicit [since, until] window (ISO times) and keep the
- * lines `keep` accepts, redacted and bounded, in `<dir>/correlated-logs.txt`. Read-only; the raw text never leaves here.
+ * lines `keep` accepts, redacted, in `<dir>/correlated-logs.txt` (the last `maxLines`). Read-only; the raw text never
+ * leaves here. `all` holds every kept line (redacted) for classification; the caller may rewrite the file.
+ * Y4.1: a busy container is read in smaller time slices instead of failing on the capture limit.
  */
 export async function captureWindowLogs(env: any, window: {sinceIso: string; untilIso: string}, dir: string, keep: (line: string) => boolean,
-  opts: {maxLines?: number; signal?: AbortSignal; runner?: LogRunner} = {}) {
+  opts: {maxLines?: number; signal?: AbortSignal; runner?: LogRunner; timeoutMs?: number} = {}) {
   const source = env?.config?.logs;
   if (!source || source.kind !== 'container' || !ISO.test(window.sinceIso) || !ISO.test(window.untilIso)) return undefined;
   const lines: string[] = [];
-  const {failures} = await readContainerLogs(source, window.sinceIso, (name, text) => {
+  const {read, failures} = await readContainerLogs(source, window.sinceIso, (name, text) => {
     for (const line of text.split('\n')) if (line.trim() && keep(line)) lines.push(`[${name}] ${redactText(line).slice(0, 2000)}`);
-  }, {timeoutMs: 30_000, signal: opts.signal, runner: opts.runner, until: window.untilIso, reportTruncation: true});
+  }, {timeoutMs: opts.timeoutMs ?? 30_000, signal: opts.signal, runner: opts.runner, until: window.untilIso, reportTruncation: true,
+    split: {minMs: 60_000, maxCalls: 16}});
   const kept = lines.slice(-(opts.maxLines ?? 500));
   const file = path.join(dir, CORRELATED_LOG_NAME);
   fs.writeFileSync(file, kept.join('\n'), {mode: 0o600});
-  return {file, lines: kept, total: lines.length, status: logReadStatus(failures, lines.length), failures};
+  return {file, lines: kept, all: lines, total: lines.length, status: logReadStatus(failures, lines.length), read, failures};
 }

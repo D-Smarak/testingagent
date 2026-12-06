@@ -33,7 +33,25 @@ function TechFacts({inc}: {inc: any}) {
       <dt>Signature</dt><dd><code>{inc.signature ?? inc.fingerprint ?? '—'}</code></dd>
       <dt>Route</dt><dd><code>{inc.location ?? '—'}</code></dd>
       <dt>Incident id</dt><dd><code>{inc.id}</code></dd>
+      <ServerSideFact inc={inc} />
     </dl>
+  );
+}
+
+const SERVER_SIDE_WORDS: Record<string, string> = {backend: 'Server (backend)', frontend: 'App (frontend)', unknown: 'Not sure'};
+
+/** Y4.1: the staging server's side of the bug, from the log join (a short redacted server line, never raw logs). */
+export function ServerSideFact({inc}: {inc: any}) {
+  const s = inc?.details?.serverSide;
+  if (!s || typeof s !== 'object') return null;
+  return (
+    <>
+      <dt>Server side</dt>
+      <dd>
+        <b>{SERVER_SIDE_WORDS[s.side] ?? s.side}</b>{s.reason ? ` · ${s.reason}` : ''}
+        {s.excerpt && <><br /><code className="fr-server-excerpt">{s.excerpt}</code></>}
+      </dd>
+    </>
   );
 }
 
@@ -180,6 +198,7 @@ export function BugDetail({id, data, projectName, onRerun}: {id: string; data: a
             <dt>Device</dt><dd>{deviceName(inc, inc.sourceJob, data.devices)}</dd>
           </dl>
           {card?.summary && <p>{card.summary}</p>}
+          {inc.details?.serverSide && <dl className="fr-facts"><ServerSideFact inc={inc} /></dl>}
           <div className="fr-actions">
             <CopyButton text={text} label="Copy as text" />
             {inc.sourceJob?.id && <a className="fr-btn" href={`#run/${inc.sourceJob.id}`}>See the test run</a>}

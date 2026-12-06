@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
 import {digest} from '../config.ts';
-import {applyAssertions, parseAssertions, resolveDeferredPasses, resolveLegacy} from './incidents.ts';
+import {applyAssertions, fingerprintFor, parseAssertions, probeKeyFor, resolveDeferredPasses, resolveLegacy} from './incidents.ts';
 import {recordDiagnoses, recordUxReviews} from './analysis.ts';
 import {recordTargetHealth} from './scheduler.ts';
 import {
@@ -421,6 +421,30 @@ async function recordLogCorrelation(c: pg.PoolClient, job: any, clean: any) {
     [sourceJobId, JSON.stringify(patch), JSON.stringify(evidence), maxDataClass(job.data_class)],
   );
   await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'log_correlation_recorded',$2)", [sourceJobId, {logCorrelationJobId: job.id, status: patch.correlatedLogStatus, lines: patch.correlatedLogLines}]);
+  await annotateIncidentsWithServerSide(c, job, sourceJobId, patch.findingSides);
+}
+
+/**
+ * Y4.1: copy each assertion finding's server-side label and redacted server line onto its incident
+ * (`details.serverSide`), so the dashboard and the digest show it. Only findings that point at `assertions[i]`.
+ */
+async function annotateIncidentsWithServerSide(c: pg.PoolClient, job: any, sourceJobId: string, sides: unknown) {
+  if (!Array.isArray(sides) || !sides.length) return;
+  const source = (await c.query("SELECT result->'assertions' AS assertions FROM jobs WHERE id=$1", [sourceJobId])).rows[0];
+  const assertions = Array.isArray(source?.assertions) ? source.assertions : [];
+  for (const side of sides.slice(0, 5000)) {
+    const index = /^assertions\[(\d+)\]$/.exec(String(side?.findingId ?? ''))?.[1];
+    const a = index === undefined ? undefined : assertions[Number(index)];
+    if (!a?.probe || a.status !== 'failed') continue;
+    const fingerprint = fingerprintFor(probeKeyFor(job.project_id, job.environment_id, a.probe), a.probe, a.signature);
+    const serverSide = {side: side.side, reason: String(side.reason ?? '').slice(0, 300), joinedBy: side.joinedBy ?? null,
+      excerpt: typeof side.serverExcerpt === 'string' ? side.serverExcerpt.slice(0, 240) : null,
+      status: typeof side.serverStatus === 'number' ? side.serverStatus : null, sourceJobId, logCorrelationJobId: job.id};
+    await c.query(
+      "UPDATE incidents SET details=details||jsonb_build_object('serverSide',$3::jsonb),updated_at=now() WHERE project_id=$1 AND fingerprint=$2",
+      [job.project_id, fingerprint, JSON.stringify(serverSide)],
+    );
+  }
 }
 
 async function maybeQueueAutoRepair(c: pg.PoolClient, job: any) {
