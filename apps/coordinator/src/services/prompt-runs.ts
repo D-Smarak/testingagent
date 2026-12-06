@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type pg from 'pg';
-import {chooseDevices, planPrompt, promptRunConcurrent, validateScenario, type ChosenDevice, type PromptDeviceRow, type PromptEffort, type PromptPlan, type PromptPlatform, type Scenario} from '../../../../packages/contracts/src/index.ts';
+import {chooseDevices, DEFAULT_IOS_SIMULATOR, planIosExplore, planPrompt, promptRunConcurrent, validateScenario, type ChosenDevice, type PromptDeviceRow, type PromptEffort, type PromptPlan, type PromptPlatform, type Scenario} from '../../../../packages/contracts/src/index.ts';
 import {root} from '../config.ts';
 import {audit} from './audit.ts';
 import {createJob} from './job-create.ts';
@@ -122,9 +122,7 @@ export async function startPromptRun(db: pg.Pool, project: any, req: PromptRunRe
   const plan = planPrompt(req.text, project, {platformHint: req.platformHint, effort: req.effort});
   if (plan.engine === 'web') return {status: 'web', plan};
   if (!plan.text) return fail(plan, 'The request is empty.', 'Describe what to test, for example "Test messaging between two users on two emulators".');
-  if (plan.platform === 'ios')
-    return fail(plan, 'iOS runs cannot be started from the prompt bar yet: the Mac has the ta-iphone simulator, but the coordinator has no iOS exploration job to queue on it.',
-      'Ask for the Android app (the same request without "iOS"; it runs on the Mac\'s Android emulators), or run the iOS explorer on mac-lab by hand until the iOS lane is wired to the dashboard.');
+  if (plan.platform === 'ios') return startIosPromptRun(db, project, plan, req, actor, deps);
   if (!plan.targetId) return fail(plan, `This project has no Android app target for ${plan.environment}.`, 'Add a Flutter target for this environment to the project manifest.');
   if (!plan.packageName) return fail(plan, 'No allowlisted app package for this target.', 'Add a flavor whose package is on the Android allowlist to the target.');
   if (plan.roles.length < plan.deviceCount)
@@ -194,6 +192,36 @@ export async function startPromptRun(db: pg.Pool, project: any, req: PromptRunRe
   }
   await audit(db, actor, 'prompt-run.started', project.name, {runId, environment: plan.environment, roles: plan.roles, devices: choice.devices.map(d => d.id), areas: plan.areas.map(a => a.id), jobs: created.map(c => c.id)});
   return {status: 'started', plan, runId, devices: choice.devices, build, jobs: created, notes};
+}
+
+/** The device rows the planners read: device, owning worker, and the grants of each device. */
+const DEVICE_ROWS = `SELECT d.*, w.name AS worker_name, w.capabilities->'deviceJobConcurrency' AS worker_device_slots,
+       COALESCE(json_agg(g.package_name) FILTER (WHERE g.package_name IS NOT NULL),'[]') AS grants
+     FROM devices d LEFT JOIN workers w ON w.id=d.worker_id LEFT JOIN device_package_grants g ON g.device_id=d.id GROUP BY d.id, w.name, w.capabilities`;
+
+/**
+ * D-42: an iOS prompt becomes one `ios-explore` job: the D-28 build on the project's staging environment, on the granted
+ * `ta-iphone` simulator (or another granted `ta-*` simulator) of the Mac (`planIosExplore`). The app build is the one
+ * installed on the simulator; the job goes through `createJob` (iOS lane, grant, policy, data class) like every other.
+ * Refused, with the fix, when no granted ta-* simulator is connected.
+ */
+async function startIosPromptRun(db: pg.Pool, project: any, plan: PromptPlan, req: PromptRunRequest, actor: string, deps: PromptRunDeps): Promise<PromptRunResult> {
+  const rows = (await db.query(DEVICE_ROWS)).rows as PromptDeviceRow[];
+  const ios = planIosExplore({goal: plan.text, effort: req.effort, project: project.config, devices: rows as any[], now: (deps.now ?? Date.now)()});
+  if (!ios.ok) return fail(plan, ios.reason,
+    `Start ${DEFAULT_IOS_SIMULATOR} on the Mac (the worker keeps it booted) and allow TestingAgent on it for the iOS build (iOS tab or Devices page), then start the run again.`);
+  const notes = [`iOS: the app build installed on ${ios.deviceName}; ${ios.job.environment} (D-28: its backend is staging-live); rule walker, app data kept`];
+  if (plan.deviceCount > 1) notes.push('iOS runs use one simulator for now; the other users of the request are not started');
+  const runId = crypto.randomUUID();
+  const devices: ChosenDevice[] = [{id: ios.job.deviceId, kind: 'simulator', worker: (rows.find(r => r.id === ios.job.deviceId) as any)?.worker_name ?? null, label: ios.deviceName}];
+  const build: PromptBuild = {jobId: '', sha256: '', packageName: ios.job.packageName, createdAt: null};
+  const body = {projectId: project.id, ...ios.job, maxAttempts: 1, idempotencyKey: `prompt-run:${runId}:0`};
+  if (req.dryRun) return {status: 'planned', plan, runId, devices, build, jobs: [{id: '', engine: 'ios-explore', role: null, deviceId: ios.job.deviceId, peer: null}], notes};
+  let r: any;
+  try { r = await (deps.createJob ?? createJob)(db, body, actor); } catch (e: any) { r = {denied: {error: String(e?.message ?? e).slice(0, 300), code: e?.code ?? 'create-failed'}}; }
+  if (r.denied) return fail(plan, `Policy refused the iOS job on ${ios.deviceName}: ${r.denied.error}`, fixForDenial(r.denied.code, ios.job.deviceId, ios.job.packageName), notes);
+  await audit(db, actor, 'prompt-run.started', project.name, {runId, environment: ios.job.environment, roles: [], devices: [ios.job.deviceId], areas: plan.areas.map(a => a.id), jobs: [r.job.id]});
+  return {status: 'started', plan, runId, devices, build, jobs: [{id: r.job.id, engine: 'ios-explore', role: null, deviceId: ios.job.deviceId, peer: null}], notes};
 }
 
 /** A plain fix for the common policy denials. */

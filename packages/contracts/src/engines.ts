@@ -60,6 +60,9 @@ export const ENGINE_POLICY = {
   // W11: reads the host's container logs for a device job that ran on another site and labels its findings
   // frontend/backend (log-correlation.ts). No target traffic, no device, no model.
   'log-correlate': 'observe',
+  // D-42: the iOS explorer (C6 companion explorer, `packages/worker/src/ios/explore-ios.ts`) as a coordinator job, on a
+  // granted `ta-*` iOS simulator of a worker that reports iOS devices (`ios-explore.ts`). Same class as mobile-explore.
+  'ios-explore': 'device',
 } as const;
 
 export type Engine = keyof typeof ENGINE_POLICY;
@@ -68,3 +71,6 @@ export const ENGINES = Object.keys(ENGINE_POLICY) as [Engine, ...Engine[]];
 export const engineSchema = z.enum(ENGINES);
 export const LEGACY_ENGINES: Engine[] = ['playwright', 'maestro', 'artemis', 'repair', 'command', 'install'];
 export const DEVICE_ENGINES: Engine[] = (Object.keys(ENGINE_POLICY) as Engine[]).filter(e => ENGINE_POLICY[e] === 'device');
+/** Device engines that drive an iOS device (simulator or iPhone) only; every other device engine drives Android. */
+export const IOS_DEVICE_ENGINES: Engine[] = ['ios-explore'];
+export const isIOSDeviceEngine = (engine: string) => (IOS_DEVICE_ENGINES as string[]).includes(engine);

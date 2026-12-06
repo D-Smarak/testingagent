@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Command, Option} from 'commander';
+import {iosDenyPattern as contractsIosDenyPattern} from '../packages/contracts/src/ios-explore.ts';
 
 /**
  * Run an explorer on a granted iPhone (USB tunnel) or TestingAgent simulator.
@@ -31,16 +32,11 @@ export type IosExploreArgs = {
 };
 
 /**
- * The deny pattern of the C6 explorer for a lane: the mobile (Flutter) target's pattern, and on `staging-live` also the
- * staging target's own pattern, which carries the W11 rules (rows of people, counted lists, number-only controls,
- * "message", bookmark, ...). The explorer adds `STAGING_EXTRA_DENY` itself.
+ * The deny pattern of the C6 explorer for a lane (moved to contracts for the `ios-explore` job, D-42; same rules): the
+ * mobile (Flutter) target's pattern, and on `staging-live` also the staging target's own pattern.
  */
 export function iosDenyPattern(project: any, lane: IosExploreArgs['lane']): string {
-  const flutter = (project?.targets ?? []).filter((t: any) => t.kind === 'flutter' && t.explorer?.denyActionPattern);
-  const base: string | undefined = flutter[0]?.explorer.denyActionPattern;
-  if (!base) throw Error('No Flutter explorer config with a denyActionPattern in targets/nepolive/project.json');
-  const stg: string | undefined = lane === 'staging-live' ? flutter.find((t: any) => t.environment === 'staging-live')?.explorer.denyActionPattern : undefined;
-  return stg && stg !== base ? `${base}|${stg}` : base;
+  return contractsIosDenyPattern(project, lane);
 }
 
 export function parseIosExploreArgs(argv: string[]): IosExploreArgs {

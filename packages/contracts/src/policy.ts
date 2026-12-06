@@ -80,7 +80,9 @@ export const LANE_MATRIX: Readonly<Record<'local' | 'qa' | 'staging', Readonly<R
     // W11 amendment (D-36): test accounts only (checked in decide()).
     mutating: ['api-authz', 'api-coverage', 'api-oracles', 'ws-scenario', 'session-web', 'repro-gate'],
     destructive: 'deny',
-    device: ['mobile-explore', 'mobile-flow', 'mobile-scenario', 'session-mobile', 'repro-gate-mobile', 'install'],
+    // D-28 + D-36: the iOS explorer runs against staging-live with the D-28 build (bundle, site and device rules in
+    // `iosExploreLaneDecision`, ios-explore.ts), test accounts only and clearState=false like every staging device engine.
+    device: ['mobile-explore', 'mobile-flow', 'mobile-scenario', 'session-mobile', 'repro-gate-mobile', 'install', 'ios-explore'],
     source: ['flutter-build'], model: ['diagnose'],
   },
 };

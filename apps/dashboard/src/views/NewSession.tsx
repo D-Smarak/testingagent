@@ -1,4 +1,7 @@
 import {goalTargetsSignIn} from '../../../../packages/contracts/src/web-goal.ts';
+import {D28_IOS_BUNDLE_ID} from '../../../../packages/contracts/src/android.ts';
+import {TA_SIMULATOR_NAME} from '../../../../packages/contracts/src/ios-grants.ts';
+import {DEFAULT_IOS_SIMULATOR, iosPlannerDevices, planIosExplore} from '../../../../packages/contracts/src/ios-explore.ts';
 import {planPrompt} from '../../../../packages/contracts/src/prompt-plan.ts';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Bug, FileText, FlaskConical, GitPullRequest, Globe, Rocket, ShieldCheck, Smartphone, Apple, ArrowUp, Hammer, KeyRound, Plug, Upload} from 'lucide-react';
@@ -85,6 +88,9 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
   const buildRunning = (data.jobs ?? []).some((j: any) => j.project_id === project?.id && j.engine === 'flutter-build' && ['queued', 'running'].includes(j.status));
   const [deviceId, setDeviceId] = useState('');
   const device = pickAndroidDevice(granted, deviceId);
+  // iOS (D-42): TestingAgent-owned ta-* simulators of the Mac; the D-28 build talks to the project's staging environment.
+  const iosSimulators = devices.filter(d => d.platform === 'ios' && d.kind === 'simulator' && TA_SIMULATOR_NAME.test(String(d.info?.name ?? '')) && d.info?.status === 'connected');
+  const iosReady = iosPlannerDevices(devices);
 
   // D-42 item 2: the prompt bar plans the run from the words (platform, environment, devices, accounts, areas). The
   // same deterministic planner runs on the coordinator, which starts the run; this copy only shows the plan first.
@@ -141,6 +147,8 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
           const r = await api(`/projects/${encodeURIComponent(projectName)}/prompt-runs`, {text: goal, platformHint: platform, effort});
           if (r.status === 'started') ids.push(...(r.jobs ?? []).map((j: any) => j.id));
           else webPlanned = r.status === 'web';
+          // An iOS plan the coordinator refused (no granted ta-* simulator connected): say why, do not retry here.
+          if (r.status === 'refused' && r.plan?.platform === 'ios') throw Error(`${r.reason} ${r.fix ?? ''}`.trim());
         }
         if (ids.length) { /* started by the planner */ }
         else if (platform === 'web' || webPlanned) {
@@ -153,7 +161,12 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
           if (!build) throw Error('Build the app or upload a build first.');
           ids.push(await job('mobile-explore', {targetId: flutterTarget.id, deviceId: device.id, packageName: pkg, input: {buildJobId: build.jobId, buildSha256: build.sha256,
             strategy: 'ai', goals: [goal.slice(0, 240)], ...EFFORT.android[effort], ...(secretIds.length ? {secrets: secretIds} : {}), ...(template === 'bugbash' && feature?.missionIds?.length ? {missionIds: feature.missionIds.slice(0, 4)} : {})}}));
-        } else throw Error('iOS runs on the Mac mini build host once it is connected.');
+        } else {
+          if (secretIds.length) throw Error('Secrets are not used by iOS runs yet. Remove them first.');
+          const plan = planIosExplore({goal, effort, project: config, devices});
+          if (!plan.ok) throw Error(plan.reason);
+          ids.push(await api('/jobs', {projectId: project.id, ...plan.job}).then((r: any) => r.id as string));
+        }
       }
       setText('');
       setAttached([]);
@@ -230,7 +243,7 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
               <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
             </select>
           </label>
-          <button type="button" className="btn btn-primary btn-icon" aria-label="Start session" disabled={busy || (platform === 'ios' && template !== 'flow')} onClick={() => void start()}><ArrowUp size={16} /></button>
+          <button type="button" className="btn btn-primary btn-icon" aria-label="Start session" disabled={busy} onClick={() => void start()}><ArrowUp size={16} /></button>
         </div>
         {plan && (
           <details className="text-sm muted" aria-label="Planned run">
@@ -272,7 +285,18 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
       )}
       <SecretModal open={secretOpen} onClose={() => setSecretOpen(false)} projectName={projectName} api={api} attachedIds={secretIds} onAttach={m => setAttached(list => list.some(x => x.id === m.id) ? list : [...list, m])} />
       <UploadBuildModal open={uploadOpen} projectName={projectName} onClose={() => setUploadOpen(false)} onReady={refreshBuilds} />
-      {platform === 'ios' && <div className="card text-sm muted" style={{padding: 16}}>iOS sessions run on the Mac mini build host. It is not connected yet.</div>}
+      {platform === 'ios' && (
+        <div className="card flex flex-col gap-2 text-sm" style={{padding: 16}}>
+          <strong>iOS setup</strong>
+          <span className="muted">Runs the app's iOS build ({D28_IOS_BUNDLE_ID}, staging server, D-28) on the Mac's TestingAgent simulator. Test accounts only; app data is kept.</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Apple size={14} aria-hidden />
+            {iosReady.length ? <span>Using <strong>{iosReady[0].info?.name}</strong> (simulator)</span>
+              : iosSimulators.length ? iosSimulators.map(d => <button key={d.id} type="button" className="btn btn-secondary btn-sm" onClick={() => void api(`/devices/${d.id}/grants`, {packageName: D28_IOS_BUNDLE_ID}).then(() => onStarted([])).catch(e => setError(e.message))}><Plug size={13} /> Allow TestingAgent on {d.info?.name}</button>)
+                : <span>No simulator connected. Start <code>{DEFAULT_IOS_SIMULATOR}</code> on the Mac (the worker keeps it booted).</span>}
+          </div>
+        </div>
+      )}
       {error && <div className="alert alert-error" role="alert">{error}</div>}
 
       <div>

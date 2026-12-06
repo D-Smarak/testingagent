@@ -1,4 +1,4 @@
-import {ENGINE_POLICY} from './engines.ts';
+import {ENGINE_POLICY, isIOSDeviceEngine} from './engines.ts';
 
 /**
  * Host tools an engine needs beyond the worker runtime (the `requires` flags of the engine manifest, except `device`,
@@ -34,6 +34,8 @@ export const engineToolRequirements = (engine: string): readonly WorkerTool[] =>
 /** Requirements are resolved by the coordinator from reviewed job and environment metadata. */
 export type WorkerRequirements = {
   requiredPlatform?: 'linux' | 'darwin' | 'android' | 'ios';
+  /** D-42: an iOS device engine needs a worker that reports iOS devices, and the job's device must be an iOS device. */
+  requiredDevicePlatform?: 'ios';
   requiredWorkspace?: string;
   site?: string;
   deviceId?: string;
@@ -62,6 +64,10 @@ export function matchesWorkerRequirements(worker: RoutableWorker, required: Work
   const platform = required.requiredPlatform;
   const mobilePlatform = platform === 'ios' || platform === 'android' ? platform : undefined;
   if (platform && (mobilePlatform ? !worker.devicePlatforms?.includes(mobilePlatform) : worker.platform !== platform)) return false;
+  if (required.requiredDevicePlatform) {
+    if (!worker.devicePlatforms?.includes(required.requiredDevicePlatform)) return false;
+    if (device && device.platform !== required.requiredDevicePlatform) return false;
+  }
   if (required.requiredWorkspace && !worker.workspaces?.includes(required.requiredWorkspace)) return false;
   if (required.site && worker.site !== required.site) return false;
   if (required.deviceId) {
@@ -128,6 +134,12 @@ export function resolveWorkerRequirements(job: RoutingJob): WorkerRequirements {
     required.deviceId = job.deviceId;
     if (job.device?.platform === 'ios') required.requiredPlatform = 'darwin';
   }
+  // D-42: `ios-explore` routes only to a darwin worker that reports iOS devices, and only to the worker that owns the
+  // job's iOS device (job creation refuses an `ios-explore` job without a granted iOS device).
+  if (isIOSDeviceEngine(job.engine)) {
+    required.requiredPlatform = 'darwin';
+    required.requiredDevicePlatform = 'ios';
+  }
   const hostSite = job.environment?.hostSite;
   if (hostSite && needsEnvironmentHost(job)) required.site = hostSite;
   const tools = engineToolRequirements(job.engine);
@@ -167,6 +179,7 @@ function describe(engine: string, r: WorkerRequirements): string {
   const parts = [`engine ${engine}`];
   if (r.deviceId) parts.push(`the worker that owns device ${r.deviceId}, with the device connected`);
   if (r.requiredPlatform) parts.push(`platform ${r.requiredPlatform}`);
+  if (r.requiredDevicePlatform) parts.push(`${r.requiredDevicePlatform} devices reported`);
   if (r.site) parts.push(`site ${r.site} (the host of this environment's containers)`);
   if (r.tools?.length) parts.push(`tools ${r.tools.join(', ')} (fleet workers)`);
   if (r.requiredWorkspace) parts.push(`workspace ${r.requiredWorkspace}`);

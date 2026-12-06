@@ -236,3 +236,43 @@ test('dashboard: a blocked web run explains the refused connection and the fix',
   assert.ok(help && /not running/.test(help.why) && /emulators/.test(help.fix));
   assert.equal(explainBlocked('Finished'), undefined);
 });
+
+// D-42: an iOS prompt creates one ios-explore job on the granted ta-iphone simulator (D-28 build, staging-live).
+const D28 = 'com.nepolive.nepoLive';
+const SIM = 'ios:simulator:0D6C1F2A-1111-4222-8333-444455558307';
+const sim = (over: Partial<PromptDeviceRow> = {}): PromptDeviceRow =>
+  ({id: SIM, platform: 'ios', kind: 'simulator', avd_name: null, info: {status: 'connected', name: 'ta-iphone'}, last_seen: fresh, grants: [D28], worker_name: 'mac-lab', ...over});
+
+test('startPromptRun iOS: "iPhone"/"iOS"/"simulator" prompts start one ios-explore job on ta-iphone', async () => {
+  for (const text of ['Test the reels feed on the iPhone', 'Explore messaging on iOS', 'check login on the simulator']) {
+    const created: any[] = [];
+    const createJob = (async (_db: any, body: any) => { created.push(body); return {job: {id: '00000000-0000-4000-8000-0000000000c1'}}; }) as any;
+    const r = await startPromptRun(fakeDb([...MAC_EMULATORS, sim()], []), project, {text, effort: 'low'}, 'admin', {now: () => NOW, createJob});
+    assert.equal(r.status, 'started', `${text}: ${JSON.stringify(r).slice(0, 300)}`);
+    if (r.status !== 'started') continue;
+    assert.deepEqual(r.jobs.map(j => [j.engine, j.deviceId]), [['ios-explore', SIM]]);
+    assert.equal(created.length, 1);
+    assert.equal(created[0].engine, 'ios-explore');
+    assert.equal(created[0].environment, 'staging-live');
+    assert.equal(created[0].packageName, D28);
+    assert.equal(created[0].deviceId, SIM);
+    assert.equal(created[0].input.clearState, false);
+    assert.equal(created[0].input.strategy, 'rule');
+    assert.deepEqual(created[0].input.goals, [text]);
+  }
+});
+
+test('startPromptRun iOS: refused with the fix only when no granted, connected ta-* simulator is there', async () => {
+  let calls = 0;
+  const createJob = (async () => { calls++; return {job: {id: 'x'}}; }) as any;
+  for (const rows of [[], [sim({grants: []})], [sim({info: {status: 'disconnected', name: 'ta-iphone'}})], [sim({info: {status: 'connected'}})], [sim({last_seen: new Date(NOW - 10 * 60_000).toISOString()})]]) {
+    const r = await startPromptRun(fakeDb(rows, []), project, {text: 'Test reels on iOS'}, 'admin', {now: () => NOW, createJob});
+    assert.equal(r.status, 'refused');
+    assert.ok(r.status === 'refused' && /ta-iphone/.test(r.fix) && /No connected ta-\* iOS simulator/.test(r.reason));
+  }
+  assert.equal(calls, 0);
+  // A coordinator denial (e.g. the grant moved) is returned with its fix, not thrown.
+  const deny = (async () => ({denied: {error: 'Device has no grant', code: 'device-grant-missing'}})) as any;
+  const denied = await startPromptRun(fakeDb([sim()], []), project, {text: 'Test reels on iOS'}, 'admin', {now: () => NOW, createJob: deny});
+  assert.ok(denied.status === 'refused' && /Allow TestingAgent on ios:simulator:/.test(denied.fix));
+});

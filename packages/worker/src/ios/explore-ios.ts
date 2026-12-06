@@ -37,6 +37,10 @@ export type IosExploreOptions = {
   denyActionPattern: string; lane: 'staging-live' | 'qa-clone' | 'local';
   outDir: string; learnFile: string; screenshotScale?: number; seed?: number;
   sampleInputs?: string[];
+  /** D-42 (job runs): stops the loop and the app session when the job is cancelled or its lease is lost. */
+  signal?: AbortSignal;
+  /** D-42: minimum time per step (staging pacing, `iosStepFloorMs`); 0/absent = the behaviour optimizer's timing only. */
+  minStepMs?: number;
 };
 
 type StepRecord = {
@@ -81,7 +85,7 @@ export async function exploreIos(opts: IosExploreOptions) {
   /** Set by `act` when its last guard skipped the step: nothing was touched, so no transition is recorded for it. */
   let actSkipped = false;
 
-  const session = new IosAppSession(opts.udid, opts.bundleId, opts.kind);
+  const session = new IosAppSession(opts.udid, opts.bundleId, opts.kind, opts.signal);
   /** (Re)launch and wait until the router reports a route (splash finished) or 12 s pass. */
   const launch = async () => {
     const b = await session.start();
@@ -210,7 +214,9 @@ export async function exploreIos(opts: IosExploreOptions) {
 
   const deadline = started + opts.maxMinutes * 60_000;
   let step = 0;
-  for (; step < opts.maxSteps && Date.now() < deadline; step++) {
+  try {
+  for (; step < opts.maxSteps && Date.now() < deadline && !opts.signal?.aborted; step++) {
+    const stepStarted = Date.now();
     const params = behaviour.choose();
     // Candidates: every untried non-denied control on this screen, plus the rule policy's own suggestion.
     const node = graph.states.get(cur.stateId);
@@ -285,6 +291,14 @@ export async function exploreIos(opts: IosExploreOptions) {
     const record: StepRecord = {step: step + 1, atMs: Date.now() - started, route: normalizeRoute(prev.route), stateId: prev.stateId, action: redactStep(chosen.step), reason: chosen.reason,
       learnedKey: key, learnedScore: ranked.scores.find(s => s.key === key)?.score, behaviour: params, outcome, reward, rpc: cur.rpc, observeMs: cur.observeMs, actMs};
     stepsFile.write(JSON.stringify(record) + '\n');
+    const floor = (opts.minStepMs ?? 0) - (Date.now() - stepStarted);
+    if (floor > 0) await sleep(floor);
+  }
+  } catch (e) {
+    // A failed run still closes the app session and the trace (the job reports the error).
+    stepsFile.end();
+    await session.stop().catch(() => undefined);
+    throw e;
   }
   stepsFile.end();
   store.save();
