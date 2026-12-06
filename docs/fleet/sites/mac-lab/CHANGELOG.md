@@ -141,3 +141,45 @@ Append-only. One entry per change to this machine (PROTOCOL.md §3). Times are U
   - Free disk on the internal SSD fell from about 12 GiB to 9.45 GiB during the night. The image of emulator-5556 grew from 3.72 to 5.50 GiB (the app's video cache); both images are now near the size of their data partition.
   - With the 10 GiB default the worker refused device jobs from 23:12 (`host-disk-low`, nothing deleted); the night script waited the slot. **The owner needs to free disk on this Mac before the next campaign.**
   - Keep-alive and the night script's device wait worked on the 23:14 restart (emulator back after about 70 s, script waited 90 s).
+
+## 2026-12-06T08:32Z · D40 · Remove the superseded Mac staging APK copy
+
+- **What:** Remove the unbridged `nepolive-prod_phase1-dev-0e10bf05.apk` from the TestingAgent W11 build cache.
+- **Why:** The newer bridged APK superseded it. The Contabo changelog records both imports and retains the first build in the coordinator store (import `83efcbd8…`).
+- **Blast radius:** One inactive local APK copy, 623,492 KiB allocated. The bridged APK and worker spool are retained.
+- **Rollback:** Download the original APK from the coordinator artifact store for import `83efcbd8…` to the original cache path if the earlier build is needed again.
+- **Disk baseline:** `df -k /` initially reported 10,918,792 KiB available (11.18 GB decimal). The concurrent Xcode build in the owner's checkout consumed headroom before cleanup. Immediately before this step, free space was 9444528 KiB.
+- **Result:** Removed the superseded APK. Free space immediately after removal was 9687740 KiB.
+
+## 2026-12-06T08:33Z · D40 · Reclaim two inactive W10 fixture build caches
+
+- **What:** Remove generated `build/`, `.dart_tool/` and `android/.gradle/` under `fixtures/ta-bench-mobile` in `.state/x10/work/d29d93232eef/` and `.state/x10/work/f64c36c5c1a8/`.
+- **Why:** These generated caches are rebuildable. The older manifests reference the APK copies outside the cache directories and neither references an iOS app.
+- **Blast radius:** Six cache directories, 2,087,644 KiB allocated. Retain the manifest APKs, current `2d4161a831f0` build, devices, shared caches and finished run bundles.
+- **Rollback:** Rerun the W10 fixture build with `--rebuild` at the corresponding recorded revision. The fixture staging step regenerates the removed files.
+- **Result:** All six generated cache directories removed. Free space immediately after removal was 11,578,012 KiB (11.86 GB decimal).
+
+## 2026-12-06T08:35Z · D41 · Configure the Mac worker to invoke native Codex
+
+- **What:** Persist `TESTINGAGENT_CODEX_BIN` in `.state/fleet/w11/worker-env.sh` with the settings previously supplied inline to the manual W11 worker. Select the arm64 Mach-O executable from `@openai/codex-darwin-arm64` within the Homebrew npm tree. Restart the paired CLI worker with that file sourced, then run the `codex:gpt-6-luna` subscription probe from the runtime checkout.
+- **Why:** The npm `codex` launcher is a JavaScript shim. The sandbox needs the native executable. Contabo supplies the two Codex model roles and the D-41 exact-ID Class 1 approval through the existing lease settings.
+- **Blast radius:** One paired Mac worker and its synthetic Codex admission evidence, using the existing PR #131 Seatbelt fix in the runtime checkout. The worker's W11 emulator and disk guard settings carry over.
+- **Rollback:** From the runtime checkout run `source .state/fleet/w11/worker-env.sh && unset TESTINGAGENT_CODEX_BIN && bin/testingagent worker restart`. This restores the previous launcher resolution. The local worker environment file can then be removed.
+- **Result:** The replacement worker is paired and running. The two existing emulator processes kept their PIDs. The live probe passed at 08:35:57Z with ChatGPT subscription auth, structured JSON, correct nonce, correct arithmetic and the injected instruction ignored. Staging and QA-clone health both returned HTTP 200, and the QA-clone certificate matched the recorded pin prefix. Probe evidence and the previous probe records are under `.state/reports/fleet/W11/D40-disk-codex/`.
+
+### D40 storage inventory and totals
+
+Allocated sizes are from `du -sk`. Free space is available capacity from `df -k /`.
+
+| Item | KiB | Disposition |
+|---|---:|---|
+| Running `ta-large-phone` and `ta-small-phone` images | 5,805,620 and 5,711,032 | Kept both |
+| W10 fixture build tree before cleanup | 3,457,140 | Reclaimed 2,087,644 KiB of older build intermediates and per-fixture Flutter and Gradle caches |
+| TestingAgent Flutter SDK | 2,014,456 | Kept the installed SDK |
+| TestingAgent worktrees | 1,575,992 | Kept worktrees and current inputs |
+| W11 local APK copies before cleanup | 623,620 and 623,492 | Kept the bridged APK and removed the superseded copy |
+| Worker spool | 1,056,596 | Kept current worker state and spool |
+| W10 report tree, including run bundles | 318,632 | Kept as run evidence |
+| User-level Flutter package cache and Gradle wrapper | 2,852,092 and 1,505,844 | Kept shared caches with mixed or unverified ownership |
+
+No IPA was found in the TestingAgent iOS-build store. The external NTFS HDD was mounted read-only. Cleanup stayed on the SSD. The removed paths totaled 2,711,136 KiB (2.78 GB allocated). Root free space started at 10,918,792 KiB (11.18 GB). A concurrent Xcode build outside the TestingAgent checkout drove observed free space below the 10 GB floor before cleanup restored headroom. The lowest sampled value was 9,213,692 KiB (9.43 GB). After cleanup and worker verification, free space was 11,673,592 KiB (11.95 GB).
