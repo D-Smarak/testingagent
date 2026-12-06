@@ -338,3 +338,12 @@ Under D-36, D-38 and D-39. No change to staging, `qa-clone` or any container; th
   - PR #106 merged (`f469682`) after a test merge onto master: its tests and the W11 tests 143/143, typecheck 0; the staging deny pattern of #118 is kept (919 characters).
   - 07:30:31Z runtime checkout `cdffbd9` → `f469682` (fast-forward, two local edits kept). 07:30:38Z `scripts/linux-service.sh restart` as `ta-svc`: the image was rebuilt at about 07:32:00Z and the coordinator recreated on it; `/health` 200 at 07:32:16Z. 07:32:50Z `project add` and worker unit restart; both units active. No job was open (checked 07:30:31Z).
   - 07:33Z staging check (`staging-baseline.sh 1 5`): six URLs, 0 failed, medians 37–56 ms.
+
+## 2026-12-06 — D-41 — Codex as the run model on Contabo
+
+- **What:** Codex CLI 0.174.0 installed for `ta-svc` (npm, in its home: `~/bin/codex`, `~/lib/node_modules/@openai/codex`; `~/.local/bin` is root-owned, so not there); the owner signed it in (device code). PR #129 (Class 1 gate admits `codex` under exact-id approval) merged; runtime checkout `75e714f`; coordinator image rebuilt by `python3 scripts/infra.py app` at 08:05Z (the stack restart alone did not rebuild it). `.state/linux-service.env` (backup `.bak-<UTC>` beside it) gains `TESTINGAGENT_CODEX_BIN` = the package's native musl binary: the `~/bin/codex` wrapper is a Node script and does not run inside the bubblewrap sandbox. Settings: roles `explorer` and `verification` = `codex:gpt-6-luna` (were `claude:claude-haiku-5-5`); `models.class1Subscription` = `codex:gpt-6-luna`, `claude:claude-haiku-5-5`. Worker unit restarted.
+- **Why:** owner, D-40 and D-41 (save Claude tokens; Codex for all runs, staging included).
+- **Blast radius:** TestingAgent only; coordinator away for under a minute at 08:05Z; no job was open.
+- **Rollback:** `bin/testingagent models set explorer claude:claude-haiku-5-5` and the same for `verification` (as `ta-svc`); remove the env line and restart the worker.
+- **Result:** live probe `codex:gpt-6-luna` in the sandbox at 08:06:04Z: subscription sign-in, structured answer, nonce, arithmetic and injection checks all pass. `/health` 200. Not yet exercised by a real job. No automatic fall-back to Haiku: if Codex fails, the rollback command switches back.
+
