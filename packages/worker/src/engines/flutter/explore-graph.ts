@@ -227,6 +227,8 @@ export function isDynamicContentLabel(raw: string): boolean {
   if (/^[\d\s.,:%+#-]+$/.test(s)) return true;
   if (/(?:\b(?:rs\.?|npr|inr|usd|eur)\s*|\$|€|£)\s*\d[\d,]*(?:\.\d+)?/i.test(s)) return true;
   if (/@[a-z0-9_.-]{2,}/i.test(s)) return true;
+  // D-42: hashtags are user content.
+  if (/(?:^|[^\w&])#[\p{L}\p{N}_]{2,}/u.test(s)) return true;
   if (/\bopen sound\s*:/i.test(s)) return true;
   if (/\b(?:sound|track|audio|video|post|reel)\b.*\bby\s+\S+/i.test(s)) return true;
   if (/\b\d{3,}\b/.test(s)) return true;
@@ -388,7 +390,8 @@ export function extractBridgeActions(snapshot: BridgeSnapshot, screen: ScreenSiz
 
     const widthDp = Number(((right - left) / dpr).toFixed(1));
     const heightDp = Number(((bottom - top) / dpr).toFixed(1));
-    if (widthDp < 48 || heightDp < 48) {
+    // D-42: within 2 dp of 48 dp is measurement noise, not a small target.
+    if (widthDp < 46 || heightDp < 46) {
       if (display) smallTouchTargets.push({label: display.slice(0, 60), widthDp, heightDp, center: [cx, cy]});
     }
     if (!display) {

@@ -22,6 +22,7 @@ import {bounds, keyboardState, type Bounds} from '../../android/diagnostics.ts';
 import type {DriverActContext, DriverActResult, DriverDefect, DriverObservation, DriverScreenshot, EvidenceShooter, ExploreDriver, HumanModel} from './explore-driver.ts';
 import {readDisplaySize} from './explore-driver-android.ts';
 import {abstractStateHash, extractPlatformActions, type ExploreAction, type ExploreStepAction, type PlatformNode, type ScreenSize} from './explore-graph.ts';
+import {controlShort, safeLabel} from './finding-text.ts';
 
 /** The route the black box hashes states under (it cannot see the app's router). */
 export const BLACK_BOX_ROUTE = '/black-box';
@@ -171,8 +172,10 @@ export class BlackBoxExploreDriver implements ExploreDriver {
         if (pidBefore && pidAfter !== pidBefore) {
           this.stats.appExits++;
           // No log ring in a black box: the process ended, its cause is unknown (crash vs. exit is not claimed).
-          defects.push({defectClass: 'app-process-death', severity: 'P2', route, signature: `process-death-after-${step.kind}-${label}`.slice(0, 160),
-            title: `The app process ended after ${step.kind} "${String(label).slice(0, 60)}" (black box: cause unknown)`});
+          // D-42: a control is named by role unless its label is plain app chrome.
+          const what = 'label' in step ? `${step.kind} on ${controlShort(step.label)}` : step.kind;
+          defects.push({defectClass: 'app-process-death', severity: 'P2', route, signature: `process-death-after-${step.kind}-${'label' in step ? safeLabel(step.label) ?? 'control' : label}`.slice(0, 160),
+            title: `The app process ended after ${what} (black box: cause unknown)`});
         }
         try { await this.relaunch(); } catch {
           return {performed, inputVia: 'os', leftApp: true, foregroundLost: true, stop: true, defects, elapsedMs: this.now() - started};

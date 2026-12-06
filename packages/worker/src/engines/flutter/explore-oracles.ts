@@ -13,6 +13,7 @@ import {logReadStatus, readContainerLogs, type LogReadFailure, type LogReadStatu
 import {signIn} from '../api/auth.ts';
 import {liveOperations} from '../api/common.ts';
 import {normalizeRoute, routePatternMatches, type ExploreStepRecord} from './explore-graph.ts';
+import {endpointShape} from './finding-text.ts';
 import type {BridgeUiHealth} from '../../android/flutter-bridge.ts';
 
 export type CorrelatedRequest = {
@@ -149,7 +150,8 @@ export function fallbackOpKey(method: string, concretePath: string): string {
     .split('?', 1)[0]
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '{uuid}')
     .replace(/\/\d+(?=\/|$)/g, '/{id}');
-  return `${method.toUpperCase()} ${normalized}`;
+  // D-42: handles, tokens and user-named segments are masked too (`/users/ram_99/` → `/users/{param}/`).
+  return `${method.toUpperCase()} ${endpointShape(normalized).replace(/\/:(id|param|token)(?=\/|$)/g, '/{$1}')}`;
 }
 
 /** Fetch live OpenAPI operation templates (primary + serviceSchemas) read-only for API coverage matching. */

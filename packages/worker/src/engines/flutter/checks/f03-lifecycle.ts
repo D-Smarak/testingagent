@@ -7,7 +7,14 @@
  */
 import {routeShape} from '../../../../../contracts/src/finding-rank.ts';
 import type {CheckFinding, DriverObservation} from '../explore-driver.ts';
+import {safeLabel} from '../finding-text.ts';
 import {dedupe, finding, type CheckFamily} from './common.ts';
+
+/** D-42: a field named by its label only when that is plain app chrome. */
+const fieldName = (key: string) => {
+  const safe = safeLabel(key.replace(/^textField:/, '').replace(/_/g, ' '));
+  return safe ? `The "${safe}" field` : 'A text field';
+};
 
 export const LIFECYCLE = 'lifecycle';
 
@@ -60,7 +67,7 @@ export function detectLifecycle(input: LifecycleInput): CheckFinding[] {
           for (const [k] of was) {
             const after = now.get(k);
             if (after && !(after.value ?? '').trim()) {
-              out.push(finding(LIFECYCLE, 'form-cleared-on-resume', 'high', `Field "${k.slice(0, 40)}" was filled before pause and is empty after resume`, e.obs.route, step, k));
+              out.push(finding(LIFECYCLE, 'form-cleared-on-resume', 'high', `${fieldName(k)} on ${routeShape(e.obs.route)} was filled before pause and was empty after resume`, e.obs.route, step, safeLabel(k.replace(/^textField:/, '').replace(/_/g, ' ')) ? k : 'textField:user-content'));
             }
           }
         }

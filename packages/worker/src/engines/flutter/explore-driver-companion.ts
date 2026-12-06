@@ -18,6 +18,7 @@ import {imeFromSnapshot, summarizeUiHealth} from '../../android/flutter-bridge.t
 import {safeText} from '../../runtime.ts';
 import type {DriverActContext, DriverActResult, DriverDefect, DriverObservation, DriverScreenshot, EvidenceShooter, ExploreDriver, HumanModel} from './explore-driver.ts';
 import {abstractStateHash, extractBridgeActions, normalizeRoute, type ExploreAction, type ExploreStepAction, type ScreenSize} from './explore-graph.ts';
+import {controlShort, maskUserText, safeLabel} from './finding-text.ts';
 
 /** The companion calls this driver uses (structurally a subset of `FlutterBridge`). */
 export type CompanionBridgeLike = {
@@ -240,8 +241,10 @@ export class CompanionExploreDriver implements ExploreDriver {
     if (!this.transport.alive && step.kind !== 'relaunch') {
       leftApp = true;
       this.stats.appExits++;
-      defects.push({defectClass: 'app-exit', severity: 'P1', route, signature: `exit-after-${step.kind}-${label}`.slice(0, 160),
-        title: `The app process ended after ${step.kind} "${String(label).slice(0, 60)}" on ${route}`});
+      // D-42: a control is named by role unless its label is plain app chrome.
+      const what = 'label' in step ? `${step.kind} on ${controlShort(step.label)}` : step.kind;
+      defects.push({defectClass: 'app-exit', severity: 'P1', route, signature: `exit-after-${step.kind}-${'label' in step ? safeLabel(step.label) ?? 'control' : label}`.slice(0, 160),
+        title: `The app process ended after ${what} on ${route}`});
       let recovered = false;
       for (let attempt = 0; attempt < 2 && !recovered; attempt++) {
         try { await this.relaunch(); recovered = true; } catch { await this.sleep(1500); }
@@ -275,7 +278,7 @@ export class CompanionExploreDriver implements ExploreDriver {
         if (line.text.startsWith('TA_FLUTTER_ERROR')) {
           const text = safeText(line.text.slice(17)).slice(0, 200);
           this.stats.flutterErrors++;
-          defects.push({defectClass: 'flutter-error', severity: 'P2', route, signature: `flutter-error:${normalizeRoute(route)}:${sig(text.slice(0, 80))}`, title: `Flutter error on ${route}: ${text}`});
+          defects.push({defectClass: 'flutter-error', severity: 'P2', route, signature: `flutter-error:${normalizeRoute(route)}:${sig(text.slice(0, 80))}`, title: `Flutter error on ${route}: ${maskUserText(text)}`});
           continue;
         }
         const op = API_OP.exec(line.text);
