@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {planScenarioJob, scenarioLaneDecision, testAccountsOnly, type EngineResult, type ScenarioRole, type SessionCommand} from '../../../../contracts/src/index.ts';
+import {planScenarioJob, scenarioLaneDecision, TEST_ACCOUNT_USERNAME, testAccountUsername, testAccountsOnly, type EngineResult, type ScenarioRole, type SessionCommand} from '../../../../contracts/src/index.ts';
 import type {LeaseGuard} from '../../lease.ts';
 import {api, evidence, evidenceDir} from '../../runtime.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
@@ -61,9 +61,17 @@ export type ScenarioJobDeps = {
 };
 
 /** `{{secret:<account>.<field>}}` resolution limited to the accounts the scenario's own roles sign in. */
-export function scenarioSecrets(roles: readonly ScenarioRole[], accounts: Record<string, Record<string, string>>): ScenarioSecrets {
+export function scenarioSecrets(roles: readonly ScenarioRole[], accounts: Record<string, Record<string, string>>, usernames: Record<string, string> = {}): ScenarioSecrets {
   const allowed = new Set(roles.map(r => r.account));
-  return (account, field) => (allowed.has(account) && typeof accounts[account]?.[field] === 'string' && accounts[account][field] ? accounts[account][field] : undefined);
+  return (account, field) => {
+    if (!allowed.has(account)) return undefined;
+    // D-42: a username from the job input (a prompt run's validated test-account names) comes before the local config.
+    if (field === 'username') {
+      const fromInput = usernames[account];
+      if (fromInput && TEST_ACCOUNT_USERNAME.test(fromInput) && testAccountUsername(account) === fromInput) return fromInput;
+    }
+    return typeof accounts[account]?.[field] === 'string' && accounts[account][field] ? accounts[account][field] : undefined;
+  };
 }
 
 /** Plan, admit, prepare every role and run the scenario; `blocked` when it cannot run here (named reason). */
@@ -91,7 +99,7 @@ export async function runScenarioJob(job: any, signal?: AbortSignal, ctx?: Engin
   const relay = plan.input.mode === 'cross-worker' ? deps.relay ?? new HttpScenarioRelay(job) : undefined;
   const localAccounts = [...new Set(plan.input.devices.map(d => roleOf.get(d.role)!.account))].sort();
   const accounts = deps.accounts ?? (localAccounts.length ? (await resolveAccounts(job, localAccounts)).found : {});
-  const secrets = scenarioSecrets(plan.scenario.roles, accounts);
+  const secrets = scenarioSecrets(plan.scenario.roles, accounts, plan.input.usernames);
   try {
     for (const d of plan.input.devices) {
       const role = roleOf.get(d.role)!;

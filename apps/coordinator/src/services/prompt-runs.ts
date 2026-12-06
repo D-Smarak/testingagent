@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type pg from 'pg';
-import {chooseDevices, DEFAULT_IOS_SIMULATOR, planIosExplore, planPrompt, promptRunConcurrent, validateScenario, type ChosenDevice, type PromptDeviceRow, type PromptEffort, type PromptPlan, type PromptPlatform, type Scenario} from '../../../../packages/contracts/src/index.ts';
+import {chooseDevices, DEFAULT_IOS_SIMULATOR, planIosExplore, planPrompt, promptRunConcurrent, testAccountUsername, validateScenario, type ChosenDevice, type PromptDeviceRow, type PromptEffort, type PromptPlan, type PromptPlatform, type Scenario} from '../../../../packages/contracts/src/index.ts';
 import {root} from '../config.ts';
 import {audit} from './audit.ts';
 import {createJob} from './job-create.ts';
@@ -78,6 +78,16 @@ export function promptRunJobBodies(plan: PromptPlan, ctx: {projectId: string; ru
     return [plan.text, ...peerGoal, ...plan.areas.map(a => a.goal)].map(g => g.slice(0, 240)).filter(g => g.length >= 4).slice(0, 12);
   };
   const staging = plan.environmentKind === 'staging';
+  // D-42: the scenario's accounts' test usernames (the worker types them for `{{secret:<account>.username}}`), only the
+  // staging test-account names the peer gate accepts.
+  const scenarioUsernames = (s: Scenario) => {
+    const out: Record<string, string> = {};
+    for (const account of new Set(s.roles.map(r => r.account))) {
+      const name = plan.usernames[account];
+      if (name && testAccountUsername(account) === name) out[account] = name;
+    }
+    return Object.keys(out).length ? {usernames: out} : {};
+  };
   const bodies: {body: Record<string, any>; role: string | null; peer: string | null; scenarioId?: string}[] = [];
   plan.roles.forEach((role, i) => {
     const device = ctx.devices[i]!;
@@ -99,7 +109,7 @@ export function promptRunJobBodies(plan: PromptPlan, ctx: {projectId: string; ru
     bodies.push({role: null, peer: null, scenarioId: s.id, body: {
       projectId: ctx.projectId, engine: 'mobile-scenario', environment: plan.environment, deviceId: devices[0]!.deviceId, packageName: ctx.build.packageName ?? plan.packageName,
       maxAttempts: 1, idempotencyKey: `prompt-run:${ctx.runId}:s${k}`,
-      input: {scenario: s, mode: 'same-worker', devices, seed: ctx.seed, ...(staging ? {clearState: false} : {})},
+      input: {scenario: s, mode: 'same-worker', devices, seed: ctx.seed, ...(staging ? {clearState: false} : {}), ...scenarioUsernames(s)},
     }});
   });
   return bodies;
