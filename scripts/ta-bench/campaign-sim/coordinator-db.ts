@@ -16,6 +16,7 @@
  */
 import crypto from 'node:crypto';
 import {ANDROID_PACKAGE_ALLOWLIST} from '../../../packages/contracts/src/android.ts';
+import {D28_IOS_BUNDLE_ID} from '../../../packages/contracts/src/android.ts';
 
 type Row = Record<string, any>;
 type Result = {rows: Row[]; rowCount: number};
@@ -27,7 +28,7 @@ const now = () => new Date();
 const ok = (rows: Row[] = [], rowCount = rows.length): Result => ({rows, rowCount});
 
 export type SimTables = {
-  projects: Row[]; environments: Row[]; settings: Row[]; devices: Row[]; device_package_grants: Row[]; knowledge_items: Row[];
+  projects: Row[]; environments: Row[]; settings: Row[]; devices: Row[]; device_package_grants: Row[]; knowledge_items: Row[]; workers: Row[];
   jobs: Row[]; job_events: Row[]; audit_events: Row[]; incidents: Row[]; session_commands: Row[];
   campaign_policies: Row[]; campaigns: Row[]; campaign_slots: Row[]; campaign_stages: Row[];
   world_builds: Row[]; world_cells: Row[]; world_recipes: Row[];
@@ -35,7 +36,7 @@ export type SimTables = {
 
 export class SimCoordinatorDb {
   readonly t: SimTables = {
-    projects: [], environments: [], settings: [], devices: [], device_package_grants: [], knowledge_items: [],
+    projects: [], environments: [], settings: [], devices: [], device_package_grants: [], knowledge_items: [], workers: [],
     jobs: [], job_events: [], audit_events: [], incidents: [], session_commands: [],
     campaign_policies: [], campaigns: [], campaign_slots: [], campaign_stages: [],
     world_builds: [], world_cells: [], world_recipes: [],
@@ -78,14 +79,18 @@ export class SimCoordinatorDb {
     }
     return {projectId, environmentIds};
   }
-  addDevice(d: {id: string; workerId: string; platform?: 'android' | 'ios'; kind?: 'physical' | 'emulator' | 'simulator'; avdName?: string | null; grants?: string[]}) {
+  addDevice(d: {id: string; workerId: string; platform?: 'android' | 'ios'; kind?: 'physical' | 'emulator' | 'simulator'; avdName?: string | null; grants?: string[]; name?: string}) {
     this.t.devices.push({id: d.id, worker_id: d.workerId, platform: d.platform ?? 'android', kind: d.kind ?? 'physical', avd_name: d.avdName ?? null,
-      info: {status: 'connected'}, last_seen: now()});
+      info: {status: 'connected', ...(d.name ? {name: d.name} : {})}, last_seen: now()});
     for (const p of d.grants ?? []) this.insertGrant(d.id, p);
   }
-  /** `device_package_grants` with the 0002 CHECK (the Android package allowlist) and its primary key. */
+  /** A `workers` row: id and the capabilities it last reported (only `site` matters to the grant checks). */
+  addWorker(id: string, capabilities: Record<string, unknown>) {
+    this.t.workers = this.t.workers.filter(w => w.id !== id).concat([{id, capabilities: clone(capabilities)}]);
+  }
+  /** `device_package_grants` with the 0019 CHECK (the Android package allowlist plus the D-28 iOS bundle) and its primary key. */
   private insertGrant(deviceId: string, pkg: string) {
-    if (!(ANDROID_PACKAGE_ALLOWLIST as readonly string[]).includes(pkg)) throw Error('SimDb: new row violates check constraint "device_package_grants_package_name_check"');
+    if (!(ANDROID_PACKAGE_ALLOWLIST as readonly string[]).includes(pkg) && pkg !== D28_IOS_BUNDLE_ID) throw Error('SimDb: new row violates check constraint "device_package_grants_package_name_check"');
     if (!this.t.device_package_grants.some(g => g.device_id === deviceId && g.package_name === pkg)) this.t.device_package_grants.push({device_id: deviceId, package_name: pkg});
   }
   setSetting(key: string, value: unknown) { this.t.settings = this.t.settings.filter(s => s.key !== key).concat([{key, value: clone(value)}]); }
@@ -170,6 +175,18 @@ export class SimCoordinatorDb {
       const d = this.t.devices.find(x => x.id === id);
       const hit = d && d.platform === 'ios' && this.t.device_package_grants.some(g => g.device_id === id && g.package_name === pkg);
       return ok(hit ? [{id: d.id, platform: d.platform, kind: d.kind}] : []);
+    }],
+    // D-28 scope (services/devices.ts hasGrant, routes/devices.ts grant route): device name and owning worker's site.
+    [/^SELECT d\.id, d\.platform, d\.kind, d\.info->>'name' AS name, w\.capabilities->>'site' AS site FROM device_package_grants g JOIN devices d ON d\.id=g\.device_id JOIN workers w ON w\.id=d\.worker_id WHERE g\.device_id=\$1 AND g\.package_name=\$2 AND d\.platform='ios'$/, ([id, pkg]) => {
+      const d = this.t.devices.find(x => x.id === id);
+      const w = d && this.t.workers.find(x => x.id === d.worker_id);
+      const hit = d && w && d.platform === 'ios' && this.t.device_package_grants.some(g => g.device_id === id && g.package_name === pkg);
+      return ok(hit ? [{id: d.id, platform: d.platform, kind: d.kind, name: d.info?.name ?? null, site: w.capabilities?.site ?? null}] : []);
+    }],
+    [/^SELECT d\.info->>'name' AS name, w\.capabilities->>'site' AS site FROM devices d JOIN workers w ON w\.id=d\.worker_id WHERE d\.id=\$1$/, ([id]) => {
+      const d = this.t.devices.find(x => x.id === id);
+      const w = d && this.t.workers.find(x => x.id === d.worker_id);
+      return ok(d && w ? [{name: d.info?.name ?? null, site: w.capabilities?.site ?? null}] : []);
     }],
     [/^SELECT id FROM devices WHERE id=\$1 AND kind='emulator' AND COALESCE\(avd_name, ''\) NOT LIKE 'ta-%'$/, ([id]) =>
       ok(this.t.devices.filter(d => d.id === id && d.kind === 'emulator' && !String(d.avd_name ?? '').startsWith('ta-')).map(d => ({id: d.id})))],

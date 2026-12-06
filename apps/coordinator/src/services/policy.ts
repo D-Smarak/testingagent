@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import {dataClassOf, decide, testAccountsOnly, decideObserveOnly, LEGACY_LOCAL_ENVIRONMENT, maxDataClass, safetyPolicySchema, scenarioLaneDecision, validateScenario, type DataClass, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
+import {dataClassOf, decide, iosExploreAuthRole, iosExploreLaneDecision, isIOSDeviceEngine, testAccountsOnly, decideObserveOnly, LEGACY_LOCAL_ENVIRONMENT, maxDataClass, safetyPolicySchema, scenarioLaneDecision, validateScenario, type DataClass, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
 import {executionSettings} from '../db/settings.ts';
 
 type Querier = pg.Pool | pg.PoolClient;
@@ -70,6 +70,13 @@ export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: En
     await executionSettings(q),
   );
   if (!decision.allowed) return decision;
+  // D-42: the iOS explorer's lane (bundle scope incl. D-28, simulator device, staging origin and test account), at
+  // creation and at lease. The bundle and device were written into the input by job creation.
+  if (isIOSDeviceEngine(engine)) {
+    const lane = iosExploreLaneDecision({environmentKind: env.kind, origin: env.config?.origin, accounts: env.config?.accounts,
+      authRole: iosExploreAuthRole(project.config, env.name, input as {authRole?: string}), bundleId: input.bundleId, deviceId: input.deviceId});
+    if (!lane.allowed) return {allowed: false, code: lane.code, reason: lane.reason};
+  }
   // W10 X5: multi-device scenarios (accounts messaging each other) run on synthetic lanes only, at creation and lease.
   if (engine === 'mobile-scenario') {
     const v = validateScenario((input as any)?.scenario);

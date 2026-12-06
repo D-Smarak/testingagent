@@ -91,7 +91,9 @@ test('C3 matrix refused cells, qa source: repair and command are refused even wi
 });
 
 const STAGING_MUTATING: Engine[] = ['api-authz', 'api-coverage', 'api-oracles', 'ws-scenario', 'session-web', 'repro-gate'];
-const STAGING_DEVICE: Engine[] = ['mobile-explore', 'mobile-flow', 'mobile-scenario', 'session-mobile', 'repro-gate-mobile', 'install'];
+// D-42: `ios-explore` (D-28 build on staging-live) joins the staging device engines; its own lane rules (bundle scope,
+// simulator, test account) are tested in tests/unit/d42-ios-explore-job.test.ts.
+const STAGING_DEVICE: Engine[] = ['mobile-explore', 'mobile-flow', 'mobile-scenario', 'session-mobile', 'repro-gate-mobile', 'install', 'ios-explore'];
 const tester = {testAccountsOnly: true, clearState: false};
 
 // D-36 (W11 amendment, CONTRACTS.md §4): this replaces the earlier "every mutating engine is refused on staging" assertion.
@@ -116,7 +118,7 @@ test('D-36 staging destructive: never, even with every flag on and test accounts
   }
 });
 
-test('D-36 staging device: the six amended engines run with test accounts and kept app state; the rest stay refused', () => {
+test('D-36 staging device: the amended engines (and D-42 ios-explore) run with test accounts and kept app state; the rest stay refused', () => {
   for (const engine of STAGING_DEVICE) {
     assert.equal(decide('staging', permissive, {engine, ...tester}, off).allowed, true, `${engine} with test accounts`);
     assert.equal(code(decide('staging', permissive, {engine, clearState: false}, off)), 'staging-test-accounts-required', `${engine} without`);

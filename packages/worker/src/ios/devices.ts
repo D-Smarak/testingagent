@@ -8,7 +8,7 @@ type IOSDevice = {
   id: string;
   platform: 'ios';
   kind: 'simulator' | 'physical';
-  info: {status: 'connected' | 'disconnected'; model?: string};
+  info: {status: 'connected' | 'disconnected'; model?: string; name?: string};
 };
 const identifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9-]{8,80}$/.test(value);
 
@@ -31,8 +31,11 @@ export function simulatorDevices(report: any): IOSDevice[] {
     if (!/^com\.apple\.CoreSimulator\.SimRuntime\.iOS-/.test(runtime) || !Array.isArray(entries)) continue;
     for (const item of entries) {
       if (!identifier(item?.udid) || item.isAvailable !== true) continue;
+      // D-42: the simulator's name goes to the coordinator only when it is a TestingAgent-owned `ta-*` simulator (the
+      // D-28 grant scope); other simulator names (which may carry a person's name) are not reported.
+      const name = typeof item.name === 'string' && /^ta-[a-z0-9-]{1,40}$/.test(item.name) ? item.name : undefined;
       devices.push({id: 'ios:simulator:' + item.udid, platform: 'ios', kind: 'simulator',
-        info: {status: item.state === 'Booted' ? 'connected' : 'disconnected'}});
+        info: {status: item.state === 'Booted' ? 'connected' : 'disconnected', ...(name ? {name} : {})}});
     }
   }
   return devices;
