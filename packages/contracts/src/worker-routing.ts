@@ -93,7 +93,7 @@ const holdsExclusiveFixture = (input: RoutingJob['input']) =>
  * True when an engine's run sends traffic to the environment, so its correlated container logs mean something.
  * Model engines analyse evidence, and a Flutter build compiles a checkout (the origin is only baked in): neither calls it.
  */
-const NO_ENVIRONMENT_TRAFFIC: readonly string[] = ['flutter-build', 'log-correlate'];
+const NO_ENVIRONMENT_TRAFFIC: readonly string[] = ['flutter-build', 'log-correlate', 'apk-import'];
 export function readsEnvironmentLogs(engine: string): boolean {
   return (ENGINE_POLICY as Record<string, string>)[engine] !== 'model' && !NO_ENVIRONMENT_TRAFFIC.includes(engine);
 }

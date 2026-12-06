@@ -129,7 +129,22 @@
         "allowSelfSigned": false
       },
       "logs": {
-        "kind": "none"
+        "kind": "container",
+        "engine": "docker",
+        "helper": "ta-staging-logs",
+        "containers": [
+          "nepolive_api",
+          "nepolive_nginx",
+          "nepolive_chat",
+          "nepolive_chat_events",
+          "nepolive_messaging",
+          "nepolive_messaging_celery",
+          "nepolive_messaging_event_consumer",
+          "nepolive_messaging_outbox",
+          "nepolive_celery_worker",
+          "nepolive_user_data_consumer"
+        ],
+        "pathMappings": []
       },
       "forbiddenExternalHosts": [],
       "accounts": {
@@ -152,7 +167,8 @@
         ],
         "maxRequestsPerMinute": 60,
         "requireCanaryAccounts": false
-      }
+      },
+      "hostSite": "contabo"
     }
   ],
   "targets": [
@@ -524,7 +540,7 @@
           "TA M1",
           "VAT",
           "Kathmandu",
-          "\u096f\u096e\u096a\u0967"
+          "९८४१"
         ],
         "routeCatalogCount": 213,
         "routeParamSeeds": {
@@ -590,7 +606,7 @@
             "searchQueryParam": "search",
             "addToCartPath": "/api/v1/ecommerce/cart/items/",
             "productName": "TA M1 non-VAT out of stock 250",
-            "brdCitation": "BRD EC-05 \u2014 out-of-stock items must be rejected"
+            "brdCitation": "BRD EC-05 — out-of-stock items must be rejected"
           },
           {
             "kind": "api-state-check",
@@ -602,7 +618,7 @@
               200
             ],
             "severity": "P2",
-            "brdCitation": "BRD UM-09 \u2014 VIP status endpoint for seeded VIP 2 member"
+            "brdCitation": "BRD UM-09 — VIP status endpoint for seeded VIP 2 member"
           },
           {
             "kind": "ui-route-check",
@@ -632,7 +648,7 @@
             "defectClass": "brd-vat-label",
             "severity": "P2",
             "title": "Should checkout display a fixed 'VAT (13%)' label regardless of vendor VAT registration?",
-            "brdCitation": "Nepal VAT Act 2052 Sec. 12(3) \u2014 non-VAT vendors must not display 13% VAT"
+            "brdCitation": "Nepal VAT Act 2052 Sec. 12(3) — non-VAT vendors must not display 13% VAT"
           },
           {
             "kind": "mailpit-check",
@@ -640,7 +656,7 @@
             "routePattern": "/sign-in-otp-verification",
             "role": "userA",
             "expectMinMessages": 1,
-            "brdCitation": "BRD UM-01 \u2014 email OTP & resend delivery"
+            "brdCitation": "BRD UM-01 — email OTP & resend delivery"
           }
         ],
         "missions": [
@@ -671,7 +687,7 @@
                 "tolerance": 1,
                 "severity": "P1",
                 "title": "Displayed cart total must match backend cart summary",
-                "brdCitation": "Nepal VAT Act 2052 s.12(3) \u2014 UI and backend checkout totals must agree"
+                "brdCitation": "Nepal VAT Act 2052 s.12(3) — UI and backend checkout totals must agree"
               }
             ],
             "persistenceCheck": "none",
@@ -714,7 +730,7 @@
             ],
             "reconcileChecks": [],
             "persistenceCheck": "none",
-            "brdCitation": "BRD stock-0 checkout rule \u2014 user must receive clear actionable feedback"
+            "brdCitation": "BRD stock-0 checkout rule — user must receive clear actionable feedback"
           },
           {
             "id": "buyer-orders-and-tracking",
@@ -773,7 +789,7 @@
           {
             "id": "unauth-edge-inputs",
             "name": "Unauth Sign-Up, Nepali Digits & OTP Validation UX",
-            "goal": "Test sign-up / login form inputs with Nepali Devanagari numerals ('\u096f\u096e\u096a\u0967', '\u0968\u096b'), weak passwords, and Resend OTP behavior to catch silent formatter rejections or uncaught errors.",
+            "goal": "Test sign-up / login form inputs with Nepali Devanagari numerals ('९८४१', '२५'), weak passwords, and Resend OTP behavior to catch silent formatter rejections or uncaught errors.",
             "role": "userA",
             "persona": "unicode-a11y",
             "maxSteps": 12,
@@ -800,7 +816,7 @@
             ],
             "severity": "P1",
             "title": "Private message delivery status must never regress backward (sent -> delivered -> read)",
-            "brdCitation": "Owner Decision (PLAN.md \u00a72.6) \u2014 delayed sent echo must never downgrade delivered or clear read"
+            "brdCitation": "Owner Decision (PLAN.md §2.6) — delayed sent echo must never downgrade delivered or clear read"
           }
         ]
       }
@@ -942,7 +958,7 @@
       "missionIds": [
         "unauth-edge-inputs"
       ],
-      "ownerNotes": "Nepali digits (\u0966\u2013\u096f) must work in phone/age/OTP; password requires upper/lower/digit/special; location onboarding must be skippable."
+      "ownerNotes": "Nepali digits (०–९) must work in phone/age/OTP; password requires upper/lower/digit/special; location onboarding must be skippable."
     },
     {
       "id": "ecom-browse-search",
@@ -1652,7 +1668,7 @@
         }
       ],
       "boundaries": [
-        "Capture a seeded playable reel through nginx and MinIO plus an Android profile build\u2019s request-to-first-frame interval with the same run marker. The existing October performance baseline came from a different deployment."
+        "Capture a seeded playable reel through nginx and MinIO plus an Android profile build’s request-to-first-frame interval with the same run marker. The existing October performance baseline came from a different deployment."
       ],
       "references": []
     },
@@ -1703,12 +1719,12 @@
         {
           "label": "Material touch target guidance",
           "url": "https://m3.material.io/foundations/designing/structure",
-          "scope": "Material recommends at least 48 \u00d7 48 dp for most platforms."
+          "scope": "Material recommends at least 48 × 48 dp for most platforms."
         },
         {
           "label": "Apple HIG button guidance",
           "url": "https://developer.apple.com/design/human-interface-guidelines/buttons",
-          "scope": "Apple generally recommends a 44 \u00d7 44 pt hit region."
+          "scope": "Apple generally recommends a 44 × 44 pt hit region."
         }
       ]
     },
@@ -2112,7 +2128,7 @@
     },
     {
       "id": "message-status",
-      "question": "Why does a sent message flip sent \u2192 delivered \u2192 sent?",
+      "question": "Why does a sent message flip sent → delivered → sent?",
       "match": [
         [
           "message",
