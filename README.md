@@ -1,6 +1,8 @@
 # TestingAgent
 
-Internal full-stack QA, autonomous exploration, grounded diagnosis, and verified repair platform. Operates locally on Fedora (rootless Podman + host worker for physical Android devices and local AVDs) with an app-agnostic core and NepoLive as the primary target.
+Internal full-stack QA, autonomous exploration, grounded diagnosis, and verified repair platform. It runs as a coordinator (job queue, policy, dashboard) and outbound workers that drive Android phones, emulators, iOS simulators, browsers and APIs. The core is app-agnostic; NepoLive is the primary target.
+
+**New here, or moving TestingAgent to another workflow? Start with [docs/HANDOVER.md](docs/HANDOVER.md).**
 
 ```sh
 bin/testingagent bootstrap
@@ -12,6 +14,7 @@ Open the dashboard at http://127.0.0.1:18401 (or via Caddy at http://127.0.0.1:1
 
 ## Documentation
 
+- [Handover](docs/HANDOVER.md) — what TestingAgent is, how a run flows end to end, configuration, deployment, extension points, and how to adapt it to another workflow
 - [AGENTS.md](AGENTS.md) — non-negotiable safety boundaries and agent rules
 - [Active Plan & Owner Decisions](docs/PLAN.md) — current roadmap, mobile exploration & dashboard plans, and locked NepoLive business rules
 - [Architecture](docs/ARCHITECTURE.md) — current coordinator, worker, `DeviceBroker`, model gateway, and engine architecture

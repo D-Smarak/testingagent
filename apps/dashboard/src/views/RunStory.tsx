@@ -84,6 +84,14 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
     return () => clearInterval(t);
   }, [active, id]);
   useEffect(() => { setCmpReplay(null); if (cmp) api(`/jobs/${cmp}/replay`).then(setCmpReplay).catch(() => setCmpReplay({})); }, [cmp]);
+  // D-43: the run digest of the prompt run this job belongs to (made a few minutes after every part has finished).
+  const [runDigest, setRunDigest] = useState<any>(null);
+  const [digestOpen, setDigestOpen] = useState(false);
+  const promptId = job ? promptRunIdOf(job) : undefined;
+  useEffect(() => {
+    setRunDigest(null);
+    if (promptId && !active) api(`/digests/run/${promptId}`).then(setRunDigest).catch(() => setRunDigest(null));
+  }, [promptId, active]);
 
   const steps: any[] = replay?.alignedSteps ?? [];
   const map = useMemo(() => buildRunMap(steps), [steps]);
@@ -136,6 +144,20 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
               </li>
             ))}
           </ul>
+        </section>
+      )}
+      {promptId && !active && (
+        <section aria-label="Run digest">
+          <h2 className="fr-h2">Run digest</h2>
+          {runDigest ? (
+            <>
+              <p className="fr-muted">
+                {runDigest.summary?.counts ? `${runDigest.summary.counts.newGroups} new and ${runDigest.summary.counts.repeatGroups} repeat problem group(s) · ${runDigest.summary.counts.selfIssues} TestingAgent issue(s)` : 'Digest ready'} · made {when(runDigest.created_at)}
+              </p>
+              <button type="button" className="fr-btn" aria-expanded={digestOpen} onClick={() => setDigestOpen(o => !o)}>{digestOpen ? 'Hide the digest' : 'Read the digest'}</button>
+              {digestOpen && <pre className="digest-markdown" style={{whiteSpace: 'pre-wrap', maxHeight: 480, overflow: 'auto', padding: '10px 12px'}}>{runDigest.markdown}</pre>}
+            </>
+          ) : <p className="fr-muted">The digest of this run is made a few minutes after every part has finished.</p>}
         </section>
       )}
       <div className="fr-actions">

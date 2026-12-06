@@ -10,7 +10,7 @@ import path from 'node:path';
 import {root} from '../config.ts';
 import {buildDossier, renderDossierHtml, renderSarif} from '../services/dossier.ts';
 import {buildDigest, digestMarkdown} from '../services/digest.ts';
-import {generateNightlyDigest} from '../services/nightly-digest.ts';
+import {digestSettings, generateNightlyDigest, parseDigestSettings, parseSince, validTimeZone} from '../services/nightly-digest.ts';
 import {config} from '../config.ts';
 import {CLASS1_SUBSCRIPTION_SETTING, MODEL_PROVIDERS, MODEL_TIERS, ROLE_TIER, SUBSCRIPTION_ROLES, class1SubscriptionSchema, isSubscriptionModel, modelProvidersSchema, modelTierSchema, modelTiersSchema, providerOf} from '../../../../packages/contracts/src/models.ts';
 import {baoSealed, baoStatus} from '../secrets/bao.ts';
@@ -86,6 +86,23 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/v1/settings/:key', async (req: any) => {
     admin(req);
     return setting(req.params.key, db);
+  });
+
+  /** D-43: digest time. `{time:"10:00", timeZone:"Asia/Kathmandu", enabled, since, runDigests}`; GET shows the effective values. */
+  app.get('/api/v1/settings/digest/effective', async (req: any) => {
+    admin(req);
+    return digestSettings(db);
+  });
+  app.put('/api/v1/settings/digest', async (req: any) => {
+    admin(req);
+    const b = req.body ?? {};
+    if (b.time !== undefined && !(typeof b.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.time))) throw Object.assign(Error('time must be HH:MM (24-hour)'), {statusCode: 400});
+    if (b.timeZone !== undefined && !validTimeZone(b.timeZone)) throw Object.assign(Error('timeZone must be an IANA name such as Asia/Kathmandu'), {statusCode: 400});
+    if (b.since !== undefined) parseSince(String(b.since));
+    const value = parseDigestSettings({...b, time: b.time ?? '10:00', timeZone: b.timeZone ?? 'Asia/Kathmandu'});
+    await db.query("INSERT INTO settings(key,value) VALUES('digest',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [value]);
+    await audit(db, 'admin', 'digest.settings', null, value);
+    return value;
   });
 
   app.put('/api/v1/settings/budget', async (req: any) => {
@@ -296,13 +313,24 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/v1/digests', async (req: any) => {
     admin(req);
     const limit = Math.min(Math.max(1, Number(req.query?.limit ?? 14) || 14), 60);
-    return (await db.query('SELECT id,digest_day,trigger,since_at,until_at,summary,created_at FROM nightly_digests ORDER BY created_at DESC LIMIT $1', [limit])).rows;
+    // D-43: daily and run digests are listed together; `kind=daily` or `kind=run` picks one sort.
+    const kind = req.query?.kind === 'run' ? "WHERE trigger='run'" : req.query?.kind === 'daily' ? "WHERE trigger<>'run'" : '';
+    return (await db.query(`SELECT id,digest_day,trigger,prompt_run_id,since_at,until_at,summary,created_at FROM nightly_digests ${kind} ORDER BY created_at DESC LIMIT $1`, [limit])).rows;
+  });
+  /** D-43: the run digest of one dashboard prompt run (made by the digest timer once every linked job has finished). */
+  app.get('/api/v1/digests/run/:runId', async (req: any, reply) => {
+    admin(req);
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.runId)) throw Object.assign(Error('Unknown prompt run'), {statusCode: 404});
+    const row = (await db.query('SELECT * FROM nightly_digests WHERE prompt_run_id=$1', [req.params.runId])).rows[0];
+    if (!row) throw Object.assign(Error('No digest for this run yet: it is made a few minutes after every part has finished'), {statusCode: 404});
+    return req.query?.format === 'markdown' ? reply.type('text/markdown; charset=utf-8').send(row.markdown) : row;
   });
   app.get('/api/v1/digests/:id', async (req: any, reply) => {
     admin(req);
     const latest = req.params.id === 'latest';
     if (!latest && !/^[0-9a-f-]{36}$/i.test(req.params.id)) throw Object.assign(Error('Unknown digest'), {statusCode: 404});
-    const row = (await db.query(`SELECT * FROM nightly_digests ${latest ? '' : 'WHERE id=$1'} ORDER BY created_at DESC LIMIT 1`, latest ? [] : [req.params.id])).rows[0];
+    // `latest` is the newest daily digest (scheduled or made by hand); run digests are read by id or by run.
+    const row = (await db.query(`SELECT * FROM nightly_digests ${latest ? "WHERE trigger<>'run'" : 'WHERE id=$1'} ORDER BY created_at DESC LIMIT 1`, latest ? [] : [req.params.id])).rows[0];
     if (!row) throw Object.assign(Error('No digest yet'), {statusCode: 404});
     return req.query?.format === 'markdown' ? reply.type('text/markdown; charset=utf-8').send(row.markdown) : row;
   });

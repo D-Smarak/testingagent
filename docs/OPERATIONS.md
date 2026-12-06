@@ -87,7 +87,8 @@ bin/testingagent reproduce <dossier-job-id> --wait
 
 # Bug dossier, digest & retry
 bin/testingagent report dossier --project nepolive --format html,sarif,json --out .state/reports/phase-a/dossier
-bin/testingagent digest --since 24h          # W11 nightly digest of the staging runs (stored; Overview → Nightly Digest)
+bin/testingagent digest --since 24h          # daily digest of the staging runs, made now (stored; Overview → Digest)
+bin/testingagent digest --run <prompt-run-id> # the stored run digest of one dashboard prompt run
 bin/testingagent digest --days 7 --project nepolive   # weekly signal digest
 bin/testingagent retry <job-id> --wait
 ```
@@ -225,3 +226,39 @@ as sha256 only, shown once, never logged (the request log masks `/share/v1/<toke
 it exists (`TA_SHARE_DIR=/srv/testingagent-share`) and always mounts `docs/fleet/handoffs` read-only. Restart
 `t3code.service` at a quiet moment so `nepolive` gets the group. Until then the dashboard shows "not set up" and only
 downloads and share links work.
+
+## 11. D-42 / D-43 prompt runs, digests, own bugs and iOS jobs
+
+**Prompt runs.** The dashboard prompt bar (*New test*) is the normal way to start a run. It calls
+`POST /api/v1/projects/:name/prompt-runs` with `{text, platformHint?, effort?, dryRun?}`. `dryRun: true` shows the plan
+and the chosen devices without creating jobs. A refusal names the reason and the fix (for example: grant the package on
+a device, start a simulator, upload a build). Jobs of one run are linked; the run page lists all parts.
+
+**Digests (D-43).** The coordinator makes the daily digest once a day at 10:00 Asia/Kathmandu (04:15 UTC) by default,
+and a run digest a few minutes after every job of a prompt run has finished. Both appear on *Overview → Digest* (recent
+list) and the run digest also on the run page. Change the time or turn parts off:
+
+```sh
+curl -s -X PUT -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"time":"10:00","timeZone":"Asia/Kathmandu","since":"24h","runDigests":true}' \
+  http://127.0.0.1:18401/api/v1/settings/digest
+curl -s -H "Authorization: Bearer $ADMIN" http://127.0.0.1:18401/api/v1/settings/digest/effective
+```
+
+`enabled: false` stops both. A setting written before D-43 with only `hourUtc` keeps working (read as UTC). The timer
+checks every 5 minutes (`DIGEST_TICK_MS`). A scheduled digest is stored at most once per local day; a run digest at most
+once per run. Migration `0022_run_digests` adds the `run` trigger and `prompt_run_id`.
+
+**Own bugs (D-42).** Jobs that fail because of TestingAgent itself are filed automatically.
+
+```sh
+bin/testingagent own-bugs --open
+bin/testingagent own-bug <id> --state labelled --label <label>
+bin/testingagent own-bug <id> --state fixed --commit <sha>    # fixed needs the commit
+```
+
+The same queue is in the dashboard under *Advanced → TestingAgent's own bugs*.
+
+**iOS jobs (D-42).** An iOS prompt creates one `ios-explore` job on a granted `ta-*` simulator of the Mac worker (the
+D-28 build, staging environment, rule walker). Allow the build on the simulator from the dashboard iOS tab or the
+Devices page. The command-line explorer for manual runs is in `docs/MACOS_OPERATIONS.md`.
