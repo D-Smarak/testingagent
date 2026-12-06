@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {physicalIOSDevices, simulatorDevices} from '../../packages/worker/src/ios/devices.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import {physicalIOSDevices, readSimulatorReport, simulatorDevices} from '../../packages/worker/src/ios/devices.ts';
 import {assertIOSBundleId} from '../../packages/worker/src/ios/policy.ts';
+import {redactText} from '../../packages/worker/src/shared/redact.ts';
 
 test('reports only available iOS simulators and distinguishes booted from stopped', () => {
   const simulator = {isAvailable: true, udid: 'simulator-1', state: 'Booted'};
@@ -13,6 +16,25 @@ test('reports only available iOS simulators and distinguishes booted from stoppe
     ['ios:simulator:simulator-1', 'ios', 'simulator', 'connected'],
     ['ios:simulator:simulator-2', 'ios', 'simulator', 'disconnected'],
   ]);
+});
+
+test('reads the simulator JSON before numeric fields are passed through log redaction', async () => {
+  const report = {devices: {'com.apple.CoreSimulator.SimRuntime.iOS-27-2': [
+    {isAvailable: true, udid: 'simulator-1', state: 'Booted', dataPathSize: 4334567890},
+  ]}};
+  const rawReport = JSON.stringify(report, null, 2);
+  const redactedReport = redactText(rawReport);
+  assert.throws(() => JSON.parse(redactedReport), SyntaxError);
+
+  let reportFile = '';
+  const read = await readSimulatorReport(async (_command, args) => {
+    reportFile = args.at(-1)!;
+    assert.equal(fs.statSync(path.dirname(reportFile)).mode & 0o777, 0o700);
+    fs.writeFileSync(reportFile, rawReport);
+    return {code: 0, stdout: redactedReport, stderr: ''};
+  });
+  assert.equal(simulatorDevices(read)[0]?.info.status, 'connected');
+  assert.equal(fs.existsSync(reportFile), false);
 });
 
 test('reports only paired physical iOS devices and omits personal names', () => {

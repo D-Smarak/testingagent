@@ -1,7 +1,7 @@
 import {goalTargetsSignIn} from '../../../../packages/contracts/src/web-goal.ts';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Bug, FileText, FlaskConical, GitPullRequest, Globe, Rocket, ShieldCheck, Smartphone, Apple, ArrowUp, Hammer, KeyRound, Plug, Upload} from 'lucide-react';
-import {ago, parseDeviceInfo} from '../api.ts';
+import {ago, connectedAndroidDevices, parseDeviceInfo, pickAndroidDevice} from '../api.ts';
 import {UploadBuildModal} from './UploadBuild.tsx';
 import {AttachMenu, SecretChips, SecretModal, type AttachMenuItem, type SecretMeta} from './SessionSecrets.tsx';
 
@@ -66,7 +66,7 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
 
   const openIncidents = useMemo(() => (data.incidents ?? []).filter((i: any) => i.project_id === project?.id && !['resolved', 'dismissed'].includes(i.status)).slice(0, 50), [data.incidents, project?.id]);
   const devices: any[] = data.devices ?? [];
-  const connected = devices.filter(d => parseDeviceInfo(d).connected);
+  const connected = connectedAndroidDevices(devices);
   const granted = connected.filter(d => (d.grants ?? []).includes(pkg));
   // Usable builds: built here (flutter-build) and uploaded (apk-import), newest first, from GET /builds. Re-fetched when
   // a build/import job changes (live job updates keep data.jobs current) or after an upload finishes.
@@ -83,7 +83,7 @@ export function NewSession({data, projectName, api, onStarted}: {data: any; proj
   const buildLabel = (b: any) => `${b.source === 'uploaded' ? 'Uploaded' : 'Built here'} · ${b.source === 'uploaded' ? (b.fileName ?? 'app.apk') : (b.mode ?? 'debug')}${b.versionName ? ' · v' + b.versionName : ''} · ${ago(b.createdAt)}`;
   const buildRunning = (data.jobs ?? []).some((j: any) => j.project_id === project?.id && j.engine === 'flutter-build' && ['queued', 'running'].includes(j.status));
   const [deviceId, setDeviceId] = useState('');
-  const device = granted.find(d => d.id === deviceId) ?? granted[0];
+  const device = pickAndroidDevice(granted, deviceId);
 
   const pick = (t: Template) => {
     setTemplate(t);
