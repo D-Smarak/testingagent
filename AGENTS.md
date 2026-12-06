@@ -18,6 +18,12 @@ Read these first; do not treat older git history as overriding current rules:
 - `docs/NEPOLIVE_CHANGES.md` — approved changes made to NepoLive local branches and leads.
 - `docs/fleet/` — the fleet workflow (Phase B): protocol, contracts, decisions, waves, and per-site agent instructions.
 
+## Standing working rules (owner, D-42; every session, without being asked)
+- **Parallel by default:** split independent work across sessions, subagents and machines; never run work twice.
+- **Continuous improvement:** every run should leave the system better: exploration memory grows per run, and every TestingAgent error is filed as an incident of TestingAgent itself, labelled `testingagent-issue`, and fixed by `contabo` as soon as possible.
+- **Devices:** when no physical device is connected, use the Mac's own Android emulators and iOS simulators; never stop a run for that alone.
+- **Dashboard first:** runs are started, read, exported and shared from the dashboard; T3 Code may read handoffs and shared exports.
+
 ## Safety and integrity rules (non-negotiable)
 - **Scope:** On `fedora-lab`: the isolated local `nepolive-ta` / `nepolive-infra` stack only. On fleet sites: only the lanes, zones and tasks in `docs/fleet/` (`qa-clone` for full Class 0 QA; `staging-live` only as `docs/fleet/CONTRACTS.md` §4 allows; never production). Production environments may be registered for policy tests, but `settings.execution.productionEnabled=false` stays in force. Keep listeners on loopback; the tailnet and public exposure only as `docs/fleet/CONTRACTS.md` §5 lists. No external production deployments.
 - **Git pushes:** Only to this repository's `origin`, only on non-`master` branches (`fleet/<site>/…` on fleet sites), always through a PR. Never push `master` directly and never force-push shared branches. Merging a PR follows `docs/fleet/DECISIONS.md` D-20 (owner, 2026-11-28: site agents may merge). NepoLive repositories are never pushed.
