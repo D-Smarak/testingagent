@@ -333,4 +333,8 @@ Under D-36, D-38 and D-39. No change to staging, `qa-clone` or any container; th
 - **Why:** owner's OK of 2026-12-06 (D-40 item 1). `log-correlate` on `staging-live` reads the named staging containers' logs through this helper only.
 - **Blast radius:** TestingAgent only. Two new root-owned files; no staging container, config or service is touched; no staging downtime. The coordinator restart takes TestingAgent's API down for about a minute.
 - **Rollback:** `sudo rm -f /etc/sudoers.d/ta-svc-staging-logs /usr/local/sbin/ta-staging-logs && sudo visudo -c`; runtime checkout back to `cdffbd9` and rebuild.
-- **Result:** (added after the change)
+- **Result:**
+  - 07:28:34Z helper installed by the reviewed script: both files root-owned (0755, 0440), hashes match the reviewed blobs, `visudo -c` passes. As `ta-svc`: sudo allows only the helper; a container not on the list and a window over two hours exit 65; any other command is refused; a five-minute window reads.
+  - PR #106 merged (`f469682`) after a test merge onto master: its tests and the W11 tests 143/143, typecheck 0; the staging deny pattern of #118 is kept (919 characters).
+  - 07:30:31Z runtime checkout `cdffbd9` → `f469682` (fast-forward, two local edits kept). 07:30:38Z `scripts/linux-service.sh restart` as `ta-svc`: the image was rebuilt at about 07:32:00Z and the coordinator recreated on it; `/health` 200 at 07:32:16Z. 07:32:50Z `project add` and worker unit restart; both units active. No job was open (checked 07:30:31Z).
+  - 07:33Z staging check (`staging-baseline.sh 1 5`): six URLs, 0 failed, medians 37–56 ms.
