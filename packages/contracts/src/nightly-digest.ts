@@ -64,6 +64,9 @@ export type NightlyDigest = {
   selfIssues: DigestGroup[];
   noise: DigestGroup[];
   modelUse: DigestModelUse[];
+  /** D-43: 'daily' (the morning digest or one made by hand) or 'run' (one dashboard prompt run, made when it finishes). */
+  kind?: 'daily' | 'run';
+  promptRun?: {id: string; text: string | null; jobs: number; firstJobId: string | null} | null;
 };
 
 /** Touch-target size, contrast and screen-reader label findings: real, but not what a developer reads first. */
@@ -126,7 +129,7 @@ function groups(incidents: DigestIncident[], sinceMs: number): DigestGroup[] {
 }
 
 export function buildNightlyDigest(input: {generatedAt: string; sinceIso: string; untilIso: string; environments: string[]; runs: DigestRuns;
-  incidents: DigestIncident[]; modelUse?: DigestModelUse[]}): NightlyDigest {
+  incidents: DigestIncident[]; modelUse?: DigestModelUse[]; promptRun?: NightlyDigest['promptRun']}): NightlyDigest {
   const since = Date.parse(input.sinceIso);
   const self = input.incidents.filter(isSelfIssue);
   const noise = input.incidents.filter(i => !isSelfIssue(i) && isNoiseFinding(i));
@@ -140,6 +143,7 @@ export function buildNightlyDigest(input: {generatedAt: string; sinceIso: string
     counts: {groups: all.length, newGroups: newFindings.length, repeatGroups: repeatFindings.length,
       backend: all.filter(g => g.serverSide?.side === 'backend').length, selfIssues: selfIssues.length, noise: noiseGroups.length},
     newFindings, repeatFindings, selfIssues, noise: noiseGroups, modelUse: input.modelUse ?? [],
+    kind: input.promptRun ? 'run' : 'daily', promptRun: input.promptRun ?? null,
   };
 }
 
@@ -151,7 +155,11 @@ export function renderNightlyDigestMarkdown(d: NightlyDigest, link: (kind: 'bug'
   const max = opts.maxPerSection ?? 25, maxNoise = opts.maxNoise ?? 15;
   const out: string[] = [];
   const day = d.untilIso.slice(0, 10);
-  out.push(`# TestingAgent nightly digest — ${day}`, '',
+  const run = d.kind === 'run' && d.promptRun ? d.promptRun : null;
+  const when = run ? 'in this run' : 'last night';
+  out.push(run ? `# TestingAgent run digest — ${day}` : `# TestingAgent nightly digest — ${day}`, '');
+  if (run) out.push(`Prompt run ${run.firstJobId ? `[${run.id.slice(0, 8)}](${link('run', run.firstJobId)})` : run.id.slice(0, 8)} · ${run.jobs} linked job(s)${run.text ? ` · asked: “${md(run.text)}”` : ''}.`);
+  out.push(
     `Window ${d.sinceIso.slice(0, 16).replace('T', ' ')} – ${d.untilIso.slice(0, 16).replace('T', ' ')} UTC · ${d.environments.length ? d.environments.join(', ') : 'all environments'}.`,
     `Runs: ${d.runs.total} (${d.runs.passed} passed, ${d.runs.failed} with findings, ${d.runs.blocked} blocked/interrupted) on ${d.runs.devices} device(s).`,
     `Findings: ${d.counts.newGroups} new and ${d.counts.repeatGroups} repeat group(s); ${d.counts.backend} labelled server-side; ${d.counts.selfIssues} TestingAgent issue(s); ${d.counts.noise} accessibility/touch-target group(s) in the appendix.`, '');
@@ -177,8 +185,8 @@ export function renderNightlyDigestMarkdown(d: NightlyDigest, link: (kind: 'bug'
       out.push('');
     }
   };
-  section('New findings', d.newFindings, 'No new findings last night.');
-  section('Repeat findings', d.repeatFindings, 'No repeat findings last night.');
+  section('New findings', d.newFindings, `No new findings ${when}.`);
+  section('Repeat findings', d.repeatFindings, `No repeat findings ${when}.`);
   section("TestingAgent's own issues", d.selfIssues, 'None: no run failed because of TestingAgent itself.');
   if (d.modelUse.length) {
     out.push('## Model use', '', '| Model | Calls | Input tokens | Output tokens |', '|---|---|---|---|',
