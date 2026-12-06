@@ -45,3 +45,5 @@ export * from './peer-guard.ts';
 export * from './prompt-plan.ts';
 export * from './device-slots.ts';
 export * from './ios-explore.ts';
+export * from './feature-inventory.ts';
+export * from './feature-knowledge.ts';

@@ -79,8 +79,11 @@ export function collectRun(graph: ScreenGraph, trace: readonly ExploreStepRecord
 /** Previous controls remain useful if they lead to a template with unfinished work. */
 export class CarryOver {
   private readonly reachesFrontier = new Set<string>();
+  /** D-43: routes of features an earlier run had in scope but did not exercise (targets even without untried controls). */
+  private readonly featureRoutes = new Set<string>();
 
   constructor(readonly memory: ExploreMemory = emptyMemory()) {
+    for (const id of memory.pendingFeatures ?? []) for (const route of memory.features?.[id]?.routes ?? []) this.featureRoutes.add(route);
     const reverse = new Map<string, Set<string>>();
     for (const [route, saved] of Object.entries(memory.routes)) {
       if (untriedControls(saved).length) this.reachesFrontier.add(route);
@@ -116,7 +119,7 @@ export class CarryOver {
     const route = memoryRoute(rawRoute);
     const byId = new Map(keys.map(key => [controlId(key), key]));
     for (const target of this.memory.targets) {
-      if (reached.has(target.route) || !this.reachesFrontier.has(target.route)) continue;
+      if (reached.has(target.route) || (!this.reachesFrontier.has(target.route) && !this.featureRoutes.has(target.route))) continue;
       const hop = target.path.find(item => item.route === route && byId.has(item.controlKey));
       if (hop) return byId.get(hop.controlKey);
     }

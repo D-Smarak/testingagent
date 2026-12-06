@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {findingFeatureSchema} from './feature-inventory.ts';
 
 export const surfaceSchema = z.enum(['web', 'api', 'websocket', 'flutter', 'android', 'security', 'infra']);
 export const severitySchema = z.enum(['P0', 'P1', 'P2', 'P3']);
@@ -20,6 +21,8 @@ export const assertionSchema = z.object({
   evidenceRefs: z.array(z.string().max(180)).max(50).optional(),
   /** W11 Y4.1: when the run saw the failure (UTC ISO); joins the finding to server log lines by time. */
   observedAt: z.iso.datetime().optional(),
+  /** D-43: the product feature the finding belongs to and its expected behaviour (from the feature catalogue). */
+  feature: findingFeatureSchema.optional(),
 });
 export type Assertion = z.infer<typeof assertionSchema>;
 

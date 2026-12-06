@@ -56,6 +56,19 @@ export function ServerSideFact({inc}: {inc: any}) {
   );
 }
 
+/** D-43: the product feature the finding belongs to and what the product inventory says it should do. */
+export function FeatureFact({inc}: {inc: any}) {
+  const f = inc?.details?.feature;
+  if (!f || typeof f !== 'object' || typeof f.name !== 'string') return null;
+  return (
+    <>
+      <dt>Feature</dt>
+      <dd><b>{f.name}</b>{f.status && f.status !== 'implemented' ? ` · ${String(f.status).replace(/-/g, ' ')}` : ''}</dd>
+      {typeof f.expected === 'string' && f.expected && <><dt>Expected</dt><dd>{f.expected}</dd></>}
+    </>
+  );
+}
+
 function BugCard({inc, tech, featureMap, devices, onZoom}: {inc: any; tech: boolean; featureMap: any[]; devices: any[]; onZoom: (url: string, caption: string) => void}) {
   const [detail, setDetail] = useState<any>(null);
   const [seen, setSeen] = useState(false);
@@ -199,6 +212,7 @@ export function BugDetail({id, data, projectName, onRerun}: {id: string; data: a
             <dt>Device</dt><dd>{deviceName(inc, inc.sourceJob, data.devices)}</dd>
           </dl>
           {card?.summary && <p>{card.summary}</p>}
+          {inc.details?.feature && <dl className="fr-facts"><FeatureFact inc={inc} /></dl>}
           {inc.details?.serverSide && <dl className="fr-facts"><ServerSideFact inc={inc} /></dl>}
           <div className="fr-actions">
             <CopyButton text={text} label="Copy as text" />

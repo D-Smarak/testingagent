@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
-import {buildNightlyDigest, renderNightlyDigestMarkdown, type DigestIncident, type NightlyDigest} from '../../../../packages/contracts/src/index.ts';
+import {buildNightlyDigest, featureCoverageDigest, renderNightlyDigestMarkdown, type DigestFeatureRun, type DigestIncident, type NightlyDigest} from '../../../../packages/contracts/src/index.ts';
 import {config, redact} from '../config.ts';
 import {setting} from '../db/settings.ts';
 
@@ -32,7 +32,11 @@ const scrub = (s: unknown, max = 300) => redact(String(s ?? ''))
 
 export type DigestOptions = {since?: string; environment?: string; project?: string; now?: number;
   /** D-43 run digest: only these jobs and the findings seen in them, from `sinceIso` (the run's start). */
-  jobIds?: string[]; sinceIso?: string; promptRun?: NightlyDigest['promptRun']};
+  jobIds?: string[]; sinceIso?: string; promptRun?: NightlyDigest['promptRun'];
+  /** D-43: in-scope runs without a reach before an implemented feature is listed as a coverage gap (daily digest only). */
+  featureGapRuns?: number};
+
+const FEATURE_LOOKBACK_DAYS = 30;
 
 export async function buildNightlyDigestFor(db: Q, opts: DigestOptions = {}): Promise<NightlyDigest> {
   const now = opts.now ?? Date.now();
@@ -97,8 +101,21 @@ export async function buildNightlyDigestFor(db: Q, opts: DigestOptions = {}): Pr
       lastJobId: jobId, evidenceArtifactIds: jobId ? evidenceByJob.get(jobId) ?? [] : [],
     };
   });
+  // D-43: product feature coverage (runs whose job carried a feature brief); coverage gaps only in the daily digest.
+  const featureRows = (await db.query(
+    `SELECT id, created_at, result->'details'->'featureCoverage' AS fc FROM jobs
+     WHERE environment_id=ANY($1::uuid[]) AND engine='mobile-explore' AND jsonb_typeof(result->'details'->'featureCoverage')='object'
+       AND ($4::uuid[] IS NULL AND created_at > $2::timestamptz - make_interval(days => $5::int) AND created_at <= $3 OR id=ANY($4::uuid[]))
+     ORDER BY created_at LIMIT 2000`, [envIds, sinceIso, untilIso, jobIds, FEATURE_LOOKBACK_DAYS])).rows;
+  const featureRuns: DigestFeatureRun[] = featureRows.filter(r => Array.isArray(r.fc?.features)).map(r => ({jobId: r.id, at: new Date(r.created_at).toISOString(), coverage: {
+    features: r.fc.features.slice(0, 500).map((f: any) => ({id: String(f.id), name: scrub(f.name, 160), area: f.area ?? null, activation: String(f.activation ?? ''),
+      gapEligible: f.gapEligible === true, state: f.state === 'exercised' || f.state === 'reached' ? f.state : 'not-reached'})),
+    inactiveByDesign: Array.isArray(r.fc.inactiveByDesign) ? r.fc.inactiveByDesign : [],
+    expectationChecks: r.fc.expectationChecks ?? {checked: 0, consistent: 0, contradictions: 0}}}));
+  const windowRuns = jobIds ? featureRuns : featureRuns.filter(r => Date.parse(r.at) >= sinceMs);
+  const features = featureCoverageDigest(windowRuns, jobIds ? [] : featureRuns, sinceMs, opts.featureGapRuns ?? 3);
   return buildNightlyDigest({generatedAt: new Date(now).toISOString(), sinceIso, untilIso, environments: envs.map(e => e.name), runs, incidents, modelUse,
-    ...(opts.promptRun ? {promptRun: opts.promptRun} : {})});
+    ...(opts.promptRun ? {promptRun: opts.promptRun} : {}), features});
 }
 
 export function digestLink(base = config.publicUrl) {
@@ -118,6 +135,8 @@ export async function generateNightlyDigest(db: Q, trigger: DigestTrigger, opts:
   const id = crypto.randomUUID();
   const run = trigger === 'run' ? digest.promptRun ?? null : null;
   const summary = {counts: digest.counts, runs: digest.runs, environments: digest.environments, kind: run ? 'run' : 'daily',
+    ...(digest.features ? {features: {inScope: digest.features.inScope, reached: digest.features.reached, exercised: digest.features.exercised,
+      notReached: digest.features.notReached.length, gaps: digest.features.gaps.length, inactiveByDesign: digest.features.inactiveByDesign}} : {}),
     ...(run ? {promptRun: run} : {}),
     top: digest.newFindings.concat(digest.repeatFindings).slice(0, 5).map(g => ({title: g.title, severity: g.severity, isNew: g.isNew, serverSide: g.serverSide?.side ?? null, bugId: g.representative.id}))};
   const inserted = await db.query(
@@ -134,7 +153,9 @@ export const DEFAULT_DIGEST_TIME = '10:00';
 export const DEFAULT_DIGEST_TIME_ZONE = 'Asia/Kathmandu';
 
 /** Digest settings. `time` is HH:MM in `timeZone`; `runDigests` (default on) makes a digest when a prompt run ends. */
-export type DigestSettings = {enabled: boolean; time: string; timeZone: string; since: string; runDigests: boolean};
+export type DigestSettings = {enabled: boolean; time: string; timeZone: string; since: string; runDigests: boolean;
+  /** D-43: runs without a reach before an implemented feature is listed once as a coverage gap (absent = 3). */
+  featureGapRuns?: number};
 
 export function validTimeZone(tz: unknown): tz is string {
   if (typeof tz !== 'string' || !tz.trim()) return false;
@@ -156,7 +177,8 @@ export function parseDigestSettings(v: any): DigestSettings {
   const legacy = !time && v?.hourUtc !== undefined && v?.hourUtc !== null && Number.isInteger(hour) && hour >= 0 && hour <= 23;
   const timeZone = validTimeZone(v?.timeZone) ? v.timeZone.trim() : legacy ? 'UTC' : DEFAULT_DIGEST_TIME_ZONE;
   return {enabled: v?.enabled !== false, time: time ?? (legacy ? `${String(hour).padStart(2, '0')}:00` : DEFAULT_DIGEST_TIME), timeZone,
-    since: typeof v?.since === 'string' ? v.since : '24h', runDigests: v?.runDigests !== false};
+    since: typeof v?.since === 'string' ? v.since : '24h', runDigests: v?.runDigests !== false,
+    ...(Number.isInteger(v?.featureGapRuns) && v.featureGapRuns >= 1 && v.featureGapRuns <= 50 ? {featureGapRuns: v.featureGapRuns} : {})};
 }
 
 export async function digestSettings(db: Q): Promise<DigestSettings> {
@@ -215,7 +237,7 @@ export async function digestTick(pool: Q, log: (m: string) => void, now = Date.n
   const s = await digestSettings(pool);
   const day = await scheduledDigestDay(pool, now);
   if (day) {
-    const r = await generateNightlyDigest(pool, 'schedule', {since: s.since, day, now});
+    const r = await generateNightlyDigest(pool, 'schedule', {since: s.since, day, now, featureGapRuns: s.featureGapRuns});
     if (r.id) log(`daily digest ${r.id} (${s.time} ${s.timeZone}): ${r.digest.counts.newGroups} new, ${r.digest.counts.repeatGroups} repeat, ${r.digest.counts.selfIssues} TestingAgent issue(s)`);
   }
   if (!s.enabled || !s.runDigests) return;

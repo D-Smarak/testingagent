@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {PERMISSION_GROUPS} from './android.ts';
 import {campaignSlotInputSchema} from './campaigns.ts';
+import {featureBriefSchema} from './feature-inventory.ts';
 import {severitySchema} from './incident.ts';
 import {monotonicStatusRuleSchema} from './temporal-invariants.ts';
 
@@ -324,6 +325,12 @@ export const mobileExploreInputSchema = z.object({
   promptRun: z.strictObject({id: z.string().uuid(), role: z.string().max(40), roles: z.array(z.string().max(40)).max(4), areas: z.array(z.string().max(60)).max(12).default([]), text: z.string().max(500),
     /** D-42 device slots: the run's parts start side by side (the lease waits for every part's device). */
     together: z.boolean().optional()}).optional(),
+  /**
+   * D-43: the product feature catalogue's brief for this job (`buildFeatureBrief`): active features in scope with
+   * behaviour and keywords (goal steering, coverage, finding wording) and the inactive-by-design ones (never steered to,
+   * findings on them not filed). Absent without a catalogue on the coordinator host.
+   */
+  featureBrief: featureBriefSchema.optional(),
 });
 export type MobileExploreInput = z.infer<typeof mobileExploreInputSchema>;
 

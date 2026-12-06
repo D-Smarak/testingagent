@@ -51,6 +51,7 @@ import type {NavGraph} from '../../../../contracts/src/route-unlockers.ts';
 import {planRouteUnlockers} from '../../../../contracts/src/route-unlockers.ts';
 import {annotateStep, buildRecipes, replayRecipe, type AddressedRecord} from './world-recipes.ts';
 import {GoalSteer, type GoalCoverage} from './explore-goals.ts';
+import {FeatureTracker} from './explore-features.ts';
 import {CarryOver, collectRun, coordinatorExploreMemory, learnedLine, type CarryOverSummary, type ExploreMemoryStore} from './explore-memory.ts';
 import {frontierHop, l1KeyFor, l2Candidates, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
 import {RealismScheduler, realismDeviceFor, realismOff, realismSleepFor, resolveRealismConfig, withLifecycle, type RealismLoopSummary} from './explore-realism.ts';
@@ -160,6 +161,8 @@ export function createExploreSession(o: ExploreCoreOptions) {
     }),
     /** W11 exploration memory (`w10` only; undefined when off). */
     carry,
+    /** D-43: the product feature catalogue's tracker (only with `input.featureBrief`). */
+    features: FeatureTracker.from(o.input?.featureBrief),
     carrySummary: undefined as CarryOverSummary | undefined,
     trace: [] as ExploreStepRecord[],
     visitedRoutes: new Map<string, VisitedRouteSnapshot>(),
@@ -370,6 +373,7 @@ export function createExploreSession(o: ExploreCoreOptions) {
     }
     if (isNewRoute) emit({kind: 'new-route-run', step, source: obs.route ? 'semantics' : 'driver', key: route, via: 'tap'});
     applyCheckFindings(checks.observation(obs, step));
+    s.features?.observe(route, actions, rawLabels);
     return {route, stateId, imeShown, actions, rawLabels};
   }
 
@@ -493,6 +497,7 @@ export function createExploreSession(o: ExploreCoreOptions) {
 
     const after = await observe();
     const changed = after.route !== before.route || after.stateId !== before.stateId || after.imeShown !== before.imeShown;
+    if (changed && source !== 'bootstrap') s.features?.acted(before.route, target);
     const actionKey = 'actionId' in action
       ? (target?.controlKey ?? `${action.kind}:${action.label}`)
       : action.kind === 'scroll' ? `scroll:${action.direction}` : action.kind;
@@ -589,6 +594,8 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
       s.carry.loaded = true;
     } catch { /* A storage outage must not block app exploration. */ }
   }
+  // D-43: features earlier runs reached rank below the ones no run has reached yet.
+  s.features?.setHistory(s.carry?.view.memory);
   const {graph, trace, decisionCards, triedLinks, observe, performAction, maybeSnap} = s;
   const {ranker} = o.plugins;
 
@@ -602,7 +609,8 @@ export async function runExploreLoop(s: ExploreSession): Promise<ExploreLoopResu
    * the target manifest's standing goals (they would steer every run). Off in `m9-baseline`.
    */
   const goalSteer = o.profile === 'm9-baseline' ? undefined
-    : GoalSteer.from({goals: input.goals ?? [], areas: input.promptRun?.areas ?? [], featureMap: job?.project?.config?.featureMap, peerUsername: input.peer?.username});
+    : GoalSteer.from({goals: input.goals ?? [], areas: input.promptRun?.areas ?? [], featureMap: job?.project?.config?.featureMap, peerUsername: input.peer?.username,
+      features: s.features});
   /** L2 ranker over the live candidates (identity in `m9-baseline`). */
   const ranked = (snap: WalkerSnapshot) => o.profile === 'm9-baseline'
     ? snap.actions
@@ -1183,7 +1191,9 @@ export function learnerOptions(o: {tiered: boolean; route: string; actions: Expl
 
 async function mergeCarryOver(s: ExploreSession, carry: NonNullable<ExploreSession['carry']>, exploreStartStep: number): Promise<CarryOverSummary> {
   const previous = carry.view.memory;
-  const delta = collectRun(s.graph, s.trace, exploreStartStep);
+  const run = collectRun(s.graph, s.trace, exploreStartStep);
+  // D-43: the run's feature coverage (ids and routes) joins the memory; pending features lead the next run's targets.
+  const delta = s.features ? {...run, features: s.features.contribution()} : run;
   const reached = new Set(Object.keys(delta.routes));
   let controlsTried = 0, newDeadControls = 0;
   for (const [route, saved] of Object.entries(delta.routes)) {

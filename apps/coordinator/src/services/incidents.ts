@@ -53,7 +53,7 @@ export async function applyAssertions(c: pg.PoolClient, job: Job, assertions: As
     if (a.status === 'failed') {
       const fingerprint = fingerprintFor(probeKey, a.probe, a.signature);
       const title = (a.title || `${a.probe.defectClass} at ${a.probe.location} (${a.probe.deviceProfile})`).slice(0, 240);
-      const details = {probe: a.probe, signature: a.signature?.slice(0, 2000), evidenceRefs: a.evidenceRefs ?? [], jobId: job.id};
+      const details = {probe: a.probe, signature: a.signature?.slice(0, 2000), evidenceRefs: a.evidenceRefs ?? [], jobId: job.id, ...(a.feature ? {feature: a.feature} : {})};
       const row = (
         await c.query(
           `INSERT INTO incidents(id,project_id,job_id,fingerprint,title,status,kanban_stage,details,fingerprint_version,environment_id,surface,location,device_profile,defect_class,signature,probe_key,severity,occurrence_count,first_seen_at,last_seen_at,last_job_id)

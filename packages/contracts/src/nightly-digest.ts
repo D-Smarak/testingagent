@@ -8,6 +8,8 @@
  * The coordinator (`apps/coordinator/src/services/nightly-digest.ts`) reads the rows and redacts every text field.
  */
 
+import type {DigestFeatures} from './feature-knowledge.ts';
+
 export type DigestSeverity = 'P0' | 'P1' | 'P2' | 'P3';
 export type DigestIncident = {
   id: string;
@@ -67,6 +69,8 @@ export type NightlyDigest = {
   /** D-43: 'daily' (the morning digest or one made by hand) or 'run' (one dashboard prompt run, made when it finishes). */
   kind?: 'daily' | 'run';
   promptRun?: {id: string; text: string | null; jobs: number; firstJobId: string | null} | null;
+  /** D-43: product feature coverage of the window's runs and the coverage gaps ("not found in the app"); null without a catalogue. */
+  features?: DigestFeatures | null;
 };
 
 /** Touch-target size, contrast and screen-reader label findings: real, but not what a developer reads first. */
@@ -129,7 +133,7 @@ function groups(incidents: DigestIncident[], sinceMs: number): DigestGroup[] {
 }
 
 export function buildNightlyDigest(input: {generatedAt: string; sinceIso: string; untilIso: string; environments: string[]; runs: DigestRuns;
-  incidents: DigestIncident[]; modelUse?: DigestModelUse[]; promptRun?: NightlyDigest['promptRun']}): NightlyDigest {
+  incidents: DigestIncident[]; modelUse?: DigestModelUse[]; promptRun?: NightlyDigest['promptRun']; features?: DigestFeatures | null}): NightlyDigest {
   const since = Date.parse(input.sinceIso);
   const self = input.incidents.filter(isSelfIssue);
   const noise = input.incidents.filter(i => !isSelfIssue(i) && isNoiseFinding(i));
@@ -144,6 +148,7 @@ export function buildNightlyDigest(input: {generatedAt: string; sinceIso: string
       backend: all.filter(g => g.serverSide?.side === 'backend').length, selfIssues: selfIssues.length, noise: noiseGroups.length},
     newFindings, repeatFindings, selfIssues, noise: noiseGroups, modelUse: input.modelUse ?? [],
     kind: input.promptRun ? 'run' : 'daily', promptRun: input.promptRun ?? null,
+    ...(input.features ? {features: input.features} : {}),
   };
 }
 
@@ -188,6 +193,21 @@ export function renderNightlyDigestMarkdown(d: NightlyDigest, link: (kind: 'bug'
   section('New findings', d.newFindings, `No new findings ${when}.`);
   section('Repeat findings', d.repeatFindings, `No repeat findings ${when}.`);
   section("TestingAgent's own issues", d.selfIssues, 'None: no run failed because of TestingAgent itself.');
+  if (d.features) {
+    const f = d.features;
+    out.push('## Feature coverage', '',
+      `Runs with the product feature catalogue: ${f.runs}. Active features in scope: ${f.inScope}; reached ${f.reached}, exercised ${f.exercised}, not reached ${f.notReached.length}.`);
+    if (f.notReached.length) out.push(`Not reached ${when} (most missed first): ${f.notReached.slice(0, 12).map(x => md(x.name)).join('; ')}${f.notReached.length > 12 ? `; …and ${f.notReached.length - 12} more` : ''}.`);
+    if (f.inactiveByDesign) out.push(`${f.inactiveByDesign} finding(s) on features that are inactive by design (hidden, on hold or halted) were recorded in the runs, not filed as bugs.`);
+    if (f.contradictions) out.push(`${f.contradictions} stated limit(s) contradicted the product inventory (filed as findings with the expected value).`);
+    out.push('');
+    if (f.gaps.length) {
+      out.push('### Coverage gaps: not found in the app', '', 'Implemented features the explorer could not find in several runs that had them in scope. Listed once; not a bug until someone confirms the entry point is missing.', '');
+      for (const g of f.gaps.slice(0, 20)) out.push(`- ${md(g.name)}${g.area ? ` (${md(g.area)})` : ''}: not found in ${g.runs} run(s)`);
+      if (f.gaps.length > 20) out.push(`- …and ${f.gaps.length - 20} more.`);
+      out.push('');
+    }
+  }
   if (d.modelUse.length) {
     out.push('## Model use', '', '| Model | Calls | Input tokens | Output tokens |', '|---|---|---|---|',
       ...d.modelUse.map(m => `| ${md(m.model)} | ${m.calls} | ${m.inputTokens} | ${m.outputTokens} |`), '');

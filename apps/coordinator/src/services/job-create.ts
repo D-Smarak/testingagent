@@ -3,6 +3,7 @@ import type pg from 'pg';
 import {ENGINE_POLICY, iosExploreInputSchema, isIOSDeviceEngine, knowledgePromptBlock, investigationInputSchema, investigationPlan, jobSchema, laneOf, planScenarioJob, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
 import {audit} from './audit.ts';
 import {assertDevicePackage, assertIOSDeviceBundle, isDeviceEngine, jobPackage} from './devices.ts';
+import {defaultFeatureBrief} from './feature-knowledge.ts';
 import {declaredLeasesSchema} from './leases.ts';
 import {decideJob, jobDataClass, resolveEnvironment} from './policy.ts';
 
@@ -98,6 +99,12 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
        ORDER BY array_position(ARRAY['known-behavior','rule','terminology','navigation','test-data'], category), term LIMIT 40`, [project.id, surface, env.name])).rows;
     const block = knowledgePromptBlock(items);
     if (block) job.input = {...(job.input as any), teamKnowledge: block};
+  }
+  // D-43: a mobile exploration without a feature brief (scheduled runs, W10 arms) gets the default one when the host has
+  // the project's product feature catalogue: every mobile area, the features earlier runs reached least first.
+  if (job.engine === 'mobile-explore' && job.input && typeof job.input === 'object' && (job.input as any).featureBrief === undefined) {
+    const brief = await defaultFeatureBrief(db, project);
+    if (brief) job.input = {...(job.input as any), featureBrief: brief};
   }
   const snapshot = {environment: env.name, kind: env.kind, dataClass, engineClass: ENGINE_POLICY[job.engine], packageName, decidedAt: new Date().toISOString(), actor,
     ...(developer ? {observeOnly: true, startedBy: {role: 'developer', tokenId: developer.tokenId, name: developer.name}} : {})};
