@@ -8,7 +8,8 @@ import {ENGINES, admitJob} from './engines/index.ts';
 import {registerWorkerScenarioDrivers} from './engines/scenario/android-driver.ts';
 import {LeaseExpiredError, LeaseGuard, startWatchdog} from './lease.ts';
 import {flushSpool} from './spool.ts';
-import {LANES, readsEnvironmentLogs, type EngineResult, type Lane} from '../../contracts/src/index.ts';
+import {DEVICE_JOB_CONCURRENCY_ENV, LANES, isDeviceJob, jobDeviceIds, mustWaitFor, nextHeavyLease, parseDeviceJobConcurrency, readsEnvironmentLogs,
+  type EngineResult, type HeldSlot, type Lane} from '../../contracts/src/index.ts';
 import {workerConfig} from './config.ts';
 import {appBuildCorrelation, captureCorrelatedLogs} from './shared/logs.ts';
 import {redactJson, redactSecretValuesDeep} from './shared/redact.ts';
@@ -20,8 +21,13 @@ import {AvdKeeper, parseAvdKeep} from './android/avd-keep.ts';
 import {avdBootingPid, avdStart, runningAvds} from './android/avd.ts';
 
 let stopping = false;
-/** One running job per lane: `heavy` (device, builds, SDKs, containers, source) and `light` (browser, HTTP, model analysis). */
-const active = new Map<Lane, {job: any; abort: AbortController; guard: LeaseGuard}>();
+/**
+ * Running jobs by job id. Lanes: `heavy` (device, builds, SDKs, containers, source) and `light` (browser, HTTP, model
+ * analysis), one job each; with D-42 device slots (`TESTINGAGENT_DEVICE_JOB_CONCURRENCY` > 1) the heavy lane may hold
+ * one device job per device at once, never beside a host-heavy job.
+ */
+const active = new Map<string, {job: any; abort: AbortController; guard: LeaseGuard}>();
+const DEVICE_JOB_CONCURRENCY = parseDeviceJobConcurrency(process.env[DEVICE_JOB_CONCURRENCY_ENV]);
 const capabilities = workerCapabilities();
 // W10 X8: device adapters for same-worker `mobile-scenario` jobs (Android; iOS roles run cross-worker).
 registerWorkerScenarioDrivers();
@@ -82,17 +88,25 @@ async function targetDown(job: any, signal: AbortSignal) {
   }
 }
 
-async function execute(job: any, leaseSentAt: number, lane: Lane) {
+/**
+ * `waitBefore` (device slots only): the job is held and its lease renewed by the heartbeat, but nothing touches a device
+ * until the jobs it must not run beside have finished (an older coordinator that ignores `deviceOnly` / `busyDevices`).
+ */
+async function execute(job: any, leaseSentAt: number, lane: Lane, waitBefore?: Promise<unknown>) {
   const abort = new AbortController();
   const guard = new LeaseGuard(leaseSentAt, job.leaseSeconds || 90);
   const stopWatchdog = startWatchdog(guard, abort);
-  active.set(lane, {job, abort, guard});
+  active.set(job.id, {job, abort, guard});
   setAttempt(job.id, job.fence);
-  const startedAtMs = Date.now();
+  let startedAtMs = Date.now();
   try {
     const dir = evidenceDir(job.id);
     let result: EngineResult;
     try {
+      if (waitBefore) {
+        await Promise.race([waitBefore, new Promise((_, reject) => abort.signal.addEventListener('abort', () => reject(abort.signal.reason ?? Error('Job aborted')), {once: true}))]);
+        startedAtMs = Date.now();
+      }
       assertJobPolicy(job);
       await api(`/api/v1/jobs/${job.id}/events`, {kind: 'started', data: {engine: job.engine}}, job);
       const engine = admitJob(ENGINES, job);
@@ -187,7 +201,7 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
   } finally {
     stopWatchdog();
     clearAttempt(job.id);
-    active.delete(lane);
+    active.delete(job.id);
     if (job.device_id) tracker.invalidate();
   }
 }
@@ -203,7 +217,7 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const)
 fs.mkdirSync(state, {recursive: true});
 credentials();
 fs.writeFileSync(path.join(state, 'worker.pid'), String(process.pid));
-console.log(`TestingAgent worker started; outbound only (dispatch ${DISPATCH}${DISPATCH === 'longpoll' ? `, wait ${LEASE_WAIT_MS} ms` : ''})`);
+console.log(`TestingAgent worker started; outbound only (dispatch ${DISPATCH}${DISPATCH === 'longpoll' ? `, wait ${LEASE_WAIT_MS} ms` : ''}${DEVICE_JOB_CONCURRENCY > 1 ? `, ${DEVICE_JOB_CONCURRENCY} device job slots` : ''})`);
 // W11 self-care: emulator keep-alive (TESTINGAGENT_AVD_KEEP, mac-lab only). Runs beside the heartbeat, never blocks it.
 const avdKeepConfig = parseAvdKeep(process.env.TESTINGAGENT_AVD_KEEP, process.env.TESTINGAGENT_SITE || workerConfig.site, process.env.TESTINGAGENT_AVD_MAX_RUNNING);
 const avdKeepLog = (line: string) => console.error(new Date().toISOString(), safeText(line));
@@ -230,7 +244,68 @@ function runSerializedFlush(): Promise<void> {
   }
   return flushInFlight;
 }
+/** Memory admission before a new lease (unchanged rule); returns false after waiting when memory is short. */
+const slotAdmissionLogged: Partial<Record<Lane, boolean>> = {};
+async function admitted(lane: Lane, wake?: Promise<unknown>) {
+  const availableMiB = availableMemoryBytes() / 1024 / 1024;
+  if (availableMiB < ADMIT_MIB[lane]) {
+    if (!slotAdmissionLogged[lane]) console.error(new Date().toISOString(), `Lane ${lane}: ${Math.round(availableMiB)} MiB available < ${ADMIT_MIB[lane]} MiB; postponing new jobs`);
+    slotAdmissionLogged[lane] = true;
+    await Promise.race([new Promise(r => setTimeout(r, 15000)), ...(wake ? [wake] : [])]);
+    return false;
+  }
+  slotAdmissionLogged[lane] = false;
+  return true;
+}
+
+/**
+ * D-42 heavy lane with device slots (concurrency > 1). One dispatcher leases one job at a time: with nothing running it
+ * asks for any heavy job (exactly the old request); with device jobs running and a slot free it asks only for another
+ * device job on a device not in use (`deviceOnly`, `busyDevices`); with a host-heavy job running or every slot full it
+ * waits for a job to finish. A device stays busy until its job's `execute` has fully returned (teardown included).
+ */
+async function heavySlotsLoop(concurrency: number) {
+  const lane: Lane = 'heavy';
+  const running = new Map<string, {held: HeldSlot; done: Promise<void>}>();
+  const anyDone = () => Promise.race([...running.values()].map(r => r.done));
+  while (!stopping) {
+    try {
+      const plan = nextHeavyLease([...running.values()].map(r => r.held), concurrency);
+      if (!plan.lease) {
+        await anyDone();
+        continue;
+      }
+      await runSerializedFlush();
+      if (!(await admitted(lane, running.size ? anyDone() : undefined))) continue;
+      const sentAt = performance.now();
+      const body = {lane, ...(plan.deviceOnly ? {deviceOnly: true, busyDevices: plan.busyDevices} : {})};
+      const {job} = DISPATCH === 'poll'
+        ? await api('/api/v1/worker/lease', body)
+        : await api('/api/v1/worker/lease', {...body, waitMs: LEASE_WAIT_MS}, undefined, undefined, {timeoutMs: LEASE_WAIT_MS + 15_000, signal: stopSignal.signal});
+      if (!job) {
+        if (DISPATCH === 'poll') await Promise.race([new Promise(r => setTimeout(r, 2000)), ...(running.size ? [anyDone()] : [])]);
+        continue;
+      }
+      const held: HeldSlot = {jobId: job.id, device: isDeviceJob(job), deviceIds: jobDeviceIds(job)};
+      // Fail closed even if the coordinator ignored the slot fields: never beside a host-heavy job, never on a busy device.
+      const waitIds = mustWaitFor(job, [...running.values()].map(r => r.held));
+      const waitBefore = waitIds.length ? Promise.all(waitIds.map(id => running.get(id)!.done)) : undefined;
+      if (waitIds.length) console.error(new Date().toISOString(), `Heavy slot: job ${job.id} waits for ${waitIds.join(', ')} (device or host-heavy conflict)`);
+      const done = execute(job, sentAt, lane, waitBefore)
+        .catch(e => console.error(new Date().toISOString(), 'Heavy slot job failed:', safeText(String(e))))
+        .finally(() => running.delete(job.id));
+      running.set(job.id, {held, done});
+    } catch (e) {
+      if (stopping) break;
+      console.error(new Date().toISOString(), `Worker ${lane} lane reconnect:`, safeText(String((e as any)?.cause ?? e)));
+      await new Promise(r => setTimeout(r, 5000));
+    }
+  }
+  await Promise.all([...running.values()].map(r => r.done));
+}
+
 async function laneLoop(lane: Lane) {
+  if (lane === 'heavy' && DEVICE_JOB_CONCURRENCY > 1) return heavySlotsLoop(DEVICE_JOB_CONCURRENCY);
   let admissionLogged = false;
   while (!stopping) {
     try {
