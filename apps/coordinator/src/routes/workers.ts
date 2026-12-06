@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
-import {ENGINE_POLICY, LANES, class1SubscriptionList, effectivePolicy, jobEligibleForWorker, laneOf, maxDataClass, routableWorker, scenarioLeaseDeviceIds, type Lane} from '../../../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, LANES, class1SubscriptionList, effectivePolicy, isDeviceJob, jobDeviceIds, jobEligibleForWorker, laneOf, maxDataClass, parseSlotRequest, routableWorker, scenarioLeaseDeviceIds,
+  slotAllows, stagingFleetAllows, type Lane, type SlotJob, type SlotRequest} from '../../../../packages/contracts/src/index.ts';
 import {digest, redact} from '../config.ts';
 import {admin, ownsJob, transaction} from '../auth/guards.ts';
 import {setting, executionSettings} from '../db/settings.ts';
@@ -35,6 +36,38 @@ const LEASABLE = `j.status='queued' AND j.engine=ANY($1)
            AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN j.engine='mobile-scenario' AND jsonb_typeof(j.input->'devices')='array' THEN j.input->'devices' ELSE '[]'::jsonb END) sd
              WHERE NOT EXISTS(SELECT 1 FROM devices d WHERE d.id=sd->>'deviceId' AND d.worker_id=$2 AND d.info->>'status'='connected' AND d.last_seen>now()-interval '60 seconds')
                 OR EXISTS(SELECT 1 FROM resource_leases r WHERE r.name='device:'||(sd->>'deviceId')))`;
+
+/** Extra scan columns for D-42 device slots (scan rows only; never returned to the worker). */
+const SLOT_COLUMNS = "routing_env.kind AS slot_env_kind, j.input->'devices' AS slot_scenario_devices, j.input->'promptRun' AS slot_prompt_run";
+const slotJobOf = (row: Record<string, any>): SlotJob => ({engine: String(row.routing_engine), device_id: row.routing_device_id ?? null, input: {devices: row.slot_scenario_devices}});
+type Q = {query: (sql: string, params?: unknown[]) => Promise<{rows: any[]}>};
+
+/** Devices in use by running staging device jobs across the fleet (for the 600 req/min fleet cap, D-36). */
+async function runningStagingDevices(c: Q): Promise<string[]> {
+  const rows = (await c.query(`SELECT j.engine, j.device_id, j.input FROM jobs j JOIN environments e ON e.id=j.environment_id
+    WHERE j.status='running' AND e.kind='staging' AND j.device_id IS NOT NULL`)).rows;
+  return rows.filter(r => isDeviceJob(r)).flatMap(r => jobDeviceIds(r));
+}
+
+/**
+ * D-42 two-user prompt run started side by side (`input.promptRun.together`): a part starts only when every other part's
+ * device is free of jobs outside the run (and not still tearing down on this worker), so both accounts start together
+ * instead of one waiting behind an unrelated job. A start gate only; device exclusion stays with the resource leases.
+ */
+async function togetherReady(c: Q, row: Record<string, any>, slot: SlotRequest): Promise<boolean> {
+  const runId = row.slot_prompt_run?.id;
+  if (row.slot_prompt_run?.together !== true || typeof runId !== 'string') return true;
+  const sibs = (await c.query(`SELECT id, engine, device_id, input FROM jobs WHERE input->'promptRun'->>'id'=$1 AND id<>$2 AND status IN ('queued','running')`, [runId, row.id])).rows;
+  const run = new Set<string>([String(row.id), ...sibs.map(s => String(s.id))]);
+  const mine = new Set(jobDeviceIds(slotJobOf(row)));
+  for (const sib of sibs) for (const d of jobDeviceIds(sib)) {
+    if (mine.has(d)) continue;
+    const holders = (await c.query('SELECT job_id FROM resource_leases WHERE name=$1 AND expires_at>now()', ['device:' + d])).rows.map(h => String(h.job_id));
+    if (holders.some(h => !run.has(h))) return false;
+    if (!holders.length && slot.busyDevices?.includes(d)) return false;
+  }
+  return true;
+}
 
 /** Which bus events can make a queued job leasable for this lane: a queued/finished job or a released resource lease. */
 export function leaseRelevant(e: BusEvent, lane: Lane | undefined) {
@@ -121,7 +154,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
   });
 
   /** One lease attempt (M8 semantics plus C2 routing): the oldest queued job this worker may lease, or `{job: null}`. */
-  async function tryLease(workerId: string, lane: Lane | undefined): Promise<{job: any}> {
+  async function tryLease(workerId: string, lane: Lane | undefined, slot: SlotRequest = {}): Promise<{job: any}> {
     const worker = (await db.query('SELECT capabilities FROM workers WHERE id=$1', [workerId])).rows[0];
     const engines = (worker.capabilities.engines || []).filter((e: string) => !lane || laneOf(e) === lane);
     const c = await db.connect();
@@ -137,12 +170,24 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
       let cursor: [string, string] | undefined;
       for (let page = 0; page < ROUTING_SCAN_PAGES && !job; page++) {
         const scan = (await c.query(
-          `SELECT j.id, j.created_at::text AS routing_cursor, ${ROUTING_COLUMNS} FROM jobs j ${ROUTING_JOINS}
+          `SELECT j.id, j.created_at::text AS routing_cursor, ${ROUTING_COLUMNS}, ${SLOT_COLUMNS} FROM jobs j ${ROUTING_JOINS}
            WHERE ${LEASABLE} AND ($3::timestamptz IS NULL OR (j.created_at, j.id) > ($3::timestamptz, $4::uuid))
            ORDER BY j.created_at, j.id LIMIT ${ROUTING_SCAN_BATCH}`,
           [engines, workerId, cursor?.[0] ?? null, cursor?.[1] ?? null],
         )).rows;
-        const eligible = scan.filter(row => jobEligibleForWorker(routable, routingJob(row))).map(row => row.id);
+        // D-42 device slots: a device-only slot takes only device jobs, never on a device this worker still uses; a staging
+        // device job waits while the fleet is at its device cap; a side-by-side prompt run part waits for its peers' devices.
+        const candidates = scan.filter(row => jobEligibleForWorker(routable, routingJob(row)) && slotAllows(slotJobOf(row), slot));
+        let staging: string[] | undefined;
+        const eligible: string[] = [];
+        for (const row of candidates) {
+          if (row.slot_env_kind === 'staging' && isDeviceJob(slotJobOf(row))) {
+            staging ??= await runningStagingDevices(c);
+            if (!stagingFleetAllows(staging, jobDeviceIds(slotJobOf(row)))) continue;
+          }
+          if (row.slot_prompt_run && !(await togetherReady(c, row, slot))) continue;
+          eligible.push(row.id);
+        }
         if (eligible.length) {
           const r = await c.query(
             `SELECT j.*, p.config AS project, p.schema_version AS project_schema_version, ${ROUTING_COLUMNS}
@@ -162,7 +207,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
         return {job: null};
       }
       // Re-check under the row lock: the environment or device owner may have changed since the scan.
-      if (!jobEligibleForWorker(routable, routingJob(job))) {
+      if (!jobEligibleForWorker(routable, routingJob(job)) || !slotAllows(job, slot)) {
         await c.query('ROLLBACK');
         return {job: null};
       }
@@ -199,6 +244,15 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
         await audit(c, 'coordinator', 'policy.lease-denied', job.id, {engine: job.engine, reason});
         await c.query('COMMIT');
         return {job: null};
+      }
+      // D-36 fleet cap (≤ 600 req/min on staging = 5 devices at ≤ 120 req/min each), serialized fleet-wide: the count
+      // and this job's claim commit together, so two workers cannot both take the last staging device slot.
+      if (env.kind === 'staging' && isDeviceJob(job)) {
+        await c.query("SELECT pg_advisory_xact_lock(hashtext('ta-staging-fleet-devices'))");
+        if (!stagingFleetAllows(await runningStagingDevices(c), deviceIds)) {
+          await c.query('ROLLBACK');
+          return {job: null};
+        }
       }
       const fence = crypto.randomUUID();
       // Device and source trees are always exclusive; declared account/fixture leases may be shared (M9 cooperative leases).
@@ -273,7 +327,9 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
     if (!workerId) throw Error('Worker required');
     const lane = LANES.includes(req.body?.lane) ? (req.body.lane as Lane) : undefined;
     const waitMs = Math.max(0, Math.min(MAX_LEASE_WAIT_MS, Math.floor(Number(req.body?.waitMs) || 0)));
-    if (!waitMs || !events) return tryLease(workerId, lane);
+    // D-42 device slots (`deviceOnly`, `busyDevices`); absent = the old single-slot request.
+    const slot = parseSlotRequest(req.body);
+    if (!waitMs || !events) return tryLease(workerId, lane, slot);
     let dirty = false;
     let wake: (() => void) | undefined;
     const onEvent = (e: BusEvent) => {
@@ -289,7 +345,7 @@ export async function workerRoutes(app: FastifyInstance, {db, s3, bucket, events
       const deadline = Date.now() + waitMs;
       for (;;) {
         dirty = false;
-        const result = await tryLease(workerId, lane);
+        const result = await tryLease(workerId, lane, slot);
         if (result.job || gone.signal.aborted) return result;
         const left = deadline - Date.now();
         if (left <= 0) return {job: null};

@@ -15,7 +15,7 @@
  *    today the coordinator list is the TestingAgent fixture app alone (the same id on both platforms, see
  *    `fixtures/ta-bench-mobile/README.md`). Adding the owner-approved dev/stg iOS bundle ids (D-22) needs a reviewed
  *    migration that widens that CHECK; until then they are refused here (fail-closed), not stored elsewhere.
- *  - D-42: migration 0019 adds exactly one iOS id to that CHECK, the D-28 bundle, and only in the D-28 scope below.
+ *  - D-42: migration 0021 adds exactly one iOS id to that CHECK, the D-28 bundle, and only in the D-28 scope below.
  */
 import {ANDROID_PACKAGE_ALLOWLIST, D28_IOS_BUNDLE_ID, assertAllowlistedPackage} from './android.ts';
 

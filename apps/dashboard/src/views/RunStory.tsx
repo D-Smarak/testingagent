@@ -1,7 +1,8 @@
 import React, {useEffect, useMemo, useState} from 'react';
+import {ExportShareBar} from '../export-share.tsx';
 import {api, fmtDuration, humanEngine} from '../api.ts';
 import {BackBar, Empty, GalleryLightbox, LazyImg, TechToggle, useTechMode, when} from '../friendly.tsx';
-import {buildRunMap, plainTitle, routeCoverage, screenName, type RunMap} from '../plain.ts';
+import {buildRunMap, explainBlocked, plainTitle, promptRunIdOf, routeCoverage, screenName, type RunMap} from '../plain.ts';
 import {describeSession} from './Sessions.tsx';
 import {RunEvidence} from './RunEvidence.tsx';
 
@@ -99,6 +100,10 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
   if (err) return <div className="fr-page"><BackBar label="Test runs" /><Empty title="Could not open this run" body={err} action={<a className="fr-btn" href="#Sessions">Back to test runs</a>} /></div>;
   if (!job) return <div className="fr-page"><BackBar label="Test runs" /><p className="fr-muted" role="status">Loading…</p></div>;
   const st = statusWords(job.status);
+  const blockedHelp = job.status === 'blocked' ? explainBlocked(job.result?.summary, job.result?.details) : undefined;
+  // D-42: the other jobs of the same prompt run (two users on two devices, plus any two-device check), shown together.
+  const runId = promptRunIdOf(job);
+  const linked = runId ? (data.jobs ?? []).filter((j: any) => promptRunIdOf(j) === runId).sort((a: any, b: any) => String(a.idempotency_key ?? '').localeCompare(String(b.idempotency_key ?? ''))) : [];
   const found: any[] = job.incidents ?? [];
   const dur = fmtDuration(new Date(job.updated_at).getTime() - new Date(job.created_at).getTime());
   const cmpOnlyA = cmp && cmpReplay ? map.nodes.filter(n => !cmpMap.nodes.some(m => m.route === n.route)) : [];
@@ -112,10 +117,32 @@ export function RunStory({id, data, projectName, onRetry, onLaunch, openReplay}:
       {active && <p className="fr-muted" role="status">This page updates by itself while the test runs.</p>}
       {job.result?.summary && <p className="fr-lead">{job.result.summary}</p>}
       {typeof job.result?.details?.learnedThisRun === 'string' && <p className="fr-muted">{job.result.details.learnedThisRun}</p>}
+      {blockedHelp && (
+        <div className="alert" role="note" aria-label="Why it could not run">
+          <p><b>Why:</b> {blockedHelp.why}</p>
+          <p><b>What fixes it:</b> {blockedHelp.fix}</p>
+        </div>
+      )}
+      {linked.length > 1 && (
+        <section aria-label="Linked run">
+          <h2 className="fr-h2">This run ({linked.length} parts)</h2>
+          {job.input?.promptRun?.text && <p className="fr-muted">Asked: “{job.input.promptRun.text}”</p>}
+          <ul className="fr-list">
+            {linked.map((j: any) => (
+              <li key={j.id}>
+                {j.id === id ? <b>{j.engine === 'mobile-scenario' ? 'Two-device check' : `Account ${j.input?.authRole ?? '—'}`}</b>
+                  : <a href={`#run/${j.id}`}>{j.engine === 'mobile-scenario' ? 'Two-device check' : `Account ${j.input?.authRole ?? '—'}`}</a>}
+                <span className="fr-muted"> · {j.device_id ?? '—'}{j.input?.peer ? ` · talks only to @${j.input.peer.username}` : ''} · {statusWords(j.status).label}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="fr-actions">
         <button type="button" className="fr-btn fr-btn-primary" disabled={busy || active} onClick={async () => { setBusy(true); try { await onRetry(id); } finally { setBusy(false); } }}>Run this test again</button>
         <button type="button" className="fr-btn" onClick={onLaunch}>Start a different test</button>
       </div>
+      {!active && <ExportShareBar kind="job" id={id} tone="friendly" />}
 
       {tech && (
         <section className="fr-techbar" aria-label="Technical run tools">

@@ -13,7 +13,7 @@ const enforcedAppPolicy = new Set([
   'packages/contracts/src/android.ts',
   'apps/coordinator/src/db/migrations/0002_phase_a_foundation.sql',
   // D-42: the grants CHECK gains the D-28 iOS bundle (mirrors `D28_IOS_BUNDLE_ID` in android.ts).
-  'apps/coordinator/src/db/migrations/0019_ios_explore_grants.sql',
+  'apps/coordinator/src/db/migrations/0021_ios_explore_grants.sql',
 ]);
 
 function files(root: string, dir: string): string[] {

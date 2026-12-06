@@ -88,7 +88,7 @@ export class SimCoordinatorDb {
   addWorker(id: string, capabilities: Record<string, unknown>) {
     this.t.workers = this.t.workers.filter(w => w.id !== id).concat([{id, capabilities: clone(capabilities)}]);
   }
-  /** `device_package_grants` with the 0019 CHECK (the Android package allowlist plus the D-28 iOS bundle) and its primary key. */
+  /** `device_package_grants` with the 0021 CHECK (the Android package allowlist plus the D-28 iOS bundle) and its primary key. */
   private insertGrant(deviceId: string, pkg: string) {
     if (!(ANDROID_PACKAGE_ALLOWLIST as readonly string[]).includes(pkg) && pkg !== D28_IOS_BUNDLE_ID) throw Error('SimDb: new row violates check constraint "device_package_grants_package_name_check"');
     if (!this.t.device_package_grants.some(g => g.device_id === deviceId && g.package_name === pkg)) this.t.device_package_grants.push({device_id: deviceId, package_name: pkg});

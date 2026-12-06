@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
 import {frontierExploreOptions} from '../../../../contracts/src/campaigns.ts';
-import {checkBuildIdentity, fixtureHttpLaneDecision, isTestAccountRef, mobileExploreInputSchema, STAGING_EXPLORE_STRATEGIES, stagingClearStateRefusal, stagingLaneDecision, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
+import {checkBuildIdentity, fixtureHttpLaneDecision, isTestAccountRef, mobileExploreInputSchema, peerDenyPattern, STAGING_EXPLORE_STRATEGIES, testAccountUsername, stagingClearStateRefusal, stagingLaneDecision, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {resolveDeviceProfile, type ResolvedDeviceProfile} from '../../android/device-profile.ts';
 import {jobPackage} from '../../android/policy.ts';
@@ -127,7 +127,7 @@ async function resolveVerifiedApk(job: any, target: ReturnType<typeof flutterTar
  * pass (that is a loopback-only tool), the `rule` strategy only (the `ai` and `fast-check` arms type free text) and a
  * test-account ref for the sign-in role. Undefined = allowed.
  */
-export function stagingExploreRefusal(job: any, input: Pick<MobileExploreInput, 'clearState' | 'faultProfile'> & {strategy?: string; unauthPrePassSteps?: number}, target: {flavors: Record<string, {packageName: string} | undefined>}, pkg: string, authRole: string): string | undefined {
+export function stagingExploreRefusal(job: any, input: Pick<MobileExploreInput, 'clearState' | 'faultProfile'> & {strategy?: string; unauthPrePassSteps?: number; peer?: MobileExploreInput['peer']}, target: {flavors: Record<string, {packageName: string} | undefined>}, pkg: string, authRole: string): string | undefined {
   const lane = stagingLaneDecision({environmentKind: job.environment?.kind, engine: job.engine ?? 'mobile-explore', origin: job.environment?.config?.origin,
     flavorPackages: Object.values(target.flavors).map(f => f!.packageName), packageName: pkg});
   if (!lane.allowed) return lane.reason;
@@ -139,6 +139,12 @@ export function stagingExploreRefusal(job: any, input: Pick<MobileExploreInput, 
   if (!STAGING_EXPLORE_STRATEGIES.includes(input.strategy ?? 'rule'))
     return `Strategy ${input.strategy} does not run on the staging lane yet (only ${STAGING_EXPLORE_STRATEGIES.join(', ')}: no free text, no model-chosen input)`;
   if (!isTestAccountRef(job.environment?.config?.accounts?.[authRole])) return `Role ${authRole} is not a test account of this staging environment`;
+  // D-42 item 7: the peer of a two-user run is another test account of this environment, under its test username.
+  if (input.peer) {
+    if (input.peer.role === authRole) return 'The peer of a two-user run must be a different test account than the signed-in one';
+    if (!isTestAccountRef(job.environment?.config?.accounts?.[input.peer.role])) return `Peer role ${input.peer.role} is not a test account of this staging environment`;
+    if (input.peer.username !== testAccountUsername(input.peer.role)) return `Peer username does not match the test username of role ${input.peer.role}`;
+  }
   return undefined;
 }
 
@@ -174,7 +180,9 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
   const maxMinutes = input.maxMinutes ?? cfg.maxMinutes;
   const authRole = input.authRole ?? cfg.authRole;
   const goals = input.goals?.length ? input.goals : cfg.goals;
-  const denyRegex = new RegExp(cfg.denyActionPattern, 'i');
+  // D-42 item 7: a two-user run hands the bare contact words (call, send, message, chat) to the driver's peer gate,
+  // which allows them only towards the peer test account; every other denied word stays denied.
+  const denyRegex = new RegExp(input.peer ? peerDenyPattern(cfg.denyActionPattern) : cfg.denyActionPattern, 'i');
   const isEmulator = Boolean(job.device_id?.startsWith('emulator-'));
 
   // W11 (D-36): the staging device lane's own refusals, before any device command (decide() already ran unchanged).
@@ -198,7 +206,8 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
   // X0.3: every device command goes through the Android ExploreDriver (DeviceBroker + FlutterBridge).
   const driver = new AndroidExploreDriver(broker, {pkg, observeMode: input.observeMode, isEmulator, denyRegex, deepLinks: target.deepLinks, signal,
     // Staging: the driver itself refuses `pm clear`, and a build without the TestingAgent bridge stops being probed.
-    ...(staging ? {allowClearState: false, latchMissingBridge: true, stagingInputRules: true} : {})});
+    ...(staging ? {allowClearState: false, latchMissingBridge: true, stagingInputRules: true} : {}),
+    ...(input.peer ? {peer: {role: input.peer.role, username: input.peer.username, self: testAccountUsername(authRole), tag: input.promptRun?.id.slice(0, 8)}} : {})});
   // X0.1: `m9-baseline` (default) keeps the frozen behaviour; `w10` enables the registered plug-ins.
   const profile = resolveExplorerProfile(input, cfg);
   await driver.ready();
@@ -357,6 +366,10 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
         skippedInputs: {total: driver.stagingSkippedTotal, taps: driver.stagingSkips.taps, typing: driver.stagingSkips.typing,
           tapSamples: driver.stagingSkips.tapSamples, typingSamples: driver.stagingSkips.typingSamples},
         ...(driver.bridgeMissing ? {note: 'This build has no TestingAgent bridge: observation used the uiautomator fallback (routes read as /unknown unless the app logs them; route sweep, in-app navigation and bridge display overrides were skipped).'} : {})};
+    }
+    if (input.peer && report.details) {
+      // D-42 item 7: what the peer gate let through or refused (counts, bounded samples; no message text beyond the TA- line).
+      (report.details as Record<string, unknown>).peerRun = {peerRole: input.peer.role, peerUsername: input.peer.username, promptRunId: input.promptRun?.id ?? null, gate: driver.peerGate};
     }
     if (loop.frontier && report.details) {
       (report.details as Record<string, unknown>).campaignFrontier = {...loop.frontier, regions: input.campaign?.frontier?.regions.length ?? 0, seeded: input.campaign?.frontier?.seeded ?? null};

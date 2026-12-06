@@ -1,3 +1,4 @@
+import {connectedAndroidDevices as sharedConnectedAndroidDevices} from '../../../packages/contracts/src/prompt-plan.ts';
 /** Same-origin admin API (session cookie). Errors carry the coordinator's message. */
 export async function api(url: string, body?: unknown, method?: string) {
   const r = await fetch('/api/v1' + url, {
@@ -136,12 +137,9 @@ export function parseDeviceInfo(device: any): {title: string; serial: string; mo
   return {title, serial, model, isEmulator, connected};
 }
 
+/** Connected, TestingAgent-usable Android devices, physical first: the same rule the coordinator's prompt runs use (D-42 item 4). */
 export function connectedAndroidDevices(devices: any[]) {
-  return devices.filter(device => {
-    if ((device.platform && device.platform !== 'android') || String(device.id).startsWith('ios:')) return false;
-    const {connected, isEmulator} = parseDeviceInfo(device);
-    return connected && (!isEmulator || String(device.info?.avd_name ?? device.avd_name ?? '').startsWith('ta-'));
-  }).sort((a, b) => Number(parseDeviceInfo(a).isEmulator) - Number(parseDeviceInfo(b).isEmulator));
+  return sharedConnectedAndroidDevices(devices ?? []);
 }
 
 export function pickAndroidDevice(devices: any[], preferredId: string, preferEmulator = false) {

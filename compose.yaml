@@ -116,7 +116,8 @@
         "./.secrets/coordinator-runtime.json:/app/.secrets/runtime.json:ro,z",
         "./.secrets/bao-app-token:/app/.secrets/bao-app-token:ro,z",
         "./.state:/app/.state:rw,z",
-        "./targets:/app/targets:rw,z"
+        "./targets:/app/targets:rw,z",
+        "./docs/fleet/handoffs:/app/docs/fleet/handoffs:ro,z"
       ],
       "cap_drop": [
         "ALL"

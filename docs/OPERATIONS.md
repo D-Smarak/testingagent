@@ -62,6 +62,7 @@ Physical Android devices are the priority for team QA; local `ta-*` AVDs are use
   - System image: Android 35 Google APIs (`arm64-v8a` on ARM64 and `x86_64` on x64). The default GPU is `guest` on Linux and `host` on macOS. The worker requests ARM translation only for ARM-only Flutter APKs on an x86_64 emulator.
   - **Hard guard:** At most **one** AVD running at a time (only on `mac-lab` may `TESTINGAGENT_AVD_MAX_RUNNING`=2..4 allow more, D-36); each boot is refused below **2 GiB available host RAM** (D-33; `TESTINGAGENT_AVD_MIN_FREE_MIB` can only raise it); each AVD gets its own even console port 5554-5584 (`--port`, default first free).
   - **Keep-alive (W11 self-care, `mac-lab` only):** `TESTINGAGENT_AVD_KEEP=ta-large-phone:5556,ta-small-phone:5554` (worker environment; `ta-*` names, even ports 5554-5584, at most `TESTINGAGENT_AVD_MAX_RUNNING` entries) makes the worker start a listed AVD that is not running, on its own port, at most once every 2 minutes, never while its emulator process is still booting, through `avdStart` (RAM floor, max-running, port checks, `oom-first.py`). 3 failed starts within 30 minutes pause that AVD for 30 minutes. It never stops, wipes, recreates or reconfigures an AVD. Every attempt is one `avd-keep` line in the worker log (no coordinator field).
+  - **Device job slots (D-42):** `TESTINGAGENT_DEVICE_JOB_CONCURRENCY` (worker environment, 1..4, default 1 = the old one-heavy-job-at-a-time loop; `mac-lab`: 2) lets the heavy lane run one device job per device at the same time. Host-heavy jobs (builds, SDKs, containers, source) still run alone; two jobs never share a device (exclusive `device:` lease plus the worker's `busyDevices`, so a device still tearing down is not reused). Every new lease still passes the heavy-lane memory admission (`TESTINGAGENT_HEAVY_MIN_MIB`), the disk floor and the device grant; each job keeps its own ≤ 120 req/min limiter, and the coordinator starts at most 5 staging device jobs fleet-wide (600 req/min). The worker reports `deviceJobConcurrency`; a two-user prompt run on a worker with 2 slots starts both accounts together (`promptRun.together`), otherwise one after another.
   - **Host disk floor:** before a device-class Flutter job (`mobile-explore`, `mobile-flow`, …) the worker checks free disk on the volume of `.state`; below `TESTINGAGENT_MIN_FREE_DISK_GIB` (default 10 on `mac-lab`, D-33; unset elsewhere = no check) the job ends `blocked` with `errorClass: host-disk-low` and the numbers. Nothing is deleted.
 
 ## 4. Running tests, investigations, profiling & dossiers
@@ -86,7 +87,8 @@ bin/testingagent reproduce <dossier-job-id> --wait
 
 # Bug dossier, digest & retry
 bin/testingagent report dossier --project nepolive --format html,sarif,json --out .state/reports/phase-a/dossier
-bin/testingagent digest --days 7 --project nepolive
+bin/testingagent digest --since 24h          # W11 nightly digest of the staging runs (stored; Overview → Nightly Digest)
+bin/testingagent digest --days 7 --project nepolive   # weekly signal digest
 bin/testingagent retry <job-id> --wait
 ```
 
@@ -173,3 +175,53 @@ npx tsx scripts/phase-a/m9-dashboard-check.ts
 - Worker dispatch: `TESTINGAGENT_DISPATCH=poll` restores the M8 2 s poll; `TESTINGAGENT_LEASE_WAIT_MS` (≤ 25 000). ADB: `TESTINGAGENT_ADB_TRANSPORT=subprocess` restores the CLI transport.
 - Restart the worker only when no job is queued or running (other operators may be using devices).
 - Experiments and owner verdicts: dashboard **Benchmarks & Experiments**, or `GET /api/v1/experiments` / `POST /api/v1/experiments/:id/verdict`.
+
+## 10. D-42 export and share (dashboard → T3 Code)
+
+T3 Code (user `nepolive`, `t3code.service`) runs on the same Contabo host as the coordinator. It reads TestingAgent findings,
+runs, screenshots, traces and handoffs three ways. Everything stays on the host: share links answer only callers on the
+host (loopback Host header, no proxy headers, so `tailscale serve` is refused), and the shared folder is local.
+
+**Dashboard.** A bug page, a run page and the detail drawer have *Download bundle*, *Save to shared folder*, *Share with
+T3 Code* and *Copy summary (Markdown)*. **Findings (table)** has checkboxes for a batch. **More → Export & share** exports by
+filter (project, run, classification, severity, status, data class, dates), lists share links (status, reads) with *Revoke*,
+and copies the fleet handoffs to the shared folder.
+
+**Bundle layout** (`.tar.gz` or plain files): `INDEX.md`, `index.json`, then per item
+`findings/<sev>-<id8>-<title>/` or `runs/<id8>-<engine>/` holding `summary.md` (start here), `finding.json`/`run.json`,
+`screenshots/` (finding: only its screen, ≤ 6; run: ≤ 30; ≤ 4 MB each), `trace/` (stored trace JSON, `steps.json` from job
+events) and `logs/` (excerpts of stored logs, ≤ 48 KB each). Limits: 200 items, 48 MB of screenshots per item, 256 MB per
+archive; what is left out is listed under "Not included". Text and JSON pass `exportRedact`/`exportRedactDeep`
+(`packages/contracts/src/export-bundle.ts`): credentials, tokens, IPs, tailnet names, emails and phone numbers are removed,
+secret-bearing keys dropped. Screenshots cannot be redacted: a Class 1 (staging) bundle says so on top and never goes into
+git, a PR, a handoff or a public link.
+
+**For T3 Code** (on the host):
+
+```sh
+cat /srv/testingagent-share/shares/*.txt                       # links the dashboard wrote for T3 (when ticked)
+curl -s 'http://127.0.0.1:18401/share/v1/<token>?format=md'    # index of a share
+curl -s -o share.tar.gz http://127.0.0.1:18401/share/v1/<token>/bundle.tar.gz
+curl -s http://127.0.0.1:18401/share/v1/<token>/findings/<id>/summary.md
+curl -s http://127.0.0.1:18401/share/v1/<token>/handoffs       # when the share includes handoffs
+ls /srv/testingagent-share/exports/ /srv/testingagent-share/handoffs/
+```
+
+Handoffs: `docs/fleet/handoffs/` is public repository text (never Class 1). T3 reads it from the shared-folder mirror
+(refreshed on every drop and by *Copy handoffs to shared folder*), through a share link with "Also the fleet handoffs"
+(≤ 7 days), or from a clone of the public repository.
+
+**Share tokens** (`tas_…`): read-only, frozen scope (ids resolved at creation), expiry 1 hour to 7 days, revocable, stored
+as sha256 only, shown once, never logged (the request log masks `/share/v1/<token>`). Unknown → 404, expired or revoked →
+410, off-host or proxied → 403, any `Authorization` header or dashboard cookie → 403. Admin API: `POST /api/v1/shares`,
+`GET /api/v1/shares`, `POST /api/v1/shares/:id/revoke`; exports: `GET /api/v1/exports/incidents/:id`,
+`GET /api/v1/exports/jobs/:id` (`?format=md` for the summary only), `POST /api/v1/exports/{preview,batch,drop,handoffs-sync}`,
+`GET /api/v1/exports/status`.
+
+**Host setup (once, fleet lead, change protocol).** `sudo bash scripts/host/ta-share-setup.sh` creates
+`/srv/testingagent-share` (`ta-svc:ta-share 2750`, subfolders `exports/ shares/ handoffs/`), group `ta-share` with
+`nepolive`, and a tmpfiles rule removing exports and link files after 14 days; `--check` reports only. Then, as `ta-svc`,
+`bin/testingagent up` regenerates `compose.yaml`: `scripts/infra.py` mounts the folder into the coordinator container when
+it exists (`TA_SHARE_DIR=/srv/testingagent-share`) and always mounts `docs/fleet/handoffs` read-only. Restart
+`t3code.service` at a quiet moment so `nepolive` gets the group. Until then the dashboard shows "not set up" and only
+downloads and share links work.

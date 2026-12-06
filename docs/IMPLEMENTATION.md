@@ -805,6 +805,34 @@ Slots now group recognizable per-item labels by role and position. Stable contro
 
 W10 can also replay its configured sign-in bootstrap once per run after a relaunch or recipe return lands on a declared auth route. The initial bootstrap must have succeeded. Recovery uses the remaining exploration budget and records redacted `bootstrap` steps in the trace. Synthetic tests cover both recovery paths, a second expiry, the step limit and the unchanged frozen M9 trace behavior.
 
+## 2026-12-06 — D-42 export and share for T3 Code
+
+- Single export (finding or run), batch export (selected findings or a filter: project, run, classification, severity, status, data class, dates) and a shared-folder drop, all as one layout: `INDEX.md`, `index.json`, and per item `summary.md`, JSON, `screenshots/`, `trace/`, `logs/` (excerpts). Built as a streamed tar.gz, one item in memory at a time, with size limits; what is left out is listed. Text and JSON are redacted (credentials, tokens, IPs, tailnet names, emails, phones; secret keys dropped).
+- Share tokens (`tas_…`, migration `0020_export_shares`): read-only, frozen scope, 1 h to 7 days, revocable, sha256 only, served under `/share/v1/` to on-host callers only (no proxy headers, loopback Host); handoffs readable through a share or the shared-folder mirror. Dashboard: bug page, run page, drawer, Findings checkboxes and the new **Export & share** page.
+- Host step not done (no host changes in this task): `scripts/host/ta-share-setup.sh` for the lead; `scripts/infra.py` mounts the folder into the coordinator container once it exists and mounts `docs/fleet/handoffs` read-only.
+- Evidence: `tests/unit/d42-export-share.test.ts` (13 tests: redaction, excerpts, tar round-trip with system `tar`, bundle contents and budget, admin exports, drop, share scope/expiry/revocation/on-host gate, handoffs) against a fake database and fake S3. Not yet exercised on the deployed coordinator; the on-host gate assumes the rootless-Podman source address is private (verify with one `curl` from the host after deploy).
+## 2026-12-06 — W11 Y4.1 server errors joined to findings, Y2.1 nightly digest (`contabo`)
+
+Y4.1. Live run 36a0954c (log-correlate for f363243c, 46 findings) reported status `unavailable` and gave every finding the
+same reason and the same first ten window lines. Causes found in the code: (1) one 30 s abort budget was shared by all ten
+sequential container reads, so a busy window left the last containers `aborted`; (2) a container whose output passed the
+runner's 4 MB capture limit was reported as cut off; (3) the 500-line file cap (`total ≠ kept`) alone marked the logs
+incomplete; (4) findings had no time, so every UI finding was joined to all server errors of the window. Changes: a
+4-minute budget for all reads (30 s per read); a cut-off read is read again in half windows (down to 1 min, at most 16
+reads per container); completeness means "every container read", not "fits the file"; explore assertions carry
+`observedAt`; a timed finding is joined only to server lines from 10 s before to 5 s after it, on its run id, its endpoint
+or an endpoint the app called right then: `backend` for a 5xx/4xx/exception there, `frontend` when those calls got 2xx, an
+unattributed exception is shown but stays `unknown`. Each finding carries a redacted `serverExcerpt` (no IPs, query
+strings, ids, tokens, emails), copied onto its incident (`details.serverSide`) and shown on the bug page. Synthetic tests:
+`tests/unit/w11-y41-server-join.test.ts`. Not yet proven on staging: the next log-correlate run must show status
+`matched` and the share of server-side findings with an excerpt (bar ≥ 50%).
+
+Y2.1. `bin/testingagent digest [--since 24h]` and a daily coordinator timer (`settings.digest`: on by default, 02:00 UTC,
+24 h) build the developer digest of the staging runs: new vs repeat finding groups by cluster, ranked by evidence level,
+severity, server-side label and sightings, each with a one-line recipe, the Y4.1 label and excerpt, bug/run/evidence links;
+a "TestingAgent's own issues" section (`testingagent-issue`); accessibility/touch-target findings only in an appendix.
+Stored in `nightly_digests` (migration 0018), shown on Overview → Nightly Digest. Tests:
+`tests/unit/w11-y21-nightly-digest.test.ts`. The bar (a digest on 3 mornings) starts with the first scheduled run after deploy.
 ## 2026-12-06 — D-42 findings quality (touch targets, wording, app-side API health)
 
 The owner reviewed one day of staging findings: 253 of 321 incidents were one-per-control touch-target items, many titled with real users' names, hashtags or song titles, and some titles claimed more than was observed. Changes:
@@ -826,8 +854,8 @@ Exploration memory already merged every W10 mobile-explore run and loaded it at 
 The dashboard refused iOS because the coordinator had no iOS job. The C6 companion explorer (`packages/worker/src/ios/explore-ios.ts`) is now a device-class engine, `ios-explore` (`packages/contracts/src/ios-explore.ts`, worker `packages/worker/src/ios/explore-engine.ts`).
 
 - Routing: only to a darwin worker that reports iOS devices and owns the job's iOS device (`requiredDevicePlatform`, `worker-routing.ts`).
-- Bundle scope (D-28): the app's `prod_phase1` bundle (`D28_IOS_BUNDLE_ID`, `android.ts`) is grantable only on an `ios:simulator:*` with a `ta-*` name (the worker now reports `ta-*` simulator names only), owned by a `mac-lab` worker, and usable only by `ios-explore` on a `staging` environment. Migration 0019 widens the grants CHECK by exactly that id; the portability guard lists 0019 with 0002 as reviewed app policy. The TestingAgent fixture id keeps its `local`/`qa` path; every other bundle (Android production app, `.dev`/`.stg` iOS ids) stays refused.
+- Bundle scope (D-28): the app's `prod_phase1` bundle (`D28_IOS_BUNDLE_ID`, `android.ts`) is grantable only on an `ios:simulator:*` with a `ta-*` name (the worker now reports `ta-*` simulator names only), owned by a `mac-lab` worker, and usable only by `ios-explore` on a `staging` environment. Migration 0021 widens the grants CHECK by exactly that id; the portability guard lists 0021 with 0002 as reviewed app policy. The TestingAgent fixture id keeps its `local`/`qa` path; every other bundle (Android production app, `.dev`/`.stg` iOS ids) stays refused.
 - Lanes: `staging-live` is in the staging device row with the other device engines (`decide()`: test accounts, clearState=false), plus `iosExploreLaneDecision` at creation, lease and on the worker: simulator only, public https origin, a test-account sign-in role. Data class 1 comes from the environment. The input is strict: rule walker only, no secrets, no clearState. On staging the explorer uses the staging Flutter target's deny pattern and the PR #125 touch rules, and steps are paced to stay under the environment's request ceiling (`iosStepFloorMs`, assuming up to 4 requests per step). The fleet health gate remains the hard limit.
 - Results use the `mobile-explore` shapes: failed assertions with a `flutter` probe and an `ios-simulator` device profile, touch targets grouped per route at P3 with no labels, coverage rows, `capturedScreens`, screenshots and the trace as evidence.
-- Prompt planner: `prompt-plan.ts` is not on master. `mentionsIOS` and `planIosExplore` in `ios-explore.ts` are the hook it should call. The dashboard's iOS tab uses them now: the D-28 build on the staging environment, on `ta-iphone` when granted, with an "Allow TestingAgent" button for a connected `ta-*` simulator.
-- Tests: `tests/unit/d42-ios-explore-job.test.ts` (7). Two existing assertions were restated for the D-28 owner decision. The CLI now passes the exact D-28 id through for a simulator, and the grant route refuses it with 403 instead of 400 off `mac-lab`. `c3-lanes-data-classes` lists `ios-explore` among the staging device engines. Nothing has run on the Mac or against a live database yet.
+- Prompt bar: when `planPrompt` (prompt-plan.ts) picks iOS, `startPromptRun` (prompt-runs.ts) now creates one `ios-explore` job through `planIosExplore`: the D-28 build on the staging environment, on a granted `ta-iphone` (or another granted `ta-*` simulator), through `createJob`. The old iOS refusal is gone; a refusal with a fix remains only when no granted `ta-*` simulator is connected. The dashboard's iOS tab shows that refusal and has an "Allow TestingAgent" button for a connected `ta-*` simulator. Migration renumbered to 0021 after the merge with #135–#141.
+- Tests: `tests/unit/d42-ios-explore-job.test.ts` (7) and two iOS cases in `d42-prompt-runs.test.ts`. Two existing assertions were restated for the D-28 owner decision. The CLI now passes the exact D-28 id through for a simulator, and the grant route refuses it with 403 instead of 400 off `mac-lab`. `c3-lanes-data-classes` lists `ios-explore` among the staging device engines. Nothing has run on the Mac or against a live database yet.
