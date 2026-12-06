@@ -86,7 +86,7 @@ export type FindingClassification = {findingId: string; side: FindingSide; reaso
 const HTTP_STATUS = /\b(?:HTTP(?:\/\d+(?:\.\d+)?)?|status(?:[_ ]?code)?)["']?\s*[:=]?\s*["']?([45]\d\d)\b|\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\/\S*?(?:\s+HTTP\/\d+(?:\.\d+)?)?["']?\s+([45]\d\d)\b/i;
 const SERVER_TRACE = /Traceback \(most recent call last\)|\b(?:ERROR|CRITICAL|FATAL)\b|Internal Server Error|\b\w*Exception\b|\bpanic:/;
 const APP_CRASH = /FATAL EXCEPTION|\bANR\b|app (?:crash|died)|process (?:crashed|died)|SIGSEGV|\bcrash(?:ed)?\b/i;
-const FLUTTER_ERROR = /FlutterError|Flutter runtime emitted|Unhandled Exception|RenderFlex overflowed|RenderBox was not laid out|Null check operator|setState\(\) called after dispose|══╡ EXCEPTION|\b(?:uncaught-exception|framework-exception|disposed-state|layout-error)\b/i;
+const FLUTTER_ERROR = /FlutterError|Flutter runtime emitted|Flutter logged \d+|Unhandled Exception|RenderFlex overflowed|RenderBox was not laid out|Null check operator|setState\(\) called after dispose|══╡ EXCEPTION|\b(?:uncaught-exception|framework-exception|disposed-state|layout-error)\b/i;
 const UI_FAILURE = /\b(?:not visible|not found on screen|overflow|accessibility|tap target|contrast)\b/i;
 
 function statusOf(text: string): number {

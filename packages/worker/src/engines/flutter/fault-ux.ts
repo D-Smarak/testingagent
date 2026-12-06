@@ -3,6 +3,7 @@ import type {Assertion, MobileFaultProfile} from '../../../../contracts/src/inde
 import type {FlutterBridge} from '../../android/flutter-bridge.ts';
 import type {ExploreStepAction, ExploreStepRecord} from './explore-graph.ts';
 import type {WalkerSnapshot} from './explore-fastcheck.ts';
+import {describeControl, safeLabel} from './finding-text.ts';
 
 export const DEFAULT_TOXIPROXY_URL = 'http://127.0.0.1:18474';
 
@@ -274,13 +275,13 @@ export async function runFaultUxPass(opts: {
           const stillHasRetry = retryRes.after.actions.some(a => RETRY_LABEL_RE.test(`${a.label} ${a.hint}`));
           if (!retryRes.changed && stillHasRetry) {
             const shot = await opts.maybeSnap(`fault-dead-retry-${before.route}`, true, {route: before.route, stateId: afterFault.stateId, displayMode: 'fault-http500'});
-            checks.push({check: 'retry-recovery', route: before.route, status: 'failed', detail: `Tapping "${retryBtn.label}" did not recover screen after fault cleared`, screenshotRef: shot});
+            checks.push({check: 'retry-recovery', route: before.route, status: 'failed', detail: `Tapping ${describeControl(retryBtn.label, 'button')} did not recover the screen after the fault cleared`, screenshotRef: shot});
             assertions.push({
               probe: {surface: 'android', location: before.route, deviceProfile: opts.deviceProfile, defectClass: 'ux-retry-button-broken'},
               status: 'failed',
               severity: 'P2',
-              signature: `fault-dead-retry:${before.route}:${retryBtn.label.toLowerCase()}`,
-              title: `Retry control "${retryBtn.label}" on ${before.route} failed to recover after network fault cleared`,
+              signature: `fault-dead-retry:${before.route}:${safeLabel(retryBtn.label)?.toLowerCase() ?? 'retry-control'}`,
+              title: `Tapping ${describeControl(retryBtn.label, 'button')} on ${before.route} after the network fault cleared did not bring the screen back`,
               ...(shot ? {evidenceRefs: [shot]} : {}),
             });
           } else {
