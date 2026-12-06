@@ -22,9 +22,9 @@ rollback command, result (PROTOCOL.md §3). The entry is written before the chan
 
 ## 2026-11-28 — O1.1 (part) — tailnet node renamed (done by the owner, recorded here)
 
-- **What:** the owner renamed this node in the Tailscale admin console to `contabo`. Its tailnet DNS name is now `host.example-tailnet.ts.net`. The agent changed nothing. The operating-system hostname is unchanged.
+- **What:** the owner renamed this node in the Tailscale admin console to `contabo`. Its tailnet DNS name is now `contabo.tail27ad8b.ts.net`. The agent changed nothing. The operating-system hostname is unchanged.
 - **Why:** owner's choice, told to the agent as "new name is contabo."
-- **Blast radius:** the old name `vmi3696173.example-tailnet.ts.net` no longer resolves. Nothing used it yet: there is no `tailscale serve` configuration and no client was set up with it. CONTRACTS.md §5 still names the old one in four places (handoff to `fedora-lab`).
+- **Blast radius:** the old name `vmi3696173.tail27ad8b.ts.net` no longer resolves. Nothing used it yet: there is no `tailscale serve` configuration and no client was set up with it. CONTRACTS.md §5 still names the old one in four places (handoff to `fedora-lab`).
 - **Rollback:** rename the node back in the admin console (owner).
 - **Result:** 19:21 UTC: the new name resolves, the old one does not; the node still has no tag. Staging check with `infra/fleet/contabo/staging-baseline.sh 1 5`: 6 URLs, 0 non-2xx, medians 45–69 ms.
 

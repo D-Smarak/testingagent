@@ -98,14 +98,14 @@ Append-only. One entry per change to this machine (PROTOCOL.md §3). Times are U
   - Deleted `.state/fleet/inbox/ta-device-list.json`, which held full serials.
 - **Why:** Contabo's 07:45Z end-of-shift list.
 - **Blast radius:**
-  - one LaunchAgent for this user. The worker connects outbound only, to `host.example-tailnet.ts.net`.
+  - one LaunchAgent for this user. The worker connects outbound only, to `contabo.tail27ad8b.ts.net`.
 - **Rollback:** `scripts/macos-service.sh uninstall --worker-only`.
 - **Result:** the service is running (last exit code: never). The worker log shows the dispatch long-poll started.
 
 ## 2026-12-04T22:52Z · M4.2 · `qa-clone` forward on 127.0.0.1:9443 (done by `contabo` over SSH, D-34)
 - **What:**
   - `brew install socat` (1.8.1.3).
-  - LaunchAgent `com.testingagent.qa-clone-forward` (copy in `infra/fleet/mac-lab/`). It forwards `127.0.0.1:9443` to `host.example-tailnet.ts.net:9443`, which is `qa-clone` served on the tailnet.
+  - LaunchAgent `com.testingagent.qa-clone-forward` (copy in `infra/fleet/mac-lab/`). It forwards `127.0.0.1:9443` to `contabo.tail27ad8b.ts.net:9443`, which is `qa-clone` served on the tailnet.
 - **Why:**
   - M4.2.
   - P8 at `d29d932` reported `p8.nepolive` BLOCKED `nepolive-lane-missing` (9443 refused). The `mac-lab` agent had not picked up the 14:15Z handoff.
@@ -193,3 +193,34 @@ No IPA was found in the TestingAgent iOS-build store. The external NTFS HDD was 
 - **Result:** Moved 16 items totaling 1,194,056 KiB of SSD allocation. W10 and W4 evidence accounted for 394,360 KiB, the two older fixture build trees for 310,096 KiB, and three worktrees for 486,452 KiB. The rest was old logs and W10 overnight files. Git registrations were repaired and locked so they survive an HDD disconnect. SSD availability rose from 11,618,432 to 12,819,008 KiB. HDD availability went from 976,354,492 to 975,145,012 KiB.
 - **Artifact paths:** W10's default packet evidence and bundle output now resolve to the HDD through the compatibility link. The W4 explorer can still create fresh evidence on the SSD at its default path. The worker writes live evidence and uploads through the spool. There is no separate cold archive setting in the worker, and `worker-env.sh` was left as configured. The `mem` worktree stayed on the SSD because it has uncommitted work.
 - **Verification:** The paired worker and both AVDs kept their PIDs. ADB showed both AVDs connected, and staging and QA-clone health returned HTTP 200 before and after. The W10 path exposed 57 completed run manifests, and the standard fixture cache reader validated the archived APK hashes. The move manifest and both `df -k` snapshots are under `.state/reports/fleet/W11/D40-hdd/`.
+
+## 2026-12-06 · D42 · Boot the existing TestingAgent iOS simulator
+
+- **What:** Boot `ta-iphone` (…8307) after checking the D-33 disk and RAM floors. Exercise the existing staging NepoLive iOS simulator build with its existing local grant and a short simulator explorer run.
+- **Why:** Verify the lab can explore the NepoLive iOS app without a physical iPhone.
+- **Blast radius:** One TestingAgent-owned simulator and its private explorer evidence and learning store. The Android AVDs and the paired worker remain running.
+- **Rollback:** Shut down only `ta-iphone` with `xcrun simctl shutdown <ta-iphone-udid>`. Restore the prior learning file from the D42 evidence directory if the explorer updates it and rollback is needed.
+- **Result:** Existing NepoLive build 35 resolved as `iPhoneSimulator`. Boot passed with 4,597 MiB RAM available before boot. The staging C6 explorer passed in simulator mode with 3 steps, 4 states, 4 routes and an exploration-memory update. Evidence is in the private D42 report directory.
+
+## 2026-12-06 · D42 · Supervise the paired worker and virtual devices
+
+- **What:** Move the manually managed worker to the existing worker-only LaunchAgent, carry forward its two pinned AVDs, guard settings and native Codex path, and enable a worker-scoped sleep assertion and guarded keep-alive for `ta-iphone`. Shut down the lab simulator once so the replacement worker can prove it boots and reports it.
+- **Why:** The dashboard needs a continuously running Mac worker and usable virtual devices without a physical phone or a terminal session.
+- **Blast radius:** The paired worker, its user LaunchAgent and the three TestingAgent virtual devices. Staging and QA-clone receive only their ordinary health checks during the worker change.
+- **Rollback:** Run `scripts/macos-service.sh uninstall --worker-only`, restore the prior `.state/fleet/w11/worker-env.sh` from the D42 evidence directory, source it and run `bin/testingagent worker start`. If the simulator was shut down and is needed, recheck the RAM and SSD floors and run `xcrun simctl bootstatus <ta-iphone-udid> -b`.
+- **During the recovery check:** The worker's `simctl` inventory lost all simulator rows because text-log redaction replaced unquoted numeric fields before JSON parsing. The iOS worker now reads structured simulator output from an isolated temporary file, as it already does for `devicectl`. Regression tests cover the redaction failure, file cleanup and guarded simulator selection. Restart the TestingAgent worker LaunchAgent to load the fix. Roll back with the worker setup rollback above and the previous source revision.
+- **Result:** The LaunchAgent runs the paired worker with an active worker-scoped sleep assertion. The iOS keeper booted `ta-iphone` after the controlled shutdown. The paired coordinator acknowledged an inventory heartbeat with the booted simulator and both emulators. Staging and QA-clone health returned HTTP 200, and the QA-clone certificate matched the recorded pin. A cold host startup still requires the service account's GUI login.
+
+## 2026-12-06 · D42 · Exercise Android keep-alive on both pinned ports
+
+- **What:** While the lab is idle, stop one TestingAgent AVD at a time and let the worker restore it on its original port. Verify boot readiness and the installed `.dev` APK before starting the second check.
+- **Why:** Prove recovery after a virtual device drops even when no physical phone is attached.
+- **Blast radius:** One TestingAgent AVD at a time. The other Android AVD, iOS simulator and paired worker remain available. This is a stop/start only and preserves app data.
+- **Rollback:** If a keep-alive check does not recover the AVD, source `.state/fleet/w11/worker-env.sh` and, after verifying the guard floors and port, use `bin/testingagent device avd start <ta-name> --port <original-port>`.
+- **Result:** With zero physical devices connected, `ta-large-phone` recovered on 5556 in 115 seconds and `ta-small-phone` on 5554 in 118 seconds. Both reported `sys.boot_completed=1`, and both installed APK SHA-256 hashes matched the existing bridged `prod_phase1` build. Both were accepted by worker routing in a no-job dry check. The W11 campaign proved both devices ran the `.dev` build with coordinator grants. The current Mac operator credential was rejected when checking the live grant rows. SSD free space was 28.04 GB after recovery.
+
+## 2026-12-06 · D42 · Correct dashboard Android device fallback on the local branch
+
+- **What:** Read the connection status and AVD name from coordinator device rows. The dashboard selects a connected Android phone first, with a granted `ta-*` emulator as fallback. The Runs view retains a manual selection while it is eligible and falls back when the device disconnects.
+- **Why:** The prompt page treated connected inventory as offline, and the Runs view could carry a disconnected phone into the submission.
+- **Verification:** Dashboard regression tests covered coordinator row shape, stale and disconnected phones, enrolled AVDs, foreign AVDs and platform separation. The live Mac check used both Android AVDs and the iOS simulator with no physical devices. Dashboard deployment and the NepoLive iOS dashboard job path are tracked in the local D42 handoff.

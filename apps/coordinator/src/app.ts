@@ -28,6 +28,7 @@ import {worldGraphRoutes} from './routes/world-graph.ts';
 import {campaignRoutes} from './routes/campaigns.ts';
 import {developerRoutes} from './routes/developers.ts';
 import {exportRoutes} from './routes/exports.ts';
+import {ownIssueRoutes} from './routes/own-issues.ts';
 import {EventBus} from './services/event-bus.ts';
 import type {Deps} from './routes/types.ts';
 
@@ -63,7 +64,7 @@ export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?
     const events = deps.events;
     app.addHook('onClose', async () => events.stop());
   }
-  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, sessionSecretRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, scenarioRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes, buildRoutes, worldGraphRoutes, explorationMemoryRoutes, campaignRoutes, developerRoutes, exportRoutes]) await routes(app, deps);
+  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, sessionSecretRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, scenarioRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes, buildRoutes, worldGraphRoutes, explorationMemoryRoutes, campaignRoutes, developerRoutes, ownIssueRoutes, exportRoutes]) await routes(app, deps);
 
   const dashboard = path.join(root, 'apps/dashboard/dist');
   if (opts.dashboard !== false && fs.existsSync(dashboard)) {

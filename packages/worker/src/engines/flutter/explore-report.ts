@@ -30,6 +30,8 @@ import {
   runDeclarativeOracles,
 } from './explore-oracles.ts';
 import type {ExplorePassesResult} from './explore-passes.ts';
+import {apiEventsFromAppLog, detectApiHealth} from './checks/f01-ui-backend.ts';
+import {describeControl, endpointShape, maskUserText, safeLabel} from './finding-text.ts';
 import {distillExplorationLessons, persistTargetMemoryReflection} from './memory-reflect.ts';
 import {compileFlutterIntegrationTest} from './promotion.ts';
 
@@ -87,6 +89,27 @@ export function shotRoute(label: string, metaRoute: string | undefined, lastRout
   return normalizeRoute(lastRoute);
 }
 
+/** D-42 dead-control title: what was tapped (by role unless plain chrome), where, and what did not happen. */
+export function deadControlTitle(label: string, route: string, taps: number): string {
+  return `Tapping ${describeControl(label, 'button')} on ${route} changed nothing in ${taps} taps (no UI, route or keyboard change)`;
+}
+
+/** Dead-control identity: the control key for chrome labels; a user-content label is never stored (one per route). */
+export function deadControlSignature(controlKey: string, label: string): string {
+  return safeLabel(label) ? controlKey : `${controlKey.split(':', 1)[0]}:user-content`;
+}
+
+const CHECK_SEVERITY = {critical: 'P0', high: 'P1', medium: 'P2', low: 'P3'} as const;
+
+/**
+ * D-42 stuck-loader title. The detector saw the spinner in two snapshots `durationMs` apart (not continuously), and
+ * "no request in between" is claimed only when the app's requests were observable in this run.
+ */
+export function stuckLoaderTitle(s: {spinnerType: string; route: string; displayMode: string; durationMs: number}, apiObservable: boolean): string {
+  const base = `${s.spinnerType} was showing on ${s.route} (${s.displayMode}) in two checks ${Math.round(s.durationMs / 1000)} s apart`;
+  return apiObservable ? `${base}; the backend logged no request from the app in between` : `${base}; app requests were not observable in this run`;
+}
+
 /** Dead controls, logcat/frame diagnostics, backend oracles, cards, replays, coverage, summary report and job status. */
 export async function buildExploreReport(rc: ExploreRunContext, passes: ExplorePassesResult) {
   const {job, signal, target, pkg, dir, input, cfg, broker, driver, capturedEvidence, m7Display, runStartedAt, runStartMs,
@@ -97,11 +120,12 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
   const {unauthPrePassExecuted, bootstrapStepsExecuted, bootstrapEndStep, bootstrapSucceeded, exploreStartStep, fastCheckSummary, aiPlanner, m7} = rc.loop;
   const {missionOutcomes, missionEntryRecipes, adaptabilitySummary, faultUxReport, catalogSweepEntries, liveRegisteredRoutesCount, sweepStartSec, sweepStartMs} = passes;
   // End-of-run conservative dead-control detection (tapped >= 2x with zero state/route/IME change and never proven live).
+  // D-42: the title names the control by role unless its label is plain app chrome, and states only what was observed.
   for (const dead of graph.confirmedDeadControls()) {
     addStepDefect(
       'dead-control', 'P2', dead.route,
-      `${dead.controlKey}`,
-      `Control "${dead.label}" on ${dead.route} produced no UI, route, or keyboard change across ${dead.tapCount} taps`,
+      deadControlSignature(dead.controlKey, dead.label),
+      deadControlTitle(dead.label, dead.route, dead.tapCount),
     );
   }
 
@@ -182,13 +206,14 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
       duringSweep ? 'P2' : 'P1',
       ex.route,
       ex.signature,
-      `Flutter runtime emitted ${ex.count} ${ex.defectClass} error(s) on ${ex.route} (${ex.rootCause.slice(0, 110)})`,
+      `Flutter logged ${ex.count} ${ex.defectClass} error(s) on ${ex.route}: ${maskUserText(ex.rootCause).slice(0, 110)}`,
     );
   }
   for (const [kind, count] of Object.entries(flutterErrors)) {
     if (count > 0 && !emittedClasses.has(kind) && sweepStartSec === undefined) {
-      const sample = exceptionSamples[0] ? ` (${exceptionSamples[0].slice(0, 100)})` : '';
-      addStepDefect(kind, 'P1', loggedRoutes.at(-1) ?? '/unknown', `${kind}:${exceptionSamples[0] ?? `count=${count}`}`, `Flutter runtime emitted ${count} ${kind} error(s)${sample}`);
+      const sample = exceptionSamples[0] ? `: ${maskUserText(exceptionSamples[0]).slice(0, 100)}` : '';
+      // No TA_ROUTE line placed these errors, so the title does not name a screen.
+      addStepDefect(kind, 'P1', loggedRoutes.at(-1) ?? '/unknown', `${kind}:${exceptionSamples[0] ?? `count=${count}`}`, `Flutter logged ${count} ${kind} error(s) (screen not attributed)${sample}`);
     }
   }
 
@@ -203,7 +228,7 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
   });
 
   for (const err of traffic.serverErrors) {
-    const op = err.matchedOp ?? `${err.method} ${err.path}`;
+    const op = err.matchedOp ?? `${err.method} ${endpointShape(err.path)}`;
     const sig = `${op}:${err.status}`;
     if (!stepDefectKeys.has('backend-5xx|' + sig)) {
       stepDefectKeys.add('backend-5xx|' + sig);
@@ -212,37 +237,48 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
         status: 'failed',
         severity: 'P1',
         signature: sig,
-        title: `Mobile action triggered HTTP ${err.status} on ${op}`,
+        title: `The backend answered ${op} with HTTP ${err.status} during this mobile run`,
       });
     }
   }
 
   for (const storm of traffic.retryStorms) {
-    const sig = `${storm.method} ${storm.path} ${storm.status}`;
+    const shape = endpointShape(storm.path);
+    const sig = `${storm.method} ${shape} ${storm.status}`;
     if (!stepDefectKeys.has('api-retry-storm|' + sig)) {
       stepDefectKeys.add('api-retry-storm|' + sig);
       stepAssertions.push({
-        probe: {surface: 'api', location: `${storm.method} ${storm.path}`, deviceProfile, defectClass: 'api-retry-storm'},
+        probe: {surface: 'api', location: `${storm.method} ${shape}`, deviceProfile, defectClass: 'api-retry-storm'},
         status: 'failed',
         severity: 'P2',
         signature: sig,
-        title: `Mobile app repeated failing ${storm.method} ${storm.path} (HTTP ${storm.status}) ${storm.count} times`,
+        title: `The mobile app sent ${storm.method} ${shape} ${storm.count} times and each got HTTP ${storm.status}`,
       });
     }
   }
 
+  // D-42: API health from the app's own log (HTTP errors after an action, identical repeated requests, slow responses).
+  // When the backend's access log was read, its 5xx/4xx view is authoritative and app-side http-error findings are skipped.
+  const appApiFindings = detectApiHealth(apiEventsFromAppLog(appLog, deviceSince, stepTimings))
+    .filter(f => !(traffic.observedRequests > 0 && f.signature.startsWith('ui-backend/http-error@')));
+  for (const f of appApiFindings) addStepDefect(f.family, CHECK_SEVERITY[f.severity], f.route ?? '/unknown', f.signature, f.message);
+
   // M6: Silent API Failure Detector (interactive tap + correlated 4xx/5xx + zero UI change/feedback).
   const silentApiFailures = detectSilentApiFailures(stepTimings, [...traffic.serverErrors, ...traffic.clientErrors]);
   for (const sf of silentApiFailures) {
+    const shape = endpointShape(sf.path);
+    const verb = sf.actionKind === 'type' ? 'Typing into' : 'Tapping';
     addStepDefect(
       'ux-silent-api-failure',
       'P2',
       sf.route,
-      `silent-api-failure:${sf.route}:${sf.actionLabel}:${sf.method}:${sf.path}:${sf.status}`,
-      `Tapping "${sf.actionLabel}" on ${sf.route} triggered HTTP ${sf.status} on ${sf.method} ${sf.path} with no UI feedback or state change`,
+      `silent-api-failure:${sf.route}:${safeLabel(sf.actionLabel)?.toLowerCase() ?? 'user-content'}:${sf.method}:${shape}:${sf.status}`,
+      `${verb} ${describeControl(sf.actionLabel, sf.actionKind === 'type' ? 'textField' : 'button')} on ${sf.route} was followed by HTTP ${sf.status} from ${sf.method} ${shape}; the screen did not change and showed no error message`,
       sf.screenshotRef,
     );
   }
+  // Whether the app's requests were visible to this run at all (backend access log read with this build's run id).
+  const apiObservable = traffic.observedRequests > 0;
 
   // M6: Deterministic Flutter UI Health Audit (raw errors, stuck loaders >=5s, broken visible images, hard-clipped text).
   const requestTsAsReqs = traffic.requestTimestampsMs.map(ts => ({
@@ -255,22 +291,24 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
   }));
   const uiHealthAudit = evaluateUiHealthSnapshots(uiHealthSnapshots, requestTsAsReqs);
   for (const rawErr of uiHealthAudit.rawErrorFindings) {
+    const masked = maskUserText(rawErr.text);
     addStepDefect(
       'ux-raw-error-text',
       'P2',
       rawErr.route,
-      `raw-error:${rawErr.route}:${rawErr.text.slice(0, 60)}`,
-      `Raw developer error text visible on ${rawErr.route}: "${rawErr.text}"`,
+      `raw-error:${rawErr.route}:${masked.slice(0, 60)}`,
+      `Raw developer error text shown on ${rawErr.route}: "${masked.slice(0, 160)}"`,
       rawErr.screenshotRef,
     );
   }
   for (const stuck of uiHealthAudit.stuckLoaderFindings) {
+    // D-42: two snapshots N s apart both showed the spinner; whether requests happened is stated only when observable.
     addStepDefect(
       'ux-stuck-loader',
-      'P2',
+      apiObservable ? 'P2' : 'P3',
       stuck.route,
       `stuck-loader:${stuck.route}:${stuck.displayMode}:${stuck.spinnerType}`,
-      `${stuck.spinnerType} remained visible on ${stuck.route} (${stuck.displayMode}) for ${Math.round(stuck.durationMs / 1000)}s with zero API activity`,
+      stuckLoaderTitle(stuck, apiObservable),
       stuck.screenshotRef,
     );
   }
@@ -280,7 +318,7 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
       'P2',
       brokenImg.route,
       `broken-image:${brokenImg.route}:${brokenImg.displayMode}:${brokenImg.width}x${brokenImg.height}`,
-      `Visible image rendered empty (${brokenImg.width}x${brokenImg.height}, ${brokenImg.reason}) on ${brokenImg.route} (${brokenImg.displayMode})`,
+      `An image area (${brokenImg.width}×${brokenImg.height}) on ${brokenImg.route} (${brokenImg.displayMode}) had no image loaded when the screen was checked (${brokenImg.reason})`,
       brokenImg.screenshotRef,
     );
   }
@@ -293,15 +331,17 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
       'P1',
       entry.route,
       `error-screen:${entry.route}:${entry.displayMode}`,
-      `Flutter error screen (ErrorWidget) shown on ${entry.route} (${entry.displayMode})${sample ? `: "${sample.slice(0, 100)}"` : ''}`,
+      `Flutter error screen (ErrorWidget) shown on ${entry.route} (${entry.displayMode})${sample ? `: "${maskUserText(sample).slice(0, 100)}"` : ''}`,
       entry.screenshotRef,
     );
   }
   for (const clipped of uiHealthAudit.clippedTextFindings.slice(0, 6)) {
+    const chrome = safeLabel(clipped.text);
+    const what = chrome ? `text "${chrome}"` : 'a text element';
     decisionCards.add({
-      title: `Is clipped text "${clipped.text.slice(0, 48)}" on ${clipped.route} (${clipped.displayMode}) a layout defect?`,
+      title: `Is clipped ${what} on ${clipped.route} (${clipped.displayMode}) a layout defect?`,
       screen: {route: clipped.route, stateId: clipped.stateId},
-      summary: `RenderParagraph reported ${clipped.overflowsViewport ? 'viewport overflow' : `hard clipping (${clipped.overflow})`} for text "${clipped.text}" on ${clipped.route} under ${clipped.displayMode}.`,
+      summary: `RenderParagraph reported ${clipped.overflowsViewport ? 'viewport overflow' : `hard clipping (${clipped.overflow})`} for ${what} on ${clipped.route} under ${clipped.displayMode}.`,
       minimalSteps: stepsToScreen(trace, {route: clipped.route, stateId: clipped.stateId}),
       screenshotRef: clipped.screenshotRef ?? visitedRoutes.get(clipped.route)?.screenshotRef,
       brdCitation: 'Visual readability — text should not clip silently or overflow viewport',
@@ -354,12 +394,12 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
   for (const poll of traffic.pollingStorms.slice(0, 4)) {
     const scr = screenAtTimestamp(poll.firstTimestampMs);
     decisionCards.add({
-      title: `Should the app poll GET ${poll.path} ${poll.count} times in one short session?`,
+      title: `Should the app poll GET ${endpointShape(poll.path)} ${poll.count} times in one short session?`,
       screen: scr,
-      summary: `During interactive exploration, the mobile app sent ${poll.count} identical 2xx GET requests to ${poll.path} (peak ${poll.peakIn60s ?? poll.count}/60s, average ${poll.avgDurationMs} ms). Repeated polling can drain battery and overload the API.`,
+      summary: `During interactive exploration, the mobile app sent ${poll.count} identical 2xx GET requests to ${endpointShape(poll.path)} (peak ${poll.peakIn60s ?? poll.count}/60s, average ${poll.avgDurationMs} ms). Repeated polling can drain battery and overload the API.`,
       minimalSteps: stepsToScreen(trace, scr),
       screenshotRef: visitedRoutes.get(scr.route)?.screenshotRef,
-      apiObservation: {method: 'GET', path: poll.path, status: 200, durationMs: poll.avgDurationMs},
+      apiObservation: {method: 'GET', path: endpointShape(poll.path), status: 200, durationMs: poll.avgDurationMs},
       brdCitation: 'Performance & battery budget — repeated 2xx GET polling (>=10 calls/60s)',
       choices: [
         {id: 'file-bug', label: 'Fix as a polling/caching defect', effect: 'file-bug'},
@@ -373,12 +413,12 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
   for (const slow of traffic.slowEndpoints.filter(s => s.maxDurationMs >= 1500).slice(0, 4)) {
     const scr = screenAtTimestamp(slow.firstTimestampMs);
     decisionCards.add({
-      title: `Is ${slow.maxDurationMs} ms latency acceptable for ${slow.method} ${slow.path}?`,
+      title: `Is ${slow.maxDurationMs} ms latency acceptable for ${slow.method} ${endpointShape(slow.path)}?`,
       screen: scr,
-      summary: `${slow.method} ${slow.path} took up to ${slow.maxDurationMs} ms (avg ${slow.avgDurationMs} ms across ${slow.count} slow call(s), HTTP ${slow.status}) during local mobile execution.`,
+      summary: `${slow.method} ${endpointShape(slow.path)} took up to ${slow.maxDurationMs} ms (avg ${slow.avgDurationMs} ms across ${slow.count} slow call(s), HTTP ${slow.status}) during local mobile execution.`,
       minimalSteps: stepsToScreen(trace, scr),
       screenshotRef: visitedRoutes.get(scr.route)?.screenshotRef,
-      apiObservation: {method: slow.method, path: slow.path, status: slow.status, durationMs: slow.maxDurationMs},
+      apiObservation: {method: slow.method, path: endpointShape(slow.path), status: slow.status, durationMs: slow.maxDurationMs},
       brdCitation: 'Mobile latency budget — API response exceeded 1500 ms threshold',
       choices: [
         {id: 'file-bug', label: 'Report as a backend performance defect', effect: 'file-bug'},
@@ -392,12 +432,12 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
   for (const burst of traffic.duplicateBursts.slice(0, 4)) {
     const scr = screenAtTimestamp(burst.firstTimestampMs);
     decisionCards.add({
-      title: `Should ${burst.method} ${burst.path} fire ${burst.burstCount} rapid duplicate requests?`,
+      title: `Should ${burst.method} ${burst.path.split(", ").map(endpointShape).join(", ")} fire ${burst.burstCount} rapid duplicate requests?`,
       screen: scr,
-      summary: `The mobile client sent ${burst.burstCount} mutating/tracking request(s) to ${burst.path} within ${burst.windowMs} ms (${burst.totalCount} total in this run). Duplicate writes can skew analytics or double-submit user actions.`,
+      summary: `The mobile client sent ${burst.burstCount} mutating/tracking request(s) to ${burst.path.split(", ").map(endpointShape).join(", ")} within ${burst.windowMs} ms (${burst.totalCount} total in this run). Duplicate writes can skew analytics or double-submit user actions.`,
       minimalSteps: stepsToScreen(trace, scr),
       screenshotRef: visitedRoutes.get(scr.route)?.screenshotRef,
-      apiObservation: {method: burst.method, path: burst.path.slice(0, 280), status: 200},
+      apiObservation: {method: burst.method, path: burst.path.split(", ").map(endpointShape).join(", ").slice(0, 280), status: 200},
       brdCitation: 'Client request deduplication — duplicate mutation/tracking burst within 2s',
       choices: [
         {id: 'file-bug', label: 'Fix duplicate client request burst', effect: 'file-bug'},
@@ -415,12 +455,12 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
     seen4xx.add(key);
     const scr = screenAtTimestamp(cErr.timestampMs);
     decisionCards.add({
-      title: `Should ${cErr.method} ${cErr.path} return HTTP ${cErr.status} during mobile use?`,
+      title: `Should ${cErr.method} ${endpointShape(cErr.path)} return HTTP ${cErr.status} during mobile use?`,
       screen: scr,
-      summary: `While exploring the app, a mobile request to ${cErr.method} ${cErr.path} returned HTTP ${cErr.status}. No locked product rule specifies whether this error is expected or a defect.`,
+      summary: `While exploring the app, a mobile request to ${cErr.method} ${endpointShape(cErr.path)} returned HTTP ${cErr.status}. No locked product rule specifies whether this error is expected or a defect.`,
       minimalSteps: stepsToScreen(trace, scr),
       screenshotRef: visitedRoutes.get(scr.route)?.screenshotRef,
-      apiObservation: {method: cErr.method, path: cErr.path, status: cErr.status, durationMs: cErr.durationMs},
+      apiObservation: {method: cErr.method, path: endpointShape(cErr.path), status: cErr.status, durationMs: cErr.durationMs},
       brdCitation: 'No locked BRD rule specifies expected status for this mobile API interaction',
       choices: [
         {id: 'file-bug', label: 'Report as a bug (client or backend should handle cleanly)', effect: 'file-bug'},
@@ -879,7 +919,8 @@ export async function buildExploreReport(rc: ExploreRunContext, passes: ExploreP
     assertions: allAssertions,
     coverage,
     details: {
-      ...(s.carrySummary ? {explorationMemory: s.carrySummary} : {}),
+      // D-42: the run-level line the dashboard and the next agent read ("learned this run: …").
+      ...(s.carrySummary ? {explorationMemory: s.carrySummary, learnedThisRun: s.carrySummary.learned} : {}),
       strategy: input.strategy,
       persona: input.persona,
       seed: input.seed,

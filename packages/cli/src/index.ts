@@ -14,6 +14,7 @@ async function fullProgram(): Promise<Command> {
     import('./commands/lifecycle.ts'), import('./commands/worker.ts'), import('./commands/devices.ts'), import('./commands/projects.ts'),
     import('./commands/models.ts'), import('./commands/secrets.ts'), import('./commands/report.ts'), import('./commands/init.ts'),
     import('./commands/operations.ts'), import('./commands/mcp.ts'), import('./commands/build.ts'), import('./commands/developers.ts'),
+    import('./commands/own-bugs.ts'),
   ]);
   const program = new Command().name('testingagent').description('Local testing, evidence and verified repairs').version('0.2.0');
   for (const m of modules) m.register(program);

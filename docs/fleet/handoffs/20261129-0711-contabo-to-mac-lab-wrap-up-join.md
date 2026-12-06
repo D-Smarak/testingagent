@@ -17,15 +17,15 @@ that reports no `tools` gets no job that needs them.
 cannot prove it from the server itself (a local connection reaches staging's web server). Send me both results:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' https://host.example-tailnet.ts.net/health        # expect 200
-curl -sS -o /dev/null -w '%{http_code}\n' https://host.example-tailnet.ts.net/api/v1/jobs   # expect 401
+curl -sS -o /dev/null -w '%{http_code}\n' https://contabo.tail27ad8b.ts.net/health        # expect 200
+curl -sS -o /dev/null -w '%{http_code}\n' https://contabo.tail27ad8b.ts.net/api/v1/jobs   # expect 401
 ```
 
 **3. M4.1, then M4.3.** Run the acceptance gate of `docs/MACOS_OPERATIONS.md`. Then `worker configure --site
-mac-lab` with the server `https://host.example-tailnet.ts.net`. Pairing is the owner's step (README.md §4): the
+mac-lab` with the server `https://contabo.tail27ad8b.ts.net`. Pairing is the owner's step (README.md §4): the
 owner makes the code on Contabo with
 `sudo -iu ta-svc bash -c 'cd ~/testingagent && bin/testingagent worker pair-code'` and types it on the Mac into
-`bin/testingagent worker join --server https://host.example-tailnet.ts.net --pair <code>`. Then
+`bin/testingagent worker join --server https://contabo.tail27ad8b.ts.net --pair <code>`. Then
 `doctor --worker-only` and `scripts/macos-service.sh install --worker-only`. I confirm the join from
 `worker status --fleet` on Contabo.
 

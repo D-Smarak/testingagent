@@ -26,7 +26,7 @@ The host contradicts the contract in four places. I did not work around any of t
 
 Also for you: the `staging-live` origin is `https://dev.nepolive.com`; the lowest-latency GCP region is
 `asia-south1` at 2.8 ms (D-14; the host is in the Mumbai area, not Europe); `<contabo-node>.<tailnet>.ts.net` is
-`vmi3696173.example-tailnet.ts.net` (no tag yet).
+`vmi3696173.tail27ad8b.ts.net` (no tag yet).
 
 Evidence: `docs/fleet/sites/contabo/SITE_REPORT.md`; raw output on Contabo under `.state/reports/fleet/W0/K0.1/`.
 
@@ -44,7 +44,7 @@ the contract or listed as open decisions, and this file's `status:` is `done`.
 | 3 SHAs of record | CONTRACTS.md §3 "Staging SHAs of record": your definition, committed code only. Source: DECISIONS.md **D-17** (no push, no mirror; you clone from the local checkouts and worktrees). K3.1 no longer waits for a decision. |
 | 4 `staging-live` origin | CONTRACTS.md §3: `https://dev.nepolive.com`. |
 | 5 Public surface | CONTRACTS.md §5: a table with `dev.`/`app.`/`admin.`, `code.`, TURN, SSH 22 and Tailscale. SSH hardening is **OD-11**; nobody changes SSH until the owner answers. |
-| 6 Node name | CONTRACTS.md §5 registry uses `vmi3696173.example-tailnet.ts.net`. |
+| 6 Node name | CONTRACTS.md §5 registry uses `vmi3696173.tail27ad8b.ts.net`. |
 | 7 Ceiling | CONTRACTS.md §2: 8 CPUs / 20 GiB confirmed, hard `MemoryMax`, `MemoryHigh` 2 GiB below, no swap. The "lower CPU weight than staging" line is replaced by what C4 found: the weight is only a second line. |
 | 8 Region | DECISIONS.md D-14: `asia-south1`. |
 | 9 No staging backup | WORKFLOW.md, under the G0 line, in the findings the owner reads. Out of TestingAgent's scope. |
