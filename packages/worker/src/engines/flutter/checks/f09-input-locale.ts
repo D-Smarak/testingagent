@@ -7,7 +7,9 @@
  * a grouped amount (`1,25,000` / `रू १,२५०`) that is parsed and summed correctly.
  */
 import {parseLooseNumber} from '../explore-missions.ts';
+import {routeShape} from '../../../../../contracts/src/finding-rank.ts';
 import type {CheckFinding} from '../explore-driver.ts';
+import {safeLabel} from '../finding-text.ts';
 import {dedupe, finding, type CheckFamily} from './common.ts';
 
 export const INPUT_LOCALE = 'input-locale';
@@ -16,6 +18,12 @@ export type FieldKind = 'price' | 'amount' | 'quantity' | 'number' | 'phone' | '
 export type InputProbe = {route: string | null; step: number; field: string; kind: FieldKind; input: string; accepted: boolean; displayed?: string; asciiOnly?: boolean};
 export type SumProbe = {route: string | null; step: number; label: string; inputs: string[]; displayedTotal: string; tolerance?: number};
 export type InputLocaleInput = {probes?: InputProbe[]; sums?: SumProbe[]};
+
+/** D-42: `The price field "Amount" on /checkout`, or by kind only when the label is not plain app chrome. */
+const fieldOf = (p: InputProbe) => {
+  const safe = safeLabel(p.field);
+  return `The ${p.kind} field${safe ? ` "${safe}"` : ''} on ${routeShape(p.route)}`;
+};
 
 const NUMERIC: ReadonlySet<FieldKind> = new Set(['price', 'amount', 'quantity', 'number', 'phone']);
 const NEPALI_DIGIT = /[०-९]/;
@@ -27,15 +35,15 @@ export function detectInputLocale(input: InputLocaleInput): CheckFinding[] {
   for (const p of input.probes ?? []) {
     if (!NUMERIC.has(p.kind)) continue;
     if (p.accepted && LETTER.test(p.input)) {
-      out.push(finding(INPUT_LOCALE, 'letters-accepted', 'high', `${p.kind} field "${p.field.slice(0, 40)}" accepted letters`, p.route, p.step, p.field));
+      out.push(finding(INPUT_LOCALE, 'letters-accepted', 'high', `${fieldOf(p)} accepted letters`, p.route, p.step, p.field));
     }
     if (!p.accepted && NEPALI_DIGIT.test(p.input) && !p.asciiOnly && !LETTER.test(p.input)) {
-      out.push(finding(INPUT_LOCALE, 'nepali-digits-rejected', 'medium', `${p.kind} field "${p.field.slice(0, 40)}" rejected Nepali digits`, p.route, p.step, p.field));
+      out.push(finding(INPUT_LOCALE, 'nepali-digits-rejected', 'medium', `${fieldOf(p)} rejected Nepali digits`, p.route, p.step, p.field));
     }
     if (p.accepted && p.displayed !== undefined && !LETTER.test(p.input)) {
       const typed = parseLooseNumber(p.input), shown = parseLooseNumber(p.displayed);
       if (typed !== undefined && shown !== undefined && Math.abs(typed - shown) > 1e-9) {
-        out.push(finding(INPUT_LOCALE, 'value-mangled', 'high', `${p.kind} field "${p.field.slice(0, 40)}": typed ${typed}, shown ${shown}`, p.route, p.step, p.field));
+        out.push(finding(INPUT_LOCALE, 'value-mangled', 'high', `${fieldOf(p)}: typed ${typed}, shown ${shown}`, p.route, p.step, p.field));
       }
     }
   }
@@ -45,7 +53,7 @@ export function detectInputLocale(input: InputLocaleInput): CheckFinding[] {
     if (parts.some(x => x === undefined) || total === undefined) continue;
     const expected = (parts as number[]).reduce((a, b) => a + b, 0);
     if (Math.abs(expected - total) > (s.tolerance ?? 0.005)) {
-      out.push(finding(INPUT_LOCALE, 'mis-summed', 'high', `"${s.label.slice(0, 40)}" shows ${total}; the inputs sum to ${Math.round(expected * 100) / 100}${s.inputs.some(i => NEPALI_DIGIT.test(i)) ? ' (Nepali digits in input)' : ''}`, s.route, s.step, s.label));
+      out.push(finding(INPUT_LOCALE, 'mis-summed', 'high', `${safeLabel(s.label) ? `"${safeLabel(s.label)}"` : "A total"} on ${routeShape(s.route)} shows ${total}; the inputs sum to ${Math.round(expected * 100) / 100}${s.inputs.some(i => NEPALI_DIGIT.test(i)) ? ' (Nepali digits in input)' : ''}`, s.route, s.step, s.label));
     }
   }
   return dedupe(out);

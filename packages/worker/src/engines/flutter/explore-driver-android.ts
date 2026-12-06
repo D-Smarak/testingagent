@@ -27,6 +27,7 @@ import {
   type PlatformNode,
   type ScreenSize,
 } from './explore-graph.ts';
+import {describeControl, safeLabel} from './finding-text.ts';
 
 const decodeXml = (text: string) => text.replace(/&(amp|quot|apos|lt|gt);/g, (_, name) =>
   ({amp: '&', quot: '"', apos: "'", lt: '<', gt: '>'})[name as 'amp']);
@@ -563,8 +564,9 @@ export class AndroidExploreDriver implements ExploreDriver {
             // Record an Owner Decision Card when Nepali Devanagari digits are rejected by a field formatter.
             if (/[०-९]/.test(action.text) && entered.entered && entered.accepted === false) {
               const shot = await shoot(`nepali-digits-${beforeRoute}`, {route: beforeRoute, stateId: ctx?.stateId});
-              defects.push({defectClass: 'nepali-numeral-rejected', severity: 'P2', route: beforeRoute, signature: `nepali-digits-rejected:${action.label}`,
-                title: `Field "${action.label}" on ${beforeRoute} rejected Nepali Devanagari numerals (${action.text})`, evidenceRef: shot});
+              // D-42: the field is named by role unless its label is plain app chrome; the typed text is TestingAgent's own.
+              defects.push({defectClass: 'nepali-numeral-rejected', severity: 'P2', route: beforeRoute, signature: `nepali-digits-rejected:${safeLabel(action.label) ?? 'field'}`,
+                title: `${describeControl(action.label, 'textField').replace(/^./, c => c.toUpperCase())} on ${beforeRoute} rejected Nepali Devanagari numerals (${action.text})`, evidenceRef: shot});
             }
           }
         }

@@ -805,6 +805,43 @@ Slots now group recognizable per-item labels by role and position. Stable contro
 
 W10 can also replay its configured sign-in bootstrap once per run after a relaunch or recipe return lands on a declared auth route. The initial bootstrap must have succeeded. Recovery uses the remaining exploration budget and records redacted `bootstrap` steps in the trace. Synthetic tests cover both recovery paths, a second expiry, the step limit and the unchanged frozen M9 trace behavior.
 
+## 2026-12-06 — D-42 export and share for T3 Code
+
+- Single export (finding or run), batch export (selected findings or a filter: project, run, classification, severity, status, data class, dates) and a shared-folder drop, all as one layout: `INDEX.md`, `index.json`, and per item `summary.md`, JSON, `screenshots/`, `trace/`, `logs/` (excerpts). Built as a streamed tar.gz, one item in memory at a time, with size limits; what is left out is listed. Text and JSON are redacted (credentials, tokens, IPs, tailnet names, emails, phones; secret keys dropped).
+- Share tokens (`tas_…`, migration `0020_export_shares`): read-only, frozen scope, 1 h to 7 days, revocable, sha256 only, served under `/share/v1/` to on-host callers only (no proxy headers, loopback Host); handoffs readable through a share or the shared-folder mirror. Dashboard: bug page, run page, drawer, Findings checkboxes and the new **Export & share** page.
+- Host step not done (no host changes in this task): `scripts/host/ta-share-setup.sh` for the lead; `scripts/infra.py` mounts the folder into the coordinator container once it exists and mounts `docs/fleet/handoffs` read-only.
+- Evidence: `tests/unit/d42-export-share.test.ts` (13 tests: redaction, excerpts, tar round-trip with system `tar`, bundle contents and budget, admin exports, drop, share scope/expiry/revocation/on-host gate, handoffs) against a fake database and fake S3. Not yet exercised on the deployed coordinator; the on-host gate assumes the rootless-Podman source address is private (verify with one `curl` from the host after deploy).
+## 2026-12-06 — W11 Y4.1 server errors joined to findings, Y2.1 nightly digest (`contabo`)
+
+Y4.1. Live run 36a0954c (log-correlate for f363243c, 46 findings) reported status `unavailable` and gave every finding the
+same reason and the same first ten window lines. Causes found in the code: (1) one 30 s abort budget was shared by all ten
+sequential container reads, so a busy window left the last containers `aborted`; (2) a container whose output passed the
+runner's 4 MB capture limit was reported as cut off; (3) the 500-line file cap (`total ≠ kept`) alone marked the logs
+incomplete; (4) findings had no time, so every UI finding was joined to all server errors of the window. Changes: a
+4-minute budget for all reads (30 s per read); a cut-off read is read again in half windows (down to 1 min, at most 16
+reads per container); completeness means "every container read", not "fits the file"; explore assertions carry
+`observedAt`; a timed finding is joined only to server lines from 10 s before to 5 s after it, on its run id, its endpoint
+or an endpoint the app called right then: `backend` for a 5xx/4xx/exception there, `frontend` when those calls got 2xx, an
+unattributed exception is shown but stays `unknown`. Each finding carries a redacted `serverExcerpt` (no IPs, query
+strings, ids, tokens, emails), copied onto its incident (`details.serverSide`) and shown on the bug page. Synthetic tests:
+`tests/unit/w11-y41-server-join.test.ts`. Not yet proven on staging: the next log-correlate run must show status
+`matched` and the share of server-side findings with an excerpt (bar ≥ 50%).
+
+Y2.1. `bin/testingagent digest [--since 24h]` and a daily coordinator timer (`settings.digest`: on by default, 02:00 UTC,
+24 h) build the developer digest of the staging runs: new vs repeat finding groups by cluster, ranked by evidence level,
+severity, server-side label and sightings, each with a one-line recipe, the Y4.1 label and excerpt, bug/run/evidence links;
+a "TestingAgent's own issues" section (`testingagent-issue`); accessibility/touch-target findings only in an appendix.
+Stored in `nightly_digests` (migration 0018), shown on Overview → Nightly Digest. Tests:
+`tests/unit/w11-y21-nightly-digest.test.ts`. The bar (a digest on 3 mornings) starts with the first scheduled run after deploy.
+## 2026-12-06 — D-42 findings quality (touch targets, wording, app-side API health)
+
+The owner reviewed one day of staging findings: 253 of 321 incidents were one-per-control touch-target items, many titled with real users' names, hashtags or song titles, and some titles claimed more than was observed. Changes:
+
+- Touch targets: one `accessibility/target-size` finding per screen route (signature has no label), severity low (P3, ranks below P1/P2 bugs), with the count and the three smallest examples. A size within 2 dp of 48 dp is not a finding (also in the explorer's `accessibility-audit.json`). Contrast and clipped-at-scale are grouped the same way.
+- Titles and details: a new `finding-text.ts` names controls by role unless the label is plain app chrome (every word in a fixed UI vocabulary, so an unknown single word such as a name is masked), masks free text (quoted strings, handles, hashtags, e-mails, phone numbers, URLs) and shapes endpoints (ids, tokens, handles and user-named segments become `:id`/`:param`). Applied to every check family, dead controls, silent API failures, raw error text, error screens, Flutter exceptions, clipped-text cards, API decision cards, app-exit, process-death, Nepali-digit and retry-button defects, and `fallbackOpKey`.
+- Observed-only wording: dead controls read "Tapping X on /route changed nothing in N taps (no UI, route or keyboard change)"; stuck loaders say the spinner was seen in two checks N s apart and claim "no request in between" only when the backend access log was read (otherwise P3); backend 5xx titles no longer claim a mobile action caused them (the correlation is build-scoped); nav-consistency claims "no change request in between" only when the driver reports requests.
+- New detector (`ui-backend` family, `detectApiHealth`): HTTP 5xx/4xx (not 401) after an action or while a screen shows, identical repeated requests in one screen visit, and slow responses (3 s low, 8 s medium), from the driver's per-action `apiOps` and from app log lines carrying `METHOD /path` in the pid-scoped logcat (route from `TA_ROUTE`, action from the step timings). NepoLive's Dio does not log requests in profile builds (C6 note), so on Android this fires only when the build logs them.
+- Tests: `tests/unit/d42-findings-quality.test.ts` (18). No existing assertion changed.
 ## 2026-12-06 — D-42 self-report and "learned this run"
 
 A job that ends because of TestingAgent itself is now filed as an issue of TestingAgent (`testingagent_issues`, migration 0018, classification `testingagent-issue`). This covers blocked jobs (worker error classes, a target that is down, device or lease failures, policy refusals, model engine errors, evidence uploads, our own timeouts, anything else that could not run) and leases that expired with no result. A `failed` job is an app verdict and is never filed here, including an unclassified engine exception. A retried device interruption is filed only when its last attempt ends. The fingerprint is the kind, the engine and the worker's new `details.errorSite` (`file.ts:function`, with no line or absolute path). Without an error site it uses the summary with ids, numbers, quoted text, URLs, e-mail addresses and paths removed. Repeats merge and count, and a repeat of a `fixed` issue reopens it. Errors are redacted before storage. The self-report runs under a savepoint, so it cannot lose a job result.

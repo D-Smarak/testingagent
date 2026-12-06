@@ -3,10 +3,12 @@ import {Search, Sparkles} from 'lucide-react';
 import {ago, humanSurface} from '../api.ts';
 import {Severity} from '../components.tsx';
 import {CLASS_LABEL} from './Classification.tsx';
+import {downloadSelection, dropSelection, SharePanel} from '../export-share.tsx';
 
 /**
  * Findings: every confirmed issue and open decision for the project in one table — search, group by and filter chips.
- * Rows open the detail drawer; "Export for agent" hands the list to a coding agent.
+ * Rows open the detail drawer; "Export for agent" hands the list to a coding agent. Tick findings to download, save to the
+ * shared folder, or share them with T3 Code as one bundle (D-42).
  */
 type Api = (url: string, body?: unknown, method?: string) => Promise<any>;
 type Row = {id: string; kind: 'issue' | 'decision'; title: string; severity: string | null; triage: string; classification: string | null; action: string | null; platform: string; session: string | null; reported: string};
@@ -26,6 +28,11 @@ export function Findings({data, projectName, api, openIncident, openExport}: {da
     api(`/incidents/${id}/classify`, {classification}).then(r => setIncidents(list => list.map(i => (i.id === id ? {...i, classification: r.category, triage_action: r.action, classified_by: 'owner'} : i)))).catch(() => undefined);
   const [date, setDate] = useState('');
   const [groupBy, setGroupBy] = useState<'none' | 'severity' | 'platform' | 'triage'>('none');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [sharing, setSharing] = useState(false);
+  const [exportMsg, setExportMsg] = useState('');
+  const toggle = (id: string, on: boolean) => setPicked(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; });
+  const exportRun = async (fn: () => Promise<string | void>) => { setExportMsg(''); try { setExportMsg((await fn()) || ''); } catch (e: any) { setExportMsg(e.message); } };
 
   useEffect(() => {
     api('/incidents').then(setIncidents).catch(() => undefined);
@@ -56,7 +63,19 @@ export function Findings({data, projectName, api, openIncident, openExport}: {da
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="m-0 mr-auto text-xl font-semibold">Findings</h1>
         <button type="button" className="btn btn-secondary btn-sm" onClick={openExport}><Sparkles size={14} /> Export for agent</button>
+        <a className="btn btn-secondary btn-sm" href="#Exports">Export &amp; share…</a>
       </div>
+      {picked.size > 0 && (
+        <div className="card flex flex-wrap items-center gap-2" style={{padding: 10}} role="region" aria-label="Selected findings">
+          <b className="mr-2">{picked.size} selected</b>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => void exportRun(() => downloadSelection({incidentIds: [...picked], label: 'findings'}))}>Download bundle</button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void exportRun(async () => { const r = await dropSelection({incidentIds: [...picked], label: 'findings'}); return `Saved ${r.files} files to ${r.folder}`; })}>Save to shared folder</button>
+          <button type="button" className="btn btn-secondary btn-sm" aria-expanded={sharing} onClick={() => setSharing(v => !v)}>Share with T3 Code</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setPicked(new Set()); setSharing(false); }}>Clear</button>
+          {exportMsg && <span className="muted small-copy" role="status">{exportMsg}</span>}
+          {sharing && <div style={{flexBasis: '100%'}}><SharePanel selection={{incidentIds: [...picked]}} /></div>}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <label className="search-wrap" style={{flex: '1 1 260px', maxWidth: 460}}>
           <Search size={15} className="ico" aria-hidden />
@@ -96,13 +115,14 @@ export function Findings({data, projectName, api, openIncident, openExport}: {da
       </div>
       <div className="card" style={{padding: 0, overflowX: 'auto'}}>
         <table className="data-table">
-          <thead><tr><th>Finding</th><th>Severity</th><th>Triage</th><th>Classification</th><th>Platform</th><th>Session</th><th>Reported</th></tr></thead>
+          <thead><tr><th style={{width: 32}}><input type="checkbox" aria-label="Select all shown findings" checked={shown.some(r => r.kind === 'issue') && shown.filter(r => r.kind === 'issue').every(r => picked.has(r.id))} onChange={e => setPicked(prev => { const next = new Set(prev); for (const r of shown) if (r.kind === 'issue') { if (e.target.checked) next.add(r.id); else next.delete(r.id); } return next; })} /></th><th>Finding</th><th>Severity</th><th>Triage</th><th>Classification</th><th>Platform</th><th>Session</th><th>Reported</th></tr></thead>
           {groups.map(([label, list]) => (
             <tbody key={label || 'all'}>
-              {label && <tr><td colSpan={7} className="muted text-xs font-semibold uppercase tracking-wide">{label} · {list.length}</td></tr>}
+              {label && <tr><td colSpan={8} className="muted text-xs font-semibold uppercase tracking-wide">{label} · {list.length}</td></tr>}
               {list.map(r => (
                 <tr key={r.kind + r.id} className="clickable" onClick={() => r.kind === 'issue' && openIncident(r.id)} tabIndex={0}
                   onKeyDown={e => { if (e.key === 'Enter' && r.kind === 'issue') openIncident(r.id); }}>
+                  <td onClick={e => e.stopPropagation()}>{r.kind === 'issue' && <input type="checkbox" aria-label={`Select ${r.title}`} checked={picked.has(r.id)} onChange={e => toggle(r.id, e.target.checked)} />}</td>
                   <td style={{maxWidth: 520}}>{r.title}</td>
                   <td>{r.severity ? <Severity value={r.severity} /> : <span className="muted">—</span>}</td>
                   <td><span className={`pill ${r.triage === 'Resolved' ? 'ok' : r.triage === 'Needs review' || r.triage === 'Needs decision' ? 'warn' : r.triage === 'Confirmed' ? 'bad' : ''}`}>{r.triage}</span></td>
