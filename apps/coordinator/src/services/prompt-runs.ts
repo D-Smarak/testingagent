@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type pg from 'pg';
-import {chooseDevices, planPrompt, validateScenario, type ChosenDevice, type PromptDeviceRow, type PromptEffort, type PromptPlan, type PromptPlatform, type Scenario} from '../../../../packages/contracts/src/index.ts';
+import {chooseDevices, planPrompt, promptRunConcurrent, validateScenario, type ChosenDevice, type PromptDeviceRow, type PromptEffort, type PromptPlan, type PromptPlatform, type Scenario} from '../../../../packages/contracts/src/index.ts';
 import {root} from '../config.ts';
 import {audit} from './audit.ts';
 import {createJob} from './job-create.ts';
@@ -17,6 +17,11 @@ import {createJob} from './job-create.ts';
  * scenario covers a planned area with exactly these accounts, one `mobile-scenario` job that drives both devices at
  * once (real two-device coordination: barriers and cross-device checks). Jobs are linked by `input.promptRun.id` and
  * by the idempotency key `prompt-run:<run id>:<n>`.
+ *
+ * Side by side (D-42 device slots): when the workers holding the devices have enough device job slots
+ * (`TESTINGAGENT_DEVICE_JOB_CONCURRENCY`, reported as `deviceJobConcurrency`) or the devices are on different workers,
+ * the explore jobs carry `promptRun.together` and start at the same time (the lease waits until every part's device is
+ * free), so a message or a call can be answered live. Otherwise they run one after another, as before.
  *
  * When a run cannot start, the answer names the reason and the fix; nothing is created.
  */
@@ -66,7 +71,7 @@ export function scenariosForPlan(plan: Pick<PromptPlan, 'areas' | 'roles' | 'env
 }
 
 /** Bodies of the run's jobs (pure; tested). Explore jobs first (they install the build and sign each account in), then scenarios. */
-export function promptRunJobBodies(plan: PromptPlan, ctx: {projectId: string; runId: string; devices: ChosenDevice[]; build: PromptBuild; scenarios: Scenario[]; seed: number}) {
+export function promptRunJobBodies(plan: PromptPlan, ctx: {projectId: string; runId: string; devices: ChosenDevice[]; build: PromptBuild; scenarios: Scenario[]; seed: number; together?: boolean}) {
   const goalsFor = (role: string) => {
     const peer = plan.peerMessaging ? plan.roles.filter(r => r !== role) : [];
     const peerGoal = peer.length ? [`Message and call only the other test account ${peer.map(r => plan.usernames[r] ? '@' + plan.usernames[r] : r).join(', ')}; never anyone else`] : [];
@@ -85,7 +90,7 @@ export function promptRunJobBodies(plan: PromptPlan, ctx: {projectId: string; ru
         buildJobId: ctx.build.jobId, buildSha256: ctx.build.sha256, explorerProfile: 'w10', strategy: plan.strategy, maxMinutes: plan.maxMinutes, seed: ctx.seed + i,
         ...(staging ? {clearState: false} : {}), authRole: role, persona: 'default', goals: goalsFor(role),
         ...(peerRole && peerName ? {peer: {role: peerRole, username: peerName}} : {}),
-        promptRun: {id: ctx.runId, role, roles: plan.roles, areas: plan.areas.map(a => a.id), text: plan.text.slice(0, 500)},
+        promptRun: {id: ctx.runId, role, roles: plan.roles, areas: plan.areas.map(a => a.id), text: plan.text.slice(0, 500), ...(ctx.together ? {together: true} : {})},
       },
     }});
   });
@@ -142,8 +147,9 @@ export async function startPromptRun(db: pg.Pool, project: any, req: PromptRunRe
 
   // Devices (D-42 item 4).
   const rows = (await db.query(
-    `SELECT d.*, w.name AS worker_name, COALESCE(json_agg(g.package_name) FILTER (WHERE g.package_name IS NOT NULL),'[]') AS grants
-     FROM devices d LEFT JOIN workers w ON w.id=d.worker_id LEFT JOIN device_package_grants g ON g.device_id=d.id GROUP BY d.id, w.name`)).rows as PromptDeviceRow[];
+    `SELECT d.*, w.name AS worker_name, w.capabilities->'deviceJobConcurrency' AS worker_device_slots,
+       COALESCE(json_agg(g.package_name) FILTER (WHERE g.package_name IS NOT NULL),'[]') AS grants
+     FROM devices d LEFT JOIN workers w ON w.id=d.worker_id LEFT JOIN device_package_grants g ON g.device_id=d.id GROUP BY d.id, w.name, w.capabilities`)).rows as (PromptDeviceRow & {worker_device_slots?: unknown})[];
   const choice = chooseDevices(rows, {count: plan.deviceCount, platform: 'android', packageName: pkg, prefer: plan.devicePreference, host: plan.host, nowMs: (deps.now ?? Date.now)()});
   notes.push(...choice.notes);
   if (!choice.ok) return fail(plan, choice.reason, choice.fix, notes);
@@ -159,13 +165,18 @@ export async function startPromptRun(db: pg.Pool, project: any, req: PromptRunRe
     }
     if (scenarios.length) notes.push(`Also runs the reviewed two-device check${scenarios.length > 1 ? 's' : ''} ${scenarios.map(s => s.id).join(', ')} after the explorations (both devices at once)`);
     else notes.push('No reviewed two-device scenario covers these areas; the accounts reach each other through the explorations only');
-    if (plan.areas.some(a => /call/i.test(a.goal))) notes.push('Calls: the explorer may start a call to the peer, but no scripted check answers it on the other device yet');
+    if (plan.areas.some(a => /call/i.test(a.goal))) notes.push('Calls: the explorer may start a call to the peer; the other account can only answer it when both run side by side, and no scripted check answers it yet');
   }
-  notes.push('The device jobs run one after another on a worker (one device job at a time per host); messages sent by the first account are waiting for the second');
+  // D-42 device slots: side by side when every worker holding the devices has a slot per device.
+  const slotsOf = (id: string) => { const n = Number(rows.find(r => r.id === id)?.worker_device_slots); return Number.isInteger(n) ? n : 1; };
+  const together = plan.deviceCount > 1 && promptRunConcurrent(choice.devices.map(d => ({worker: d.worker, slots: slotsOf(d.id)})));
+  if (plan.deviceCount > 1) notes.push(together
+    ? 'Both accounts start at the same time on their own devices (one device job per device on the worker), so messages and calls can be answered live'
+    : 'The device jobs run one after another on a worker (it has one device job slot; set TESTINGAGENT_DEVICE_JOB_CONCURRENCY=2 on it to run them side by side); messages sent by the first account are waiting for the second');
 
   const runId = crypto.randomUUID();
   const seed = Math.floor((deps.now ?? Date.now)() / 1000) % 2_000_000_000;
-  const bodies = promptRunJobBodies(plan, {projectId: project.id, runId, devices: choice.devices, build, scenarios, seed});
+  const bodies = promptRunJobBodies(plan, {projectId: project.id, runId, devices: choice.devices, build, scenarios, seed, together});
   if (req.dryRun) return {status: 'planned', plan, runId, devices: choice.devices, build, jobs: bodies.map(b => ({id: '', engine: b.body.engine, role: b.role, deviceId: b.body.deviceId, peer: b.peer, ...(b.scenarioId ? {scenarioId: b.scenarioId} : {})})), notes};
 
   const create = deps.createJob ?? createJob;

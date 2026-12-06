@@ -308,7 +308,9 @@ export const mobileExploreInputSchema = z.object({
    */
   peer: z.strictObject({role: z.string().regex(/^[a-z][a-zA-Z0-9]{0,23}$/), username: z.string().regex(/^[a-z0-9_]{3,40}$/)}).optional(),
   /** D-42 item 2: the dashboard prompt run this job belongs to (links the jobs of one run). */
-  promptRun: z.strictObject({id: z.string().uuid(), role: z.string().max(40), roles: z.array(z.string().max(40)).max(4), areas: z.array(z.string().max(60)).max(12).default([]), text: z.string().max(500)}).optional(),
+  promptRun: z.strictObject({id: z.string().uuid(), role: z.string().max(40), roles: z.array(z.string().max(40)).max(4), areas: z.array(z.string().max(60)).max(12).default([]), text: z.string().max(500),
+    /** D-42 device slots: the run's parts start side by side (the lease waits for every part's device). */
+    together: z.boolean().optional()}).optional(),
 });
 export type MobileExploreInput = z.infer<typeof mobileExploreInputSchema>;
 

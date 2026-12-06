@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
-import {LANES, type WorkerTool} from '../../contracts/src/index.ts';
+import {DEVICE_JOB_CONCURRENCY_ENV, LANES, parseDeviceJobConcurrency, type WorkerTool} from '../../contracts/src/index.ts';
 import {workerConfig} from './config.ts';
 import {findTool, hasIOSRuntimeTools} from './platform/tools.ts';
 import {ENGINE_REGISTRY} from './engines/index.ts';
@@ -34,6 +34,8 @@ export function workerCapabilities() {
     workspaces: Object.keys(workerConfig.workspaceRoots),
     devicePlatforms,
     tools: workerTools(),
+    // D-42: device jobs this worker runs at once on different devices (the coordinator plans two-user runs with it).
+    deviceJobConcurrency: parseDeviceJobConcurrency(process.env[DEVICE_JOB_CONCURRENCY_ENV]),
     version: '0.3.0-phase-a',
   };
 }
