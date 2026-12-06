@@ -344,3 +344,30 @@ export function runFiles(artifacts: any[] | null | undefined): {files: RunFile[]
   files.sort((a, b) => rank[a.kind] - rank[b.kind] || a.name.localeCompare(b.name));
   return {files, unavailable: all.filter(a => !isAvailable(a)).length};
 }
+
+/* ---------- D-42: honest "could not run" answers and linked prompt runs ---------- */
+
+/** Why a run could not run and what fixes it, from the job's summary and details (plain words; undefined when unknown). */
+export function explainBlocked(summary?: string | null, details?: any): {why: string; fix: string} | undefined {
+  const s = String(summary ?? '');
+  const reason = String(details?.reason ?? details?.errorClass ?? '');
+  if (/Target unavailable/i.test(s) && /ECONNREFUSED|unreachable|timed? ?out|ENOTFOUND/i.test(s))
+    return {why: 'The test server for this environment is not running, so the test did not start.',
+      fix: 'Start that environment\'s server (docs/OPERATIONS.md), or ask for the mobile app ("on two emulators", "on the phone") to test against staging-live instead.'};
+  if (/Target unavailable/i.test(s)) return {why: 'The test server did not answer its health check, so the test did not start.', fix: 'Check that the environment\'s server is up, then run the test again.'};
+  if (reason === 'build-missing' || /no APK with the job's sha256/i.test(s))
+    return {why: 'The app build this run needs is not on the device host.', fix: 'Rebuild or re-import the build for this environment, then run the test again.'};
+  if (/disconnected|device-offline|not connected/i.test(s + ' ' + reason))
+    return {why: 'The device went away during the run.', fix: 'Reconnect the phone or restart the emulator on the Mac, then run the test again.'};
+  if (/grant/i.test(s)) return {why: 'TestingAgent is not allowed on this device for the app.', fix: 'Allow TestingAgent on the device (Devices page), then run the test again.'};
+  if (/disk|host-disk-low/i.test(s + ' ' + reason)) return {why: 'The device host is low on disk space.', fix: 'Free disk space on the device host (mac-lab keeps a 10 GB floor), then run the test again.'};
+  if (/not a test account|test accounts? only|clearState/i.test(s)) return {why: 'A staging safety rule stopped the run before it touched the app.', fix: 'Use the staging test accounts and keep app data (clearState off); the reason above names the rule.'};
+  return undefined;
+}
+
+/** The dashboard prompt run a job belongs to (`input.promptRun.id`, or the idempotency key `prompt-run:<id>:<n>`). */
+export function promptRunIdOf(job: any): string | undefined {
+  const id = job?.input?.promptRun?.id;
+  if (typeof id === 'string' && id) return id;
+  return String(job?.idempotency_key ?? '').match(/^prompt-run:([0-9a-f-]{36}):/)?.[1];
+}

@@ -302,6 +302,13 @@ export const mobileExploreInputSchema = z.object({
   sessionSecrets: z.array(z.object({id: z.string().uuid(), name: z.string().min(1).max(60), kind: z.enum(['password', 'api-key', 'token', 'otp', 'other'])})).max(10).optional(),
   /** X2.5/X5.5: a campaign slot's frontier part (start route, region fence, seeded flag); absent outside campaigns. */
   campaign: campaignSlotInputSchema.optional(),
+  /**
+   * D-42 item 7: a two-user prompt run's peer, the other test account. Messaging and calling reach only this account
+   * (`peer-guard.ts`); on staging the worker checks that it is a test account of the environment, not the signed-in one.
+   */
+  peer: z.strictObject({role: z.string().regex(/^[a-z][a-zA-Z0-9]{0,23}$/), username: z.string().regex(/^[a-z0-9_]{3,40}$/)}).optional(),
+  /** D-42 item 2: the dashboard prompt run this job belongs to (links the jobs of one run). */
+  promptRun: z.strictObject({id: z.string().uuid(), role: z.string().max(40), roles: z.array(z.string().max(40)).max(4), areas: z.array(z.string().max(60)).max(12).default([]), text: z.string().max(500)}).optional(),
 });
 export type MobileExploreInput = z.infer<typeof mobileExploreInputSchema>;
 
