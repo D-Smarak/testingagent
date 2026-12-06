@@ -326,3 +326,11 @@ Under D-36, D-38 and D-39. No change to staging, `qa-clone` or any container; th
 - **End state, checked 00:42Z:** runtime checkout `cdffbd9` (PR #117's merge commit) with the two local edits; coordinator image still the one built from `ba2f9de`; both units active; no job queued, leased or running; after 00:38:30Z the staging API received no call. PR #106 (container logs for `staging-live`) stays open and the host helper is not installed: the owner's OK on the exact rule is still missing.
 - **Not done:** no image rebuild this night (nothing merged needed one). The second watch is stopped; its record and the capacity record are local files under `.state/reports/fleet/w11/` (git-ignored).
 - **One slip, no effect outside this host:** at 22:13Z one of my log reads printed raw warning lines of the web server into my session's output instead of counting them (a wrong redirection). Nothing of it was written to a file, git or a message.
+
+## 2026-12-06 — W11 / D-40 — staging-log helper install, PR #106, coordinator image rebuild
+
+- **What:** install the two reviewed files from `master` (`scripts/host/ta-staging-logs` → `/usr/local/sbin/ta-staging-logs`, root 0755; `scripts/host/ta-svc-staging-logs.sudoers` → `/etc/sudoers.d/ta-svc-staging-logs`, root 0440; sha256 checked against the reviewed blobs, `visudo -c` before and after). Then merge #106, move the runtime checkout to `master`, rebuild the coordinator image while no job is open, `project add`.
+- **Why:** owner's OK of 2026-12-06 (D-40 item 1). `log-correlate` on `staging-live` reads the named staging containers' logs through this helper only.
+- **Blast radius:** TestingAgent only. Two new root-owned files; no staging container, config or service is touched; no staging downtime. The coordinator restart takes TestingAgent's API down for about a minute.
+- **Rollback:** `sudo rm -f /etc/sudoers.d/ta-svc-staging-logs /usr/local/sbin/ta-staging-logs && sudo visudo -c`; runtime checkout back to `cdffbd9` and rebuild.
+- **Result:** (added after the change)
