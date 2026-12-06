@@ -86,7 +86,8 @@ bin/testingagent reproduce <dossier-job-id> --wait
 
 # Bug dossier, digest & retry
 bin/testingagent report dossier --project nepolive --format html,sarif,json --out .state/reports/phase-a/dossier
-bin/testingagent digest --days 7 --project nepolive
+bin/testingagent digest --since 24h          # W11 nightly digest of the staging runs (stored; Overview → Nightly Digest)
+bin/testingagent digest --days 7 --project nepolive   # weekly signal digest
 bin/testingagent retry <job-id> --wait
 ```
 

@@ -243,6 +243,8 @@ export function createExploreSession(o: ExploreCoreOptions) {
       signature,
       title: title.slice(0, 240),
       ...(shotName ? {evidenceRefs: [shotName]} : {}),
+      // Y4.1: the time the run saw it, so the host-side log join reads only the server lines near it.
+      observedAt: new Date().toISOString(),
     });
   }
 
