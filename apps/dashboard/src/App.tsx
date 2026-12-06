@@ -26,6 +26,7 @@ import {
   IconSliders,
   IconSparkles,
   IconTerminal,
+  IconDownload,
 } from './icons.tsx';
 import {Overview} from './views/Overview.tsx';
 import {ReplayInspector} from './views/ReplayInspector.tsx';
@@ -45,6 +46,7 @@ import {Integrations} from './views/Integrations.tsx';
 import {Experiments} from './views/Experiments.tsx';
 import {NewSession} from './views/NewSession.tsx';
 import {Findings} from './views/Findings.tsx';
+import {Exports} from './views/Exports.tsx';
 import {Sessions, describeSession} from './views/Sessions.tsx';
 import {KnowledgePanel} from './views/Knowledge.tsx';
 import {BookOpen, ChevronDown, ChevronRight, CircleDot, LayoutList, Plus} from 'lucide-react';
@@ -57,6 +59,7 @@ export type TabId =
   | 'New'
   | 'Sessions'
   | 'Findings'
+  | 'Exports'
   | 'Knowledge'
   | 'Overview'
   | 'Replays'
@@ -77,7 +80,7 @@ export type TabId =
   | 'Settings';
 
 const VALID_TABS: readonly TabId[] = [
-  'Bugs', 'Gallery', 'New', 'Sessions', 'Findings', 'Knowledge', 'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
+  'Bugs', 'Gallery', 'New', 'Sessions', 'Findings', 'Exports', 'Knowledge', 'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
   'Runs', 'Coverage', 'Matrix', 'Analytics', 'Experiments', 'Usage',
   'Devices', 'Schedules', 'Projects', 'Integrations', 'Settings',
 ];
@@ -390,6 +393,7 @@ export function App() {
   ];
   const moreNav: NavEntry[] = [
     {id: 'Findings', label: 'Findings (table)', icon: <CircleDot size={16} />},
+    {id: 'Exports', label: 'Export & share', icon: <IconDownload size={16} />},
     {id: 'Schedules', label: 'Schedules', icon: <IconClock size={16} />},
     {id: 'Knowledge', label: 'Knowledge', icon: <BookOpen size={16} />},
     {id: 'Overview', label: 'Overview', icon: <IconHome size={16} />},
@@ -545,6 +549,7 @@ export function App() {
               onStarted={ids => { void refresh(); if (ids.length) { go('Sessions'); openRun(ids[0]); } }} />
           )}
           {!detailRoute && tab === 'Sessions' && <Sessions data={data} projectName={activeProject} live={live} api={api} action={action} openRun={openRun} openReplay={openReplay} />}
+          {!detailRoute && tab === 'Exports' && <Exports projectName={activeProject} />}
           {!detailRoute && tab === 'Findings' && <Findings data={data} projectName={activeProject} api={api} openIncident={openIncident} openExport={openAgentExport} />}
           {!detailRoute && tab === 'Knowledge' && (activeProject ? <KnowledgePanel project={activeProject} api={api}
             environments={(data.environments ?? []).filter((e: any) => e.project_id === activeProjectRow?.id && e.kind !== 'production').map((e: any) => e.name)} /> : null)}

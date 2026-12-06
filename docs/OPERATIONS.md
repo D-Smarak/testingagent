@@ -173,3 +173,53 @@ npx tsx scripts/phase-a/m9-dashboard-check.ts
 - Worker dispatch: `TESTINGAGENT_DISPATCH=poll` restores the M8 2 s poll; `TESTINGAGENT_LEASE_WAIT_MS` (≤ 25 000). ADB: `TESTINGAGENT_ADB_TRANSPORT=subprocess` restores the CLI transport.
 - Restart the worker only when no job is queued or running (other operators may be using devices).
 - Experiments and owner verdicts: dashboard **Benchmarks & Experiments**, or `GET /api/v1/experiments` / `POST /api/v1/experiments/:id/verdict`.
+
+## 10. D-42 export and share (dashboard → T3 Code)
+
+T3 Code (user `nepolive`, `t3code.service`) runs on the same Contabo host as the coordinator. It reads TestingAgent findings,
+runs, screenshots, traces and handoffs three ways. Everything stays on the host: share links answer only callers on the
+host (loopback Host header, no proxy headers, so `tailscale serve` is refused), and the shared folder is local.
+
+**Dashboard.** A bug page, a run page and the detail drawer have *Download bundle*, *Save to shared folder*, *Share with
+T3 Code* and *Copy summary (Markdown)*. **Findings (table)** has checkboxes for a batch. **More → Export & share** exports by
+filter (project, run, classification, severity, status, data class, dates), lists share links (status, reads) with *Revoke*,
+and copies the fleet handoffs to the shared folder.
+
+**Bundle layout** (`.tar.gz` or plain files): `INDEX.md`, `index.json`, then per item
+`findings/<sev>-<id8>-<title>/` or `runs/<id8>-<engine>/` holding `summary.md` (start here), `finding.json`/`run.json`,
+`screenshots/` (finding: only its screen, ≤ 6; run: ≤ 30; ≤ 4 MB each), `trace/` (stored trace JSON, `steps.json` from job
+events) and `logs/` (excerpts of stored logs, ≤ 48 KB each). Limits: 200 items, 48 MB of screenshots per item, 256 MB per
+archive; what is left out is listed under "Not included". Text and JSON pass `exportRedact`/`exportRedactDeep`
+(`packages/contracts/src/export-bundle.ts`): credentials, tokens, IPs, tailnet names, emails and phone numbers are removed,
+secret-bearing keys dropped. Screenshots cannot be redacted: a Class 1 (staging) bundle says so on top and never goes into
+git, a PR, a handoff or a public link.
+
+**For T3 Code** (on the host):
+
+```sh
+cat /srv/testingagent-share/shares/*.txt                       # links the dashboard wrote for T3 (when ticked)
+curl -s 'http://127.0.0.1:18401/share/v1/<token>?format=md'    # index of a share
+curl -s -o share.tar.gz http://127.0.0.1:18401/share/v1/<token>/bundle.tar.gz
+curl -s http://127.0.0.1:18401/share/v1/<token>/findings/<id>/summary.md
+curl -s http://127.0.0.1:18401/share/v1/<token>/handoffs       # when the share includes handoffs
+ls /srv/testingagent-share/exports/ /srv/testingagent-share/handoffs/
+```
+
+Handoffs: `docs/fleet/handoffs/` is public repository text (never Class 1). T3 reads it from the shared-folder mirror
+(refreshed on every drop and by *Copy handoffs to shared folder*), through a share link with "Also the fleet handoffs"
+(≤ 7 days), or from a clone of the public repository.
+
+**Share tokens** (`tas_…`): read-only, frozen scope (ids resolved at creation), expiry 1 hour to 7 days, revocable, stored
+as sha256 only, shown once, never logged (the request log masks `/share/v1/<token>`). Unknown → 404, expired or revoked →
+410, off-host or proxied → 403, any `Authorization` header or dashboard cookie → 403. Admin API: `POST /api/v1/shares`,
+`GET /api/v1/shares`, `POST /api/v1/shares/:id/revoke`; exports: `GET /api/v1/exports/incidents/:id`,
+`GET /api/v1/exports/jobs/:id` (`?format=md` for the summary only), `POST /api/v1/exports/{preview,batch,drop,handoffs-sync}`,
+`GET /api/v1/exports/status`.
+
+**Host setup (once, fleet lead, change protocol).** `sudo bash scripts/host/ta-share-setup.sh` creates
+`/srv/testingagent-share` (`ta-svc:ta-share 2750`, subfolders `exports/ shares/ handoffs/`), group `ta-share` with
+`nepolive`, and a tmpfiles rule removing exports and link files after 14 days; `--check` reports only. Then, as `ta-svc`,
+`bin/testingagent up` regenerates `compose.yaml`: `scripts/infra.py` mounts the folder into the coordinator container when
+it exists (`TA_SHARE_DIR=/srv/testingagent-share`) and always mounts `docs/fleet/handoffs` read-only. Restart
+`t3code.service` at a quiet moment so `nepolive` gets the group. Until then the dashboard shows "not set up" and only
+downloads and share links work.

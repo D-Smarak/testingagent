@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useState} from 'react';
+import {ExportShareBar} from '../export-share.tsx';
 import {
   buildIncidentAgentPrompt,
   buildRunAgentPrompt,
@@ -259,6 +260,7 @@ export function DetailDrawer({
           </div>
 
           <div className="drawer-body">
+            {d.id && <div style={{marginBottom: 12}}><ExportShareBar kind="incident" id={d.id} /></div>}
             <div className="tab-bar" role="tablist" aria-label="Issue sections">
               <button type="button" role="tab" aria-selected={incTab === 'overview'} className={'tab-btn' + (incTab === 'overview' ? ' active' : '')} onClick={() => setIncTab('overview')}>
                 Overview
@@ -924,6 +926,7 @@ export function DetailDrawer({
         </div>
 
         <div className="drawer-body">
+          {d.id && !['queued', 'running'].includes(d.status) && <div style={{marginBottom: 12}}><ExportShareBar kind="job" id={d.id} /></div>}
           <div className="tab-bar" role="tablist" aria-label="Run sections">
             <button type="button" role="tab" aria-selected={jobTab === 'summary'} className={'tab-btn' + (jobTab === 'summary' ? ' active' : '')} onClick={() => setJobTab('summary')}>
               Summary

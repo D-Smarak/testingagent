@@ -27,13 +27,18 @@ import {explorationMemoryRoutes} from './routes/exploration-memory.ts';
 import {worldGraphRoutes} from './routes/world-graph.ts';
 import {campaignRoutes} from './routes/campaigns.ts';
 import {developerRoutes} from './routes/developers.ts';
+import {exportRoutes} from './routes/exports.ts';
 import {EventBus} from './services/event-bus.ts';
 import type {Deps} from './routes/types.ts';
 
 /** Build the HTTP application. Tests inject a throwaway database and bucket through `deps`. */
 export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?: string} = {}) {
   const app = Fastify({
-    logger: {level: opts.logLevel ?? 'warn', redact: ['req.headers.authorization', 'req.headers.cookie', 'req.body.token', 'req.body.apiKey', 'req.body.value']},
+    logger: {
+      level: opts.logLevel ?? 'warn', redact: ['req.headers.authorization', 'req.headers.cookie', 'req.body.token', 'req.body.apiKey', 'req.body.value'],
+      // D-42: a share token is a path segment (/share/v1/<token>/…); it never reaches a log line.
+      serializers: {req: (req: any) => ({method: req.method, url: String(req.url ?? '').replace(/\/share\/v1\/[^/?#]+/, '/share/v1/[token]'), hostname: req.hostname, remoteAddress: req.ip})},
+    },
     bodyLimit: 1024 * 1024,
   });
   await app.register(cookie);
@@ -58,13 +63,13 @@ export async function buildApp(deps: Deps, opts: {dashboard?: boolean; logLevel?
     const events = deps.events;
     app.addHook('onClose', async () => events.stop());
   }
-  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, sessionSecretRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, scenarioRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes, buildRoutes, worldGraphRoutes, explorationMemoryRoutes, campaignRoutes, developerRoutes]) await routes(app, deps);
+  for (const routes of [systemRoutes, projectRoutes, jobRoutes, deviceRoutes, workerRoutes, modelGatewayRoutes, credentialRoutes, sessionSecretRoutes, operationsRoutes, qaPlatformRoutes, eventRoutes, sessionRoutes, scenarioRoutes, experimentRoutes, locatorRoutes, devVerifyRoutes, workspaceRoutes, buildRoutes, worldGraphRoutes, explorationMemoryRoutes, campaignRoutes, developerRoutes, exportRoutes]) await routes(app, deps);
 
   const dashboard = path.join(root, 'apps/dashboard/dist');
   if (opts.dashboard !== false && fs.existsSync(dashboard)) {
     await app.register(fastifyStatic, {root: dashboard, prefix: '/'});
     app.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith('/api/') || req.url.startsWith('/model/')) return reply.code(404).send({error: 'Not found'});
+      if (req.url.startsWith('/api/') || req.url.startsWith('/model/') || req.url.startsWith('/share/')) return reply.code(404).send({error: 'Not found'});
       return reply.sendFile('index.html');
     });
   }
