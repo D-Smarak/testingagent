@@ -866,3 +866,30 @@ The dashboard refused iOS because the coordinator had no iOS job. The C6 compani
 - **Run digests.** The same timer finds prompt runs whose jobs have all finished (linked by `input.promptRun.id` or the idempotency key `prompt-run:<id>:<n>`, so iOS runs count too) and stores one digest of just that run (trigger `run`, unique `prompt_run_id`, migration `0022_run_digests`, additive). It covers only the run's jobs and the findings seen in them, from the run's start. `runDigests: false` turns it off. The run page shows it; *Overview → Digest* lists daily and run digests together; `GET /api/v1/digests/run/:runId` and `bin/testingagent digest --run <id>` read it. `/digests/latest` stays the newest daily digest.
 - **Docs.** `docs/HANDOVER.md` (whole system for a move to another workflow), README pointer, `ARCHITECTURE.md` §9 and `OPERATIONS.md` §11 for prompt runs, device slots, iOS jobs, own bugs, digests and export/share. D-43 recorded in `docs/fleet/DECISIONS.md`.
 - **Tests.** `tests/unit/d43-digest-time-run.test.ts` (8): default and legacy settings, the Kathmandu clock, once per local day, run digest scope, once per run, opt-out, wording, migration. Typecheck clean; full `npm test` 991 tests, 990 pass, 1 skipped. Nothing has run against a live database yet.
+
+
+## 2026-12-06 — D-43 part 1: W10 moves to NepoLive; the bench fixture app is removed (`contabo`)
+
+Owner: "Yes use W10 on nepolive removing prev app." The `ta-bench-mobile` project was already deleted from the
+coordinator database. This change removes its code paths and re-targets every W10 bar.
+- **Removed:** `targets/ta-bench-mobile/`, `fixtures/ta-bench-mobile/`, `fixtures/ta-bench-social/`, the
+  direct-mode proof packets (`scripts/x10/` packet, packets, harness, harness-ios, fixture, fixture-probes, policy,
+  host, evidence, slot-env, score, capabilities) and the frozen Suite C/D matcher (`scripts/ta-bench/suite-cd.ts`).
+  Suites C and D move to `retiredSuites` in `scripts/ta-bench/manifest.json`; their pins stay as the record.
+- **Fixture lane removed:** the loopback-HTTP exception for `internal.testingagent.pilot`. `fixture-lane.ts` becomes
+  `build-identity.ts`, and a `loopback-http` identity is now refused on every lane. The Android allowlist is unchanged,
+  and the pilot id is still refused on staging (`PILOT_PACKAGE`). `ios-explore.ts --auth fixture` is removed.
+- **New:** `scripts/x10/nepolive.ts` runs the W10 arm and scenario bars as coordinator jobs on `staging-live` (the
+  `.dev` `prod_phase1` build, test accounts) or `qa-clone`. It covers R2, R5, I2, I3, I6, H3, M2 and M3, and its
+  `plan` names what the other bars still need.
+- **Per-job arm overrides:** `input.w10Arm` (`w10ArmOverrideSchema`) can set only `learning`, `rankLevels`, `human`,
+  `realism`, `carryOver` and a learner store tag. The tag gives `learn/<target>-<tag>[-tiered]-android.json`.
+- **Campaign simulator:** it now registers a synthetic gym project (`gymSimProject()`, loopback HTTPS) in place of the
+  deleted fixture project.
+- **Scorecard:** every bar now has its NepoLive form. R1, A1, I2, I3 and H3 name NepoLive in place of the fixture.
+  B1, B2, M1, M2 and H2 are replaced by their closest NepoLive equivalent (planted defects need a qa-clone build made
+  through T3 Code, D-40). No bar was lowered. The fixture results are kept as history.
+- **Status:** no NepoLive W10 bar has been measured since this change. No bar moved.
+- **Tests:** `tsc` passes; the full `npm test` after merging master (#143): 927 tests, 926 pass, 0 fail, 1 skipped (the existing macOS-only skip). New:
+  `tests/unit/w10-d43-nepolive.test.ts`. Fixture-only tests were deleted or moved to NepoLive or synthetic inputs;
+  the branch report lists each one.

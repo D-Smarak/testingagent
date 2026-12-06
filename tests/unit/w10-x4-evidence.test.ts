@@ -16,8 +16,6 @@ import {createGym} from '../../packages/worker/src/gym/gym-driver.ts';
 import {runExploreLoop} from '../../packages/worker/src/gym/gym-explore.ts';
 import {gymDefaultChecks} from '../../packages/worker/src/gym/gym-checks.ts';
 import {DEFAULT_TIMING, GYM_SHAPE_VERSION, type GymShape} from '../../packages/worker/src/gym/shape-model.ts';
-import {scoreSuiteCD, extractFindings, type GroundTruthSet} from '../../scripts/ta-bench/suite-cd.ts';
-
 // ---- Fake app: a deterministic planted bug, a flaky crash, a decoy, and a clean screen -------------------------------
 
 const FAKE_APP: FakeApp = {start: '/home', screens: {
@@ -31,7 +29,7 @@ const FAKE_APP: FakeApp = {start: '/home', screens: {
 }};
 
 /** A synthetic ground truth for the fake app (never the fixture's): one plant, one decoy. */
-const FAKE_TRUTH: GroundTruthSet = {
+const FAKE_TRUTH = {
   plants: [{id: 'FAKE-P1', family: 'error-screens-technical-text', route: '/orders'}],
   decoys: [{id: 'FAKE-D1', route: '/status', requirement: 'the plan is literally named "null"'}],
 };
@@ -113,16 +111,17 @@ test('X4.2 fake driver: a deterministic planted bug reaches E2 (3 of 3), a flaky
   assert.deepEqual(levelHistogram(r.findings).E2, cards.length);
 });
 
-test('X4.2: decoys and false alarms at E2+ count against precision (frozen matcher); flaky E1 findings are not scored', async () => {
+test('X4.2: a decoy that reproduces 3 of 3 reaches E2 like the plant (it costs precision); the flaky crash stays E1', async () => {
+  // D-43 removed the frozen fixture matcher (scripts/ta-bench/suite-cd.ts); the ladder outcome it scored is asserted directly.
   const {seed, run} = await seedWithCrash();
   const r = await promoteByReplay(run.recorder.findings(), {cleanRoom: fakeCleanRoom(seed), checks: fakeChecks});
-  const docs = [{findings: r.findings.map(f => ({family: f.family, route: f.route, signature: f.signature, level: f.level}))}];
-  const s = scoreSuiteCD({open: FAKE_TRUTH, findings: docs.flatMap(d => extractFindings(d, 'fake')), suite: 'CD', minLevel: 'E2'});
-  assert.equal(s.found, 1, 'the planted bug is found at E2');
-  assert.equal(s.decoyHits, 1, 'the decoy reproduced 3 of 3 and is a false alarm');
-  assert.equal(s.precision, 0.5);
-  assert.ok(s.belowLevel >= 1, 'the flaky crash (E1) is listed, not scored');
-  assert.equal(s.findings.find(m => m.rawFamily === 'app-crash')?.outcome, 'below-level');
+  const e2Routes = new Set(r.findings.filter(f => f.level === 'E2').map(f => f.route));
+  assert.ok(e2Routes.has(FAKE_TRUTH.plants[0].route), 'the planted bug reaches E2');
+  assert.ok(e2Routes.has(FAKE_TRUTH.decoys[0].route), 'the decoy reproduced 3 of 3: at E2 it is a false alarm');
+  const e2OnTruth = [...e2Routes].filter(route => FAKE_TRUTH.plants.some(p => p.route === route));
+  assert.equal(e2OnTruth.length / e2Routes.size, 0.5, 'precision at E2: one plant, one decoy');
+  const crash = r.findings.find(f => f.family === 'app-crash');
+  assert.ok(crash && crash.level !== 'E2', 'the flaky crash is not confirmed');
 });
 
 test('X4.2: the replay budget is respected (clusters per run, replays per cluster, early stop, clamps)', async () => {
@@ -266,107 +265,3 @@ test('X4.2 gym driver: the deterministic plant reaches E2, the one behind a flak
   assert.deepEqual(cards.map(c => [c.family, c.level, c.replays3of3]), [['error-screen', 'E2', true]]);
 });
 
-// ---- Direct harness (packets): the real core loop on a fake device, levels and cards in the outcome -------------------
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-x42-'));
-test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
-
-function fakeHandle(app: FakeApp) {
-  class FakeAndroid extends FakeExploreDriver {
-    stats = {foregroundRecoveries: 0, appCrashes: 0};
-    observeStats = {samples: [] as number[], rpc: 0, batched: 0, imeFromBridge: 0};
-    pids = new Set(['123']);
-    currentPid = '123';
-    clears = 0;
-    async install() { return {code: 0, stdout: 'Success', stderr: ''}; }
-    async readDisplay() { return {screen: this.screen}; }
-    async clearPackage() { this.clears++; this.stack = [app.start]; this.typed.clear(); return {code: 0, stdout: '', stderr: ''}; }
-    async deviceEpochSec() { return Math.floor(Date.now() / 1000); }
-    async gfxFramestats() { return {stdout: ''}; }
-    async launchAndWait() {}
-    async refreshPids() { return '123'; }
-    async epochAppLog() { return {code: 0, stdout: '', stderr: ''}; }
-    async gone() { return false; }
-  }
-  const driver = new FakeAndroid(app, 'fake-serial-0042', {screenshots: true});
-  const broker = {serial: 'fake-serial-0042', pkg: 'internal.testingagent.pilot', stats: {}, adb: async () => ({code: 1, stdout: '', stderr: ''})};
-  return {serial: 'fake-serial-0042', pkg: 'internal.testingagent.pilot', isEmulator: false, broker, driver, addedReverse: false, close: async () => {}};
-}
-
-test('X4.2 harness: w10 slot levels its findings, replays on clean restores (clear + cold launch), emits cards', async () => {
-  const {exploreOnce} = await import('../../scripts/x10/harness.ts');
-  const app: FakeApp = {start: '/sign-in', screens: {
-    '/sign-in': {controls: [{label: 'Email', kind: 'textField'}, {label: 'Password', kind: 'textField'}, {label: 'Sign in', to: '/home'}]},
-    '/home': {controls: [{label: 'Orders', to: '/orders'}, {label: 'Me', to: '/me'}]},
-    '/orders': {controls: [], errorScreen: true},
-    '/me': {controls: []},
-  }};
-  const apk = path.join(tmp, 'fake.apk');
-  fs.writeFileSync(apk, 'not an apk');
-  const h = fakeHandle(app);
-  const out = await exploreOnce(h as any, {apk, profile: 'w10', strategy: 'rule', seed: 1, maxSteps: 12, maxMinutes: 1, learning: false, targetId: 'x42-unit',
-    creds: {email: 'usera@bench.test', password: 'bench-usera-1'}, authenticate: true, outDir: path.join(tmp, 'h-w10')});
-  assert.equal(out.reportError, undefined);
-  assert.equal(out.evidence.replay, 'run', out.evidence.error);
-  const err = out.findings.find(f => f.probe.defectClass === 'technical-text' && f.probe.location === '/orders');
-  assert.ok(err, out.findings.map(f => `${f.probe.defectClass}@${f.probe.location}:${f.level}`).join(' '));
-  assert.equal(err.level, 'E2', JSON.stringify(err));
-  assert.deepEqual(err.replay, {runs: 3, reproduced: 3, modelCalls: 0, cleanRoom: 'android: clear the granted package, cold launch'});
-  assert.ok(h.driver.clears >= 4, 'run start + one clear per replay');
-  const cards = out.evidence.cards as {level: string; replays3of3: boolean; devices: string[]}[];
-  assert.ok(cards.length >= 1 && cards.every(c => c.replays3of3));
-  assert.ok(cards.every(c => c.devices.every(d => d === 'device-0042')), 'cards name the device by its last 4 only');
-  const replays = path.join(tmp, 'h-w10', 'replays');
-  assert.ok(fs.readdirSync(replays).length >= 1, 'quarantined replay files written');
-  const replayText = fs.readdirSync(replays).map(f => fs.readFileSync(path.join(replays, f), 'utf8')).join('\n');
-  assert.ok(!replayText.includes('bench-usera-1') && !replayText.includes('usera@bench.test'), 'no secret in a replay file');
-  // The frozen matcher reads the level: the E2 error screen is scored at E2.
-  const scored = scoreSuiteCD({open: {plants: [{id: 'H-1', family: 'error-screens-technical-text', route: '/orders'}]}, findings: extractFindings({findings: out.findings}), minLevel: 'E2'});
-  assert.equal(scored.found, 1);
-  // The baseline arm keeps its frozen plug-ins: no check family, so no technical-text finding; replay off on request.
-  const base = await exploreOnce(fakeHandle(app) as any, {apk, profile: 'm9-baseline', strategy: 'rule', seed: 1, maxSteps: 12, maxMinutes: 1, learning: false,
-    targetId: 'x42-unit', creds: {email: 'usera@bench.test', password: 'bench-usera-1'}, authenticate: true, outDir: path.join(tmp, 'h-base'), evidence: false});
-  assert.equal(base.evidence.replay, 'off');
-  assert.ok(!base.findings.some(f => f.probe.defectClass === 'technical-text'));
-  assert.ok(base.findings.every(f => /^E[01]$/.test(f.level)), 'without the replay nothing reaches E2');
-});
-
-// ---- Final scoring script: levels, cards, open set; the held-out set only by explicit flag, counts only ---------------
-
-test('X4.2 score script: open-set scoring by level; held-out mode refuses without a pinned file and prints no plant detail', async () => {
-  const {main, heldOutCounts, renderHeldOut} = await import('../../scripts/x10/score.ts');
-  const dir = path.join(tmp, 'score-in', 'w10', 'seed-1');
-  fs.mkdirSync(dir, {recursive: true});
-  fs.writeFileSync(path.join(dir, 'outcome.json'), JSON.stringify({
-    findings: [{probe: {surface: 'android', location: '/nowhere', defectClass: 'technical-text'}, signature: 'technical-text/error-screen@/nowhere', level: 'E2'},
-      {probe: {surface: 'android', location: '/x', defectClass: 'app-crash'}, signature: 'crash-after-tap-x', level: 'E1'}],
-    evidence: {cards: [{clusterId: 'c1:1', level: 'E2', replays3of3: true}]},
-  }));
-  const errs: string[] = [];
-  const code = await main(['--findings', path.join(tmp, 'score-in'), '--out', path.join(tmp, 'score-out')], {log: () => {}, err: s => errs.push(s)});
-  assert.equal(code, 0, errs.join('\n'));
-  const summary = JSON.parse(fs.readFileSync(path.join(tmp, 'score-out', 'score.json'), 'utf8'));
-  assert.deepEqual(summary.levels, {E0: 0, E1: 1, E2: 1, E3: 0, E4: 0, E5: 0});
-  assert.deepEqual([summary.cards.cards, summary.cards.replays3of3], [1, 1]);
-  assert.equal(summary.open.falseAlarms, 1, 'the E2 finding on no plant is a false alarm');
-  assert.equal(summary.open.belowLevel, 1);
-  // Held-out mode: a file that is not the pinned one is refused before it is parsed; no lock, nothing printed about plants.
-  const fakeHeld = path.join(tmp, 'not-the-sealed-set.json');
-  fs.writeFileSync(fakeHeld, JSON.stringify({plants: [{id: 'SECRET-PLANT', family: 'lifecycle', route: '/secret-route'}]}));
-  const lock = path.join(tmp, 'lock.json');
-  const logs2: string[] = [], errs2: string[] = [];
-  const refused = await main(['--score-heldout', fakeHeld, '--findings', path.join(tmp, 'score-in'), '--lock', lock, '--out', path.join(tmp, 'held-out')], {log: s => logs2.push(s), err: s => errs2.push(s)});
-  assert.equal(refused, 3);
-  assert.match(errs2.join('\n'), /REFUSED: held-out file sha256/);
-  assert.ok(!fs.existsSync(lock) && !fs.existsSync(path.join(tmp, 'held-out')));
-  assert.ok(![...logs2, ...errs2].join('\n').match(/SECRET-PLANT|secret-route|lifecycle/));
-  assert.equal(await main(['--score-heldout', '--findings', path.join(tmp, 'score-in')], {log: () => {}, err: () => {}}), 2, 'the flag needs a path');
-  // The counts view drops every plant detail.
-  const r = scoreSuiteCD({open: {plants: []}, heldOut: {plants: [{id: 'SECRET-PLANT', family: 'lifecycle', route: '/secret-route'}], decoys: [{id: 'SECRET-DECOY', route: '/d'}]},
-    findings: [{key: 'k', source: 's', rawFamily: 'lifecycle', family: 'lifecycle', route: '/secret-route', signature: 'k', level: 'E2'}], suite: 'CD', minLevel: 'E2'});
-  const counts = heldOutCounts(r);
-  assert.deepEqual(Object.keys(counts).sort(), ['b1', 'falseAlarms', 'found', 'minLevel', 'plants', 'precision', 'scoredFindings', 'set', 'truePositives']);
-  assert.ok(!/SECRET|secret-route|lifecycle/.test(JSON.stringify(counts) + renderHeldOut(counts)));
-  assert.equal(counts.found, 1);
-  assert.equal(counts.b1, 'not met', '1 found is below the bar of 10');
-});

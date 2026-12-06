@@ -1,12 +1,72 @@
 # W10 scorecard — gate G10
 
-Owned by the lead (`contabo`, D-23, D-31). One row per G10 bar from `sites/fedora-lab/W10_EXPLORATION_INTELLIGENCE.md` §6.
-Bars were written here **before** any W10 data existed (plan, Appendix G); only the owner changes a bar.
+The lead owns this file (`contabo`, D-23, D-31). It has one row per G10 bar from `sites/fedora-lab/W10_EXPLORATION_INTELLIGENCE.md` §6.
+The bars were written here **before** any W10 data existed (plan, Appendix G). Only the owner changes a bar.
 
-- **Status values:** `not met`, `met`, `blocked` (names the exact missing owner or device step), `rejected` (a mechanism switched off after two attempts).
-- **Needs:** `D` devices (run by `mac-lab` proof packets), `O` one owner step. Rows with neither form **G10-code**.
-- **Evidence** lives under `.state/reports/fleet/W10/<task>/` (git-ignored) and is summarised in `docs/IMPLEMENTATION.md`.
-- "G10-code" is never reported as "W10 done".
+**D-43 (owner, 2026-12-06): "Yes use W10 on nepolive removing prev app."** The bench fixture app (`ta-bench-mobile`)
+has been removed: its coordinator project, app, backend and ground truth, the frozen Suite C/D matcher and the
+direct-mode proof packets. Every bar below is now measured on NepoLive.
+
+The rows were changed by these rules:
+- A bar keeps its meaning and its numbers. A bar whose text said "fixture" now names NepoLive and is marked **[D-43]**.
+- A bar that only made sense on a seeded fixture (sealed plants, a "clean" build) is replaced by its closest honest
+  NepoLive equivalent, marked **[D-43, replaced]**, with the reason given. No bar was lowered.
+- The fixture results are history. They are kept in "Before D-43" at the end of this file and no longer count for G10.
+
+How the bars run on NepoLive:
+- **Lanes.** `staging-live` with the test accounts (D-36), using the `prod_phase1` build as `com.nepolive.nepo_live.dev`
+  (D-38) on the Mac emulators. `qa-clone` (Class 0) where a bar needs a clean restore, realism cases or a screen-reading
+  model.
+- **Runner.** `scripts/x10/nepolive.ts` runs the arms and scenarios as coordinator jobs (runbook: `scripts/x10/README.md`).
+  `scripts/w11/night.ts` runs the campaigns.
+- **Status values.** `not met`, `met`, `blocked` (names the exact missing step), `rejected` (a mechanism switched off
+  after two attempts), and `not measured on NepoLive` (a runnable bar that has had no NepoLive run since D-43).
+- **Needs column.** `D` means devices, `O` means one owner step. Rows with neither form **G10-code**. "G10-code" is
+  never reported as "W10 done".
+- **Evidence.** Kept under `.state/reports/fleet/W10/nepolive/<bar>/` (git-ignored) and summarised in
+  `docs/IMPLEMENTATION.md`. Summaries hold counts only (S3).
+
+| Bar | Needs | Bar text (NepoLive form) | Lane / how | Status | Evidence | Date |
+|---|---|---|---|---|---|---|
+| R1 | D | **[D-43]** NepoLive: 90% of the reachable routes reached by exploring within 60 device-minutes; every argument route reached by tapping. "Reachable" means the 213 routes minus R3's exclusions (file and line). | staging-live, one emulator, `scripts/w11/night.ts` for 60 device-minutes, scored against the R3 ledger | not measured on NepoLive. The scorer (routes per run against the reachable ledger) is not built (`nepolive.ts plan R1`) | — | 2026-12-06 |
+| R2 | D | NepoLive: median routes in a 10-minute slot ≥ 3× the frozen baseline, same device, build and day, 5 seeds per arm. (unchanged) | staging-live (or qa-clone): `nepolive.ts run R2` | not measured on NepoLive. Runnable now: m9-baseline vs w10, carry-over off | — | 2026-12-06 |
+| R3 | D | NepoLive campaign ≤ 6 device-hours: 50% of reachable routes by exploring and 95% in the route ledger; ≤ 15% of the 213 excluded as unreachable, each with a file and line. (unchanged) | staging-live, `scripts/w11/night.ts` | not measured. The night campaign runs (W11), but nobody has scored it against the 213-route ledger and its exclusions | — | 2026-12-06 |
+| R4 | D | 60% of the API operations the Flutter client source references seen in one campaign. (unchanged) | staging-live, night campaign; `uniqueApiOpsCount` per job | not measured. Needs the X2.3 operation list as the denominator and a campaign-level union | — | 2026-12-06 |
+| R5 | D | Fast mode: 40 actions/minute headless. D: 25 on Android, with 99% agreement on the sampled OS-input steps. (unchanged) | staging-live, `nepolive.ts run R5` (`actionsPerMinute`) | not measured on NepoLive. The 99% agreement half is not reported by a `mobile-explore` job. The headless half has no NepoLive headless runner (P-5 not adopted) | — | 2026-12-06 |
+| A1 | D | **[D-43]** Eight hours unattended on NepoLive: 95% of slots finish or block with a named class, no orphaned lease, worker memory growth < 20%, five recovery drills pass. | staging-live, `scripts/w11/night.ts --hours 8` (same bar as W11 Y1.1) | not met. W11 nights ran on staging, but nobody has scored one against this bar, and the five recovery drills have not run | W11 night state files on Contabo | 2026-12-06 |
+| A2 |  | No manual step from "build ready" to ranked findings, quarantined replays and a coverage report. (unchanged) | coordinator campaign engine; the device half on a NepoLive build | not met. Tier S only (gym, 0 manual steps, `scripts/x10/campaign-e2e.ts`). It has not run on a NepoLive build end to end | X2.4/evidence.md | 2026-12-03 |
+| A3 | D | Two hours unattended on the device host. (unchanged) | Mac emulators, NepoLive jobs | not measured on NepoLive (the 60-minute fixture soak is history) | — | 2026-12-06 |
+| I1 |  | The ledger covers every event on every driver; property tests show screenshot spam, repeated findings, state toggling, crash loops and idling earn nothing. (unchanged, not fixture-bound) | unit tests | not met. Property tests pass at 1,000 runs, and the ledger is wired on every driver. No companion or black-box run on a real device yet | X3.4/evidence.md | 2026-12-03 |
+| I2 |  | **[D-43]** Each level L0–L4 against its ablation: 30 seeds on 5 simulator shapes and **10 runs per arm on NepoLive**; a level stays on only if its interval excludes zero. | qa-clone or staging-live, `nepolive.ts run I2` (per-job `rankLevels`) | not met. Tier S: L0–L4 all rejected. NepoLive half not measured | gym (X3) | 2026-12-06 |
+| I3 |  | **[D-43]** Full stack vs the frozen baseline **on NepoLive**: 2× routes and 1.5× confirmed defects per device-hour. | routes: `nepolive.ts run I3`. Confirmed (E2) defects need clean-room replays 3 of 3: qa-clone (`repro-gate-mobile`, clearState) | not measured on NepoLive. Staging allows no clean restore, so the defect half is E2 on qa-clone only | — | 2026-12-06 |
+| I4 | O | Full stack vs the plain agent: 2× confirmed defects per device-hour at equal budget, precision no lower. (unchanged) | qa-clone (Class 0, a model sees the screen) | blocked: the plain-agent arm exists in the gym and as a worker module, but not as a coordinator job. The device runner was the fixture harness (removed). Step: a `mobile-explore` plain-agent strategy. Model: D-41 Codex / D-29 Haiku | gym pipeline only (`scripts/ta-bench/w10-i4.ts`, scripted) | 2026-12-06 |
+| I5 |  | The Intelligence Index does not fall over 3 tuning cycles and rises significantly in at least one. (unchanged) | tuning-loop-v3 with a NepoLive job runner | not met. Gym cycles: 1.000 → 1.004 → 1.004, not significant. The device runner was fixture packet P9 (removed). Step: a NepoLive runner for `tuning-loop-v3` | X7-integrate/tuning/ | 2026-12-06 |
+| I6 | D | NepoLive learner on and off, 5 seeds per arm, reported with its interval whatever it shows. (unchanged) | staging-live, `nepolive.ts run I6` (per-job `learning`, own store per arm) | not measured on NepoLive. The blocker was "no NepoLive app on the AVD". The `.dev` build now runs on the Mac emulators (W11), so the bar is runnable | — | 2026-12-06 |
+| B1 |  | **[D-43, replaced]** Held-out set: 12 defects planted in a **qa-clone NepoLive build**, one per check family, sealed before scoring. ≥ 10 found at E2+; precision ≥ 90%, with decoys counted as false alarms. | qa-clone, a planted NepoLive branch through T3 Code (D-40) | blocked: no planted NepoLive build. Steps: the owner approves planting, then T3 Code makes the branch, then a qa-clone build. Why replaced: the sealed fixture set (pinned in `scripts/ta-bench/manifest.json` `retiredSuites`, never opened) belonged to the deleted app | — | 2026-12-06 |
+| B2 |  | **[D-43, replaced]** 5 NepoLive campaigns: **no false alarm at E2 or above** (every E2+ finding is a real defect by the owner's triage). | qa-clone for E2 (clean-room replay); staging findings stay ≤ E1 until replayed | not measured. Why replaced: NepoLive has no "clean build" with known zero defects. The bar's meaning (no false alarm reaches E2) is kept | — | 2026-12-06 |
+| B3 | D | 7 of 10 known NepoLive bugs re-detected, or shown fixed at the tested commit. (unchanged) | staging-live or qa-clone, bug list in `bugslists/` | not measured. The NepoLive lane and app now exist (W11). The re-detection runs and the per-bug verdicts are not done | — | 2026-12-06 |
+| B4 |  | One card per cluster; every E2 card replays 3 of 3. (unchanged) | NepoLive E2 cards (qa-clone replays, W11 Y2.1 pipeline) | not measured on NepoLive | — | 2026-12-06 |
+| M1 |  | **[D-43, replaced]** 7 of 8 **cross-device defects planted in a qa-clone NepoLive build** found; no cross-device false alarm on 5 clean runs of the NepoLive scenarios. | qa-clone planted build (T3 Code, D-40); clean half from M2/M3 runs | blocked: no planted NepoLive build (same step as B1). The clean half is measurable from M2/M3. Why replaced: the 8 cross-device plants were fixture code | — | 2026-12-06 |
+| M2 | D | **[D-43, replaced]** Every NepoLive staging scenario (`targets/nepolive/scenarios-staging/`, 5) passes 3 of 3, one AVD per role. Staging keeps app data (D-36), so each repeat is a cold start of the signed-in test accounts. The clean-restore form is M3. | staging-live, `nepolive.ts run M2` | not measured. The scenarios validate (`tests/unit/w11-y31-staging-scenarios.test.ts`); no 3-of-3 runs recorded. Why replaced: the four fixture scenarios targeted the deleted app | — | 2026-12-06 |
+| M3 | D | 8 NepoLive scenarios pass 3 of 3 on one device pair; 3 of them also on Android + iOS simulator. (unchanged) | qa-clone, `nepolive.ts run M3` (`targets/nepolive/scenarios/`) | not measured. iOS roles need an allowlisted NepoLive iOS bundle id. Today the iOS grant list holds only `internal.testingagent.pilot` (a reviewed migration, D-22) | — | 2026-12-06 |
+| M4 |  | Multi-device lease model check passes. D: cross-worker mode proven once. (unchanged) | model check; cross-worker on NepoLive | met (G10-code half): 82,669 states, 0 violations, 4 planted lease bugs caught. D half open: cross-worker not yet proven on a device | X5-multidevice/evidence.md | 2026-12-03 |
+| M5 |  | Three explorers in one campaign: ≤ 25% duplicate cell visits. (unchanged) | gym, `scripts/x10/m5-three-explorers.ts` | not met (Tier S): partitioned duplicate share 49.1% [35.4%, 66.7%] | X2.4/m5/ | 2026-12-03 |
+| H1 |  | Human model on headless. D: on Android and iOS. (unchanged) | headless: gym; D: NepoLive jobs with `human.mode` | not met. Wired on the gym and Android paths (unit-tested). No NepoLive human-mode run scored yet | — | 2026-12-06 |
+| H2 |  | **[D-43, replaced]** ≥ 24 realism cases implemented; ≥ 10 of 12 **realism-only defects planted in a qa-clone NepoLive build** found with their case on and missed with it off, 5 paired seeds. | qa-clone planted build (T3 Code, D-40); `w10Arm.realism` on/off | not met. First half met: 26 of 28 cases implemented. Second half blocked: no planted NepoLive build (same step as B1). Why replaced: the realism-only plants were fixture code | — | 2026-12-06 |
+| H3 |  | **[D-43]** No finding caused by a realism case on 5 clean runs **of NepoLive**; 99% of actions that should change the screen do. | qa-clone only (the realism catalogue refuses staging), `nepolive.ts run H3` | not measured on NepoLive. The 99% screen-change half is not measured | — | 2026-12-06 |
+| H4 |  | 3 tuning cycles recorded, ≥ 1 change adopted and ≥ 1 rejected; RL4 reached. (unchanged) | as I5 | not met. Gym: 1 adopted, 8 rejected. Device runner removed with the fixture (see I5) | X7-integrate/tuning/ | 2026-12-06 |
+| H5 | D O | Simulated and recorded distributions agree on 5 of 6 features. Needs the team recordings. (unchanged) | recordings | not met | | |
+| S1 |  | Typecheck, arch guard, unit, integration and build pass at the final commit; no test weakened or skipped. (unchanged) | CI hosts | blocked: integration needs a host with the complete dev stack. At the D-43 commit, typecheck and the unit suite are re-run (`docs/IMPLEMENTATION.md`, 2026-12-06 D-43 entry) | S1/evidence.md | 2026-12-06 |
+| S2 |  | New checks, gates, the reward function and the tuning bounds are in the lock list. (unchanged) | `scripts/harness2/locked-files.json` | met: no locked file was removed by D-43 (no fixture file was locked) | commit 71c8f28 | 2026-12-06 |
+| S3 |  | No Class 1 data in any W10 artifact; the sealed-bench rule held. (unchanged) | staging runs produce Class 1 evidence | re-check needed. Staging jobs see real tester data (D-27). W10 artifacts in git carry only counts (`nepolive.ts` summaries), and staging evidence stays on Contabo. The fixture held-out set was never opened | re-check at close-out | 2026-12-06 |
+
+**G10 passes when** every bar above is `met` with NepoLive evidence, or the owner has changed it. The rows marked
+**[D-43, replaced]** apply the owner's D-43 decision and are open to the owner's review.
+
+## Before D-43 (fixture era; history, does not count for G10)
+
+The rows and notes below are unchanged from before D-43. They measured the removed fixture app (`ta-bench-mobile`) and the
+Tier S gym. Their run ids point into `.state/reports/fleet/W10/packets/` on the Mac and Contabo.
 
 | Bar | Needs | Bar text | Status | Evidence | Commit | Date |
 |---|---|---|---|---|---|---|
@@ -42,7 +102,7 @@ Bars were written here **before** any W10 data existed (plan, Appendix G); only 
 | S2 |  | New checks, gates, the reward function and the tuning bounds are in the lock list. | met: 34 W10 files added to `scripts/harness2/locked-files.json`, nothing removed | commit 71c8f28 | 71c8f28 | 2026-11-29 |
 | S3 |  | No Class 1 data in any W10 artifact; the sealed-bench rule held. | met so far: all W10 data synthetic (gym, fake drivers, fixture); check authors never opened plant code; held-out file on its own branch; the device-suite results (PR #40) carry only last-4 device ids and no Class 1 data | re-check at close-out | 71c8f28 | 2026-12-03 |
 
-## Progress notes
+### Progress notes (before D-43)
 
 - 2026-11-29: scorecard created at X0.1; frozen `m9-baseline` profile declared in `packages/worker/src/engines/flutter/explore-driver.ts`.
 - 2026-11-29, checkpoint 1 (X0–X6 + X7 Tier S + X8.1 packets), branch `fleet/contabo/W10-exploration-intelligence`: every track built and merged; no bar measured on the fixture or a device yet. G10-code is **not** reached.

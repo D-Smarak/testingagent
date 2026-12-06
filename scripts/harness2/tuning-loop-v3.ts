@@ -12,8 +12,8 @@
 //
 // P-1 / OD-11 safe default: an adopted change is written as an owner card under `<out>/cards/`; this script never
 // edits code, config or a locked file. The next cycle explores around the adopted values in its own registry copy.
-// Tier S by default (the gym). Tier F (the fixture on a device, packet P9 in `scripts/x10/`) passes its own `runner`;
-// the gate, the index, the anti-patterns, the cards and the rollback drill are the same code for both tiers.
+// Tier S by default (the gym). A device tier passes its own `runner` (the fixture packet P9 was removed by D-43; a
+// NepoLive runner is not built yet, see scripts/x10/nepolive.ts `plan I5`); the gate, the index, the anti-patterns, the cards and the rollback drill are the same code for both tiers.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';

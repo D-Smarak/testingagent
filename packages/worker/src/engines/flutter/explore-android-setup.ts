@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
 import {frontierExploreOptions} from '../../../../contracts/src/campaigns.ts';
-import {checkBuildIdentity, fixtureHttpLaneDecision, isTestAccountRef, mobileExploreInputSchema, peerDenyPattern, STAGING_EXPLORE_STRATEGIES, testAccountUsername, stagingClearStateRefusal, stagingLaneDecision, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
+import {checkBuildIdentity, isTestAccountRef, mobileExploreInputSchema, peerDenyPattern, STAGING_EXPLORE_STRATEGIES, testAccountUsername, stagingClearStateRefusal, stagingLaneDecision, type ExplorerProfile, type FlutterExplorerConfig, type MobileExploreInput} from '../../../../contracts/src/index.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {resolveDeviceProfile, type ResolvedDeviceProfile} from '../../android/device-profile.ts';
 import {jobPackage} from '../../android/policy.ts';
@@ -108,16 +108,14 @@ async function resolveVerifiedApk(job: any, target: ReturnType<typeof flutterTar
   // W11 (D-36): the staging lane checks the staging identity (sha256, package, public origin; no certificate pin, real
   // TLS to the server). It never probes a loopback certificate.
   if (job.environment?.kind === 'staging') {
-    const staged = checkBuildIdentity(identity, {buildSha256, packageName: pkg, origin: url.origin, fixtureLane: false, environmentKind: 'staging'});
+    const staged = checkBuildIdentity(identity, {buildSha256, packageName: pkg, origin: url.origin, environmentKind: 'staging'});
     if (!staged.ok) throw Error(staged.reason);
     return {apk, url, identity};
   }
-  // W10: the fixture's loopback-HTTP lane (local environment, every flavor internal.testingagent.pilot, APK sha256
-  // still pinned); every other project keeps the loopback-HTTPS certificate pin unchanged.
-  const fixture = fixtureHttpLaneDecision({environmentKind: job.environment?.kind, origin: job.environment?.config?.origin, flavorPackages, packageName: pkg});
-  const check = checkBuildIdentity(identity, {buildSha256, packageName: pkg, origin: url.origin, fixtureLane: fixture.allowed, environmentKind: job.environment?.kind,
-    liveCertificateSha256: fixture.allowed ? undefined : await loopbackCertificate(url)});
-  if (!check.ok) throw Error(fixture.allowed ? check.reason : 'Local APK identity or HTTPS certificate changed');
+  // Synthetic lanes: the loopback-HTTPS certificate pin (D-43 removed the W10 fixture's loopback-HTTP exception).
+  const check = checkBuildIdentity(identity, {buildSha256, packageName: pkg, origin: url.origin, environmentKind: job.environment?.kind,
+    liveCertificateSha256: await loopbackCertificate(url)});
+  if (!check.ok) throw Error('Local APK identity or HTTPS certificate changed');
   return {apk, url, identity};
 }
 
@@ -175,7 +173,10 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
     return {status: 'blocked' as const, summary: 'Invalid mobile-explore input: ' + parsedInput.error.issues[0]?.message, evidence: []};
   }
   const input = parsedInput.data;
-  const cfg: FlutterExplorerConfig = {...defaultExplorerConfig(), ...(target.explorer ?? {})};
+  // D-43: a W10 bar arm (`input.w10Arm`) overrides the compared explorer knobs for this job only.
+  const {learnerStore: armStore, ...armCfg} = input.w10Arm ?? {};
+  const cfg: FlutterExplorerConfig = {...defaultExplorerConfig(), ...(target.explorer ?? {}),
+    ...Object.fromEntries(Object.entries(armCfg).filter(([, v]) => v !== undefined))};
   const maxSteps = input.maxSteps ?? cfg.maxSteps;
   const maxMinutes = input.maxMinutes ?? cfg.maxMinutes;
   const authRole = input.authRole ?? cfg.authRole;
@@ -333,6 +334,7 @@ export async function mobileExploreRun(job: any, signal: AbortSignal | undefined
       job, input, cfg, ctx, signal, profile, plugins, dir, deviceProfile, screen, runStartMs, deadline, maxSteps, maxMinutes, goals, creds,
       initialDisplayMode: m7Display.status === 'applied' ? m7Display.variant.replace(/^@/, '') : '1x-light',
       targetId: target.id,
+      ...(armStore ? {learnerStore: `${target.id}-${armStore}`} : {}),
       memStartMiB,
       ...(realism ? {realism} : {}),
       // X2.5/X5.5: a campaign slot's frontier part: start jump and region fence (nothing without `input.campaign`).

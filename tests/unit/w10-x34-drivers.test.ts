@@ -13,7 +13,6 @@ import {DRIVER_LEDGER_SOURCES, exploreDirect, ledgerKindsFromDriver} from '../..
 import {buildW10PluginSet} from '../../packages/worker/src/engines/flutter/explore-w10.ts';
 import type {PlatformNode} from '../../packages/worker/src/engines/flutter/explore-graph.ts';
 import {iosCoreRunInputs, parseIosExploreArgs} from '../../scripts/ios-explore.ts';
-import {FIXTURE_ACCOUNTS} from '../../scripts/x10/policy.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-x34-'));
 test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
@@ -363,22 +362,28 @@ test('ios-explore: no --profile keeps the C6 explorer; --profile runs the core l
   assert.throws(() => parseIosExploreArgs([...base, '--lane', 'local', '--profile', 'w10', '--rank-levels', 'L9']), /rank level/);
 });
 
-test('ios-explore --auth fixture: the companion driver signs in with the Android P2 steps and synthetic account before exploring', async () => {
+test('ios-explore: --auth is gone with the fixture app (D-43); core mode uses the project deny list and no sign-in', async () => {
   const base = ['--udid', 'SIM-1', '--bundle-id', 'internal.testingagent.pilot', '--kind', 'simulator', '--lane', 'local'];
-  assert.equal(parseIosExploreArgs([...base, '--profile', 'w10', '--auth', 'fixture']).auth, 'fixture');
-  assert.throws(() => parseIosExploreArgs([...base, '--auth', 'fixture']), /--auth needs --profile/);
-  assert.throws(() => parseIosExploreArgs([...base, '--profile', 'w10', '--auth', 'nepolive']));
-  const plain = await iosCoreRunInputs({}, 'logout');
-  assert.equal(plain.authenticate, false);
-  const run = await iosCoreRunInputs({auth: 'fixture'}, 'logout');
-  const {FIXTURE_AUTH_STEPS, FIXTURE_DENY} = await import('../../scripts/x10/harness.ts');
-  assert.deepEqual(run.authSteps, FIXTURE_AUTH_STEPS, 'the same steps as the Android packet harness');
-  assert.deepEqual(run.creds, FIXTURE_ACCOUNTS.userA, 'the synthetic fixture account');
-  assert.equal(run.denyActionPattern, FIXTURE_DENY);
+  assert.throws(() => parseIosExploreArgs([...base, '--profile', 'w10', '--auth', 'fixture']));
+  const plain = await iosCoreRunInputs('logout');
+  assert.deepEqual([plain.authenticate, plain.denyActionPattern], [false, 'logout']);
+});
 
-  // A fixture-like app: /sign-in sits on top of /onboarding (the bridge's back would pop it), and "Sign in" only
+/** A synthetic sign-in recipe (the shape the retired fixture harness used; placeholders resolve from the run's creds). */
+const SYNTH_AUTH_STEPS = [
+  {kind: 'waitRoute', route: '/sign-in', timeoutMs: 12000},
+  {kind: 'type', field: 'Email', text: '{{email}}', waitMs: 400},
+  {kind: 'type', field: 'Password', text: '{{password}}', waitMs: 400},
+  {kind: 'hideKeyboard', waitMs: 400},
+  {kind: 'tap', text: 'Sign in', waitMs: 2500},
+  {kind: 'waitRoute', route: '/home', timeoutMs: 12000},
+];
+const SYNTH_ACCOUNT = {email: 'synthetic-a@example.test', password: 'synthetic-pass-1'};
+
+test('companion driver: a sign-in bootstrap with a synthetic account runs before exploring, and the deny list holds', async () => {
+  // A small app: /sign-in sits on top of /onboarding (the bridge's back would pop it), and "Sign in" only
   // leaves when both fields hold the account's values.
-  const {email, password} = FIXTURE_ACCOUNTS.userA;
+  const {email, password} = SYNTH_ACCOUNT;
   const app: App = {
     start: '/sign-in', startStack: ['/onboarding', '/sign-in'],
     screens: {
@@ -390,6 +395,8 @@ test('ios-explore --auth fixture: the companion driver signs in with the Android
       '/me': {controls: [{label: 'Log out', to: '/sign-in'}]},
     },
   };
+  const run = {denyActionPattern: 'delete|remove|logout|sign out|log out', sampleInputs: ['TA test', '42'], authenticate: true as const,
+    authSteps: SYNTH_AUTH_STEPS as any[], authRoutePrefixes: ['/onboarding', '/sign-in'], creds: {...SYNTH_ACCOUNT}};
   const fake = new FakeCompanion(app);
   const driver = new CompanionExploreDriver(fake.transport(), {denyRegex: new RegExp(run.denyActionPattern, 'i'), settleMs: 0, sleep: async () => {}, now: () => fake.clock.t});
   await driver.start();
@@ -404,6 +411,6 @@ test('ios-explore --auth fixture: the companion driver signs in with the Android
   assert.ok(!JSON.stringify(r.trace).includes(password), 'the password never reaches the trace');
   assert.equal(r.trace[firstExplore]?.from, '/home', 'exploration starts after sign-in, on /home');
   assert.ok(r.tapRoutes.includes('/feed') || r.tapRoutes.includes('/me'), `explored past sign-in: ${r.tapRoutes.join(' ')}`);
-  assert.ok(!r.trace.some((t) => /Log out/i.test(t.action)), 'the fixture deny list keeps Log out off');
+  assert.ok(!r.trace.some((t) => /Log out/i.test(t.action)), 'the deny list keeps Log out off');
   await driver.close();
 });
