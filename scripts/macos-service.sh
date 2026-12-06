@@ -45,7 +45,9 @@ with template.open('rb') as source:
 env_keys = ('PATH', 'JAVA_HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ADB_PATH', 'DEVELOPER_DIR',
             'HOMEBREW_PREFIX', 'FLUTTER_ROOT', 'CP_HOME_DIR', 'TESTINGAGENT_CONTAINER_ENGINE', 'TESTINGAGENT_SITE',
             'TESTINGAGENT_PODMAN_MACHINE', 'TESTINGAGENT_COLIMA_PROFILE', 'TESTINGAGENT_CODEX_BIN',
-            'TESTINGAGENT_WORKSPACE_ROOTS', 'TESTINGAGENT_HEAVY_MIN_MIB', 'TESTINGAGENT_LIGHT_MIN_MIB')
+            'TESTINGAGENT_WORKSPACE_ROOTS', 'TESTINGAGENT_HEAVY_MIN_MIB', 'TESTINGAGENT_LIGHT_MIN_MIB',
+            'TESTINGAGENT_AVD_KEEP', 'TESTINGAGENT_AVD_MAX_RUNNING', 'TESTINGAGENT_AVD_MIN_FREE_MIB',
+            'TESTINGAGENT_MIN_FREE_DISK_GIB', 'TESTINGAGENT_IOS_KEEP', 'TESTINGAGENT_KEEP_AWAKE')
 env = {key: os.environ[key] for key in env_keys if key in os.environ}
 if 'DOCKER_HOST' in env and not env['DOCKER_HOST'].startswith('unix:///'):
     raise SystemExit('LaunchAgents require a local Unix container socket')
@@ -185,6 +187,9 @@ case "$action" in
     fi
     [[ -f "$root/.secrets/worker.json" ]] || { echo 'Waiting for standalone pairing.' >&2; exit 1; }
     bin/testingagent doctor --worker-only --no-android --json > "$state/logs/macos-worker-doctor.json"
+    if [[ "$mode" == --worker-only && "${TESTINGAGENT_KEEP_AWAKE:-}" == 1 ]]; then
+      /usr/bin/caffeinate -is -w "$$" &
+    fi
     exec node --import tsx packages/worker/src/index.ts
     ;;
   *)

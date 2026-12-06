@@ -15,7 +15,7 @@ import {redactJson, redactSecretValuesDeep} from './shared/redact.ts';
 import {TargetClient} from './shared/http-client.ts';
 import {workerCapabilities} from './capabilities.ts';
 import {availableMemoryBytes} from './platform/memory.ts';
-import {exceptionOutcome} from './shared/error-class.ts';
+import {errorSite, exceptionOutcome} from './shared/error-class.ts';
 import {AvdKeeper, parseAvdKeep} from './android/avd-keep.ts';
 import {avdBootingPid, avdStart, runningAvds} from './android/avd.ts';
 
@@ -121,7 +121,9 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
         summary: safeText(String(e)).slice(0, 500),
         evidence: [await logEvidence(dir, 'exception.txt', String(e)), ...(await Promise.all(files.map(n => evidence(path.join(dir, n)))))],
         details: {exception: true, cancelled: abort.signal.aborted && !leaseExpired, localLeaseExpired: leaseExpired, policyBlocked: !!e?.policyBlocked, deviceUnavailable: !!e?.deviceUnavailable, interrupted: disconnected, recoverableDevice: disconnected,
-          ...(outcome.errorClass ? {errorClass: outcome.errorClass} : {})},
+          ...(outcome.errorClass ? {errorClass: outcome.errorClass} : {}),
+          // D-42: where in TestingAgent's own code it threw (fingerprint of the self-reported issue; no user data).
+          ...(errorSite(e) ? {errorSite: errorSite(e)} : {})},
       };
     } finally {
       stopWatchdog();
@@ -181,6 +183,7 @@ async function execute(job: any, leaseSentAt: number, lane: Lane) {
       console.error('Result acknowledgement failed; lease reconciliation will preserve job state:', safeText(String(e)));
     }
     console.log(new Date().toISOString(), job.engine, job.id, result.status, result.summary);
+    if (typeof result.details?.learnedThisRun === 'string') console.log(new Date().toISOString(), job.engine, job.id, safeText(result.details.learnedThisRun));
   } finally {
     stopWatchdog();
     clearAttempt(job.id);

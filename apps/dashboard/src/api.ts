@@ -123,14 +123,29 @@ export function parseDeviceInfo(device: any): {title: string; serial: string; mo
   const desc = String(device?.info?.description ?? '');
   const modelMatch = desc.match(/\bmodel:([^\s]+)/);
   const model = modelMatch ? modelMatch[1].replace(/_/g, ' ') : null;
-  const isEmulator = Boolean(device?.info?.avd_name) || serial.startsWith('emulator-');
-  const title = device?.info?.avd_name
-    ? `${device.info.avd_name} (Emulator)`
+  const avdName = device?.info?.avd_name ?? device?.avd_name;
+  const isEmulator = device?.kind === 'emulator' || Boolean(avdName) || serial.startsWith('emulator-');
+  const title = avdName
+    ? `${avdName} (Emulator)`
     : model
       ? `${model} (Physical Phone)`
       : isEmulator
         ? `Emulator (${serial})`
         : `Android Device (${serial})`;
-  const connected = device?.status === 'connected' && (!device?.last_seen || Date.now() - new Date(device.last_seen).getTime() < 90_000);
+  const connected = (device?.status ?? device?.info?.status) === 'connected' && (!device?.last_seen || Date.now() - new Date(device.last_seen).getTime() < 90_000);
   return {title, serial, model, isEmulator, connected};
+}
+
+export function connectedAndroidDevices(devices: any[]) {
+  return devices.filter(device => {
+    if ((device.platform && device.platform !== 'android') || String(device.id).startsWith('ios:')) return false;
+    const {connected, isEmulator} = parseDeviceInfo(device);
+    return connected && (!isEmulator || String(device.info?.avd_name ?? device.avd_name ?? '').startsWith('ta-'));
+  }).sort((a, b) => Number(parseDeviceInfo(a).isEmulator) - Number(parseDeviceInfo(b).isEmulator));
+}
+
+export function pickAndroidDevice(devices: any[], preferredId: string, preferEmulator = false) {
+  return devices.find(d => d.id === preferredId)
+    ?? (preferEmulator ? devices.find(d => parseDeviceInfo(d).isEmulator) : undefined)
+    ?? devices[0];
 }

@@ -50,7 +50,7 @@ import {captureTargetMemorySnapshot, sliceTargetMemory} from './memory-reflect.t
 import type {NavGraph} from '../../../../contracts/src/route-unlockers.ts';
 import {planRouteUnlockers} from '../../../../contracts/src/route-unlockers.ts';
 import {annotateStep, buildRecipes, replayRecipe, type AddressedRecord} from './world-recipes.ts';
-import {CarryOver, collectRun, coordinatorExploreMemory, type CarryOverSummary, type ExploreMemoryStore} from './explore-memory.ts';
+import {CarryOver, collectRun, coordinatorExploreMemory, learnedLine, type CarryOverSummary, type ExploreMemoryStore} from './explore-memory.ts';
 import {frontierHop, l1KeyFor, l2Candidates, l2KeyFor, RULE_LEAVES_SCREEN, W10RewardSink} from './explore-w10.ts';
 import {RealismScheduler, realismDeviceFor, realismOff, realismSleepFor, resolveRealismConfig, withLifecycle, type RealismLoopSummary} from './explore-realism.ts';
 import type {RealismDevice, RealismEnv} from './realism/index.ts';
@@ -1157,7 +1157,13 @@ async function mergeCarryOver(s: ExploreSession, carry: NonNullable<ExploreSessi
   const previous = carry.view.memory;
   const delta = collectRun(s.graph, s.trace, exploreStartStep);
   const reached = new Set(Object.keys(delta.routes));
-  const summary: CarryOverSummary = {
+  let controlsTried = 0, newDeadControls = 0;
+  for (const [route, saved] of Object.entries(delta.routes)) {
+    controlsTried += saved.tried.length;
+    const known = new Set(previous.routes[route]?.dead ?? []);
+    newDeadControls += saved.dead.filter(key => !known.has(key)).length;
+  }
+  const summary: Omit<CarryOverSummary, 'learned'> = {
     store: s.options.explorationMemory ? 'provided' : 'coordinator-artifact',
     status: carry.loaded ? 'saved' : 'load-failed',
     runIndex: null,
@@ -1167,6 +1173,9 @@ async function mergeCarryOver(s: ExploreSession, carry: NonNullable<ExploreSessi
     targets: previous.targets,
     targetsReached: previous.targets.filter(target => reached.has(target.route)).length,
     nextTargets: null,
+    startedFrom: {runs: previous.runs.length, routes: Object.keys(previous.routes).length, lastRunId: previous.runs.at(-1)?.runId ?? null},
+    controlsTried,
+    newDeadControls,
   };
   try {
     const merged = await carry.store.merge(delta);
@@ -1176,5 +1185,5 @@ async function mergeCarryOver(s: ExploreSession, carry: NonNullable<ExploreSessi
   } catch {
     summary.status = 'merge-failed';
   }
-  return summary;
+  return {...summary, learned: learnedLine(summary)};
 }

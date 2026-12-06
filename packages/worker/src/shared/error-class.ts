@@ -63,3 +63,21 @@ export function exceptionOutcome(error: unknown, alreadyBlocked: boolean): {stat
   const errorClass = classifyEngineError(error);
   return errorClass ? {status: 'blocked', errorClass} : {status: 'failed'};
 }
+
+/**
+ * D-42: the first TestingAgent code location in an error's stack, as `packages/…/file.ts:function` (no line or column,
+ * so the identity survives edits elsewhere in the file; no absolute path, so it is the same on every site). Frames in
+ * node_modules and Node internals are skipped. Undefined when the stack has no TestingAgent frame.
+ */
+export function errorSite(error: unknown): string | undefined {
+  const stack = typeof (error as any)?.stack === 'string' ? (error as any).stack as string : '';
+  for (const line of stack.split('\n').slice(1, 40)) {
+    const m = /^\s*at\s+(?:async\s+)?(?:(.+?)\s+\()?(?:file:\/\/)?([^()\s]+?):\d+:\d+\)?\s*$/.exec(line);
+    if (!m || m[2].includes('node_modules') || m[2].startsWith('node:')) continue;
+    const rel = /(?:^|\/)((?:packages|apps|scripts)\/[A-Za-z0-9_./-]+\.[cm]?[jt]sx?)$/.exec(m[2])?.[1];
+    if (!rel) continue;
+    const fn = (m[1] ?? '').replace(/^new\s+/, '').replace(/\s*\[as [^\]]+\]$/, '').split(' ').pop()?.replace(/[^A-Za-z0-9_$.<>-]/g, '').slice(0, 80);
+    return fn ? `${rel}:${fn}` : rel;
+  }
+  return undefined;
+}
