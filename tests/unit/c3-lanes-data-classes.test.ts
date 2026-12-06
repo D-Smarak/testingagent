@@ -211,12 +211,12 @@ test('C3 worker re-check: assertJobPolicy applies the lane matrix and the delive
 
 // ---------------------------------------------------------------- CONTRACTS.md §6 + D-30: subscription CLIs
 
-test('C3 subscription CLIs: Class 0 unchanged; Class 1 refuses codex always and claude unless owner-approved', () => {
+test('C3 subscription CLIs: Class 0 unchanged; Class 1 refuses codex and claude unless the exact id is owner-approved (D-30, D-41)', () => {
   assert.equal(subscriptionAllowedForClass('codex:gpt-6-luna', 0).allowed, true);
   assert.equal(subscriptionAllowedForClass('claude:claude-haiku-5-5', 0).allowed, true);
-  const codex = subscriptionAllowedForClass('codex:gpt-6-luna', 1, ['codex:gpt-6-luna']);
-  assert.equal(codex.allowed, false);
-  assert.equal((codex as any).code, 'class1-subscription-cli-refused', 'codex stays refused even if someone listed it');
+  assert.equal(subscriptionAllowedForClass('codex:gpt-6-luna', 1, ['codex:gpt-6-luna']).allowed, true, 'D-41: codex when the exact id is listed');
+  assert.equal((subscriptionAllowedForClass('codex:gpt-6-luna', 1, []) as any).code, 'class1-subscription-not-approved', 'codex not listed: refused');
+  assert.equal(subscriptionAllowedForClass('codex:gpt-6-luna', 1, ['codex:gpt-6-other']).allowed, false, 'codex: exact id, not the CLI');
   const notListed = subscriptionAllowedForClass('claude:claude-haiku-5-5', 1, []);
   assert.equal((notListed as any).code, 'class1-subscription-not-approved');
   assert.equal(subscriptionAllowedForClass('claude:claude-haiku-5-5', 1, ['claude:claude-sonnet-5-5']).allowed, false, 'exact id, not the CLI');
@@ -224,13 +224,15 @@ test('C3 subscription CLIs: Class 0 unchanged; Class 1 refuses codex always and 
   assert.equal(subscriptionAllowedForClass('acme/free:free', 0).allowed, false, 'not a subscription id');
 });
 
-test('C3 class1Subscription setting: default empty, exact SUBSCRIPTION_MODEL ids, claude only, no duplicates', () => {
+test('C3 class1Subscription setting: default empty, exact SUBSCRIPTION_MODEL ids, claude and codex only (D-41), no duplicates', () => {
   assert.deepEqual(class1SubscriptionList(undefined), []);
   assert.deepEqual(class1SubscriptionList({triage: 'x'}), []);
   assert.deepEqual(class1SubscriptionList({class1Subscription: ['claude:claude-haiku-5-5']}), ['claude:claude-haiku-5-5']);
-  assert.deepEqual(class1SubscriptionList({class1Subscription: ['codex:gpt-6-luna']}), [], 'a malformed setting counts as none');
+  assert.deepEqual(class1SubscriptionList({class1Subscription: ['codex:gpt-6-luna']}), ['codex:gpt-6-luna'], 'D-41');
+  assert.deepEqual(class1SubscriptionList({class1Subscription: ['gemini:pro']}), [], 'a malformed setting counts as none');
   assert.deepEqual(class1SubscriptionList({class1Subscription: 'claude:claude-haiku-5-5'}), []);
-  assert.equal(class1SubscriptionSchema.safeParse(['codex:gpt-6-luna']).success, false);
+  assert.equal(class1SubscriptionSchema.safeParse(['codex:gpt-6-luna']).success, true, 'D-41');
+  assert.equal(class1SubscriptionSchema.safeParse(['gemini:pro']).success, false);
   assert.equal(class1SubscriptionSchema.safeParse(['claude:../../bin/sh']).success, false);
   assert.equal(class1SubscriptionSchema.safeParse(['claude:Haiku']).success, false);
   assert.equal(class1SubscriptionSchema.safeParse(['claude:claude-haiku-5-5', 'claude:claude-haiku-5-5']).success, false);
@@ -244,11 +246,12 @@ test('C3 worker: the data class comes from the lease (environment and coordinato
   assert.equal(jobModelAccess({environment: {kind: 'staging'}, input: {dataClass: 0}, modelAccess: {dataClass: 0}}).dataClass, 1, 'a claim cannot lower it');
   assert.equal(jobModelAccess({environment: {kind: 'local', config: {dataClass: 1}}}).dataClass, 1);
   assert.equal(jobModelAccess({}).dataClass, 0, 'Phase 1 lease without an environment is synthetic');
-  assert.deepEqual(jobModelAccess({environment: {kind: 'staging'}, modelAccess: {dataClass: 1, class1Subscription: ['codex:gpt-6-luna']}}).class1Subscription, []);
+  assert.deepEqual(jobModelAccess({environment: {kind: 'staging'}, modelAccess: {dataClass: 1, class1Subscription: ['gemini:pro']}}).class1Subscription, []);
   const probes = {'claude:claude-haiku-5-5': {model: 'claude:claude-haiku-5-5', at: new Date().toISOString(), pass: true}};
   const class1 = (list: string[]) => ({dataClass: 1 as const, class1Subscription: list});
   assert.equal(subscriptionUsable('codex:gpt-6-luna', {dataClass: 0, class1Subscription: []}, Date.now(), probes), true);
   assert.equal(subscriptionUsable('codex:gpt-6-luna', class1([]), Date.now(), probes), false);
+  assert.equal(subscriptionUsable('codex:gpt-6-luna', class1(['codex:gpt-6-luna']), Date.now(), probes), true, 'D-41');
   assert.equal(subscriptionUsable('claude:claude-haiku-5-5', class1([]), Date.now(), probes), false);
   assert.equal(subscriptionUsable('claude:claude-haiku-5-5', class1(['claude:claude-haiku-5-5']), Date.now(), probes), true);
   assert.equal(subscriptionUsable('claude:claude-haiku-5-5', class1(['claude:claude-haiku-5-5']), Date.now(), {}), false, 'still needs its live probe');
@@ -256,10 +259,10 @@ test('C3 worker: the data class comes from the lease (environment and coordinato
 
 test('C3 worker: subscriptionStructured refuses a Class 1 call before any sandbox is prepared', async () => {
   const schema = {type: 'object' as const, properties: {}, required: [], additionalProperties: false as const};
-  await assert.rejects(() => subscriptionStructured('codex:gpt-6-luna', 'live data', schema, {access: {dataClass: 1, class1Subscription: []}}), (e: any) => e.code === 'class1-subscription-cli-refused' && e.policyBlocked === true);
+  await assert.rejects(() => subscriptionStructured('codex:gpt-6-luna', 'live data', schema, {access: {dataClass: 1, class1Subscription: []}}), (e: any) => e.code === 'class1-subscription-not-approved' && e.policyBlocked === true);
   await assert.rejects(() => subscriptionStructured('claude:claude-haiku-5-5', 'live data', schema, {access: {dataClass: 1, class1Subscription: []}}), (e: any) => e.code === 'class1-subscription-not-approved');
   // Missing access (an old call site) is treated as Class 1: fail closed.
-  await assert.rejects(() => subscriptionStructured('codex:gpt-6-luna', 'x', schema, {} as any), (e: any) => e.code === 'class1-subscription-cli-refused');
+  await assert.rejects(() => subscriptionStructured('codex:gpt-6-luna', 'x', schema, {} as any), (e: any) => e.code === 'class1-subscription-not-approved');
 });
 
 // ---------------------------------------------------------------- CONTRACTS.md §6: the model gateway

@@ -51,9 +51,10 @@ export const isSubscriptionModel = (id: unknown) => typeof id === 'string' && SU
  * Class 1 (live data, CONTRACTS.md §6). The gateway refuses every free pool for a Class 1 job; only DeepSeek is
  * eligible there (prepared, disabled until task C11). Subscription CLIs are refused by default. Owner decision D-30
  * (2026-11-29) lets the owner approve exact subscription model ids of the CLIs listed here for Class 1, through the
- * admin-only setting `models.class1Subscription` (default empty = refuse). Codex stays refused for Class 1.
+ * admin-only setting `models.class1Subscription` (default empty = refuse). Owner decision D-41 (2026-12-06) adds Codex:
+ * "All runs, incl. staging" (Codex may serve staging runs too), under the same exact-id approval.
  */
-export const CLASS1_SUBSCRIPTION_CLIS: readonly SubscriptionCli[] = ['claude'];
+export const CLASS1_SUBSCRIPTION_CLIS: readonly SubscriptionCli[] = ['claude', 'codex'];
 export const CLASS1_GATEWAY_PROVIDERS: readonly ModelProvider[] = ['deepseek'];
 export const CLASS1_SUBSCRIPTION_SETTING = 'class1Subscription';
 export const class1SubscriptionSchema = z.array(z.string().regex(SUBSCRIPTION_MODEL, 'Expected an exact <cli>:<model> subscription id'))

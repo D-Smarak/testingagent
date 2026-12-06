@@ -186,7 +186,7 @@ only when an **external scan** shows it closed.
 | Class | Which jobs | Allowed models |
 |---|---|---|
 | **0 — synthetic** | any job on `local` or `qa-clone`, or on fixtures | free gateway pools (`aistudio`, `explabs`, `openrouter` free), the sandboxed subscription CLIs (`codex:gpt-6-luna`; `claude:*` after its probe passes), and **DeepSeek** (paid, not ZDR) under its monthly USD cap once task C11 is deployed and the owner has installed the key (D-11) |
-| **1 — live** | any job on `staging-live` or `production`, and any job whose input includes staging logs, live Sentry events or real tester sessions | **DeepSeek only** (D-13): no personal-data redaction, but credential/token redaction always runs, every call is audited, and all DeepSeek use shares the $20/month cap. Free pools and subscription CLIs are **refused**. A zero-data-retention provider may be added later by the owner. |
+| **1 — live** | any job on `staging-live` or `production`, and any job whose input includes staging logs, live Sentry events or real tester sessions | **DeepSeek only** (D-13): no personal-data redaction, but credential/token redaction always runs, every call is audited, and all DeepSeek use shares the $20/month cap. Free pools are **refused**. Subscription CLIs are refused unless the owner approved the exact id in the admin setting `models.class1Subscription`: `claude:*` (D-30) and, since D-41 (2026-12-06), `codex:*`. A zero-data-retention provider may be added later by the owner. |
 
 The class comes from the environment, not from the job's own claim, and inherits: a job built from Class 1
 evidence is Class 1. Until C11 is deployed and the owner has installed the DeepSeek key, every DeepSeek call (so every Class 1
