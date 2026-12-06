@@ -148,20 +148,20 @@ ports" on `gcp-obs` means `obs-sentry` (443) and `obs-grafana` (3000), and "metr
 
 Because Tailscale rules work per host and port, each Contabo service gets its **own tailnet port** through
 `tailscale serve`. Endpoint registry (logical name → value). Configs and code always use the logical name's
-value from here, never a raw IP. The Contabo node is `contabo.tail27ad8b.ts.net` (the owner renamed it on 2026-11-28; the name from K0.1, `vmi3696173…`, no longer resolves). Two placeholders
+value from here, never a raw IP. The Contabo node is `host.example-tailnet.ts.net` (the owner renamed it on 2026-11-28; the name from K0.1, `vmi3696173…`, no longer resolves). Two placeholders
 are left on purpose, because those machines do not exist yet: `<gcp-obs-node>` (filled in W5) and `<runner>`
 (one per load run, W8). No fleet service listens on the Mac. Since D-34 its SSH (Remote Login, key-only for the lead's key, `from=` tailnet addresses) is reached only by `contabo`, by node name `glonepas-mac-mini`; it is not a service, so it is not part of this registry.
 
 | Logical name | Value | Backed by |
 |---|---|---|
-| `ta-dashboard` / `ta-api` | `https://contabo.tail27ad8b.ts.net` (port 443) | `tailscale serve` → `127.0.0.1:18401` |
-| `ta-webhook` | `https://contabo.tail27ad8b.ts.net:8446`, only the path `/api/v1/hooks/sentry` | `tailscale serve` with a path mount → coordinator (task C8) |
-| `qa-clone-tailnet` | `contabo.tail27ad8b.ts.net:9443` (TCP) | `tailscale serve --tcp` → `127.0.0.1:9443` |
-| `obs-sentry` | `https://<gcp-obs-node>.tail27ad8b.ts.net` | Sentry web + tailnet ingest |
-| `obs-otlp` | `<gcp-obs-node>.tail27ad8b.ts.net:4317` / `:4318` | OTel Collector / Alloy receiver |
-| `obs-grafana` | `https://<gcp-obs-node>.tail27ad8b.ts.net:3000` | Grafana |
+| `ta-dashboard` / `ta-api` | `https://host.example-tailnet.ts.net` (port 443) | `tailscale serve` → `127.0.0.1:18401` |
+| `ta-webhook` | `https://host.example-tailnet.ts.net:8446`, only the path `/api/v1/hooks/sentry` | `tailscale serve` with a path mount → coordinator (task C8) |
+| `qa-clone-tailnet` | `host.example-tailnet.ts.net:9443` (TCP) | `tailscale serve --tcp` → `127.0.0.1:9443` |
+| `obs-sentry` | `https://<gcp-obs-node>.example-tailnet.ts.net` | Sentry web + tailnet ingest |
+| `obs-otlp` | `<gcp-obs-node>.example-tailnet.ts.net:4317` / `:4318` | OTel Collector / Alloy receiver |
+| `obs-grafana` | `https://<gcp-obs-node>.example-tailnet.ts.net:3000` | Grafana |
 | `obs-sentry-public-ingest` | an owner-chosen public hostname (OD-4) | Sentry Relay ingest only |
-| `load-control` | `<runner>.tail27ad8b.ts.net:6565` (k6 REST API default; F8.2 may change it) | start, heartbeat and abort for one load runner, called only by the `contabo` worker |
+| `load-control` | `<runner>.example-tailnet.ts.net:6565` (k6 REST API default; F8.2 may change it) | start, heartbeat and abort for one load runner, called only by the `contabo` worker |
 
 The coordinator must list `ta-dashboard` in `TA_ALLOWED_ORIGINS` and use it as `TA_PUBLIC_URL`, or the
 dashboard's CSRF origin check refuses browser writes.

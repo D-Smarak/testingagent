@@ -37,12 +37,12 @@ test('exportRedact hides credentials, tokens, IPs, tailnet hosts, emails and pho
   const secrets = [
     'Authorization: Bearer abcdefghijklmnop', 'tad_' + 'a'.repeat(64), 'tas_' + 'b'.repeat(64), 'sk-or-v1-abcdefghijklmnop',
     'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl', 'password=hunter2xyz', '"api_key": "k-123456789"',
-    'postgres://user:pa55word@db.internal:5432/app', '10.20.30.40', '2a01:4f8:c17:abcd::1', 'contabo.tail27ad8b.ts.net', 'jane.doe@example.com', '+977 9812345678',
+    'postgres://user:pa55word@db.internal:5432/app', '10.20.30.40', '2a01:4f8:c17:abcd::1', 'host.example-tailnet.ts.net', 'jane.doe@example.com', '+977 9812345678',
     'ghp_abcdefghijklmnopqrstuvwxyz0123',
   ];
   const text = secrets.join(' | ');
   const out = exportRedact(text);
-  for (const s of ['abcdefghijklmnop', 'a'.repeat(64), 'b'.repeat(64), 'hunter2xyz', 'k-123456789', 'pa55word', '10.20.30.40', '2a01:4f8', 'tail27ad8b', 'jane.doe', '9812345678', 'eyJhbGci', 'ghp_abc'])
+  for (const s of ['abcdefghijklmnop', 'a'.repeat(64), 'b'.repeat(64), 'hunter2xyz', 'k-123456789', 'pa55word', '10.20.30.40', '2a01:4f8', 'example-tailnet', 'jane.doe', '9812345678', 'eyJhbGci', 'ghp_abc'])
     assert.ok(!out.includes(s), `leaked ${s} in ${out}`);
   const keep = 'Run 2026-12-06 at 12:30:45 on 127.0.0.1:18401, job 3f2b6c1e-1234-4abc-9def-0123456789ab, v1.2.3, 42 items';
   assert.equal(exportRedact(keep), keep);
@@ -90,7 +90,7 @@ test('onHostRequest: loopback socket and Host, no proxy headers', () => {
   assert.ok(onHostRequest({socket: {remoteAddress: '10.89.0.1'}, headers: {host: '127.0.0.1:18401'}}), 'rootless Podman gateway (port published on 127.0.0.1 only)');
   assert.ok(!onHostRequest({...ok, headers: {...ok.headers, 'x-forwarded-for': '100.64.0.1'}}), 'tailscale serve adds X-Forwarded-For');
   assert.ok(!onHostRequest({...ok, headers: {...ok.headers, 'tailscale-user-login': 'someone'}}));
-  assert.ok(!onHostRequest({...ok, headers: {host: 'contabo.tail27ad8b.ts.net'}}));
+  assert.ok(!onHostRequest({...ok, headers: {host: 'host.example-tailnet.ts.net'}}));
 });
 
 /* ---------- tar.gz ---------- */
@@ -326,7 +326,7 @@ test('share token: scoped, loopback only, expiring, revocable; never accepts oth
   if (hasTar) assert.ok(Object.keys(untar((await req('GET', `${base}/bundle.tar.gz`, LOCAL)).raw)).some(k => k.endsWith('summary.md')));
 
   // Off-host or proxied callers, other credentials, unknown tokens.
-  assert.equal((await req('GET', base, {host: 'contabo.tail27ad8b.ts.net'})).status, 403);
+  assert.equal((await req('GET', base, {host: 'host.example-tailnet.ts.net'})).status, 403);
   assert.equal((await req('GET', base, {...LOCAL, 'x-forwarded-for': '100.64.1.2'})).status, 403);
   assert.equal((await req('GET', base, {...LOCAL, ...ADMIN})).status, 403);
   assert.equal((await req('GET', base, {...LOCAL, cookie: 'ta_session=x'})).status, 403);

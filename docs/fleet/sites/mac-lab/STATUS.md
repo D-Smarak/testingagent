@@ -25,7 +25,7 @@ Owned by the `mac-lab` agent; nobody else edits this file. Keep it ≤ 60 lines 
 - **Blocked (owner):**
   - Claude sign-in on the Mac (`claude setup-token`; handoff `20261129-0711` step 6a).
   - OD-3 TestFlight part still open; no `stg` iOS scheme in the app yet.
-- **Tailnet:** node online, untagged. Peer `contabo` (`contabo.tail27ad8b.ts.net`) answers ping.
+- **Tailnet:** node online, untagged. Peer `contabo` (`host.example-tailnet.ts.net`) answers ping.
 - **Last verified (D40):** 2026-12-06T08:49Z. The paired worker and both AVDs kept their process IDs. Both AVDs answered ADB. Staging and QA-clone health returned HTTP 200. The W10 path exposed 57 run manifests and both archived fixture caches passed the existing APK hash checks.
 - **Previous verification:** 2026-12-03T14:40Z:
   - worker service running;

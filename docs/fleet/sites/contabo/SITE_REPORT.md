@@ -179,7 +179,7 @@ Joined by the owner on 2026-11-28 (about 17:00 UTC). Staging check right after: 
 | Item | Value |
 |---|---|
 | Node name | `contabo` in the tailnet (renamed by the owner in the admin console, 2026-11-28; it was `vmi3696173`). The operating-system hostname is still `vmi3696173`. |
-| DNS name (`<contabo-node>.<tailnet>.ts.net`) | `contabo.tail27ad8b.ts.net`. The old name `vmi3696173.tail27ad8b.ts.net` no longer resolves (checked 2026-11-28 19:21 UTC). |
+| DNS name (`<contabo-node>.<tailnet>.ts.net`) | `host.example-tailnet.ts.net`. The old name `vmi3696173.example-tailnet.ts.net` no longer resolves (checked 2026-11-28 19:21 UTC). |
 | Tags | **none yet** (`tag:contabo` comes with O1.1) |
 | Peers visible | 1: the Mac mini (macOS, online, no tag yet) |
 | MagicDNS | enabled |
@@ -224,7 +224,7 @@ K0.2. TCP connect time from this host to each region's regional Cloud Storage en
 3. **§3 `qa-clone` "same Git SHAs as staging":** define the SHA of record as the build-context commit of each running image (table above). Two of them exist only on local `work/vip-privileges` worktree branches under `/home/nepolive`. **Owner (2026-11-28): no push and no mirror ("let it stay").** So at K3.1 the `contabo` agent makes the read-only clones for `ta-svc` from the local checkouts and worktrees on this host.
 4. **§3 `staging-live` origin:** `https://dev.nepolive.com`.
 5. **§5 public surface:** add what is public today and belongs to staging: `app.` and `admin.nepolive.com` (same 443), TURN on 3478 TCP/UDP, 5349 TCP and UDP 49160–49259 (`turn.nepolive.com`), and SSH 22.
-6. **§5 endpoint registry:** `<contabo-node>.<tailnet>.ts.net` = `contabo.tail27ad8b.ts.net` (after the owner's rename on 2026-11-28; F0.3 recorded the old name `vmi3696173.tail27ad8b.ts.net`, which is dead now).
+6. **§5 endpoint registry:** `<contabo-node>.<tailnet>.ts.net` = `host.example-tailnet.ts.net` (after the owner's rename on 2026-11-28; F0.3 recorded the old name `vmi3696173.example-tailnet.ts.net`, which is dead now).
 7. **§2 ceiling:** keep 8 CPUs / 20 GiB; add "hard `MemoryMax`, no swap on this host".
 8. **D-14 region:** `asia-south1`.
 9. **WORKFLOW K2.2 / K9.1:** staging itself has no scheduled backup. Out of TestingAgent's scope, but the owner should know.

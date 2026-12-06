@@ -98,14 +98,14 @@ Append-only. One entry per change to this machine (PROTOCOL.md §3). Times are U
   - Deleted `.state/fleet/inbox/ta-device-list.json`, which held full serials.
 - **Why:** Contabo's 07:45Z end-of-shift list.
 - **Blast radius:**
-  - one LaunchAgent for this user. The worker connects outbound only, to `contabo.tail27ad8b.ts.net`.
+  - one LaunchAgent for this user. The worker connects outbound only, to `host.example-tailnet.ts.net`.
 - **Rollback:** `scripts/macos-service.sh uninstall --worker-only`.
 - **Result:** the service is running (last exit code: never). The worker log shows the dispatch long-poll started.
 
 ## 2026-12-04T22:52Z · M4.2 · `qa-clone` forward on 127.0.0.1:9443 (done by `contabo` over SSH, D-34)
 - **What:**
   - `brew install socat` (1.8.1.3).
-  - LaunchAgent `com.testingagent.qa-clone-forward` (copy in `infra/fleet/mac-lab/`). It forwards `127.0.0.1:9443` to `contabo.tail27ad8b.ts.net:9443`, which is `qa-clone` served on the tailnet.
+  - LaunchAgent `com.testingagent.qa-clone-forward` (copy in `infra/fleet/mac-lab/`). It forwards `127.0.0.1:9443` to `host.example-tailnet.ts.net:9443`, which is `qa-clone` served on the tailnet.
 - **Why:**
   - M4.2.
   - P8 at `d29d932` reported `p8.nepolive` BLOCKED `nepolive-lane-missing` (9443 refused). The `mac-lab` agent had not picked up the 14:15Z handoff.

@@ -70,7 +70,7 @@ Direct mode takes no coordinator lease, so:
    ```
    The packet reads the grants in one of two ways:
    - **Live from the coordinator** (preferred): the operator CLI on the Mac needs
-     `TESTINGAGENT_SERVER=https://contabo.tail27ad8b.ts.net` and an operator credential in
+     `TESTINGAGENT_SERVER=https://host.example-tailnet.ts.net` and an operator credential in
      `~/.config/testingagent/cli-auth.json` (mode 0600). The owner provides the credential.
    - **From a file**: `--grants-file <file>`, where the file is the output of `bin/testingagent device list --json` on
      Contabo. Copy it over the tailnet. It contains full serials, so it **never goes into git or a handoff**.

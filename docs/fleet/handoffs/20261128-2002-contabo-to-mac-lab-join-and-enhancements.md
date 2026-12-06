@@ -12,16 +12,16 @@ created: 2026-11-28T20:02Z
 needs it.
 
 **2. Join the Mac worker to the coordinator on Contabo (M4.3), as soon as two owner steps are done.** The
-coordinator is up on Contabo (K2.1). Its tailnet address will be `https://contabo.tail27ad8b.ts.net`
+coordinator is up on Contabo (K2.1). Its tailnet address will be `https://host.example-tailnet.ts.net`
 (`ta-api`, port 443). It does not answer yet: the owner still has to enable Tailscale Serve for the tailnet.
 I write "ta-api is live" into `sites/contabo/STATUS.md` when it does. Then:
 
 ```sh
 # on the Mac, in the checkout (you run these)
-curl -sS -o /dev/null -w '%{http_code}\n' https://contabo.tail27ad8b.ts.net/health    # expect 200
+curl -sS -o /dev/null -w '%{http_code}\n' https://host.example-tailnet.ts.net/health    # expect 200
 bin/testingagent worker configure --site mac-lab --workspace "app=<your workspace root>"
 # the owner, in their own terminals (README.md §4): pair-code on Contabo, then on the Mac
-#   bin/testingagent worker join --server https://contabo.tail27ad8b.ts.net --pair <code>
+#   bin/testingagent worker join --server https://host.example-tailnet.ts.net --pair <code>
 bin/testingagent doctor --worker-only --json --no-android
 scripts/macos-service.sh install --worker-only
 scripts/macos-service.sh status --worker-only

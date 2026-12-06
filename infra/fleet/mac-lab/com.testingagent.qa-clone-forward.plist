@@ -8,7 +8,7 @@
   <array>
     <string>/opt/homebrew/bin/socat</string>
     <string>TCP-LISTEN:9443,bind=127.0.0.1,reuseaddr,fork</string>
-    <string>TCP:contabo.tail27ad8b.ts.net:9443,connect-timeout=10</string>
+    <string>TCP:host.example-tailnet.ts.net:9443,connect-timeout=10</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

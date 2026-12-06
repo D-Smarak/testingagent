@@ -32,7 +32,7 @@ tailscale file cp "$f" glonepas-mac-mini: && rm -f "$f"
 comment the UTC time on this PR. The code lives 5 minutes, so the Mac polls its Taildrop inbox every minute.
 
 ### 2. Mac joins and reports the phone (me)
-`worker configure --site mac-lab`, then `worker join --server https://contabo.tail27ad8b.ts.net --pair <from the
+`worker configure --site mac-lab`, then `worker join --server https://host.example-tailnet.ts.net --pair <from the
 file>` (read by the shell, never echoed), start the worker until `…fef1` is reported, then stop and remove the
 worker again (the packets refuse to run while a worker runs). I comment "joined, …fef1 reported" here.
 
@@ -51,8 +51,8 @@ needed either way, because the grant needs a reported device.
 
 ## M4.3 step 2 reply (handoff `20261129-0711`)
 From the Mac over the tailnet, 2026-12-03T06:22Z:
-- `https://contabo.tail27ad8b.ts.net/health` → **200**
-- `https://contabo.tail27ad8b.ts.net/api/v1/jobs` → **401**
+- `https://host.example-tailnet.ts.net/health` → **200**
+- `https://host.example-tailnet.ts.net/api/v1/jobs` → **401**
 
 ## Known results ahead of the run
 - One Android phone only (`…fef1`): **P4 will report BLOCKED `one-device`** / `two-granted-devices`.

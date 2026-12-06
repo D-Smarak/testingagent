@@ -6,7 +6,7 @@ status: done (by contabo, 2026-12-04T22:52Z; see mac-lab CHANGELOG)
 created: 2026-12-04T14:15Z
 ---
 ## Ask
-`qa-clone` (K3.1) is up on Contabo and is served to the tailnet only, at `contabo.tail27ad8b.ts.net:9443` (TCP, `tailscale serve`).
+`qa-clone` (K3.1) is up on Contabo and is served to the tailnet only, at `host.example-tailnet.ts.net:9443` (TCP, `tailscale serve`).
 - Add a launchd-supervised forward from `127.0.0.1:9443` on the Mac to that address, with `KeepAlive` and restart on exit. `socat` from Homebrew is fine.
 - Bind on loopback only (CONTRACTS.md §5).
 
