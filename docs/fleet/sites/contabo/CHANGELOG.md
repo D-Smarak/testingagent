@@ -347,3 +347,12 @@ Under D-36, D-38 and D-39. No change to staging, `qa-clone` or any container; th
 - **Rollback:** `bin/testingagent models set explorer claude:claude-haiku-5-5` and the same for `verification` (as `ta-svc`); remove the env line and restart the worker.
 - **Result:** live probe `codex:gpt-6-luna` in the sandbox at 08:06:04Z: subscription sign-in, structured answer, nonce, arithmetic and injection checks all pass. `/health` 200. Not yet exercised by a real job. No automatic fall-back to Haiku: if Codex fails, the rollback command switches back.
 
+
+## 2026-12-07 — full off-site backup before the server is destroyed; one-command redeploy
+
+The owner, 2026-12-07: "this server is gonna be destroyed soon, so lets back up everything … Later it should be one click to redeploy in new machine." Scope chosen by the owner: TestingAgent only. Data store: the owner's Fedora hard disk ("save in my fedora harddisk and not ssd").
+
+- **What:** `infra/fleet/contabo/offsite-backup.sh` (new) ran once as the agent user: `bin/testingagent backup --restore-check`, export of the OpenBao and SeaweedFS volumes, then one GPG (AES-256) archive of everything that GitHub cannot rebuild. `infra/fleet/contabo/redeploy.sh` (new) rebuilds the site from that archive on a fresh Ubuntu 24.04 host. Instructions: `REDEPLOY.md`.
+- **Blast radius:** read-only for the running stack: one restic snapshot, two volume exports, a temporary staging folder that was deleted. Nothing of staging or T3 was read or touched.
+- **Rollback:** none needed; delete `~/offsite-backup/` once the owner has the copy.
+- **Result:** 07:09Z, 2.9 GB archive; it decrypts, and its parts were listed: secrets, state, restic repository, database dump (restore check `true`), both volumes, user units, `qa-src`, Claude/Codex sign-ins and memory, and a git bundle of every local branch. **Not proven:** the redeploy on a fresh host.
