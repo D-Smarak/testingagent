@@ -32,6 +32,10 @@ test('rootless engines keep container root, which already maps to the owner', ()
   assert.equal(bindUser('podman', '[]'), 'None');
 });
 
+test('a Docker daemon that does not answer is an error, not a root daemon', {skip: process.platform !== 'linux'}, () => {
+  assert.throws(() => bindUser('docker', ''), /Docker did not answer/);
+});
+
 test('image builds use the host network only when a site asks for it', () => {
   const run = (value?: string) => spawnSync('python3', ['-B', '-c', 'import platform_utils as p; print(p.build_network())'], {
     cwd: scripts, encoding: 'utf8', env: {PATH: process.env.PATH, ...(value === undefined ? {} : {TESTINGAGENT_BUILD_NETWORK: value})},

@@ -71,12 +71,15 @@ def volume(host, target, mode='ro', shared=True):
 def bind_mount_user(engine=None):
     """uid:gid for a capability-free container that uses the owner's private bind mounts, or None.
 
-    Rootless Podman (and Docker Desktop) map container root to the owner. With a rootful Docker daemon on Linux,
+    Rootless Podman and rootless Docker map container root to the owner. With a rootful Docker daemon on Linux,
     root without CAP_DAC_OVERRIDE can neither read the 0600 .secrets files nor write to .state.
     """
     if sys.platform != 'linux' or (engine or container_engine()) != 'docker':
         return None
-    if 'rootless' in command_output(['docker', 'info', '--format', '{{json .SecurityOptions}}']):
+    options = command_output(['docker', 'info', '--format', '{{json .SecurityOptions}}'])
+    if not options.strip():
+        raise RuntimeError('Docker did not answer, so it is not known whether its daemon runs as root')
+    if 'rootless' in options:
         return None
     return f'{os.getuid()}:{os.getgid()}'
 
