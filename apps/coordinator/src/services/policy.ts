@@ -53,8 +53,8 @@ export async function jobDataClass(q: Querier, env: ResolvedEnvironment, project
 
 /** The first protected host a project's manifest points at: environment origins, web allowlists, or a Phase 1 base URL. */
 export function protectedHostHit(config: any, hosts: string[]): {origin: string; rule: string} | undefined {
-  const origins = [config?.baseUrl, ...(config?.environments ?? []).map((e: any) => e.origin),
-    ...(config?.targets ?? []).flatMap((t: any) => [...(t.firstPartyOrigins ?? []), ...(t.explorer?.allowedThirdPartyOrigins ?? [])])];
+  const origins = [config?.baseUrl, ...(config?.environments ?? []).flatMap((e: any) => [e.origin, e.fixtures?.mailbox?.mailpit]),
+    ...(config?.targets ?? []).flatMap((t: any) => [...(t.firstPartyOrigins ?? []), ...(t.explorer?.allowedThirdPartyOrigins ?? []), ...(t.pages?.firstPartyOrigins ?? []), ...(t.health ?? [])])];
   for (const origin of origins) {
     const rule = typeof origin === 'string' && URL.canParse(origin) ? matchHostRule(origin, hosts) : undefined;
     if (rule) return {origin: new URL(origin).origin, rule};

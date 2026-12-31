@@ -45,7 +45,7 @@ before(async () => {
       const wanted = script[Math.min(step, script.length - 1)];
       const id = enumIds.find(i => wanted.match.test(i)) ?? enumIds[0];
       step++;
-      res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({choices: [{message: {tool_calls: [{function: {name: 'choose_action', arguments: JSON.stringify({actionId: id, reason: 'test', text: (wanted as any).text})}}]}}]}));
+      res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({choices: [{message: {tool_calls: [{function: {name: 'choose_action', arguments: JSON.stringify({actionId: id, reason: 'test', text: (wanted as any).text, suspicion: 'The form looks odd'})}}]}}]}));
     });
   });
   await new Promise<void>(r => gateway.listen(0, '127.0.0.1', r));
@@ -86,6 +86,8 @@ test('explorer logs in with {{secret:NAME}}: the value reaches only the page and
   for (const p of prompts) assert.ok(!p.includes(VALUE), 'no prompt carries the value (page echoes it in the DOM)');
   assert.ok(prompts.some(p => p.includes('[SECRET:Login password]')), 'the page echo reached the prompt only in scrubbed form');
   assert.ok(!outcomeText.includes(VALUE));
+  assert.equal(outcome.explorer.suspicions[0].screenshot, undefined);
+  assert.deepEqual(outcome.files.filter((f: string) => /suspicion|goal-reached/.test(f)), [], 'no picture of a page that may show a secret');
   for (const file of textFiles(dir)) assert.ok(!fs.readFileSync(file, 'utf8').includes(VALUE), `${path.relative(dir, file)} is free of the value`);
   assert.ok(!trace.some(t => /dead|"Sign in"/.test(String(t.typed))), 'typing is never a dead control');
   assert.equal(outcome.assertions.filter((a: any) => a.probe.defectClass === 'dead-control' && /textbox/.test(a.signature ?? '')).length, 0);

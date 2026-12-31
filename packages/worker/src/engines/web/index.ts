@@ -1,3 +1,4 @@
+import {Agent, fetch as undiciFetch} from 'undici';
 import {TokenBudget} from '../../../../contracts/src/team.ts';
 import {verifyClaims} from '../../verify-claims.ts';
 import fs from 'node:fs';
@@ -97,7 +98,7 @@ async function runWeb(job: any, signal: AbortSignal | undefined, ctx: EngineCont
   const outcome: WebOutcome = JSON.parse(fs.readFileSync(outcomeFile, 'utf8'));
   for (const leak of outcome.blockedThirdParty.filter(b => b.forbidden))
     outcome.assertions.push({probe: {surface: 'web', location: '*', deviceProfile: 'any', defectClass: 'env-leak'}, status: 'failed', severity: 'P1', signature: leak.origin, title: `${env.name} build tried to call forbidden external host ${leak.origin}`});
-  if (job.input?.health === true) outcome.assertions.push(...await healthChecks(env.config.origin, target.health ?? [], signal));
+  if (job.input?.health === true) outcome.assertions.push(...await healthChecks(env.config.origin, target.health ?? [], signal, spec.ignoreHTTPSErrors));
   const leads: any[] = outcome.explorer?.suspicions ?? [];
   // A second look by a model that does not know the run. Pictures of a job with attached secrets could show them, so those stay here.
   if (subscription && leads.length && !sessionSecrets && !outcome.fatal && job.input?.verifyLeads !== false) {
@@ -127,11 +128,12 @@ async function runWeb(job: any, signal: AbortSignal | undefined, ctx: EngineCont
 }
 
 /** Asks the health addresses a web target names: a page can look fine while the service behind it cannot work. */
-export async function healthChecks(origin: string, addresses: string[], signal?: AbortSignal): Promise<WebAssertion[]> {
+export async function healthChecks(origin: string, addresses: string[], signal?: AbortSignal, allowSelfSigned = false): Promise<WebAssertion[]> {
+  const dispatcher = new Agent({connect: {rejectUnauthorized: !allowSelfSigned}});
   return Promise.all(addresses.map(async address => {
     const u = new URL(address, origin), location = u.origin === new URL(origin).origin ? u.pathname : u.origin + u.pathname;
     const probe = {surface: 'web' as const, location, deviceProfile: 'any', defectClass: 'api-not-ready'};
-    const answer = await fetch(u, {redirect: 'manual', signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(signal ? [signal] : [])])})
+    const answer = await undiciFetch(u, {dispatcher, redirect: 'manual', signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(signal ? [signal] : [])])})
       .then(async r => (await r.body?.cancel(), r.status), () => { signal?.throwIfAborted(); return 0; });
     return answer >= 200 && answer < 300 ? {probe, status: 'passed' as const}
       : {probe, status: 'failed' as const, severity: 'P0' as const, signature: answer ? `HTTP ${answer}` : 'no answer', title: `${location} says the service is not ready: ${answer ? `HTTP ${answer}` : 'no answer'}`};

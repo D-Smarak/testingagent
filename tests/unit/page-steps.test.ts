@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import https from 'node:https';
+import os from 'node:os';
+import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {coveringScenarios, planTests, projectV2Schema} from '../../packages/contracts/src/index.ts';
 import {claimsSuccess, Pages, type PageResult} from '../../packages/worker/src/engines/web/pages.ts';
@@ -63,4 +66,17 @@ test('windows are separate, stay on the app, and see a success message for a ref
     server.close();
     server.closeAllConnections();
   }
+});
+
+test('a health address with a self-signed certificate counts as ready only when the environment allows that', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-health-')), key = path.join(dir, 'k'), cert = path.join(dir, 'c');
+  t.after(() => fs.rmSync(dir, {recursive: true}));
+  if (spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-keyout', key, '-out', cert]).status !== 0) return t.skip('no openssl');
+  const server = https.createServer({key: fs.readFileSync(key), cert: fs.readFileSync(cert)}, (_q, r) => r.end('ok')).listen(0, '127.0.0.1');
+  await new Promise(r => server.once('listening', r));
+  const origin = `https://127.0.0.1:${(server.address() as any).port}`;
+  try {
+    assert.equal((await healthChecks(origin, ['/ok'], undefined, true))[0].status, 'passed');
+    assert.equal((await healthChecks(origin, ['/ok']))[0].signature, 'no answer');
+  } finally { server.closeAllConnections(); server.close(); }
 });

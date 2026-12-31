@@ -11,6 +11,10 @@ export function approve(known: Approved | undefined, browser: string, pictures: 
   return {browser, pictures: {...(known?.browser === browser ? known.pictures : {}), ...Object.fromEntries(pictures.map(p => [p.name, {sha256: p.sha256, job, at}]))}};
 }
 
+/** The pictures a job may have made: the declared pages (a result only names their pattern, `/orders/{id}`) at the widths it ran. */
+export const pictureNames = (pages: string[], viewports: string[], only?: string[]) =>
+  new Set(pages.filter(p => !only || only.includes(p)).flatMap(p => viewports.map(v => pictureName(v, p))));
+
 export function register(program: Command) {
   program.command('visual').description('Approved pictures for visual regression testing')
     .command('approve').argument('<job>', 'A visual regression job whose pictures you have looked at')
@@ -24,13 +28,12 @@ export function register(program: Command) {
       const visual = webCompareSchema.parse(target?.compare ?? {}).visual;
       if (!visual) throw Error('The target of this job names no folder for approved pictures');
       const only = opts.pages?.split(',').map(p => p.trim());
-      const names = new Set<string>((job.result.assertions as any[]).filter(a => !only || only.includes(a.probe.location)).map(a => a.probe.deviceProfile + '|' + a.probe.location));
       const wanted = (job.artifacts as any[]).filter(a => /^shot-[A-Za-z0-9-]+\.png$/.test(a.name));
-      const allowed = new Set([...names].map(n => 'shot-' + pictureName(...(n.split('|') as [string, string]))));
+      const allowed = pictureNames(visual.pages, [...new Set((job.result.assertions as any[]).map(a => a.probe.deviceProfile as string))], only);
       const dir = path.join(root, visual.baselines), list = path.join(dir, 'approved.json');
       fs.mkdirSync(dir, {recursive: true});
       const saved = [];
-      for (const a of wanted.filter(a => allowed.has(a.name))) {
+      for (const a of wanted.filter(a => allowed.has(a.name.slice('shot-'.length)))) {
         const r = await fetch(`${server}/api/v1/artifacts/${a.id}`, {headers: {Authorization: 'Bearer ' + adminToken()}, signal: AbortSignal.timeout(30_000)});
         if (!r.ok) throw Error(`Picture ${a.name}: HTTP ${r.status}`);
         const data = Buffer.from(await r.arrayBuffer()), sha256 = crypto.createHash('sha256').update(data).digest('hex');

@@ -301,14 +301,15 @@ export async function explore(page: Page, events: any, ctx: Ctx) {
       const quotes = quoted(text);
       if (!suspicions.some(s => s.text === text || quoted(s.text).some(q => quotes.includes(q)))) {
         const shot = path.join(ctx.spec.outDir, `suspicion-${suspicions.length + 1}.png`);
-        const saved = await page.screenshot({path: shot, fullPage: true, animations: 'disabled', timeout: 10_000}).then(() => (ctx.outcome.files.push(shot), true), () => false);
+        // A picture cannot be redacted, and a secret typed into a plain field is readable in it.
+        const saved = !secretEntries.length && await page.screenshot({path: shot, fullPage: true, animations: 'disabled', timeout: 10_000}).then(() => (ctx.outcome.files.push(shot), true), () => false);
         suspicions.push({route, step: stats.steps, text, before: history().slice(-4), page: redactText(seen).slice(0, 3500), ...(saved ? {screenshot: path.basename(shot)} : {})});
       }
     }
     if (choice?.goalReached && ex.goal && stats.steps > 0) {
       goalReached = {route, step: stats.steps, ...(choice.reason ? {reason: redactText(redactSecretValues(choice.reason)).slice(0, 240)} : {})};
       const shot = path.join(ctx.spec.outDir, 'goal-reached.png');
-      await page.screenshot({path: shot, timeout: 10_000}).then(() => ctx.outcome.files.push(shot), () => {});
+      if (!secretEntries.length) await page.screenshot({path: shot, timeout: 10_000}).then(() => ctx.outcome.files.push(shot), () => {});
       break;
     }
     let id = choice?.id;

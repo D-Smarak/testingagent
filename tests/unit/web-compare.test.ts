@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {approve} from '../../packages/cli/src/commands/visual.ts';
+import {approve, pictureNames} from '../../packages/cli/src/commands/visual.ts';
 import {pictureName, webCompareSchema} from '../../packages/contracts/src/index.ts';
 import {browserDifferences, ignoresLanguage, languageProblems, pictureChange, readPng, textsOf, writePng, type PageRead, type Picture} from '../../packages/worker/src/engines/web/compare-rules.ts';
 import {insideApp} from '../../packages/worker/src/engines/web/page-content.ts';
@@ -74,6 +74,8 @@ test('approving keeps earlier pictures of the same browser only', () => {
   assert.deepEqual(Object.keys(approve(first, 'chromium 1', [{name: 'b.png', sha256: sha}], 'j2', 't').pictures), ['a.png', 'b.png']);
   assert.deepEqual(Object.keys(approve(first, 'chromium 2', [{name: 'b.png', sha256: sha}], 'j2', 't').pictures), ['b.png']);
   assert.equal(pictureName('web-mobile', '/'), 'web-mobile-root.png');
+  assert.deepEqual([...pictureNames(['/orders/123', '/cart?step=2'], ['web-mobile'])], ['web-mobile-orders-123.png', 'web-mobile-cart-step-2.png']);
+  assert.deepEqual([...pictureNames(['/', '/cart'], ['web-mobile'], ['/cart'])], ['web-mobile-cart.png']);
   assert.throws(() => webCompareSchema.parse({visual: {baselines: '../secret', pages: ['/']}}));
 });
 
