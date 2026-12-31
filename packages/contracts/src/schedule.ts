@@ -21,7 +21,7 @@ export const cadenceSchema = z.enum(Object.keys(CADENCES) as [Cadence, ...Cadenc
  */
 export const LANES = ['heavy', 'light'] as const;
 export type Lane = (typeof LANES)[number];
-const HEAVY_ENGINES: readonly Engine[] = ['flutter-build', 'flutter-test', 'api-fuzz', 'image-scan', 'repo-secrets', 'static-analysis', 'apk-audit', 'apk-import', 'load', 'fault-injection'];
+const HEAVY_ENGINES: readonly Engine[] = ['flutter-build', 'flutter-test', 'api-fuzz', 'image-scan', 'repo-secrets', 'static-analysis', 'apk-audit', 'apk-import'];
 export function laneOf(engine: string): Lane {
   const cls = (ENGINE_POLICY as Record<string, string>)[engine];
   return cls === 'device' || cls === 'source' || (HEAVY_ENGINES as readonly string[]).includes(engine) ? 'heavy' : 'light';
@@ -72,7 +72,7 @@ export const budgetSchema = z.object({
 export type Budget = z.infer<typeof budgetSchema>;
 
 /** Machine-readable CI result (`testingagent run … --json`). */
-export const RUN_EXIT = {passed: 0, newSevereFindings: 1, blocked: 2, policy: 3, usage: 4} as const;
+export const RUN_EXIT = {passed: 0, newSevereFindings: 1, blocked: 2, policy: 3, usage: 4, waitTimedOut: 5} as const;
 export type RunEnvelope = {
   schema: 'testingagent.run.v1';
   project: string; suite: string; environment?: string; startedAt: string; finishedAt: string;

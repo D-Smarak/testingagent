@@ -11,6 +11,28 @@ import {engineToolRequirements, WORKER_TOOLS} from './worker-routing.ts';
 export const POLICY_CLASSES = ['observe', 'mutating', 'destructive', 'device', 'source', 'model'] as const;
 export const TARGET_KINDS = ['web', 'api', 'websocket', 'flutter', 'project', 'legacy'] as const;
 
+/**
+ * The target kinds each engine accepts, known before a job is made: a job on the wrong kind of target can never run.
+ * A unit test compares this with the manifests of the worker.
+ */
+export const ENGINE_TARGET_KINDS: Partial<Record<Engine, readonly (typeof TARGET_KINDS)[number][]>> = {
+  playwright: ['legacy'], maestro: ['legacy'], artemis: ['legacy'], repair: ['legacy', 'project'], command: ['legacy'], install: ['legacy'],
+  web: ['web'], 'web-compare': ['web'], 'session-web': ['web'], 'repro-gate': ['web', 'api', 'project'],
+  'api-contract': ['api'], 'api-authz': ['api'], 'api-coverage': ['api'], 'api-oracles': ['api'], 'api-fuzz': ['api'], 'api-race': ['api'], 'api-scenario': ['api'], 'api-security': ['api'], load: ['api'], 'fault-injection': ['api'], operations: ['api'],
+  'infra-security': ['api'], 'ws-auth': ['api', 'websocket'], 'ws-scenario': ['api'], 'repo-secrets': ['api', 'project'], 'image-scan': ['api', 'project'],
+  'flutter-test': ['flutter'], 'flutter-build': ['flutter'], 'mobile-flow': ['flutter'], 'mobile-explore': ['flutter'], 'android-profile': ['flutter'],
+  'session-mobile': ['flutter'], 'repro-gate-mobile': ['flutter', 'project'], 'mobile-scenario': ['flutter'], 'apk-audit': ['flutter'], 'ios-explore': ['flutter'], 'apk-import': ['flutter'],
+  'static-analysis': ['project'], 'code-tests': ['project'], diagnose: ['project'], investigate: ['project'], 'ux-review': ['project'], 'prompt-tune': ['project'], 'log-correlate': ['api', 'flutter', 'project'],
+};
+
+/** Why a job of this engine cannot run on this target, in words for the person who asked; undefined when it can. */
+export function targetMismatch(engine: Engine, target: {id: string; kind: string} | undefined): string | undefined {
+  const kinds: readonly string[] | undefined = ENGINE_TARGET_KINDS[engine];
+  if (!target || !kinds || kinds.includes(target.kind)) return undefined;
+  const accepted = kinds.filter(k => k !== 'project' && k !== 'legacy');
+  return `${engine} cannot run on ${target.id}, which is a target of kind ${target.kind}. ` + (accepted.length ? `Choose a target of kind ${accepted.join(' or ')}.` : 'It looks at the whole project: start it without a target.');
+}
+
 export const engineManifestSchema = z
   .object({
     name: engineSchema,

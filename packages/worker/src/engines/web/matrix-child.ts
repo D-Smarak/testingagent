@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {chromium, type BrowserContext, type Page} from 'playwright';
 import {WEB_VIEWPORTS} from '../../../../contracts/src/device-profiles.ts';
+import {matchHostRule} from '../../../../contracts/src/environment.ts';
 import {redactBody, redactHar, redactSecretValuesDeep, redactText, registerSecretValues} from '../../shared/redact.ts';
 import {pathTemplate, RUN_HEADER, traceparent} from '../../shared/correlation.ts';
 import {explore} from './explorer.ts';
@@ -35,7 +36,7 @@ const quality = {...DEFAULT_QUALITY, ...(spec.quality ?? {})};
 const https = new URL(spec.origin).protocol === 'https:';
 outcome.metrics = [];
 /** Environment-declared hosts a build must never call (the host itself or any subdomain). */
-const isForbiddenHost = (hostname: string) => (spec.forbiddenExternalHosts ?? []).some(h => hostname.toLowerCase() === h.toLowerCase() || hostname.toLowerCase().endsWith('.' + h.toLowerCase()));
+const isForbidden = (u: string | URL) => matchHostRule(u, spec.forbiddenExternalHosts) !== undefined;
 
 const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
 
@@ -55,7 +56,7 @@ async function newContext(viewportId: string, storageState?: string): Promise<{c
     const target = new URL(req.url());
     if (target.origin === origin) return route.continue({headers: {...req.headers(), [RUN_HEADER.toLowerCase()]: spec.jobId, traceparent: traceparent(spec.jobId)}});
     if (target.protocol === 'data:' || target.protocol === 'blob:' || spec.allowedThirdParty.includes(target.origin)) return route.continue();
-    outcome.blockedThirdParty.push({origin: target.origin, path: pathTemplate(target.pathname), forbidden: isForbiddenHost(target.hostname)});
+    outcome.blockedThirdParty.push({origin: target.origin, path: pathTemplate(target.pathname), forbidden: isForbidden(target)});
     return route.abort('blockedbyclient');
   });
   context.on('request', () => events.requests++);

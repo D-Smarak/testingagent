@@ -156,7 +156,11 @@ export function planPrompt(text: string, project: Manifest, opts: {platformHint?
   const envs: any[] = Array.isArray(cfg.environments) ? cfg.environments : [];
   const reasons: string[] = [], warnings: string[] = [];
   const flutter = targets.filter(x => x?.kind === 'flutter');
-  const {platform, reason} = platformFromText(t, opts.platformHint, flutter.length > 0);
+  // "On a phone" means the phone width of the website when the project has nothing but a website.
+  const webOnly = !flutter.length && !cfg.packageName && targets.some(x => x?.kind === 'web');
+  const asked = platformFromText(t, opts.platformHint, flutter.length > 0);
+  const {platform, reason} = webOnly && asked.platform !== 'web'
+    ? {platform: 'web' as const, reason: 'this project has a website and no mobile app; a request for a phone is checked at phone width'} : asked;
   reasons.push(`${platform === 'web' ? 'Web' : platform === 'ios' ? 'iOS' : 'Android'}: ${reason}`);
   const engine: PromptPlan['engine'] = platform === 'web' ? 'web' : 'mobile-explore';
 

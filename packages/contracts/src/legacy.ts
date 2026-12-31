@@ -1,6 +1,7 @@
 // Phase 1 contracts. Kept byte-compatible so pilot projects, scripts and tests keep working.
 import {z} from 'zod';
 import {engineSchema} from './engines.ts';
+import {testTypeKeySchema} from './test-types.ts';
 
 export const projectSchema = z.object({
   name: z.string().min(1).max(120),
@@ -33,6 +34,8 @@ export const jobSchema = z.object({
   scenarioId: z.string().min(1).max(160).optional(),
   idempotencyKey: z.string().min(1).max(200).optional(),
   packageName: z.string().optional(),
+  /** The standard test type this job was started as (`test-types.ts`); it decides the engine. */
+  testType: testTypeKeySchema.optional(),
 });
 export type JobInput = z.infer<typeof jobSchema>;
 

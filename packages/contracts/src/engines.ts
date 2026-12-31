@@ -16,9 +16,13 @@ export const ENGINE_POLICY = {
   artemis: 'device',
   repair: 'source',
   command: 'source',
+  // The app's own tests, coverage, mutants and migrations on a private export, in a container without a network.
+  'code-tests': 'source',
   install: 'device',
   // Phase A engines (implemented in A2–A4; declared now so policy is enforced from day one)
   web: 'observe',
+  // The same pages next to approved pictures, in other browsers, in other languages. It only looks.
+  'web-compare': 'observe',
   'api-contract': 'observe',
   'api-authz': 'mutating',
   'api-coverage': 'mutating',
@@ -31,8 +35,16 @@ export const ENGINE_POLICY = {
   'image-scan': 'observe',
   'api-fuzz': 'destructive',
   'api-race': 'destructive',
+  // Written requirements as given/when/then scenarios. They spend, refund and suspend, so: never on staging, and only where mutating HTTP is on.
+  'api-scenario': 'destructive',
+  // Sessions, injection, personal data, limits and uploads. It locks accounts and leaves odd files and texts behind, so: never on staging.
+  'api-security': 'destructive',
+  // Load, stress, spike, soak and capacity: declared reads only, on a loopback environment with `allowLoad`.
   load: 'destructive',
+  // Outages, a lost database and a broken connection, on a loopback environment with `allowFaultInjection`; it puts everything back.
   'fault-injection': 'destructive',
+  // Installs, upgrades and rolls back a local copy, and reads its log; the same permission as above, and it puts everything back.
+  operations: 'destructive',
   'flutter-build': 'source',
   'flutter-test': 'observe',
   'mobile-flow': 'device',

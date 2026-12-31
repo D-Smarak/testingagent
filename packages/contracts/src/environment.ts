@@ -35,7 +35,10 @@ export const credentialRefSchema = z.string().regex(/^bao:testingagent\/targets\
  * Account roles of an environment. `staging-live` (W11, D-36) uses the six TestingAgent test accounts by role name,
  * two per kind: plain user, host (streamer) and seller; their credentials are resolved at runtime, never written here.
  */
-export const accountRoleSchema = z.enum(['userA', 'userB', 'admin', 'creator', 'bruteforce', 'user1', 'user2', 'host1', 'host2', 'seller1', 'seller2']);
+export const accountRoleSchema = z.enum(['userA', 'userB', 'admin', 'creator', 'bruteforce', 'user1', 'user2', 'host1', 'host2', 'seller1', 'seller2',
+  // Marketplace web apps: shop, company and platform staff roles.
+  'vendorOwner', 'vendorManager', 'vendorCashier', 'corporateOwner', 'corporateAdmin', 'corporateApprover', 'corporateBuyer', 'corporateFinance', 'corporateViewer', 'otherVendorOwner', 'otherCompanyOwner',
+  'platformStaff', 'platformSupport', 'editorialAuthor', 'editorialPublisher']);
 
 export const safetyPolicySchema = z.object({
   allowMutatingHttp: z.boolean().default(false),
@@ -82,6 +85,28 @@ export function isLoopbackHost(hostname: string): boolean {
   return LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost') || /^127(?:\.\d{1,3}){3}$/.test(host);
 }
 
+/** A host rule: `example.com` (that host and its subdomains, any port) or `127.0.0.1:8000` (that port only). */
+export const hostRuleSchema = z.string().max(260).regex(/^[a-z0-9.-]+(?::[1-9]\d{0,4})?$/i);
+/**
+ * The first rule a URL falls under, if any. Every loopback name counts as the same host, so a rule for
+ * `127.0.0.1:8000` also covers `localhost:8000`.
+ */
+export function matchHostRule(url: string | URL, rules: readonly string[] | undefined): string | undefined {
+  const u = new URL(url);
+  const canonical = (h: string) => {
+    const host = h.toLowerCase().replace(/\.$/, '');
+    // Unspecified addresses connect to this host too, and so does IPv4-mapped IPv6 (`[::ffff:7f00:1]` is 127.0.0.1).
+    return isLoopbackHost(host) || ['0.0.0.0', '[::]', '[::ffff:0:0]'].includes(host) || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host) ? 'loopback' : host;
+  };
+  const host = canonical(u.hostname);
+  const port = u.port || (['https:', 'wss:'].includes(u.protocol) ? '443' : '80');
+  return (rules ?? []).find(rule => {
+    const [ruleHost, rulePort] = rule.split(':');
+    const wanted = canonical(ruleHost);
+    return (!rulePort || rulePort === port) && (host === wanted || host.endsWith('.' + wanted));
+  });
+}
+
 export const environmentSchema = z
   .object({
     name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
@@ -97,19 +122,38 @@ export const environmentSchema = z
     accounts: z.partialRecord(accountRoleSchema, credentialRefSchema).default({}),
     /**
      * External hosts this environment's builds must never call (e.g. the production domain from a local build).
-     * Matches the host itself and its subdomains. A blocked request to one is reported as an env-leak.
+     * Matches the host itself and its subdomains, or one port with `host:port`. A blocked request to one is reported as
+     * an env-leak. The environment's own origin and the allowed origins of its web targets may not fall under a rule.
      */
-    forbiddenExternalHosts: z.array(z.string().regex(/^[a-z0-9.-]+$/i)).max(20).default([]),
+    forbiddenExternalHosts: z.array(hostRuleSchema).max(40).default([]),
     /** Origin-relative health check the scheduler probes before enqueueing (target down ⇒ breaker, not product incidents). */
     healthPath: z.string().startsWith('/').max(200).optional(),
     /**
-     * M9 clean-room reproducer hooks. `resetHttp`: an origin-relative reset endpoint of a local fixture (loopback only).
+     * `resetHttp`: an origin-relative reset endpoint of a local fixture (loopback only), called before each clean-room
+     * replay and before each web or API job that was started as a test type.
      * `restore`: a reviewed script under targets/ plus snapshot name; it runs ONLY for a job holding the exclusive
      * `fixture:<project>:<environment>` lease, because a restore rewrites shared stack state.
+     * `beforeTestTypes`: also run it before each web or API job that was started as a test type (loopback only). Such a
+     * job then holds the environment alone; other jobs that use the running app share it (`fixtureLeases`).
+     * `control`: lets a scenario move the clock (`advance`) or do another action a user cannot do. Either a reviewed script
+     * under targets/, called as `<script> <action> <json>` and only by a job that holds the environment alone, or an
+     * origin-relative address of a fixture that takes `{action, ...}`. Both answer JSON.
+     * `version`: a reviewed script under targets/ that switches the running app to a commit, called as `<script> use
+     * <commit>|default` before the restore, and `<script> check` before a job that does not switch it itself (exit code 0:
+     * the default version runs). For comparing a change with the version before it.
+     * `recover`: a reviewed script under targets/ that starts a stopped environment, called as `<script> recover` when the
+     * health check gets no answer (loopback only, limited per hour). It answers `{started: [names],
+     * crashed: [names of those that ended by themselves], detail}`; a crashed one becomes an incident of the app.
+     * `mailbox`: a Mailpit on a loopback address that catches the mail of this environment.
      */
     fixtures: z.object({
       resetHttp: z.object({method: z.enum(['POST', 'PUT']).default('POST'), path: z.string().startsWith('/').max(200)}).strict().optional(),
-      restore: z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/), snapshot: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)}).strict().optional(),
+      restore: z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/), snapshot: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
+        beforeTestTypes: z.boolean().optional()}).strict().optional(),
+      control: z.union([z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/)}).strict(), z.object({path: z.string().startsWith('/').max(200)}).strict()]).optional(),
+      version: z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/)}).strict().optional(),
+      recover: z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/)}).strict().optional(),
+      mailbox: z.object({mailpit: z.url()}).strict().optional(),
     }).strict().optional(),
     /**
      * Fleet site whose host runs this environment's containers (the `site` a worker reports). Jobs that read its
@@ -124,10 +168,20 @@ export const environmentSchema = z
   .superRefine((env, ctx) => {
     const url = new URL(env.origin);
     if (!['http:', 'https:'].includes(url.protocol)) ctx.addIssue({code: 'custom', message: 'Environment origin must be http or https', path: ['origin']});
+    if (matchHostRule(url, env.forbiddenExternalHosts))
+      ctx.addIssue({code: 'custom', message: 'Environment origin is one of its own forbidden hosts', path: ['origin']});
     if (env.kind === 'local' && !isLoopbackHost(url.hostname))
       ctx.addIssue({code: 'custom', message: 'A local environment origin must be a loopback host', path: ['origin']});
     if (env.kind === 'qa' && !isLoopbackHost(url.hostname))
       ctx.addIssue({code: 'custom', message: 'A qa environment origin must be a loopback host', path: ['origin']});
+    if (env.fixtures?.version && !(isLoopbackKind(env.kind) && env.fixtures.restore?.beforeTestTypes))
+      ctx.addIssue({code: 'custom', message: 'fixtures.version needs a local or qa environment with fixtures.restore.beforeTestTypes, so that a job has the app alone', path: ['fixtures', 'version']});
+    if ((env.fixtures?.control || env.fixtures?.mailbox) && !isLoopbackKind(env.kind))
+      ctx.addIssue({code: 'custom', message: 'Only a local or qa environment can have a control or a test mailbox', path: ['fixtures']});
+    if (env.fixtures?.recover && !(isLoopbackKind(env.kind) && env.healthPath))
+      ctx.addIssue({code: 'custom', message: 'fixtures.recover needs a local or qa environment with a healthPath', path: ['fixtures', 'recover']});
+    if (env.fixtures?.mailbox && (!isLoopbackHost(new URL(env.fixtures.mailbox.mailpit).hostname) || matchHostRule(env.fixtures.mailbox.mailpit, env.forbiddenExternalHosts)))
+      ctx.addIssue({code: 'custom', message: 'The test mailbox must be on a loopback address that is not forbidden', path: ['fixtures', 'mailbox']});
     if (env.dataClass !== undefined && env.dataClass < KIND_DATA_CLASS[env.kind])
       ctx.addIssue({code: 'custom', message: `A ${env.kind} environment is data class ${KIND_DATA_CLASS[env.kind]}; it cannot declare a lower class`, path: ['dataClass']});
     if (env.kind !== 'local' && env.tls.allowSelfSigned && !env.tls.pinnedSha256)

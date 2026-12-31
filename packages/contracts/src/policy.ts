@@ -121,7 +121,7 @@ export function decide(kind: EnvironmentKind, declared: SafetyPolicy, request: P
       return deny('staging-device-scope', 'A staging device job must set clearState=false and use canary accounts');
   }
   if (cls === 'destructive') {
-    const flag = {'api-fuzz': policy.allowFuzz, 'api-race': policy.allowRace, load: policy.allowLoad, 'fault-injection': policy.allowFaultInjection}[request.engine as string];
+    const flag = {'api-fuzz': policy.allowFuzz, 'api-race': policy.allowRace, 'api-scenario': policy.allowMutatingHttp, 'api-security': policy.allowMutatingHttp && policy.allowFuzz, load: policy.allowLoad, 'fault-injection': policy.allowFaultInjection, operations: policy.allowFaultInjection}[request.engine as string];
     if (!flag) return deny('destructive-engine-blocked', `Engine ${request.engine} is not permitted in a ${kind} environment`);
   }
   if (cls === 'mutating' && kind === 'production')

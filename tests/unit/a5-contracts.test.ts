@@ -18,7 +18,7 @@ test('every engine has exactly one lane; device, source and SDK engines are heav
   const all = Object.keys(ENGINE_POLICY);
   assert.deepEqual([...enginesForLane('heavy'), ...enginesForLane('light')].sort(), [...all].sort());
   for (const e of ['mobile-flow', 'maestro', 'repair', 'flutter-build', 'flutter-test', 'api-fuzz', 'apk-audit']) assert.equal(laneOf(e), 'heavy', e);
-  for (const e of ['web', 'api-authz', 'diagnose', 'ux-review', 'infra-security']) assert.equal(laneOf(e), 'light', e);
+  for (const e of ['web', 'api-authz', 'diagnose', 'ux-review', 'infra-security', 'load']) assert.equal(laneOf(e), 'light', e);
 });
 
 test('the scheduler knows which jobs need models (deferred while the model breaker is open)', () => {

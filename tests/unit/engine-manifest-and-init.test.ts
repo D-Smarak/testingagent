@@ -3,13 +3,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {ENGINE_POLICY, engineManifestSchema, projectV2Schema} from '../../packages/contracts/src/index.ts';
+import {ENGINE_POLICY, ENGINE_TARGET_KINDS, engineManifestSchema, targetMismatch, projectV2Schema} from '../../packages/contracts/src/index.ts';
 import {registerEngines, admitJob} from '../../packages/worker/src/engines/registry.ts';
 import {ENGINES} from '../../packages/worker/src/engines/index.ts';
 import {scaffoldManifest} from '../../packages/cli/src/commands/init.ts';
 
 const base = {targetKinds: ['api'], defaults: {timeoutMinutes: 5, memoryMiB: 256}, summary: 'a test engine manifest'};
 const noop = async () => ({status: 'passed', summary: 'x', evidence: []}) as any;
+
+test('job creation knows the same target kinds as the worker and says what to choose instead', () => {
+  for (const [name, engine] of ENGINES) assert.deepEqual(ENGINE_TARGET_KINDS[name], engine.manifest.targetKinds, name);
+  assert.match(targetMismatch('ux-review', {id: 'shop-api', kind: 'api'})!, /shop-api.*without a target/);
+  assert.match(targetMismatch('api-authz', {id: 'shop-web', kind: 'web'})!, /kind api\./);
+  assert.equal(targetMismatch('web', {id: 'shop-web', kind: 'web'}), undefined);
+  assert.equal(targetMismatch('ux-review', undefined), undefined);
+});
 
 test('engine manifests are fail-closed: closed policy classes, known names, no device without device class', () => {
   assert.doesNotThrow(() => engineManifestSchema.parse({name: 'api-contract', policyClass: 'observe', ...base}));
