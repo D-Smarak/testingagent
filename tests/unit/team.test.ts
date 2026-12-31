@@ -8,6 +8,8 @@ import {startSubscriptionRelay} from '../../packages/worker/src/engines/web/subs
 import {claudeUsage} from '../../packages/worker/src/repair/codex-review.ts';
 import {redactText} from '../../packages/worker/src/shared/redact.ts';
 import {verifyClaims} from '../../packages/worker/src/verify-claims.ts';
+import {teamExit} from '../../packages/cli/src/commands/team.ts';
+import {findingsOf} from '../../packages/cli/src/team.ts';
 
 const access = {dataClass: 0 as const, class1Subscription: []};
 const facts: TeamFacts = {project: 'shop', types: [{key: 'smoke', seconds: 60}, {key: 'accessibility', seconds: 100}, {key: 'load', seconds: 500}], targets: [{id: 'web', pages: ['/', '/cart']}]};
@@ -102,4 +104,15 @@ test('two different verdicts on one claim decide nothing', () => {
 test('tokens and list price are read from the answer of the Claude CLI', () => {
   assert.deepEqual(claudeUsage({usage: {input_tokens: 5, cache_creation_input_tokens: 10, cache_read_input_tokens: 100, output_tokens: 7}, total_cost_usd: 0.01}), {input: 15, cached: 100, output: 7, usd: 0.01});
   assert.equal(claudeUsage({}), undefined);
+});
+
+test('a repeated finding counts once, and a type counts only its own', () => {
+  const a = (defectClass: string) => ({probe: {surface: 'web', location: '/', deviceProfile: 'd', defectClass}, status: 'failed', signature: 's'}) as any;
+  assert.equal(findingsOf('exploratory', [a('dead-control'), a('dead-control'), a('cwv-cls-poor')]).length, 1);
+  assert.equal(findingsOf('', [a('dead-control'), a('cwv-cls-poor')]).length, 2);
+});
+
+test('a team test that ran nothing is no pass', () => {
+  const r = (types: any[]) => teamExit({findings: [], types, explorers: [], plan: {specialists: []} as any});
+  assert.deepEqual([r([]), r([{status: 'passed'}]), r([{status: 'blocked'}])], [2, 0, 2]);
 });

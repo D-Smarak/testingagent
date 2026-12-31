@@ -26,6 +26,12 @@ export function skillTemplates() {
 }
 
 export function register(program: Command) {
+  program.command('guide').description('Print the guide to planning, running and reading tests').action(() => {
+    const guide = skillTemplates().find(t => t.name === 'ta-run-tests');
+    if (!guide) throw Error('The test run guide is missing from this installation');
+    process.stdout.write(guide.body.replace(/^---\n[\s\S]*?\n---\n/, ''));
+  });
+
   program
     .command('mcp')
     .description('Outbound developer MCP (stdio JSON-RPC) for coding agents: warm sessions, preview steps, independent oracles, verify-change, bug repro')
@@ -49,7 +55,7 @@ export function register(program: Command) {
 
   program
     .command('skills')
-    .description('Install TestingAgent SKILL.md playbooks for a coding agent (ta-verify-change, ta-author-flow, ta-bug-repro-fix, ta-maintain-flows)')
+    .description('Install TestingAgent SKILL.md playbooks for a coding agent, including ta-run-tests')
     .requiredOption('--target <agent>', 'claude-code | cursor | codex | antigravity')
     .option('--dir <repo>', 'Repository to install into', process.cwd())
     .option('--force', 'Overwrite existing files')

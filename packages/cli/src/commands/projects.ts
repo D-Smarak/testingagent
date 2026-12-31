@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {Command} from 'commander';
 import {root, state, secretDir} from '../paths.ts';
-import {devicePackage} from '../../../contracts/src/index.ts';
+import {devicePackage, testProjectSummaries} from '../../../contracts/src/index.ts';
 import {adminApi, projectByName, show, waitJob} from '../api.ts';
 import {checked, startPilotWeb} from '../processes.ts';
+import {hasSelection, runSelection, selectionOptions} from './test-runs.ts';
 
 const attachedSerial = () => (fs.existsSync(path.join(secretDir, 'device.json')) ? JSON.parse(fs.readFileSync(path.join(secretDir, 'device.json'), 'utf8')).serial : undefined);
 
@@ -14,13 +15,17 @@ const pilotAndroid = () => ({
 });
 
 export function register(program: Command) {
-  program.command('project').command('add').requiredOption('--file <path>', 'JSON project manifest (Phase 1 or schemaVersion 2)').action(async opts => show(await adminApi('/projects', JSON.parse(fs.readFileSync(path.resolve(opts.file), 'utf8')))));
+  const project = program.command('project');
+  project.command('add').requiredOption('--file <path>', 'JSON project manifest (Phase 1 or schemaVersion 2)').action(async opts => show(await adminApi('/projects', JSON.parse(fs.readFileSync(path.resolve(opts.file), 'utf8')))));
+  project.command('list').option('--json', 'Print JSON').action(async () => show(testProjectSummaries(await adminApi('/projects'))));
   program.command('env').command('list').option('--json').action(async () => show(await adminApi('/environments')));
 
-  program
+  selectionOptions(program
     .command('test')
+    .description('Test a project: choose test types (one, several in order, a group, all, failed ones, what a change affects), or start one engine')
     .argument('<project>')
-    .option('--engine <name>')
+    .argument('[types...]', 'Test types in the order to run, by short name, number or full name; see "test-types"'))
+    .option('--engine <name>', 'Start one engine directly instead of a test type')
     .option('--device <serial>')
     .option('--env <name>', 'Environment (Phase A projects)')
     .option('--package <name>', 'Allowlisted Android package for device engines')
@@ -29,9 +34,14 @@ export function register(program: Command) {
     .option('--build-job <id>', 'Local Flutter build job to install')
     .option('--build-sha256 <digest>', 'Expected SHA-256 of that local APK')
     .option('--certificate-sha256 <digest>', 'Loopback HTTPS certificate SHA-256 for a dev build')
-    .option('--input <json>', 'Extra engine input as JSON, e.g. {"incidentIds":[...]} (diagnose) or {"sourceJobIds":[...],"maxImages":12} (ux-review)')
-    .option('--wait')
-    .action(async (name, opts) => {
+    .option('--input <json>', 'Extra engine input as JSON, e.g. {"incidentIds":[...]} (diagnose) or {"sourceJobIds":[...],"maxImages":12} (ux-review); with test types: input per type, e.g. {"exploratory":{"useModel":false}}')
+    .option('--wait', 'Wait for the result; exit code 0 passed, 1 findings, 2 no complete answer')
+    .action(async (name, types, opts) => {
+      if (hasSelection(types, opts)) {
+        const other = ['engine', 'device', 'package', 'scenario', 'buildJob', 'buildSha256', 'certificateSha256'].filter(k => opts[k] !== undefined);
+        if (other.length) throw Error(`A test type decides its own engine; leave out ${other.map(k => '--' + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase())).join(', ')}`);
+        return runSelection(name, types, opts);
+      }
       const p = await projectByName(name);
       const device = opts.device || (p.config.packageName || opts.package ? attachedSerial() : undefined);
       const extra = opts.input ? JSON.parse(opts.input) : {};

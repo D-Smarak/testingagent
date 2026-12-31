@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyTestType, benchSchema, countsFor, ENGINES, ENGINES_WITHOUT_TEST_TYPE, findTestType, jobSchema, TEST_TYPES, testTypeStatus, type Assertion, type TestTypeJob} from '../../packages/contracts/src/index.ts';
+import {applyTestType, benchSchema, countsFor, ENGINES, ENGINES_WITHOUT_TEST_TYPE, findTestType, jobSchema, TEST_TYPES, testTypeStatus,
+  type Assertion, type TestTypeJob} from '../../packages/contracts/src/index.ts';
+import {formatTestTypes} from '../../packages/cli/src/commands/test-types.ts';
 
 const finding = (status: 'passed' | 'failed', defectClass = 'a11y-violation', location = '/cart'): Assertion =>
   ({probe: {surface: 'web', location, deviceProfile: 'web-desktop', defectClass}, status});
@@ -126,4 +128,10 @@ test('starting by name fixes the engine and its input', () => {
   assert.throws(() => applyTestType({testType: 'accessibility', engine: 'api-fuzz'}), /runs on web/);
   assert.throws(() => applyTestType({testType: 'accessibility', input: {mode: 'explore'}}), /fixes the input "mode"/);
   assert.deepEqual(applyTestType({engine: 'web'}), {engine: 'web'}, 'other jobs are untouched');
+});
+
+test('the CLI table shows the counts and what is missing', () => {
+  const out = formatTestTypes(testTypeStatus([PLANTED, CLEAN]));
+  assert.match(out, /working 0, partial \d+, missing \d+, not applicable 0/);
+  assert.match(out, / 59 {2}partial +accessibility +Accessibility testing \(web\)\n +planted: yes; clean: yes; target: No finished job/);
 });

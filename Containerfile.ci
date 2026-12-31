@@ -1,0 +1,29 @@
+# TestingAgent with everything it needs in one container, for a CI pipeline: no container engine, no other service.
+#   docker build -f Containerfile.ci -t testingagent-ci .
+#   docker run --rm --init --network host -v "$PWD:/work" testingagent-ci <project> --project-file qa/project.json smoke --max-minutes 20
+# Arguments and exit codes are those of `testingagent ci`. Web and API test types run here; types that start containers of
+# their own (tests and scans of source code) or a model give no answer. Data lives only as long as the container.
+FROM docker.io/chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9 AS seaweedfs
+FROM quay.io/openbao/openbao@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f AS openbao
+
+FROM docker.io/library/node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+COPY --from=seaweedfs /usr/bin/weed /usr/local/bin/weed
+COPY --from=openbao /usr/bin/bao /usr/local/bin/bao
+WORKDIR /app
+RUN chown node:node /app && install -d -o node -g node /work
+RUN apt-get update && mkdir -p /etc/postgresql-common && echo 'create_main_cluster = false' >/etc/postgresql-common/createcluster.conf \
+  && apt-get install -y --no-install-recommends ca-certificates curl git postgresql python3 procps && rm -rf /var/lib/apt/lists/*
+COPY --chown=node:node package.json package-lock.json ./
+COPY --chown=node:node apps/coordinator/package.json apps/coordinator/package.json
+COPY --chown=node:node apps/dashboard/package.json apps/dashboard/package.json
+COPY --chown=node:node packages/contracts/package.json packages/contracts/package.json
+COPY --chown=node:node packages/cli/package.json packages/cli/package.json
+COPY --chown=node:node packages/worker/package.json packages/worker/package.json
+COPY --chown=node:node packages/integrations/package.json packages/integrations/package.json
+RUN npm ci --ignore-scripts && npm cache clean --force
+RUN PLAYWRIGHT_BROWSERS_PATH=/app/.tools/playwright node_modules/.bin/playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
+COPY --chown=node:node . .
+RUN install -d -o node -g node -m 700 .state .secrets
+USER node
+WORKDIR /work
+ENTRYPOINT ["/app/scripts/ci-entrypoint.sh"]

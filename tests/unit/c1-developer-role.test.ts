@@ -301,7 +301,7 @@ test('standalone MCP client in an empty directory: 0600 token file required, onl
   }
 });
 
-test('standalone client: server URL rules, Bearer developer token, and the local MCP tool list is unchanged', async () => {
+test('standalone client: server URL rules, Bearer developer token, and the exact local MCP tool list', async () => {
   assert.equal(parseServer('http://127.0.0.1:18401/'), 'http://127.0.0.1:18401');
   assert.equal(parseServer('https://ta.example.test'), 'https://ta.example.test');
   assert.throws(() => parseServer('http://100.64.0.5:18401'), /loopback/);
@@ -320,7 +320,8 @@ test('standalone client: server URL rules, Bearer developer token, and the local
   const refused = JSON.parse((await mcp.handle(JSON.stringify({jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'ta_session_start', arguments: {surface: 'web'}}})))!);
   assert.equal(refused.error.message, 'Unknown tool');
   const local = createDevMcp({call: async () => ({}), root: process.cwd()});
-  assert.deepEqual(local.tools, ['ta_session_start', 'ta_session_stop', 'ta_locate_elements', 'ta_preview_step', 'ta_assert_oracle', 'ta_splice_flow', 'ta_replay_steps', 'ta_verify_change', 'ta_get_open_bugs', 'ta_reproduce_incident']);
+  assert.deepEqual(local.tools, ['ta_list_projects', 'ta_list_tests', 'ta_plan_tests', 'ta_start_tests', 'ta_get_test_run', 'ta_get_findings', 'ta_stop_tests', 'ta_resume_tests',
+    'ta_session_start', 'ta_session_stop', 'ta_locate_elements', 'ta_preview_step', 'ta_assert_oracle', 'ta_splice_flow', 'ta_replay_steps', 'ta_verify_change', 'ta_get_open_bugs', 'ta_reproduce_incident']);
   // Every developer tool's coordinator route is on the developer allowlist (verify-change, open-bugs, reproduce, jobs, incidents, coverage).
   for (const r of ['POST /api/v1/projects/:name/verify-change', 'GET /api/v1/projects/:name/open-bugs', 'POST /api/v1/incidents/:id/reproduce', 'GET /api/v1/jobs/:id', 'GET /api/v1/incidents/:id', 'GET /api/v1/projects/:name/coverage'])
     assert.ok(DEVELOPER_ROUTES.includes(r), r);
