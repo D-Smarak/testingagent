@@ -1,7 +1,11 @@
 import type {Command} from 'commander';
 import {RUN_EXIT, teamLimitsSchema} from '../../../contracts/src/index.ts';
 import {show} from '../api.ts';
-import {formatTeam, runTeam} from '../team.ts';
+import {formatTeam, runTeam, type TeamReport} from '../team.ts';
+
+/** A plan without any test or explorer tested nothing, so it is no pass. */
+export const teamExit = (r: Pick<TeamReport, 'findings' | 'types' | 'explorers' | 'plan'>) => r.findings.length ? RUN_EXIT.newSevereFindings
+  : r.types.length + r.explorers.length > 0 && r.explorers.length === r.plan.specialists.length && [...r.types, ...r.explorers].every(x => ['passed', 'failed'].includes(x.status)) ? RUN_EXIT.passed : RUN_EXIT.blocked;
 
 export function register(program: Command) {
   program.command('team').description('A planner picks test types and explorers for this app, they run, and a second model call tries to disprove each finding')
@@ -13,7 +17,6 @@ export function register(program: Command) {
       const report = await runTeam({project, goal: o.goal, environment: o.env, target: o.target, limits: teamLimitsSchema.parse(Object.fromEntries(given)), log: o.json ? undefined : line => console.log(line)});
       if (o.json) show(report);
       else console.log('\n' + formatTeam(report));
-      const complete = report.types.every(t => ['passed', 'failed'].includes(t.status)) && report.explorers.length === report.plan.specialists.length && report.explorers.every(e => ['passed', 'failed'].includes(e.status));
-      process.exitCode = report.findings.length ? RUN_EXIT.newSevereFindings : complete ? RUN_EXIT.passed : RUN_EXIT.blocked;
+      process.exitCode = teamExit(report);
     });
 }

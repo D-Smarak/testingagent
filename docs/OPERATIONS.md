@@ -510,11 +510,13 @@ docker run --rm --init --network host -v "$PWD:/work" testingagent-ci <project> 
 | 4 | Wrong use: an unknown option or test type, a file that cannot be read |
 
 - **Gate:** `--fail-on P0..P3` is the least severe finding that fails the check (default P3, so every finding). `--baseline <results.sarif>` takes
-  the file of an earlier run: its findings are known and do not fail the check. Less severe and known findings stay in all files.
+  the file of an earlier run: its findings are known and do not fail the check, unless one became more severe. Less severe and known findings stay in all files.
   A finding is the same one when place, screen size, kind and message are the same; it needs no database, so it holds in a new container.
 - **Files** in `--out` (default `testingagent-results`): `junit.xml` (one case per test type and target; a finding that breaks the gate is a
   failure, no complete answer is an error), `results.sarif` (every finding, for code scanning), `summary.md` (one row per cause).
   When TestingAgent itself fails, `junit.xml` holds that error, so an empty list is never taken for a pass.
+- With `--all` or a group, a type that does not fit the project is left out. One that policy refuses or that no worker can run counts as no
+  complete answer; leave it out on purpose with `--except`.
 - Before the first test it waits up to 30 seconds for the app of a local environment to accept connections, and says so when it does not.
 - GitHub shows a SARIF result only with a file. A finding on a page points to the first line of the project file.
 - **Sign-ins** of test accounts: the variable `TESTINGAGENT_CI_ACCOUNTS`, `{"bao:<path in the project file>": {"email": "...", "password": "..."}}`.

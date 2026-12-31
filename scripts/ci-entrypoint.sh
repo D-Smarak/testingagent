@@ -5,7 +5,10 @@ set -Eeuo pipefail
 APP=/app LOGS=/app/.state/logs DATA=/app/.state/ci WORK=$PWD
 accounts=${TESTINGAGENT_CI_ACCOUNTS:-}
 unset TESTINGAGENT_CI_ACCOUNTS # only the command at the end needs the sign-ins, not the services
-case ${1:-} in '' | -h | --help) exec "$APP/bin/testingagent" ci --help ;; esac
+case ${1:-} in
+  '') echo 'Wrong use: the first argument is the name of the project' >&2; exit 4 ;; # an unset variable must not look like a pass
+  -h | --help) exec "$APP/bin/testingagent" ci --help ;;
+esac
 
 failed() {
   echo "TestingAgent did not start: $1" >&2

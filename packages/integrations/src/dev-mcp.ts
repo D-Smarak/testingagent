@@ -41,7 +41,7 @@ export const redact = (s: string) => String(s)
 const EVIDENCE_LIMIT = 30_000;
 const evidenceBody = (value: unknown) =>
   (JSON.stringify(value, (key, v) => {
-    if (/^(?:password|passwd|secret|api[_-]?key|token)$/i.test(key) && ['string', 'number'].includes(typeof v) && String(v).length >= 4) return '[REDACTED]';
+    if (/(?:password|passwd|secret|api[_-]?key|token)$/i.test(key) && ['string', 'number'].includes(typeof v) && String(v).length >= 4) return '[REDACTED]';
     if (typeof v !== 'string') return v;
     return redact(v.normalize('NFKC').replace(INVISIBLE, ''));
   }, 1) ?? 'null').replace(/<(\/?)\s*untrusted_evidence/gi, '<$1untrusted-evidence-text');

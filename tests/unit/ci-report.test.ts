@@ -5,8 +5,9 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {accountsOf, followUntil, waitForApp} from '../../packages/cli/src/commands/ci.ts';
+import {accountsOf, followUntil, redactResult, waitForApp} from '../../packages/cli/src/commands/ci.ts';
 import {ciFingerprint, judge, junitOfError, readBaseline, toJunit, toSarif, toSummary, type CiJob} from '../../packages/cli/src/ci-report.ts';
+import {registerSecretValues, unregisterSecretValues} from '../../packages/worker/src/shared/redact.ts';
 import type {Assertion, TestRunItem, TestRunView} from '../../packages/contracts/src/index.ts';
 
 const finding = (severity: Assertion['severity'], location = '/cart', extra: Partial<Assertion> = {}): Assertion =>
@@ -33,6 +34,8 @@ test('a type that cannot run is missing only when it was asked for by name', () 
   assert.equal(judge(run(items), new Map(), {failOn: 'P3'}).exitCode, 2);
   assert.equal(judge(run(items, 'all'), new Map(), {failOn: 'P3'}).exitCode, 0);
   assert.equal(judge(run([items[1]], 'all'), new Map(), {failOn: 'P3'}).exitCode, 2, 'nothing was tested at all');
+  for (const reason of ['Not permitted: safety.allowRace is off', 'No connected worker can run load'])
+    assert.equal(judge(run([items[0], {...items[1], reason}], 'group'), new Map(), {failOn: 'P3'}).exitCode, 2, reason);
 });
 
 test('the gate tolerates less severe and known findings, but only of a test that was complete', () => {
@@ -42,6 +45,7 @@ test('the gate tolerates less severe and known findings, but only of a test that
   const baseline = readBaseline(toSarif(judge(run([item('failed')]), job([finding('P1'), good]), {failOn: 'P3'})));
   assert.equal(judge(run([item('failed')]), job([finding('P1'), good]), {failOn: 'P3', baseline}).exitCode, 0);
   assert.equal(judge(run([item('failed')]), job([finding('P1'), finding('P1', '/help'), good]), {failOn: 'P3', baseline}).exitCode, 1, 'a new place is a new finding');
+  assert.equal(judge(run([item('failed')]), job([finding('P0'), good]), {failOn: 'P3', baseline}).exitCode, 1, 'a known finding that became worse');
   assert.equal(judge(run([item('failed')]), job(tolerated, 'interrupted'), {failOn: 'P2'}).exitCode, 2, 'the job was cut off');
   assert.equal(judge(run([item('failed')]), job(tolerated, 'failed', true), {failOn: 'P2'}).exitCode, 2, 'only a part was checked');
   assert.equal(judge(run([item('failed')]), job([finding('P3'), {...good, status: 'blocked'}]), {failOn: 'P2'}).exitCode, 2, 'a check gave no answer');
@@ -123,4 +127,17 @@ test('the command: 4 for wrong use, 2 when TestingAgent does not answer, each wi
   const cases: [number, string[]][] = [[2, ['shop', 'smoke']], [4, ['shop', '--no-such-option']], [4, ['shop']], [4, ['shop', 'smoke', '--fail-on', 'high']], [4, ['shop', 'no-such-type']], [0, ['--help']]];
   assert.deepEqual(await Promise.all(cases.map(([, args], n) => ci(n, args))), cases.map(([code]) => code));
   for (const n of [0, 2, 3, 4]) assert.match(fs.readFileSync(path.join(dir, String(n), 'testingagent-results/junit.xml'), 'utf8'), /errors="1"/);
+});
+
+test('redaction hides a password in a title and keeps the files readable', () => {
+  registerSecretValues('test', [{name: 'password', value: 'canary-pw-7431'}]);
+  try {
+    const raw = judge(run([item('failed')]), job([finding('P1', '/', {title: 'Shown:\na@example.test canary-pw-7431'}), good]), {failOn: 'P3'}), r = redactResult(raw);
+    for (const text of [toJunit(r), toSarif(r), toSummary(r, 'P3'), JSON.stringify(r)]) assert.doesNotMatch(text, /canary-pw|a@example/);
+    assert.equal(readBaseline(toSarif(r)).get(raw.tests[0].findings[0].fingerprint), 'P1');
+  } finally { unregisterSecretValues('test'); }
+});
+
+test('the container refuses an empty project name instead of printing its help', () => {
+  assert.equal(spawnSync('bash', ['scripts/ci-entrypoint.sh', ''], {encoding: 'utf8'}).status, 4);
 });

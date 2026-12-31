@@ -24,28 +24,29 @@ export const ciFingerprint = (a: Assertion) => crypto.createHash('sha256')
 
 const FINGERPRINT = 'testingagent/v1';
 /** The fingerprints of an earlier result of `testingagent ci`: its findings are known and do not fail the gate. */
-export function readBaseline(text: string): Set<string> {
+export function readBaseline(text: string): Map<string, Severity> {
   let runs: any;
   try { runs = JSON.parse(text)?.runs; } catch {}
   if (!Array.isArray(runs) || !runs.length) throw Error('The baseline is not a SARIF file');
   const results = runs.flatMap((r: any) => r?.results ?? []);
   const known = results.map((r: any) => r?.partialFingerprints?.[FINGERPRINT]);
   if (known.some((k: unknown) => typeof k !== 'string')) throw Error('The baseline has findings that TestingAgent did not write');
-  return new Set(known);
+  // One finding of two tests is listed twice; the more severe one counts.
+  return new Map(results.map((r: any): [string, Severity] => [r.partialFingerprints[FINGERPRINT], severitySchema.safeParse(r.properties?.severity).data ?? 'P3']).sort((a: [string, Severity], b: [string, Severity]) => b[1].localeCompare(a[1])));
 }
 
 /** A finding without a severity counts as P2, as it does for incidents. */
 const severityOf = (a: Assertion): Severity => a.severity ?? 'P2';
-export function judge(run: TestRunView, jobs: Map<string, CiJob>, gate: {failOn: Severity; baseline?: Set<string>; stopped?: string | null}): CiResult {
+export function judge(run: TestRunView, jobs: Map<string, CiJob>, gate: {failOn: Severity; baseline?: Map<string, Severity>; stopped?: string | null}): CiResult {
   const rank = severitySchema.options;
   const tests = run.items.map((item): CiTest => {
     if (item.status === 'passed') return {item, findings: [], open: null};
-    // With --all or a group, a type that does not fit the project is left out on purpose. Asked for by name, it is missing.
-    if (item.status === 'skipped') return {item, findings: [], open: run.mode === 'types' ? item.reason : null};
+    // With --all or a group, a type that does not fit the project is left out on purpose. Asked for by name, refused or without a worker, it is missing.
+    if (item.status === 'skipped') return {item, findings: [], open: run.mode === 'types' || /^(Not permitted|No connected worker)/.test(item.reason) ? item.reason : null};
     const job = item.jobId ? jobs.get(item.jobId) : undefined, runner = findTestType(item.testType)?.runner;
     if (item.status !== 'failed' || !job) return {item, findings: [], open: item.note ?? `No answer (${item.status})`};
     const byPrint = new Map<string, CiFinding>();
-    const gateOf = (a: Assertion, print: string) => gate.baseline?.has(print) ? 'known' : rank.indexOf(severityOf(a)) > rank.indexOf(gate.failOn) ? 'minor' : 'breaks';
+    const gateOf = (a: Assertion, print: string) => severityOf(a) >= (gate.baseline?.get(print) ?? 'P9') ? 'known' : rank.indexOf(severityOf(a)) > rank.indexOf(gate.failOn) ? 'minor' : 'breaks';
     for (const a of job.assertions) {
       if (a.status !== 'failed' || (runner && !countsFor(runner, a.probe.defectClass))) continue;
       const fingerprint = ciFingerprint(a), before = byPrint.get(fingerprint);

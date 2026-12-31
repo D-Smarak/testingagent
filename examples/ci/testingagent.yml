@@ -97,7 +97,7 @@ jobs:
         run: |
           # The container has its own user, which must be able to write here.
           install -d -m 777 testingagent-results
-          read -ra tests <<<"$TESTS"
+          read -rd '' -a tests <<<"$TESTS" || true # may be written on several lines
           args=("$PROJECT" "${tests[@]}" --project-file "$PROJECT_FILE" --max-minutes "$MAX_MINUTES" --fail-on "$FAIL_ON")
           if [[ -n $BASELINE ]]; then args+=(--baseline "$BASELINE"); fi
           docker run --rm --init --network host --cap-drop ALL --security-opt no-new-privileges \

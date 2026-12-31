@@ -3,9 +3,9 @@ import net from 'node:net';
 import path from 'node:path';
 import {CommanderError, type Command} from 'commander';
 import {adminApi, projectByName, server, show} from '../api.ts';
-import {redactText} from '../../../worker/src/shared/redact.ts';
+import {redactText, registerSecretValues} from '../../../worker/src/shared/redact.ts';
 import {RUN_EXIT, findTestType, severitySchema, type TestPlan, type TestRunView} from '../../../contracts/src/index.ts';
-import {judge, junitOfError, readBaseline, toJunit, toSarif, toSummary, type CiJob, type Severity} from '../ci-report.ts';
+import {judge, junitOfError, readBaseline, toJunit, toSarif, toSummary, type CiJob, type CiResult, type Severity} from '../ci-report.ts';
 import {itemLine, requestOf, selectionOptions, hasSelection, type SelectionOptions} from './test-runs.ts';
 
 type CiOptions = SelectionOptions & {projectFile?: string; maxMinutes: string; failOn: string; baseline?: string; out: string};
@@ -63,8 +63,11 @@ export async function followUntil(id: string, o: {until: number; interrupted: ()
   }
 }
 
+/** Text by text, because redacting a finished JSON or XML file can break it. A fingerprint is a hash and must stay whole. */
+export const redactResult = (r: CiResult): CiResult => JSON.parse(JSON.stringify(r), (key, v) => typeof v === 'string' && key !== 'fingerprint' ? redactText(v) : v);
+
 export async function runCi(project: string, types: string[], o: CiOptions) {
-  const out = userPath(o.out), say = (s: string) => { if (!o.json) console.log(s); };
+  const out = userPath(o.out), say = (s: string) => { if (!o.json) console.log(redactText(s)); };
   const write = (name: string, text: string) => fs.writeFileSync(path.join(out, name), text);
   fs.mkdirSync(out, {recursive: true});
   // A result of an earlier run must not be taken for the one of this run.
@@ -84,6 +87,7 @@ export async function runCi(project: string, types: string[], o: CiOptions) {
     const read = (file: string) => { try { return fs.readFileSync(userPath(file), 'utf8'); } catch (e) { throw new UsageError(`Cannot read ${file}: ${(e as NodeJS.ErrnoException).code}`); } };
     const baseline = o.baseline ? (text => { try { return readBaseline(text); } catch (e) { throw new UsageError((e as Error).message); } })(read(o.baseline)) : undefined;
     const accounts = accountsOf(process.env.TESTINGAGENT_CI_ACCOUNTS);
+    registerSecretValues('ci', accounts.flatMap(([, v]) => Object.entries(v as object)).filter(([k, v]) => /pass|secret|token|pin|otp|key/i.test(k) && typeof v === 'string').map(([name, value]) => ({name, value})));
     // Programs started from here, such as git, get the variables that begin with TESTINGAGENT_.
     delete process.env.TESTINGAGENT_CI_ACCOUNTS;
     if (o.projectFile) {
@@ -109,10 +113,9 @@ export async function runCi(project: string, types: string[], o: CiOptions) {
       const job = await adminApi('/jobs/' + i.jobId);
       jobs.set(i.jobId, {status: job.status, summary: job.result?.summary ?? null, truncated: job.result?.details?.matrix?.truncated === true, assertions: job.result?.assertions ?? []});
     }
-    const result = judge(run, jobs, {failOn, baseline, stopped});
-    const summary = redactText(toSummary(result, failOn));
-    write('junit.xml', redactText(toJunit(result)));
-    write('results.sarif', redactText(toSarif(result, {baseline: !!baseline, anchor: o.projectFile && !path.isAbsolute(o.projectFile) ? path.posix.normalize(o.projectFile) : undefined})));
+    const result = redactResult(judge(run, jobs, {failOn, baseline, stopped})), summary = toSummary(result, failOn);
+    write('junit.xml', toJunit(result));
+    write('results.sarif', toSarif(result, {baseline: !!baseline, anchor: o.projectFile && !path.isAbsolute(o.projectFile) ? path.posix.normalize(o.projectFile) : undefined}));
     write('summary.md', summary);
     if (o.json) show({outcome: result.outcome, exitCode: result.exitCode, run: id, stopped, findings: result.tests.flatMap(t => t.findings), open: result.tests.filter(t => t.open).map(t => ({test: t.item.testType, target: t.item.targetId, why: t.open}))});
     else say('\n' + summary + `\nFiles: ${out}`);

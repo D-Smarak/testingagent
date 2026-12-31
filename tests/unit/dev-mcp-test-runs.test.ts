@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDevMcp} from '../../packages/integrations/src/dev-mcp.ts';
+import {createDevMcp, untrusted} from '../../packages/integrations/src/dev-mcp.ts';
 
 const runId = '10337915-4e29-42a0-bc8a-4df935f66942';
 const runPath = '/test-runs/' + runId;
@@ -86,4 +86,10 @@ test('findings pages fit the evidence budget and let callers read every row', as
   }
   assert.deepEqual(rows, findings.map(f => f.title));
   assert.deepEqual(missing, unanswered);
+});
+
+test('a key that ends with a secret word is hidden too', () => {
+  const text = untrusted({accessToken: 'abcd1234', client_secret: 'abcd1234', nested: [{userPassword: 'abcd1234'}], totalTokens: 1234}, 'x');
+  assert.doesNotMatch(text, /abcd1234/);
+  assert.match(text, /1234/);
 });
