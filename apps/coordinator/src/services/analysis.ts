@@ -118,6 +118,8 @@ export async function uxInputs(db: Q, job: any) {
   const maxImages = clamp(input.maxImages, 1, 24, 12);
   const engines: string[] = (Array.isArray(input.sourceEngines) ? input.sourceEngines : ['web', 'flutter-test', 'mobile-explore']).filter((e: string) => e in SURFACE);
   const explicit: string[] = Array.isArray(input.sourceJobIds) ? input.sourceJobIds.filter((x: unknown) => typeof x === 'string' && uuid.test(x)).slice(0, 5) : [];
+  // `sourceTarget`: only jobs of this target, so asking for the shop never judges the pages of an administrator.
+  const sourceTarget = typeof input.sourceTarget === 'string' ? input.sourceTarget : null;
   const sources = explicit.length
     ? (await db.query("SELECT id,engine,result->'details'->'capturedScreens' AS captured_screens FROM jobs WHERE project_id=$1 AND id=ANY($2::uuid[]) AND engine=ANY($3) AND status IN ('passed','failed')", [job.project_id, explicit, Object.keys(SURFACE)])).rows
     // Per engine: among the 5 most recent finished jobs with screenshots, the one with the most (a full route matrix
@@ -126,9 +128,9 @@ export async function uxInputs(db: Q, job: any) {
           SELECT j.id, j.engine, j.result->'details'->'capturedScreens' AS captured_screens, j.created_at,
                  (SELECT count(*) FROM artifacts a WHERE a.job_id=j.id AND a.name LIKE 'shot-%' AND a.status='available') AS shots,
                  row_number() OVER (PARTITION BY j.engine ORDER BY j.created_at DESC) AS recency
-          FROM jobs j WHERE j.project_id=$1 AND j.engine=ANY($2) AND j.status IN ('passed','failed') AND j.environment_id IS NOT DISTINCT FROM $3
+          FROM jobs j WHERE j.project_id=$1 AND j.engine=ANY($2) AND j.status IN ('passed','failed') AND j.environment_id IS NOT DISTINCT FROM $3 AND ($4::text IS NULL OR j.target_id=$4)
             AND EXISTS (SELECT 1 FROM artifacts a WHERE a.job_id=j.id AND a.name LIKE 'shot-%' AND a.status='available')) c
-        WHERE recency <= 5 ORDER BY engine, shots DESC, created_at DESC`, [job.project_id, engines, job.environment_id])).rows;
+        WHERE recency <= 5 ORDER BY engine, shots DESC, created_at DESC`, [job.project_id, engines, job.environment_id, sourceTarget])).rows;
   const locations: string[] | undefined = Array.isArray(input.locations) ? input.locations.filter((l: unknown) => typeof l === 'string').slice(0, 100) : undefined;
   const all: any[] = [];
   for (const source of sources) {

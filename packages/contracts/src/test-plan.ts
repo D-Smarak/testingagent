@@ -271,7 +271,7 @@ export function testRunResult(mode: TestSelection['mode'], items: {status: TestR
   const has = (...s: TestRunItemStatus[]) => items.some(i => s.includes(i.status));
   // With a comparison, only what the change brought in fails the run; what nobody could decide leaves it incomplete.
   if (comparison ? comparison.counts.new : has('failed')) return 'failed';
-  if (comparison) return comparison.counts.unclear || comparison.counts.unsteady || has('pending', 'running', 'blocked', 'interrupted', 'cancelled') || !has('passed', 'failed') ? 'incomplete' : 'passed';
+  if (comparison) return comparison.counts.unclear || comparison.counts.unsteady || has('pending', 'running', 'blocked', 'interrupted', 'cancelled') || (mode === 'types' && has('skipped')) || !has('passed', 'failed') ? 'incomplete' : 'passed';
   return has('pending', 'running', 'blocked', 'interrupted', 'cancelled') || (mode === 'types' && has('skipped')) || !has('passed') ? 'incomplete' : 'passed';
 }
 /** Items a resumed run does again: everything planned that has no answer yet. */

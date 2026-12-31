@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {buildIncidentAgentPrompt} from '../agent-export.ts';
 import {ago, humanEngine, humanStatus, humanSurface} from '../api.ts';
 import {Badge, CopyButton, EmptyState, Lightbox, Severity, StatCard} from '../components.tsx';
+import {projectParts, testedShare} from '../plain.ts';
 import {DigestCard} from './DigestCard.tsx';
 import {
   IconAlert,
@@ -75,6 +76,7 @@ export function Overview({
     [data?.projects, projectName],
   );
   const projectId = activeProject?.id ?? null;
+  const parts = projectParts(activeProject);
 
   const projectJobs = useMemo(() => {
     const all: any[] = Array.isArray(data?.jobs) ? data.jobs : [];
@@ -161,24 +163,7 @@ export function Overview({
     };
   }, [analytics, openIncidents]);
 
-  const coverageStats = useMemo(() => {
-    const s = analytics?.coverage?.ledger?.summary;
-    if (!s) return null;
-    const fl = s.flutterRoutes ?? {total: 0, covered: 0, pct: 0};
-    const apiCov = s.apiOps ?? {total: 0, covered: 0, pct: 0};
-    const web = s.webRoutes ?? {total: 0, covered: 0, pct: 0};
-    const total = Number(fl.total ?? 0) + Number(apiCov.total ?? 0) + Number(web.total ?? 0);
-    const covered = Number(fl.covered ?? 0) + Number(apiCov.covered ?? 0) + Number(web.covered ?? 0);
-    const overallPct = total > 0 ? Math.round((covered / total) * 100) : null;
-    return {
-      overallPct,
-      covered,
-      total,
-      flPct: Math.round(Number(fl.pct ?? 0)),
-      apiPct: Math.round(Number(apiCov.pct ?? 0)),
-      webPct: Math.round(Number(web.pct ?? 0)),
-    };
-  }, [analytics]);
+  const coverageStats = useMemo(() => testedShare(analytics?.coverage?.ledger), [analytics]);
 
   const runStats = useMemo(() => {
     const finished = projectJobs.filter(j => ['passed', 'failed', 'blocked'].includes(j.status));
@@ -256,19 +241,19 @@ export function Overview({
         />
         <StatCard
           label="Screens & APIs Tested"
-          value={coverageStats?.overallPct != null ? `${coverageStats.overallPct}%` : '—'}
+          value={coverageStats?.pct != null ? `${coverageStats.pct}%` : '—'}
           tone={
-            coverageStats?.overallPct == null
+            coverageStats?.pct == null
               ? 'default'
-              : coverageStats.overallPct >= 80
+              : coverageStats.pct >= 80
                 ? 'ok'
-                : coverageStats.overallPct >= 45
+                : coverageStats.pct >= 45
                   ? 'info'
                   : 'warn'
           }
           meta={
             coverageStats
-              ? `App ${coverageStats.flPct}% · API ${coverageStats.apiPct}% · Web ${coverageStats.webPct}%`
+              ? [parts.mobile && `App ${coverageStats.mobilePct}%`, parts.api && `API ${coverageStats.apiPct}%`, parts.web && `Web ${coverageStats.webPct}%`].filter(Boolean).join(' · ')
               : 'Open Coverage to sweep targets'
           }
           onClick={() => onNavigate('Coverage')}
@@ -377,11 +362,11 @@ export function Overview({
           <div className="grid-4">
             <button type="button" className="preset-card" onClick={() => onNavigate('Runs')}>
               <div className="row-gap">
-                <IconPhone size={16} />
-                <strong>Explore Mobile App</strong>
+                {parts.mobile ? <IconPhone size={16} /> : <IconCode size={16} />}
+                <strong>{parts.mobile ? 'Explore Mobile App' : 'Check Web Pages'}</strong>
               </div>
               <span className="small-copy muted">
-                Launch autonomous mobile exploration or API checks from a preset.
+                {parts.mobile ? 'Launch autonomous mobile exploration or API checks from a preset.' : 'Launch web page or API checks from a preset.'}
               </span>
             </button>
 
@@ -527,7 +512,7 @@ export function Overview({
               <EmptyState
                 icon={<IconPlay size={22} />}
                 title="No test runs yet"
-                body="Start a mobile exploration, API coverage check, or web check from the Runs tab."
+                body={`Start ${parts.mobile ? 'a mobile exploration, ' : ''}an API coverage check or a web check from the Runs tab.`}
                 action={
                   <button type="button" className="btn btn-sm btn-primary" onClick={() => onNavigate('Runs')}>
                     Launch first run

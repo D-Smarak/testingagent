@@ -215,6 +215,23 @@ test('golden benchmark: frozen suite, deterministic scoring, metered as tier ben
   assert.equal(scoreCase({expected: {accept: ['false']}}, undefined), false);
 });
 
+test('one role can change while the stored gateway models are not in the catalog; a new unlisted model is still refused', async () => {
+  const before = (await h.db.query("SELECT value FROM settings WHERE key='models'")).rows[0].value;
+  const listed = gateway.catalog;
+  try {
+    gateway.catalog = async () => { throw Error('no gateway key on this host'); };
+    const set = await h.admin('PUT', '/api/v1/settings/models', {...before, explorer: 'codex:gpt-6-luna'});
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    assert.equal(set.body.explorer, 'codex:gpt-6-luna');
+    const changed = await h.admin('PUT', '/api/v1/settings/models', {...before, triage: 'acme/alt-a:free'});
+    assert.notEqual(changed.status, 200);
+    assert.match(changed.body.error, /Unavailable model acme\/alt-a:free/);
+  } finally {
+    gateway.catalog = listed;
+    await h.db.query("UPDATE settings SET value=$1 WHERE key='models'", [before]);
+  }
+});
+
 test('a codex: subscription reviewer is accepted only for the verification role and never probed through the gateway', async () => {
   const before = (await h.db.query("SELECT value FROM settings WHERE key='models'")).rows[0].value;
   try {

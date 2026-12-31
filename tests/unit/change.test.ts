@@ -49,6 +49,7 @@ test('with a comparison only new findings fail the run', () => {
   assert.equal(testRunResult('changed', items, counts({old: 3})), 'passed');
   assert.equal(testRunResult('changed', items, counts({old: 3, new: 1})), 'failed');
   assert.equal(testRunResult('changed', items, counts({unclear: 1})), 'incomplete');
+  assert.equal(testRunResult('types', [...items, {status: 'skipped' as const}], counts({old: 3})), 'incomplete', 'a named test that could not run');
   assert.equal(testRunResult('changed', [...items, {status: 'blocked' as const}], counts({old: 1})), 'incomplete');
 });
 

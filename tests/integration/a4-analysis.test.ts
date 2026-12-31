@@ -144,6 +144,27 @@ test('ux-review: screenshots map to probes; only leased artifacts can be downloa
   await report(again, {status: 'blocked', details: {reviews: []}});
 });
 
+test('ux-review: a named source target keeps the pictures of other targets out, however many those have', async () => {
+  const project = (await h.admin('POST', '/api/v1/projects', {schemaVersion: 2, name: 'it-a4-targets', environments: [localEnv]})).body.id;
+  const run = async (target: string, pages: string[], seed: number) => {
+    const web = await lease('web', project);
+    await h.db.query('UPDATE jobs SET target_id=$2 WHERE id=$1', [web.id, target]);
+    for (const [i, page] of pages.entries()) await upload(web, shotName('web-desktop', page), png(seed + i));
+    await report(web, {status: 'passed', assertions: pages.map(location => ({probe: {surface: 'web', location, deviceProfile: 'web-desktop', defectClass: 'http-5xx'}, status: 'passed'}))});
+    return web.id;
+  };
+  const shop = await run('web-shop', ['/shop'], 40);
+  // More runs of another target than the five newest jobs the choice looks at.
+  for (let n = 0; n < 6; n++) await run('web-admin', ['/admin/a', '/admin/b'], 50 + n * 2);
+  const job = await lease('ux-review', project, {sourceTarget: 'web-shop'});
+  assert.deepEqual(job.uxInputs.images.map((i: any) => i.location), ['/shop']);
+  assert.deepEqual(job.uxInputs.sources, [{id: shop, engine: 'web'}]);
+  await report(job, {status: 'blocked', details: {reviews: []}});
+  const none = await lease('ux-review', project, {sourceTarget: 'web-none'});
+  assert.deepEqual(none.uxInputs.images, [], 'no pictures of that target is no reason to take others');
+  await report(none, {status: 'blocked', details: {reviews: []}});
+});
+
 test('the dossier shows the grounded diagnosis with verified citations, and SARIF carries them as related locations', async () => {
   const json = (await h.admin('GET', '/api/v1/projects/it-a4/dossier?format=json')).body;
   const inc = json.incidents.find((i: any) => i.id === incidentA);

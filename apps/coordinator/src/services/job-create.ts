@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
-import {ENGINE_POLICY, iosExploreInputSchema, isIOSDeviceEngine, knowledgePromptBlock, investigationInputSchema, investigationPlan, jobSchema, laneOf, planScenarioJob, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
+import {applyTestType, ENGINE_POLICY, fixtureLeases, iosExploreInputSchema, isIOSDeviceEngine, knowledgePromptBlock, investigationInputSchema, investigationPlan, jobSchema, laneOf, planScenarioJob, targetMismatch, websocketScenarioInputSchema} from '../../../../packages/contracts/src/index.ts';
 import {audit} from './audit.ts';
 import {assertDevicePackage, assertIOSDeviceBundle, isDeviceEngine, jobPackage} from './devices.ts';
 import {defaultFeatureBrief} from './feature-knowledge.ts';
@@ -16,7 +16,7 @@ import {bindSecrets, resolveSecretInput} from './session-secrets.ts';
  * and grant checks, a policy snapshot and the worker lane. A denial is audited and returned, never thrown past it.
  */
 export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, actor: string, extra: {scheduleRunId?: string; parentJobId?: string; developer?: DeveloperActor} = {}) {
-  const job = jobSchema.parse(body);
+  const job = jobSchema.parse(applyTestType(body));
   if (job.engine === 'log-correlate')
     return {denied: {error: 'Log correlation is queued automatically for a completed device job', code: 'internal-engine'}};
   const project = (await db.query('SELECT * FROM projects WHERE id=$1', [job.projectId])).rows[0];
@@ -37,6 +37,8 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
     await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, environment: env.name, kind: env.kind, dataClass, code: decision.code});
     return {denied: {error: decision.reason, code: decision.code}};
   }
+  const mismatch = targetMismatch(job.engine, (project.config?.targets ?? []).find((t: any) => t.id === job.targetId));
+  if (mismatch) return {denied: {error: mismatch, code: 'target-kind-mismatch'}};
   // C1: a developer token never attaches (or re-attaches) session/project secrets.
   if (developer && ((job.input as any)?.secrets !== undefined || (job.input as any)?.sessionSecrets !== undefined)) {
     await audit(db, actor, 'policy.denied', project.name, {engine: job.engine, environment: env.name, kind: env.kind, code: 'developer-secrets-denied'});
@@ -106,14 +108,21 @@ export async function createJob(db: pg.Pool | pg.PoolClient, body: unknown, acto
     const brief = await defaultFeatureBrief(db, project);
     if (brief) job.input = {...(job.input as any), featureBrief: brief};
   }
+  // A saved state is never restored under a running job: exclusive for the job that restores, shared for the others.
+  if (env.config?.fixtures?.restore?.beforeTestTypes) {
+    const all = (await db.query('SELECT name,kind,config FROM environments WHERE project_id=$1 ORDER BY name', [project.id])).rows;
+    const leases = fixtureLeases(project.name, job.engine, job.testType, env, all);
+    const others = declaredLeasesSchema.parse((job.input as any)?.resourceLeases ?? []).filter(l => !leases.some(f => f.name === l.name && (f.mode === 'exclusive' || l.mode === 'shared')));
+    if (leases.length) job.input = {...(job.input as any), resourceLeases: declaredLeasesSchema.parse([...others, ...leases])};
+  }
   const snapshot = {environment: env.name, kind: env.kind, dataClass, engineClass: ENGINE_POLICY[job.engine], packageName, decidedAt: new Date().toISOString(), actor,
     ...(developer ? {observeOnly: true, startedBy: {role: 'developer', tokenId: developer.tokenId, name: developer.name}} : {})};
   const id = crypto.randomUUID();
   const inserted = await db.query(
-    `INSERT INTO jobs(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id,data_class)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+    `INSERT INTO jobs(id,project_id,engine,input,device_id,max_attempts,environment_id,target_id,scenario_id,idempotency_key,policy_snapshot,lane,schedule_run_id,parent_job_id,data_class,test_type)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
      ON CONFLICT (project_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING *`,
-    [id, job.projectId, job.engine, job.input, job.deviceId || null, job.maxAttempts, env.id, job.targetId ?? null, job.scenarioId ?? null, job.idempotencyKey ?? null, snapshot, laneOf(job.engine), extra.scheduleRunId ?? null, extra.parentJobId ?? null, dataClass],
+    [id, job.projectId, job.engine, job.input, job.deviceId || null, job.maxAttempts, env.id, job.targetId ?? null, job.scenarioId ?? null, job.idempotencyKey ?? null, snapshot, laneOf(job.engine), extra.scheduleRunId ?? null, extra.parentJobId ?? null, dataClass, job.testType ?? null],
   );
   if (inserted.rowCount) {
     if (!(await bindSecrets(db, id, attached.bind))) {
