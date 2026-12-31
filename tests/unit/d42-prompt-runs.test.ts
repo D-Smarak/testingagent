@@ -55,6 +55,17 @@ test("planner: the owner's sentence plans a mobile run on staging-live, 2 emulat
   assert.deepEqual(plan.warnings, []);
 });
 
+test('planner: a project with only a website never plans a phone or emulator run', () => {
+  const site = {name: 'shop', config: {environments: [{name: 'local', kind: 'local'}], targets: [{kind: 'web', id: 'shop-web', environment: 'local'}]}};
+  for (const text of ['Test checkout on a phone', 'Explore the cart on iOS', 'Try sign-up on two emulators', 'Test the wallet feature']) {
+    const plan = planPrompt(text, site, {platformHint: 'android'});
+    assert.deepEqual([plan.platform, plan.engine, plan.targetId, plan.warnings], ['web', 'web', 'shop-web', []], text);
+  }
+  assert.match(planPrompt('Test checkout on a phone', site).reasons[0]!, /no mobile app.*phone width/);
+  const withApp = {...site, config: {...site.config, targets: [...site.config.targets, {kind: 'flutter', id: 'app', environment: 'local', flavors: {}}]}};
+  assert.equal(planPrompt('Test checkout on a phone', withApp).platform, 'android');
+});
+
 test('planner: counts, platforms, environments and areas from plain words', () => {
   assert.deepEqual(countsFromText(OWNER), {devices: 2, users: 2});
   assert.deepEqual(countsFromText('chat between user1 and user2'), {devices: 0, users: 2});

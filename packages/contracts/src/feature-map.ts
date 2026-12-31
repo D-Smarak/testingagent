@@ -119,9 +119,12 @@ export function collectKnownCatalogPrefixes(projectConfig: any, extraCatalog: st
       add(t.schemaPath);
       add(t.auth?.loginPath);
       if (Array.isArray(t.adminPathPrefixes)) t.adminPathPrefixes.forEach(add);
+      for (const s of Array.isArray(t.scenarios) ? t.scenarios : [])
+        for (const step of [...(s?.given ?? []), ...(s?.when ?? []), ...(s?.then ?? [])]) add(typeof step?.path === 'string' ? step.path.split('?')[0].replace(/\{\{(\w+)\}\}/g, '{$1}') : undefined);
       for (const idor of Array.isArray(t.idor) ? t.idor : []) {
         add(idor?.list);
         add(idor?.detail);
+        for (const w of Array.isArray(idor?.writes) ? idor.writes : []) add(w?.path);
       }
       for (const ws of Array.isArray(t.wsAuthEndpoints) ? t.wsAuthEndpoints : []) add(ws?.path);
       for (const ws of Array.isArray(t.websocketScenarios) ? t.websocketScenarios : []) add(ws?.path);

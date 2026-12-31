@@ -15,6 +15,7 @@ export const ENGINE_TOOL_REQUIREMENTS: Readonly<Partial<Record<keyof typeof ENGI
   artemis: ['modelGateway'],
   repair: ['containerEngine', 'modelGateway'],
   command: ['containerEngine'],
+  'code-tests': ['containerEngine'],
   'api-fuzz': ['containerEngine'],
   'repo-secrets': ['containerEngine'],
   'image-scan': ['containerEngine'],

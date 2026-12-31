@@ -42,9 +42,17 @@ def scannable(name: str) -> bool:
     return name.startswith(('assets/', 'res/')) or re.match(r'classes\d*\.dex$', name) or name == 'resources.arsc'
 
 
+def texts(rule: str) -> list:
+    """What to look for: `host`, or `host:port` for a rule with a port. The default ports are usually not written."""
+    host, _, port = rule.partition(':')
+    if port and host in ('localhost', '127.0.0.1'):
+        return [f'localhost:{port}', f'127.0.0.1:{port}']
+    return [host if port in ('', '80', '443') else rule]
+
+
 def main(apk: str, spec_file: str):
     spec = json.load(open(spec_file))
-    hosts = [h.lower().encode() for h in spec.get('hosts', []) if re.fullmatch(r'[a-z0-9.-]{3,100}', h.lower())]
+    hosts = [h.lower() for h in spec.get('hosts', []) if re.fullmatch(r'[a-z0-9.-]{3,100}(?::[1-9][0-9]{0,4})?', h.lower())]
     exclude = [re.compile(p) for p in spec.get('exclude', [])]
     out = {'entries': 0, 'scanned': 0, 'bytesScanned': 0, 'skipped': [], 'secrets': [], 'hosts': [], 'dotenv': [], 'xml': []}
     secrets = {}
@@ -81,9 +89,9 @@ def main(apk: str, spec_file: str):
                     secrets[key]['count'] += 1
             lower = data.lower()
             for host in hosts:
-                count = lower.count(host)
+                count = sum(lower.count(t.encode()) for t in texts(host))
                 if count:
-                    out['hosts'].append({'host': host.decode(), 'entry': name, 'count': count})
+                    out['hosts'].append({'host': host, 'entry': name, 'count': count})
     out['secrets'] = sorted(secrets.values(), key=lambda s: (s['severity'], s['rule'], s['entry']))[:500]
     print(json.dumps(out))
 

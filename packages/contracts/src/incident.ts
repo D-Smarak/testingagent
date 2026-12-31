@@ -18,6 +18,8 @@ export const assertionSchema = z.object({
   signature: z.string().max(2000).optional(),
   severity: severitySchema.optional(),
   title: z.string().max(240).optional(),
+  expected: z.json().optional(),
+  actual: z.json().optional(),
   evidenceRefs: z.array(z.string().max(180)).max(50).optional(),
   /** W11 Y4.1: when the run saw the failure (UTC ISO); joins the finding to server log lines by time. */
   observedAt: z.iso.datetime().optional(),
