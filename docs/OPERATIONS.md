@@ -265,6 +265,124 @@ The same queue is in the dashboard under *Advanced → TestingAgent's own bugs*.
 D-28 build, staging environment, rule walker). Allow the build on the simulator from the dashboard iOS tab or the
 Devices page. The command-line explorer for manual runs is in `docs/MACOS_OPERATIONS.md`.
 
+## API test engines
+Each engine can be started as a job with its `suite`; choosing by test type follows with the run selector.
+
+**Written requirements as tests.** `scenarios` on an API target declares requirements that the `api-scenario` engine runs, one
+suite per test type: `product`, `user-acceptance`, `business-rule`, `reporting-accuracy`, `audit-trail`,
+`payment-reconciliation`, `time-expiry`, `notification`, and with a browser `sanity`, `ui-functional`, `end-to-end`,
+`system`, `regression` and `multi-user`; for APIs `api-integration` and `background-job`; `negative`, `boundary-value`, `pairwise`,
+`state-transition`, `form-validation`, `data-integrity`, `webhook`, `idempotency` and `concurrency` work their cases out (schema:
+`packages/contracts/src/api-scenario.ts`).
+
+- `given` prepares, `when` acts, `then` looks, `checks` judge with a `rule` (once, or for `each` record of a list). `as` keeps an
+  answer, `keep` single values, `compute` counts and sums from lists, in order. `{{name}}` puts a kept value into a request.
+- A failed preparation, no answer, 429, a missing value or an empty list gives **no verdict**, never a pass. Reports and audit trails
+  are judged by their checks only: a refused action there says nothing about the record.
+- **Messages:** a `mail` step reads the environment's test mailbox (`fixtures.mailbox: {"mailpit": "http://127.0.0.1:<port>"}`) for
+  messages that came since the scenario began: `{count, messages: [{subject, text, otp, links, params}]}`. It waits up to `within`
+  seconds for the first one; `"all": true` waits the whole time, for "only once" and "none". Let a check judge `count`.
+- **Time:** `{"advance": {"days": 31}}` lets time pass and signs everybody in again. **Other actions** a user cannot do, such as
+  signing a payment message: `{"control": "<action>", "args": {}}`. Both call `fixtures.control`: a reviewed script under `targets/`
+  (`<script> <action> <json>`, answers JSON) or an address of the app that takes
+  `{action, ...}`. `advance` gets `seconds` and must answer `{"advanced": <seconds>}`. A script runs only in a test type job that
+  has the app alone, so use it together with `fixtures.restore`. Local and qa environments only.
+- **At the same moment:** `{"together": [<requests>], "times": 5, "as": "sent"}` sends requests at once in the middle of a chain; `{{nth}}`
+  differs in each. The answer is `{succeeded, refused, crashed, answers: [{status, ok, body}]}`, and `checks` must judge what came of it.
+  Needs `safety.allowRace`. An unanswered request or a 429 gives no verdict. The type `concurrency` is for one operation alone.
+- **Background work:** `until: {"rule": "it.status == 'DONE'", "within": 60}` on a GET asks again until the rule holds.
+- `untested` with a reason lists a requirement that no test can decide yet. It shows as not tested, never as met.
+- The result is a table in `requirements-report.json`: requirement, source, result, requests with their ids, and the values used.
+- Scenarios change data. They need `allowMutatingHttp` and never run on staging or production. Scenarios of one suite run in order
+  and share the data, so put one that takes something away (an account, a shop) last.
+- **Pages:** a `page` step works in a real browser: `open`, `click`, `fill`, `choose`, `tick`, `press`, `reload`, `back`, then `see`,
+  `notSee`, `at` or `read`. Every person has an own window that stays open for the scenario; `role` signs in there, `window` names
+  another one. `catch` keeps the answer of a call the page made. The API target names its web app in `pages`: the environment, the
+  first-party origins and a sign-in script per role. An app without an API can declare an API target for this. Local and qa only.
+- A page action that fails in `when` or `then` is a finding; in `given`, or without a browser or sign-in, there is no verdict.
+  UI functional testing also reports what a page shows wrong by itself: script errors, technical text, or a success message although
+  the server refused. In the other suites the report lists this as `noticed`.
+- **Sanity:** `covers` names the files a check stands for. The job input `changed` lists the changed files, and only the
+  checks that cover them run; when none does, the job is blocked and says so.
+- **Regression:** one scenario per fixed bug, with the bug in `about` and the fix in `source`. Add one with every fix.
+- **Types that work their cases out** (`packages/contracts/src/derived-tests.ts`): the scenario has `about` and `derive`, no `when`, `then`
+  or `checks`. `given` prepares once, `before` (state transition: `create`) before every case; `{{case}}` is new in every case. The report
+  lists every case with what was expected and what came.
+  - `negative`: `wrong` requests that need a 4xx with a readable reason, no technical text, and no effect on the figures in `unchanged`.
+  - `boundary-value`: `min`, `max` and `step` of a number or a text `length`; tries the limits and their neighbours, plus `accepted` and
+    `refused` values. `{{value}}` is the value.
+  - `pairwise`: `factors` (3 options or more); every pair of values occurs once or more. A wrong combination is narrowed down to the
+    options that cause it. `null` leaves an option out; `allowed` says which combinations must work.
+  - `state-transition`: `states` with a rule, `events` with `from` and `to`; tries every event in every state that allowed events reach.
+  - `form-validation`: `fields` with a `valid` value, `required` and `wrong` values. The right values must work first; then each wrong one
+    must be refused, with a reason, and without losing the other fields. Native browser messages count as a reason.
+  - `data-integrity`: `rules` over lists that `given` fetched: `reference`, `unique`, `row` and `total`. The target needs a way to show its
+    rows, for example a `control` action. A column that no row has, or a list without rows, gives no verdict.
+  - `webhook`: `create` makes a new thing and its genuine, signed message (usually a `control` action), `deliver` sends it, `look` with the
+    rules `waiting` and `done` shows its effect. Tried: the genuine message, no signature, a wrong one, the message changed after signing
+    (`altered`), and a second delivery, which must leave the figures in `once` alone. `more` adds cases such as a late message.
+  - `idempotency`: `request` with `{{key}}` is sent twice; `same` names the values that must be equal, `once` the figures that must not
+    change again. `other` is another request with the same key (must be refused), `stranger` another person with it.
+  - `concurrency`: `together` is sent `times` times at the same moment (`{{nth}}` differs in each). `atMost` and `atLeast` say how many may
+    succeed; `after` and `checks` judge what is left (`succeeded`, `answers`). Needs `safety.allowRace`. A run without a finding does not
+    prove that there is no race: `rounds` repeats the situation.
+- **API integration:** a chain of requests; at least one needs a value that an earlier one kept.
+- **Background jobs:** the job runs by itself (`until`, `mail`, after `advance`) or through a `control` action; `checks` judge its effect.
+- **API response** testing (`api-coverage`) calls every declared operation once: server errors, the body of a successful answer against its
+  schema, and reads that stay above 1.5 s three times in a row. A refused request passes nothing. An event stream is judged by its
+  first event.
+- **API fuzz** testing runs Schemathesis, then sends classic odd values one at a time to every parameter and body field. Only a server error
+  that comes back counts there. Input: `role`, `includePathRegex`, `readOnly`, `maxExamples`, `maxOddRequests`; `fuzz.excludePathRegex` in the
+  target keeps it away from sign-out and passwords. `allWrites: true` skips the random part and sends the odd values to every operation
+  that changes something, also the excluded ones, removals, passwords and sign-out (those come last, and it signs in again up to 10
+  times). It uses real ids from the lists, also of records it made itself, corrects fields a refusal names, and puts the saved state back at the end, so it runs only as
+  a test type on a loopback environment with `fixtures.restore.beforeTestTypes`. `oddValues.tried` in the report gives, for each
+  operation, the answer to right values (`right`) and how often each status came back; `depth` counts those that got past the input
+  check, and `refused` lists operations that only answered 401 or 403 (they pass nothing). Use `includePathRegex` and one `role` per area; 600 requests a minute is the ceiling. Install without the mobile tools:
+  `python3 scripts/install-tools.py --only uv`, then `.tools/bin/uv venv --python 3.12 .tools/artemis-venv` and
+  `.tools/bin/uv pip install --require-hashes --python .tools/artemis-venv/bin/python -r requirements.fuzz.lock.txt`.
+- **Smoke** testing runs on the web engine. A web target can name `health` addresses that must answer 2xx.
+- **Security** testing (`api-security`, types 39, 42, 43, 45, 46) runs one suite per type against a loopback copy only (it needs
+  `allowMutatingHttp` and `allowFuzz`, and refuses staging and production). It works the operations out from the schema; the rest is
+  declared in the api target's `security`. The probes are harmless: they show a weakness and go no further, but they lock accounts and
+  leave odd texts and files behind, so run it with `fixtures.restore`. Values a check finds are never written down, only field names.
+  - **Authentication and session (39):** `session` names a read only a signed-in person may do, how to sign out (`signOut`, `{{refresh}}`),
+    and optionally `refresh` and `signOutEverywhere`. It opens sessions of one account and checks that a forged or changed token, a token
+    in the address, a refresh token used as an access token or used twice, and a session after sign-out are all refused; and that the
+    session cookie is HttpOnly.
+  - **Safe penetration (42):** the combined probe text goes into every address value (one at a time), every free body field (all at once
+    per write) and the declared `pages`; `stored` text is written by one role and read on a `page` as another. It reports a quote that
+    reaches the database (its error, a true/false condition, or a timed wait), a formula the server works out, text that becomes page
+    code, a file of the server read through a path, an open redirect, and a request another site can make with cookies alone. Nothing is
+    carried further. `excludePathRegex` keeps it off sign-out and passwords.
+    `roles` lists the accounts that ask; an operation that refuses one is asked again as the next. After "too many requests" (429) this
+    type and the next one wait and ask again; when more than one request in ten stays without an answer, the run is blocked, not passed.
+  - **Sensitive data and privacy (43):** reads every operation a visitor and the declared `roles` can reach and reports personal data or a
+    secret in the answer, one account seeing another's email, and a private answer a shared cache may keep. `intended` and `ownSecrets`
+    name what is meant to be there, each with a reason.
+  - **Rate limit and abuse (45):** sign-in abuse (enumeration and throttling, with the throwaway `bruteforce` account), then each declared
+    `limits` request again and again (`{{n}}`) until the app stops it, and a check that a made-up sender address in a header does not get
+    around the limit. Declare the `headers` the app's own page sends (such as `origin`) and `reachedBy`, the code of an ordinary wrong
+    guess: tries that are refused before the guess give no verdict. `senderTrusted` leaves the last check out, with the reason.
+  - **File upload (46):** sends each declared `uploads` its right file first, then a web page, a script picture and content under a false
+    name; it reports a file a browser would run, content kept unchecked, an oversized file, a photo whose hidden place stays, and (with
+    `private`) a file a stranger can open. `view`/`urlField`/`idField`/`linkField` say where the answer names the stored file.
+- The engine does not read files such as CSV.
+
+**Installation and deployment, monitoring and logging.** One engine, `operations`, does what an operator does with a local copy, and
+puts the normal app back, also when the job is stopped. The api target declares it in `operations`
+(`packages/contracts/src/api-operations.ts`). Local environments with `safety.allowFaultInjection` only.
+
+- **Installation:** the control action `deploy {step}` does `install` (from nothing), `again` (the same once more), `previous` (an older
+  version with data), `upgrade`, `rollback`, `setting` (start with a wrong or missing setting) and `end`. It answers
+  `{started, says, checks}`. The control action `deploy-state` names every part of the data and every `setting <name>`; it is compared before and
+  after. `upgrade.changes` lists parts a release changes on purpose, each with the reason.
+- **Monitoring:** each event sends one request, if wanted `during` an outage. `logged` are texts that one line of the log must contain,
+  `details` are what this line must say too, `trace` is the number of the answer that this line must carry too, `alert` is a message somebody must get. `secrets` names values that must
+  never be in the log: fields of the body, `answer.<field>`, or `run` for the made-up part of an address. The sessions of the test
+  accounts, signed tokens, authorization headers, private keys and passwords in addresses are always looked for.
+- An event that did not happen, or a step the control could not do, gives no verdict.
+
 ## Web pages compared, and protected hosts
 **Visual regression, cross-browser, localization.** One engine, `web-compare`, looks at the same page in another way. The web
 target declares it in `compare` (`packages/contracts/src/web-compare.ts`).

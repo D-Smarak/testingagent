@@ -517,14 +517,20 @@ test('apiCoverage executes 100% of a multi-service OpenAPI catalog, enforces des
     assert.equal(details.counts.ok2xx, 7, 'listItems, getItem(42), createItem, adminStats, listThreads, getThread(uuid), sendMessage');
     assert.equal(details.counts.validated4xx, 5, 'signin(401), patchItem(422), deleteUser(404), deleteSelf(401), logout(400)');
 
-    // Zero false passes: only the single 5xx defect emits an assertion.
-    assert.equal(fullResult.assertions.length, 1);
-    assert.equal(fullResult.assertions[0].status, 'failed');
-    assert.equal(fullResult.assertions[0].severity, 'P1');
-    assert.equal(fullResult.assertions[0].probe.surface, 'api');
-    assert.equal(fullResult.assertions[0].probe.defectClass, 'server-error');
-    assert.equal(fullResult.assertions[0].probe.location, 'GET /api/v1/broken/');
-    assert.equal(fullResult.assertions[0].signature, 'http-500');
+    // The single 5xx is the only finding.
+    const failed = fullResult.assertions.filter(a => a.status === 'failed');
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].severity, 'P1');
+    assert.equal(failed[0].probe.surface, 'api');
+    assert.equal(failed[0].probe.defectClass, 'server-error');
+    assert.equal(failed[0].probe.location, 'GET /api/v1/broken/');
+    assert.equal(failed[0].signature, 'http-500');
+    // Zero false passes: only the 7 operations that succeeded pass, never a refused one.
+    const passed = fullResult.assertions.filter(a => a.status === 'passed' && a.probe.defectClass === 'server-error').map(a => a.probe.location);
+    assert.equal(new Set(passed).size, 7);
+    const ok = details.catalogCoverage.filter((c: any) => c.status === '2xx').map((c: any) => c.itemKey);
+    assert.deepEqual([...passed].sort(), [...ok].sort());
+    assert.equal(fullResult.assertions.length, failed.length + fullResult.assertions.filter(a => a.status === 'passed').length);
 
     // Every single catalog op has a schema-valid CatalogCoverageItem and a screen_coverage entry.
     assert.equal(details.catalogCoverage.length, 13);
@@ -559,7 +565,7 @@ test('apiCoverage executes 100% of a multi-service OpenAPI catalog, enforces des
     const msgJob = makeJob({includePathRegex: '^/msg/', concurrency: 2});
     const msgResult = await apiCoverage(msgJob);
     assert.equal(msgResult.status, 'passed');
-    assert.equal(msgResult.assertions.length, 0);
+    assert.ok(msgResult.assertions.every(a => a.status === 'passed'));
     const msgDetails = msgResult.details as any;
     assert.equal(msgDetails.totalOps, 13);
     assert.equal(msgDetails.executedOps, 3);
@@ -656,10 +662,12 @@ test('apiCoverage isolates per-operation timeouts without aborting the rest of t
     assert.equal(details.coveragePct, 50, 'only genuinely answered ops count toward coveragePct');
     assert.equal(details.counts.ok2xx, 1);
     assert.equal(details.counts.error, 1);
-    assert.equal(result.assertions.length, 1);
-    assert.equal(result.assertions[0].probe.location, 'GET /api/v1/hang/');
-    assert.equal(result.assertions[0].probe.defectClass, 'transport-error');
-    assert.equal(result.assertions[0].signature, 'timeout');
+    const failed = result.assertions.filter(a => a.status !== 'passed');
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].probe.location, 'GET /api/v1/hang/');
+    assert.equal(failed[0].probe.defectClass, 'transport-error');
+    assert.equal(failed[0].signature, 'timeout');
+    assert.ok(result.assertions.every(a => a.status !== 'passed' || a.probe.location !== 'GET /api/v1/hang/'), 'an operation without an answer never passes');
     const hangItem = details.catalogCoverage.find((c: any) => c.itemKey === 'GET /api/v1/hang/');
     assert.equal(hangItem?.status, 'error');
     assert.equal(hangItem?.detail?.bucket, 'timeout');

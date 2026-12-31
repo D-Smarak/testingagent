@@ -5,13 +5,45 @@ import https from 'node:https';
 import os from 'node:os';
 import {spawnSync} from 'node:child_process';
 import path from 'node:path';
-import {coveringScenarios, planTests, projectV2Schema} from '../../packages/contracts/src/index.ts';
+import {apiScenarioSchema, coveringScenarios, planTests, projectV2Schema} from '../../packages/contracts/src/index.ts';
+import {runScenario, type ScenarioTools} from '../../packages/worker/src/engines/api/scenario.ts';
 import {claimsSuccess, Pages, type PageResult} from '../../packages/worker/src/engines/web/pages.ts';
 import {healthChecks} from '../../packages/worker/src/engines/web/index.ts';
 import fs from 'node:fs';
 
 const root = path.resolve(import.meta.dirname, '../..');
+const scenario = (extra: any = {}) => apiScenarioSchema.parse({id: 'P-1', suite: 'ui-functional', requirement: 'A made-up page rule', source: 'rules.md:1', about: '/form',
+  when: [{page: {do: [{open: '/form'}, {click: {role: 'button', name: 'Save'}}, {see: 'Saved'}]}}], ...extra});
 const answer = (extra: Partial<PageResult> = {}): PageResult => ({viewport: 'web-desktop', notes: [], answer: {path: '/form', title: 'Form', text: 'Saved', values: {}, caught: undefined, calls: []}, ...extra});
+const play = async (s: any, page: ScenarioTools['page']) => {
+  const assertions: any[] = [];
+  const ctx = {client: {}, assertions, pass: (probe: any) => assertions.push({probe, status: 'passed'}),
+    fail: (probe: any, severity: any, signature: string, title: string) => assertions.push({probe, status: 'failed', severity, signature, title}),
+    block: (probe: any, title: string) => assertions.push({probe, status: 'blocked', title})} as any;
+  return {result: await runScenario(s, ctx, {}, {page}), assertions};
+};
+
+test('what the page does not show is a finding; what could not be tried has no verdict', async () => {
+  const problem = {check: 'see "Saved"', text: '/form does not show "Saved"'};
+  const acted = await play(scenario(), async () => answer({problem}));
+  assert.deepEqual(acted.assertions.map(a => [a.status, a.probe.defectClass, a.signature]), [['failed', 'control-broken', 'see "Saved"']]);
+  const prepared = await play(scenario({given: [{page: {do: [{open: '/form'}]}}]}), async () => answer({problem}));
+  assert.deepEqual(prepared.assertions.map(a => a.status), ['blocked']);
+  for (const reason of ['userA could not sign in', 'not enough free memory for a browser'])
+    assert.deepEqual((await play(scenario(), async () => { throw Error(reason); })).assertions.map(a => a.status), ['blocked']);
+  assert.deepEqual((await play(scenario(), undefined)).assertions.map(a => a.status), ['blocked']);
+});
+
+test('what a page notices counts only for the suite that owns it, once, and is always in the report', async () => {
+  const notes: PageResult['notes'] = [{defectClass: 'page-error', at: '/form', severity: 'P1', signature: 'x is null', title: 'Uncaught exception on /form'}];
+  const twice = scenario({then: [{page: {do: [{see: 'Saved'}]}}]});
+  const ui = await play(twice, async () => answer({notes}));
+  assert.deepEqual(ui.assertions.map(a => [a.status, a.probe.location, a.probe.defectClass]), [['failed', '/form', 'page-error'], ['passed', '/form', 'control-broken']]);
+  assert.equal(ui.result.result, 'met', 'the requirement keeps its own answer');
+  const sanity = await play(scenario({suite: 'sanity', covers: ['*form*']}), async () => answer({notes}));
+  assert.deepEqual(sanity.assertions.map(a => a.status), ['passed']);
+  assert.match(sanity.result.steps[0].noticed![0], /page-error at \/form/);
+});
 
 test('a message claims success only when it does not also refuse', () => {
   for (const yes of ['Added to cart', 'Your gift was sent', 'Saved']) assert.equal(claimsSuccess(yes), true, yes);

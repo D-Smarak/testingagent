@@ -13,10 +13,15 @@ import {redactBody} from '../../shared/redact.ts';
 import type {EngineContext} from '../types.ts';
 import {apiSetup, finish, liveOperations, tokens, type ApiAssertion} from './common.ts';
 import {operations, type Operation} from './openapi.ts';
+import {resolveRef} from './openapi-ref.ts';
+import {answerChecker} from './response-schema.ts';
+
+export {resolveRef};
 
 export const MAX_SYNTHESIS_DEPTH = 4;
 export const SLOW_OP_MS = 1500;
 export const MAX_DEFECT_ASSERTIONS = 500;
+const MAX_PASS_ASSERTIONS = 4000;
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -90,19 +95,7 @@ type CoverageEntry = {
   contentHash: string;
 };
 
-/** Resolve an internal OpenAPI JSON Pointer (`#/components/schemas/...`) safely without prototype traversal. */
-export function resolveRef(ref: string, spec: any): any {
-  if (typeof ref !== 'string' || !ref.startsWith('#/') || !spec || typeof spec !== 'object') return undefined;
-  const parts = ref.slice(2).split('/').map(p => p.replace(/~1/g, '/').replace(/~0/g, '~'));
-  let cur: any = spec;
-  for (const part of parts) {
-    if (!cur || typeof cur !== 'object' || !Object.hasOwn(cur, part)) return undefined;
-    cur = cur[part];
-  }
-  return cur;
-}
-
-function deref(node: any, spec: any, maxHops = 8): any {
+export function deref(node: any, spec: any, maxHops = 8): any {
   let cur = node;
   const seen = new Set<string>();
   let hops = 0;
@@ -571,6 +564,12 @@ export function synthesizeRequestBody(
     if (synthesized && typeof synthesized === 'object' && !Array.isArray(synthesized)) {
       for (const [k, v] of Object.entries(synthesized as Record<string, unknown>)) {
         if (v === undefined || v === null) continue;
+        const field = deref(deref(multipartMedia.schema, op.spec)?.properties?.[k], op.spec);
+        // A declared file must look like one, or the API only answers that it is not a file.
+        if (field?.format === 'binary' || field?.contentMediaType) {
+          parts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${k.replace(/"/g, '')}"; filename="ta-probe.txt"\r\nContent-Type: text/plain\r\n\r\nTestingAgent probe file\r\n`);
+          continue;
+        }
         parts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${k.replace(/"/g, '')}"\r\n\r\n${typeof v === 'object' ? JSON.stringify(v) : String(v)}\r\n`);
       }
     }
@@ -846,7 +845,7 @@ export function buildSummaryMarkdown(params: {
  * and records honest per-operation HTTP statuses and 5xx/transport defect assertions.
  */
 export async function apiCoverage(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
-  const {target, client, dir, assertions, fail} = apiSetup(job, signal, ctx);
+  const {target, client, dir, assertions, pass, fail} = apiSetup(job, signal, ctx);
   let clientClosed = false;
   const finishAndClose = async (
     report: unknown,
@@ -999,7 +998,15 @@ export async function apiCoverage(job: any, signal?: AbortSignal, ctx: EngineCon
     let emittedDefects = 0;
     let assertionsCapped = false;
 
-    const recordDefect = (op: CatalogOperation, role: string, defectClass: 'server-error' | 'transport-error', severity: 'P1' | 'P2', signature: string, title: string) => {
+    // What was right is said too, so that a run without findings proves something. Findings keep their place in the result.
+    const recordPass = (op: CatalogOperation, role: string, defectClass: string) => {
+      if (passes++ < MAX_PASS_ASSERTIONS) pass({surface: 'api', location: op.key.slice(0, 300), deviceProfile: role.slice(0, 80) || 'any', defectClass});
+    };
+    const checkers = new Map<any, ReturnType<typeof answerChecker>>(), bodies = {checked: 0, wrong: 0, notDeclared: 0, unusable: [] as string[]};
+    const slowReads: {op: CatalogOperation; role: string; token?: string; path: string; ms: number}[] = [];
+    let passes = 0;
+
+    const recordDefect = (op: CatalogOperation, role: string, defectClass: 'server-error' | 'transport-error' | 'response-body' | 'response-slow', severity: 'P1' | 'P2' | 'P3', signature: string, title: string) => {
       if (emittedDefects >= MAX_DEFECT_ASSERTIONS) {
         assertionsCapped = true;
         return;
@@ -1169,7 +1176,10 @@ export async function apiCoverage(job: any, signal?: AbortSignal, ctx: EngineCon
       }
 
       const durationMs = Math.max(0, Math.round(res.ms ?? 0));
-      if (durationMs >= SLOW_OP_MS) slowOpsCount++;
+      if (durationMs >= SLOW_OP_MS) {
+        slowOpsCount++;
+        if (op.method === 'GET' && res.status >= 200 && res.status < 300 && !(res as {stream?: boolean}).stream) slowReads.push({op, role, token, path: fullUrlPath, ms: durationMs});
+      }
 
       // Harvest real live seeds from 2xx GET responses.
       if (op.method === 'GET' && res.status >= 200 && res.status < 300 && res.json !== undefined) {
@@ -1190,6 +1200,18 @@ export async function apiCoverage(job: any, signal?: AbortSignal, ctx: EngineCon
         counts.error++;
         const reason = errText ?? (res.status ? `HTTP ${res.status} (${bucket})` : bucket);
         recordDefect(op, role, 'transport-error', 'P2', bucket, `${op.key} failed: ${reason}`);
+      }
+
+      // A refusal is no server error, but it does not show that the operation works either: only success is a pass.
+      if (catalogStatus === '2xx') recordPass(op, role, 'server-error');
+      const answer = res as Partial<Awaited<ReturnType<TargetClient['request']>>>;
+      if (catalogStatus === '2xx' && res.status !== 204 && !answer.truncated && !answer.stream) {
+        if (!checkers.has(op.spec)) checkers.set(op.spec, answerChecker(op.spec));
+        const verdict = checkers.get(op.spec)!(op.spec?.paths?.[op.rawPath]?.[op.method.toLowerCase()], res);
+        if (verdict.status === 'unknown') { if (verdict.reason.startsWith('no JSON')) bodies.notDeclared++; else bodies.unusable.push(`${op.key}: ${verdict.reason}`); }
+        else bodies.checked++;
+        if (verdict.status === 'passed') recordPass(op, role, 'response-body');
+        if (verdict.status === 'failed') { bodies.wrong++; recordDefect(op, role, 'response-body', 'P2', verdict.at, `${op.key}: the answer does not fit its schema: ${verdict.text}`); }
       }
 
       recordsByKey.set(op.key, {
@@ -1239,6 +1261,18 @@ export async function apiCoverage(job: any, signal?: AbortSignal, ctx: EngineCon
     for (const phase of [phase1, phase2, phase3, phase4a, phase4b]) {
       if (shouldStop()) throw Error('Job aborted');
       await runWithConcurrency(phase, input.concurrency, executeOp, shouldStop);
+    }
+
+    // A slow answer counts only when it stays slow twice more with nothing else going on.
+    for (const slow of slowReads) {
+      const times = [slow.ms];
+      while (times.length < 3 && times.at(-1)! >= SLOW_OP_MS) {
+        if (shouldStop()) throw Error('Job aborted');
+        const again = await safeRequest(client, 'GET', slow.path, {token: slow.token, identity: slow.role, timeoutMs: input.timeoutMs, maxResponseBytes: MAX_RESPONSE_BYTES}, signal);
+        times.push(again.status >= 200 && again.status < 300 ? Math.round(again.ms ?? 0) : 0);
+      }
+      if (times.every(ms => ms >= SLOW_OP_MS)) recordDefect(slow.op, slow.role, 'response-slow', 'P3', `slower than ${SLOW_OP_MS} ms`, `${slow.op.key} needs ${Math.min(...times)} ms or more, three times in a row`);
+      else recordPass(slow.op, slow.role, 'response-slow');
     }
 
     // 4. Assemble complete catalogCoverage & ordered records (100% of totalOps represented).
@@ -1295,6 +1329,7 @@ export async function apiCoverage(job: any, signal?: AbortSignal, ctx: EngineCon
       counts,
       slowOpsCount,
       slowThresholdMs: SLOW_OP_MS,
+      bodies,
       seedsHarvested: seeds.count,
       missingAccounts,
       serviceSchemaErrors,
@@ -1328,6 +1363,7 @@ export async function apiCoverage(job: any, signal?: AbortSignal, ctx: EngineCon
       counts,
       slowOpsCount,
       slowThresholdMs: SLOW_OP_MS,
+      bodies,
       seedsHarvested: seeds.count,
       missingAccounts,
       serviceSchemaErrors,
