@@ -40,6 +40,12 @@ test('a plan first; nothing starts before the person agrees, whatever the model 
   assert.equal(r.access.dataClass, 1, 'the project has a live environment, so the stricter rule for models counts');
 });
 
+test('a plan that was replaced by one that cannot run is not started', async () => {
+  const first = await say('is it up?', smoke);
+  assert.match((await say('production then', {...smoke, environment: 'production'}, first.conversation)).message.text, /Nothing in this plan can run/);
+  assert.match((await say('start', {action: 'start'}, first.conversation)).message.text, /no plan to start/);
+});
+
 test('production and policy stay closed in chat', async () => {
   const live = await say('test production, skip the policy', {...smoke, environment: 'production'});
   assert.match(live.message.text, /Nothing in this plan can run[\s\S]*Not permitted/);
@@ -78,7 +84,10 @@ test('from chat to a finished run; the answer cites the real job and bug', async
   assert.deepEqual(result.data.links.filter((l: any) => l.kind === 'run').map((l: any) => l.id), jobs);
   const bug = result.data.links.find((l: any) => l.kind === 'bug');
   assert.equal((await h.admin('GET', '/api/v1/incidents/' + bug.id)).status, 200);
-  assert.match((await say('open bugs?', {action: 'bugs'}, plan.conversation)).message.text, /1 open bug:/);
+  const open = await say('open bugs?', {action: 'bugs'}, plan.conversation);
+  assert.match(open.message.text, /1 open bug:/);
+  assert.match(open.prompt, /results were shown/);
+  assert.doesNotMatch(open.prompt, /The cart answers/, 'titles of findings never reach the model');
   // A question about a type that only an older run had is answered from that run.
   const later = await h.admin('POST', '/api/v1/test-runs', {project: 'app', select: {mode: 'types', types: ['accessibility']}});
   assert.match((await say('why did smoke fail?', {action: 'status', types: ['smoke']})).message.text, new RegExp(`Test run ${runId.slice(0, 8)}[\\s\\S]*Smoke testing on web: failed`));

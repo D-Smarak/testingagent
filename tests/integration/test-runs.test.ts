@@ -262,3 +262,24 @@ test('run findings expose counted evidence, prior incidents, and unanswered test
   const worker = await h.worker(['web']);
   assert.equal((await worker.call('GET', url)).status, 403);
 });
+
+test('a worker that connects after the start is asked again; an answer that arrives with the stop is kept', async () => {
+  await h.db.query("UPDATE workers SET last_seen=now()-interval '2 minutes'");
+  const r = await start('smoke', 'authorization'), w = await h.worker(['web']);
+  await finish(r.id, 'passed');
+  await advanceTestRun(h.db, r.id);
+  const done = await view(r.id);
+  assert.deepEqual([states(done), done.result, done.items[1].note], [['smoke:passed', 'authorization:blocked'], 'incomplete', 'No connected worker can run api-authz']);
+  await h.db.query('DELETE FROM workers WHERE id=$1', [w.id]);
+
+  const s = await start('smoke', 'responsive'), jobId = s.items[0].jobId, fence = crypto.randomUUID();
+  const job = (await h.db.query("UPDATE jobs SET status='running',fence=$2 WHERE id=$1 RETURNING *", [jobId, fence])).rows[0], c = await h.db.connect();
+  try {
+    await c.query('BEGIN');
+    await completeJob(c, job, {status: 'passed', summary: 'test', evidence: [], assertions: [{probe: {surface: 'web', location: '/', deviceProfile: 'web-desktop', defectClass: 'http-5xx'}, status: 'passed', signature: 'x'}]}, fence);
+    const stopped = post(`/${s.id}/stop`);
+    await new Promise(done => setTimeout(done, 300));
+    await c.query('COMMIT');
+    assert.deepEqual(states(await stopped), ['smoke:passed', 'responsive:pending']);
+  } finally { c.release(); }
+});

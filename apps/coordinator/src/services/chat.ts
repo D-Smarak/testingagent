@@ -85,8 +85,8 @@ export async function chatView(db: pg.Pool, projectName: string, conversation?: 
   return {conversation: id, messages: id ? await messagesOf(db, id, project.id) : []};
 }
 
-/** The plan that waits for an answer: the newest one, unless a run was started or another plan failed after it. */
-const openProposal = (messages: ChatMessage[]) => messages.findLast(m => m.data.proposal || (m.data.action === 'start' && m.data.runId))?.data.proposal ?? null;
+/** The plan that waits for an answer: the newest one, unless a run was started or another plan was tried after it. */
+const openProposal = (messages: ChatMessage[]) => messages.findLast(m => m.data.proposal || m.data.action === 'propose' || (m.data.action === 'start' && m.data.runId))?.data.proposal ?? null;
 
 async function factsOf(db: pg.Pool, project: any, messages: ChatMessage[]): Promise<ChatFacts> {
   const config = project.config ?? {};
@@ -101,7 +101,8 @@ async function factsOf(db: pg.Pool, project: any, messages: ChatMessage[]): Prom
   return {
     project: project.name, environments: config.environments ?? [], targets: config.targets ?? [], types, proposal: openProposal(messages),
     running: !!(await db.query("SELECT 1 FROM test_runs WHERE project_id=$1 AND status='running'", [project.id])).rowCount,
-    history: messages.slice(-8).map(m => ({role: m.role, text: m.text})),
+    // Answers with results hold titles of findings, which come from the tested app; they never enter the prompt.
+    history: messages.slice(-8).map(m => ({role: m.role, text: ['status', 'bugs'].includes(m.data.action ?? '') ? '(results were shown)' : m.text})),
   };
 }
 

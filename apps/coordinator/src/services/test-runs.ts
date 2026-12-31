@@ -99,6 +99,12 @@ async function pastJobs(db: Q, projectId: string): Promise<PastJob[]> {
        ORDER BY j.created_at DESC LIMIT 2000) recent ORDER BY created_at`, [projectId])).rows;
 }
 
+/** Without a connected worker nothing is known; with one, a job that none of them can take would hold up the run for ever. */
+async function engineGaps(db: Q): Promise<(engine: string) => boolean> {
+  const workers = (await db.query("SELECT capabilities->'engines' AS engines FROM workers WHERE NOT revoked AND last_seen>now()-interval '90 seconds'")).rows;
+  return engine => workers.length > 0 && workers.every(w => Array.isArray(w.engines) && !w.engines.includes(engine));
+}
+
 async function plan(db: Q, project: any, request: TestRunRequest): Promise<TestPlan> {
   const config = project.config ?? {};
   if (config.schemaVersion !== 2) throw fail(400, 'Test runs need a project with schemaVersion 2');
@@ -106,9 +112,7 @@ async function plan(db: Q, project: any, request: TestRunRequest): Promise<TestP
   const planned = planTests({environments: config.environments ?? [], targets: config.targets ?? [], repos: config.repos?.length ?? 0, notApplicable: config.notApplicableTestTypes ?? {}}, request, failed);
   // The same decision as at job creation, so the plan says beforehand what policy refuses.
   const environments = new Map<string, ResolvedEnvironment>();
-  // Without a connected worker nothing is known; with one, a job that none of them can take would hold up the run for ever.
-  const workers = (await db.query("SELECT capabilities->'engines' AS engines FROM workers WHERE NOT revoked AND last_seen>now()-interval '90 seconds'")).rows;
-  const noWorkerFor = (engine: string) => workers.length > 0 && workers.every(w => Array.isArray(w.engines) && !w.engines.includes(engine));
+  const noWorkerFor = await engineGaps(db);
   for (const item of planned) {
     if (item.action === 'skip') continue;
     if (noWorkerFor(item.engine!)) {
@@ -170,6 +174,11 @@ export async function advanceTestRun(pool: pg.Pool, runId: string): Promise<void
       }
       const set = (status: string, jobId: string | null, note: string | null) =>
         c.query('UPDATE test_run_items SET status=$3,job_id=$4,note=$5,findings=0 WHERE run_id=$1 AND position=$2', [runId, item.position, status, jobId, note]);
+      const engine = findTestType(item.test_type)?.runner?.engine;
+      if (engine && (await engineGaps(c))(engine)) {
+        await set('blocked', null, `No connected worker can run ${engine}`);
+        continue;
+      }
       await c.query('SAVEPOINT item');
       try {
         const r = await createJob(c, {projectId: run.project_id, testType: item.test_type, environment: item.environment ?? undefined, targetId: item.target_id ?? undefined,
@@ -230,6 +239,8 @@ async function settleItem(c: pg.PoolClient, runId: string): Promise<boolean> {
 export async function stopTestRun(pool: pg.Pool, runId: string, actor: string): Promise<TestRunView> {
   await transaction(pool, async c => {
     if (!(await c.query("SELECT 1 FROM test_runs WHERE id=$1 AND status='running' FOR UPDATE", [runId])).rowCount) throw fail(409, 'This test run is not active');
+    // A job that is just ending finishes first, so its answer is kept.
+    await c.query("SELECT 1 FROM jobs WHERE id=(SELECT job_id FROM test_run_items WHERE run_id=$1 AND status='running') FOR UPDATE", [runId]);
     if (await settleItem(c, runId)) {
       const job = (await c.query("UPDATE test_run_items SET status='cancelled',note='Stopped' WHERE run_id=$1 AND status='running' RETURNING job_id", [runId])).rows[0].job_id;
       await c.query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=$1 AND status IN ('queued','running')", [job]);

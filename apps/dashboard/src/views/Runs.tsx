@@ -87,14 +87,11 @@ const MORE_ENGINES: readonly MoreEngineItem[] = [
   {id: 'api-race', kind: 'api', device: false},
   {id: 'api-scenario', kind: 'api', device: false},
   {id: 'api-security', kind: 'api', device: false},
-  {id: 'load', kind: 'api', device: false},
-  {id: 'fault-injection', kind: 'api', device: false},
   {id: 'operations', kind: 'api', device: false},
   {id: 'web-compare', kind: 'web', device: false},
   {id: 'ws-auth', kind: 'websocket', device: false},
   {id: 'ws-scenario', kind: 'api', device: false},
   {id: 'static-analysis', kind: 'source', device: false},
-  {id: 'code-tests', kind: 'source', device: false},
   {id: 'apk-audit', kind: 'flutter', device: false},
   {id: 'repo-secrets', kind: 'source', device: false},
   {id: 'image-scan', kind: 'source', device: false},
@@ -139,8 +136,6 @@ function engineCategory(engine?: string | null): 'Mobile' | 'Web' | 'API' | 'UX'
     case 'api-race':
     case 'api-scenario':
     case 'api-security':
-    case 'load':
-    case 'fault-injection':
     case 'operations':
     case 'ws-auth':
     case 'ws-scenario':
