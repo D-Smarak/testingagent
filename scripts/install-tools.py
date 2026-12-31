@@ -125,16 +125,23 @@ def install(item, prefer_system, key):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prefer-system', action='store_true')
+    parser.add_argument('--only', nargs='+', metavar='TOOL', help='Install just these tools (e.g. a web-only host without mobile tools)')
     args = parser.parse_args()
     prefer_system = args.prefer_system or os.environ.get('TESTINGAGENT_USE_SYSTEM_TOOLS') == '1'
     key = f'{sys.platform}-{ARCH.get(platform.machine().lower(), platform.machine())}'
     lock = json.loads((ROOT / 'infra/native-tools.lock.json').read_text())
     if key not in lock:
         raise SystemExit(f'No tool lock for {key}')
+    selected = lock[key]
+    if args.only:
+        unknown = sorted(set(args.only) - set(selected))
+        if unknown:
+            raise SystemExit('Unknown tool: ' + ', '.join(unknown))
+        selected = {name: selected[name] for name in args.only}
     for directory in (BIN, STATE):
         directory.mkdir(parents=True, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        records = dict(pool.map(lambda item: install(item, prefer_system, key), lock[key].items()))
+        records = dict(pool.map(lambda item: install(item, prefer_system, key), selected.items()))
     (STATE / 'native-tools.json').write_text(json.dumps(records, indent=2) + '\n')
     for name, result in records.items():
         print(name, result['status'])

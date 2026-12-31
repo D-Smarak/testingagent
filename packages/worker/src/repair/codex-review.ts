@@ -35,7 +35,25 @@ const onPath = (name: string, explicit?: string) => {
   return undefined;
 };
 
-export const codexBinary = () => onPath('codex', process.env.TESTINGAGENT_CODEX_BIN);
+/**
+ * An npm install puts a Node launcher (`bin/codex.js`) on PATH; the program itself is in a per-platform package. Only
+ * one file is mounted in the sandbox, so the launcher can never start there: use the native program it would start.
+ */
+export function nativeCodex(file: string | undefined, platform: string = process.platform, arch: string = process.arch) {
+  if (!file || !file.endsWith('.js')) return file;
+  const pkg = path.resolve(path.dirname(file), '..'), name = `codex-${platform}-${arch}`;
+  // Nested in the launcher's own node_modules, or hoisted next to it.
+  for (const base of [path.join(pkg, 'node_modules/@openai', name), path.join(pkg, '..', name)]) {
+    const vendor = path.join(base, 'vendor');
+    if (!fs.existsSync(vendor)) continue;
+    for (const triple of fs.readdirSync(vendor)) {
+      const candidate = path.join(vendor, triple, 'bin/codex');
+      if (fs.existsSync(candidate)) return fs.realpathSync(candidate);
+    }
+  }
+  return file;
+}
+export const codexBinary = () => nativeCodex(onPath('codex', process.env.TESTINGAGENT_CODEX_BIN));
 export const codexAuthFile = () => path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json');
 /**
  * Claude Code replaces its interactive `.credentials.json` atomically, so a token refresh inside a bind-mounted

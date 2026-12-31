@@ -14,6 +14,8 @@ bin/testingagent down            # Stops only TestingAgent compose + worker; pre
 
 - **Dashboard:** `http://127.0.0.1:18401` (direct) or `http://127.0.0.1:18400` (via Caddy). Worker tokens cannot call admin APIs.
 - **Containers & resources:** Podman is the default. Select Docker with `worker configure --container-engine docker` or `TESTINGAGENT_CONTAINER_ENGINE=docker`. Never run a global prune.
+- **Docker with a root daemon (Linux):** the coordinator then runs as the owner of its bind mounts, and `infra.py core` hands the OpenBao volume to its unprivileged user. If containers on the default bridge have no outbound route, set `TESTINGAGENT_BUILD_NETWORK=host` for image builds only.
+- **Fewer tools:** `python3 scripts/install-tools.py --only <tool>...` installs just the named tools, for example on a host without mobile work.
 - **Worker host config:** `bin/testingagent worker configure --workspace NAME=/abs/dir --flutter-sdk 3.41.8=/abs/sdk` writes non-secret paths to `.state/worker-config.json` (`--show` inspects them).
 - **Origins:** `TA_ALLOWED_ORIGINS` and `TA_PUBLIC_URL` configure coordinator origins at `up` time.
 - **OpenBao:** Periodic 7-day app token renewed every 12 h by the coordinator; `doctor` reports seal state and remaining TTL. Rerun `up` (or `scripts/init-secrets.py`) to unseal after a host/container restart.

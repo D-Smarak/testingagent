@@ -4,7 +4,7 @@ import hashlib
 import json
 import subprocess
 
-from platform_utils import ROOT, container_engine
+from platform_utils import ROOT, build_network, container_engine
 
 engine = container_engine()
 recipe = ROOT / 'Containerfile.job'
@@ -17,6 +17,8 @@ exists = prior.get('engine') == engine and prior.get('sourceSha256') == source a
 ).returncode == 0
 if not exists:
     options = ['--memory=512m'] if engine == 'podman' else []
+    if build_network():
+        options.append('--network=' + build_network())
     subprocess.run([engine, 'build', *options, '-t', name, '-f', recipe.name, '.'], cwd=ROOT, check=True, timeout=900)
     image = subprocess.check_output([engine, 'image', 'inspect', '--format', '{{.Id}}', name], text=True, timeout=15).strip()
     manifest.parent.mkdir(parents=True, exist_ok=True)

@@ -918,3 +918,10 @@ catalogue lives in the git-ignored `.state/knowledge/<project>/features.json` on
   filed). A stated limit that contradicts a catalogue constraint is filed with both values. The daily digest adds
   feature coverage and lists each coverage gap ("not found in the app") once, after `featureGapRuns` (default 3) runs.
 - **Status:** not yet exercised on a device run. Tests: `tests/unit/d43-feature-inventory.test.ts` (invented inventory).
+
+## 2026-12-31: Docker with a root daemon as a host
+
+- **Infrastructure:** `bind_mount_user()` runs the coordinator as the owner of its bind mounts when the Docker daemon runs as root; rootless engines are unchanged. The OpenBao volume gets its owner before the core profile starts. `TESTINGAGENT_BUILD_NETWORK` accepts only `default` or `host`.
+- **Tools:** `install-tools.py --only` installs a chosen subset and refuses unknown names.
+- **Codex from npm:** the sandbox mounts the native program instead of the Node launcher, which cannot start there.
+- **Tests:** `tests/unit/container-bind-user.test.ts`, `tests/unit/codex-review-sandbox.test.ts`.

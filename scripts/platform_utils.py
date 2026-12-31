@@ -68,6 +68,30 @@ def volume(host, target, mode='ro', shared=True):
     return f'{host}:{target}:{mode}{label}'
 
 
+def bind_mount_user(engine=None):
+    """uid:gid for a capability-free container that uses the owner's private bind mounts, or None.
+
+    Rootless Podman and rootless Docker map container root to the owner. With a rootful Docker daemon on Linux,
+    root without CAP_DAC_OVERRIDE can neither read the 0600 .secrets files nor write to .state.
+    """
+    if sys.platform != 'linux' or (engine or container_engine()) != 'docker':
+        return None
+    options = command_output(['docker', 'info', '--format', '{{json .SecurityOptions}}'])
+    if not options.strip():
+        raise RuntimeError('Docker did not answer, so it is not known whether its daemon runs as root')
+    if 'rootless' in options:
+        return None
+    return f'{os.getuid()}:{os.getgid()}'
+
+
+def build_network():
+    """Network for image builds: TESTINGAGENT_BUILD_NETWORK=host on a host whose bridge containers have no outbound route."""
+    network = os.environ.get('TESTINGAGENT_BUILD_NETWORK') or None
+    if network not in (None, 'default', 'host'):
+        raise ValueError('Build network must be default or host')
+    return network
+
+
 def podman_socket():
     if sys.platform == 'darwin':
         machine = os.environ.get('TESTINGAGENT_PODMAN_MACHINE')
