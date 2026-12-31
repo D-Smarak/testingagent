@@ -2,6 +2,7 @@ import test, {after, before} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -98,4 +99,54 @@ test('web(): signedOut skips the target login entirely', async () => {
   assert.deepEqual(r.details.viewports, ['web-desktop', 'web-mobile'], 'phone viewport added from the goal');
   assert.ok(!r.assertions.some((a: any) => a.probe.defectClass === 'login-failed'));
   await assert.rejects(web({...job, input: {...job.input, signedOut: false}}), /Login scenario|ENOENT/);
+});
+
+/** A stand-in for the Codex program, run inside the real bubblewrap sandbox: it picks the last candidate, which the
+ * explorer's fixed order never does first, so a followed answer is distinguishable from the fallback. */
+const FAKE_CODEX = `#!/usr/bin/python3
+import json, sys
+schema = json.load(open('/opt/schema.json'))
+prompt = open('/work/prompt.txt').read()
+assert 'choose_action' in prompt
+json.dump({'actionId': schema['properties']['actionId']['enum'][-1], 'reason': 'stand-in', 'text': None, 'suspicion': None, 'goalReached': False}, open('/work/answer.json', 'w'))
+`;
+const hasBwrap = process.platform === 'linux' && ['/usr/bin/bwrap', '/bin/bwrap'].some(f => fs.existsSync(f));
+
+test('web(): a subscription explorer role decides the steps through the sandboxed CLI; a failing CLI is reported', {skip: !hasBwrap}, async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-fake-codex-'));
+  const saved = {CODEX_HOME: process.env.CODEX_HOME, TESTINGAGENT_CODEX_BIN: process.env.TESTINGAGENT_CODEX_BIN};
+  const bin = path.join(scratch, 'codex');
+  const runJob = async () => {
+    const id = crypto.randomUUID();
+    ids.push(id);
+    return await web({
+      id, project_id: crypto.randomUUID(), fence: 'f', modelRoles: {explorer: 'codex:stand-in'},
+      input: {mode: 'explore', routes: ['/menu-ok'], maxSteps: 2, signedOut: true, viewports: ['web-desktop']},
+      project: {targets: [{kind: 'web', id: 'fx', environment: 'local', basePath: '/app', viewports: ['web-desktop'], routeSeeds: ['/menu-ok'],
+        explorer: {enabled: true, maxSteps: 8, maxMinutes: 3, allowedPathPrefixes: ['/'], denyActionPattern: 'delete|remove|ban', allowedThirdPartyOrigins: []}}]},
+      environment: {name: 'local', kind: 'local', safety: {}, config: {origin: `http://127.0.0.1:${fx.port}`, tls: {allowSelfSigned: false}}},
+    }) as any;
+  };
+  try {
+    fs.writeFileSync(path.join(scratch, 'auth.json'), '{}');
+    Object.assign(process.env, {CODEX_HOME: scratch, TESTINGAGENT_CODEX_BIN: bin});
+    fs.writeFileSync(bin, FAKE_CODEX, {mode: 0o755});
+    const good = await runJob();
+    assert.ok(good.details.explorer.modelChoices >= 1, JSON.stringify(good.details.subscriptionModel));
+    assert.equal(good.details.explorer.fallbackChoices, 0);
+    assert.equal(good.details.subscriptionModel.answered, good.details.explorer.modelChoices);
+    assert.ok(good.details.explorer.trace.every((t: any) => t.by === 'model' && t.reason === 'stand-in'), 'every step says that the model chose it, and why');
+
+    fs.writeFileSync(bin, '#!/usr/bin/bash\necho "usage limit reached" >&2; exit 1\n', {mode: 0o755});
+    const bad = await runJob();
+    assert.equal(bad.details.explorer.modelChoices, 0);
+    assert.ok(bad.details.explorer.fallbackChoices >= 1, 'exploration goes on in the fixed order');
+    assert.ok(bad.details.explorer.trace.every((t: any) => t.by === 'fixed-order' && t.reason === undefined));
+    assert.match(bad.details.subscriptionModel.lastError, /usage limit reached/);
+    assert.match(bad.summary, /codex:stand-in was unavailable/);
+    assert.doesNotMatch(good.summary, /unavailable/);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(scratch, {recursive: true, force: true});
+  }
 });

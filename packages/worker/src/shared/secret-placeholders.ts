@@ -48,3 +48,13 @@ export function substituteInvalidPlaceholders(text: string): {text: string; gene
 }
 /** Trace-safe form: `{{invalid:password}}` becomes `[invalid password]`. */
 export const describeInvalidPlaceholders = (text: string) => text.replace(INVALID, (_m, kind: string) => `[invalid ${kind.toLowerCase()}]`);
+
+/**
+ * `{{test:email}}` / `{{test:phone}}`: valid, harmless contact data. Model answers are redacted, so a model cannot write
+ * either one itself. The address is on an RFC 2606 domain; the number is from the range reserved for fiction (555-0100 to
+ * 555-0199), so neither reaches a person. A target that accepts only its own country's numbers sets `explorer.testPhone`.
+ */
+export const DEFAULT_TEST_PHONE = '+12025550123';
+const TEST_EMAIL = /\{\{test:email\}\}/gi, TEST_PHONE = /\{\{test:phone\}\}/gi;
+export const substituteTestPlaceholders = (text: string, phone = DEFAULT_TEST_PHONE) => text.replace(TEST_EMAIL, 'qa.tester@example.com').replace(TEST_PHONE, () => phone);
+export const describeTestPlaceholders = (text: string) => text.replace(TEST_EMAIL, '[test email]').replace(TEST_PHONE, '[test phone]');

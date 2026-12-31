@@ -57,7 +57,7 @@ async function scan(page: Page) {
       if (ok) (parts.push(t), (seen += t.length));
     }
     // Overlays covering headings.
-    const OVERLAY_OK = '[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=tooltip],[aria-modal=true]';
+    const OVERLAY_OK = '[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=tooltip],[aria-modal=true],dialog[open]';
     const headings = [...document.querySelectorAll('h1,h2,h3,[role=heading]')].filter(h => {
       if (h.getAttribute('role') === 'heading' && Number(h.getAttribute('aria-level') ?? 2) > 3) return false;
       const r = h.getBoundingClientRect();
@@ -76,12 +76,19 @@ async function scan(page: Page) {
       for (const o of candidates) {
         if (o.contains(h) || h.contains(o)) continue;
         const otext = ((o as HTMLElement).innerText ?? '').trim();
+        // The layer behind an open dialog holds the dialog itself; covering the page is what it is for.
+        const inner = [...o.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open]')].find(visible);
+        if (inner && ((inner as HTMLElement).innerText ?? '').trim() === otext) continue;
         const first = otext.split('\n')[0].trim();
         if (htext.includes(first)) continue;
         const or = o.getBoundingClientRect();
         const w = Math.min(hr.right, or.right) - Math.max(hr.left, or.left);
         const ht = Math.min(hr.bottom, or.bottom) - Math.max(hr.top, or.top);
         if (w <= 0 || ht <= 0 || (w * ht) / (hr.width * hr.height) < 0.4) continue;
+        // A menu or buying bar fixed or sticky at the bottom edge passes over content as it scrolls; it only covers a heading that cannot be
+        // scrolled clear of it.
+        const bottomBar = ['fixed', 'sticky'].includes(getComputedStyle(o).position) && or.bottom >= innerHeight - 1 && or.height <= innerHeight / 4;
+        if (bottomBar && document.documentElement.scrollHeight - innerHeight >= hr.bottom - or.top) continue;
         // The overlay must really be on top at the middle of the covered area, otherwise the heading is still readable.
         const cx = Math.max(hr.left, or.left) + w / 2, cy = Math.max(hr.top, or.top) + ht / 2;
         const top = document.elementFromPoint(cx, cy);

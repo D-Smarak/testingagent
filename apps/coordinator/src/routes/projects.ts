@@ -5,6 +5,8 @@ import {digest} from '../config.ts';
 import {admin, transaction} from '../auth/guards.ts';
 import {audit} from '../services/audit.ts';
 import {syncManifestBrdRules} from '../services/qa-platform.ts';
+import {protectedHosts} from '../db/settings.ts';
+import {protectedHostHit} from '../services/policy.ts';
 import {syncSchedules} from '../services/scheduler.ts';
 import type {Deps} from './types.ts';
 
@@ -17,6 +19,8 @@ export async function projectRoutes(app: FastifyInstance, {db}: Deps) {
   app.post('/api/v1/projects', async (req: any) => {
     admin(req);
     const parsed = parseProject(req.body);
+    const hit = protectedHostHit(parsed.value, await protectedHosts(db));
+    if (hit) throw Object.assign(Error(`${hit.origin} is protected on this install (${hit.rule}); a project may not target it`), {statusCode: 403});
     if (parsed.version === 1) {
       const value = parsed.value;
       if (value.packageName && !isAllowlistedPackage(value.packageName)) throw Object.assign(Error(PACKAGE_DENIED_MESSAGE), {statusCode: 400});

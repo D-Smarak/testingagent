@@ -50,6 +50,25 @@ export class Mailpit {
   }
 }
 
+/** The named values of a link, from its query and its fragment, for example the token of an invitation. */
+export function linkParams(link: string): Record<string, string> {
+  const url = new URL(link);
+  return Object.fromEntries([...url.searchParams, ...new URLSearchParams(url.hash.slice(1))]);
+}
+
+/** Every message for `to` that arrived at or after `since`, newest first, with its text. The search is loose, so each hit is checked again. */
+export async function matchingMail(box: Mailpit, want: {to: string; subject?: string; has?: string; since: Date}) {
+  const quoted = (s: string) => `"${s.replace(/"/g, '')}"`;
+  const hits = (await box.search(`to:${quoted(want.to)}` + (want.subject ? ` subject:${quoted(want.subject)}` : ''), 50)).filter(m => Date.parse(m.Created) >= want.since.getTime()
+    && m.To.some(t => t.Address.toLowerCase() === want.to.toLowerCase()) && (!want.subject || m.Subject.toLowerCase().includes(want.subject.toLowerCase())));
+  const found = await Promise.all(hits.map(async m => {
+    const full = await box.message(m.ID), text = full.Text || decodeEntities((full.HTML ?? '').replace(/<[^>]+>/g, ' '));
+    const {otp, links} = extractOtpOrLink(full);
+    return {to: want.to, subject: m.Subject, text, otp, links, params: Object.assign({}, ...links.map(linkParams))};
+  }));
+  return want.has ? found.filter(m => `${m.subject}\n${m.text}`.includes(want.has!)) : found;
+}
+
 const decodeEntities = (s: string) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
 /**
@@ -62,7 +81,7 @@ export function extractOtpOrLink(message: Pick<MailMessage, 'Text' | 'HTML'>, op
   const near = new RegExp(`(?:code|otp|pin|passcode|verification|one[- ]time)[^0-9]{0,40}?\\b(\\d${len})\\b`, 'i');
   const lone = new RegExp(`\\b(\\d${len})\\b`);
   const otp = text.match(near)?.[1] ?? text.match(lone)?.[1];
-  const links = [...new Set([...`${message.Text ?? ''} ${decodeEntities(message.HTML ?? '')}`.matchAll(/https?:\/\/[^\s"'<>)]+/g)].map(m => m[0]))]
+  const links = [...new Set([...`${message.Text ?? ''} ${decodeEntities(message.HTML ?? '')}`.matchAll(/https?:\/\/[^\s"'<>)]+/g)].map(m => m[0].replace(/[.,;:!?]+$/, '')))] // the end of a sentence is not part of its link
     .filter(link => !opts.linkHost || new URL(link).hostname === opts.linkHost);
   return {otp, links};
 }

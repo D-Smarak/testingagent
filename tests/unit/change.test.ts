@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {areaWords, compareVersions, environmentSchema, fileAreas, nextComparisonJobs, planTests, testRunRequestSchema, testRunResult, type Assertion, type ComparedJob} from '../../packages/contracts/src/index.ts';
+import {prepareTestType} from '../../packages/worker/src/shared/fixture-reset.ts';
 
 const A = 'a'.repeat(40), B = 'b'.repeat(40);
 const found = (location: string, signature = 'broken', status: Assertion['status'] = 'failed'): Assertion => ({probe: {surface: 'web', location, deviceProfile: 'any', defectClass: 'http-5xx'}, status, signature, title: `${signature} at ${location}`});
@@ -81,4 +82,27 @@ test('a comparison needs a second local version and leaves out what does not use
   const environment = (fixtures: object) => environmentSchema.safeParse({name: 'local', kind: 'local', origin: 'http://127.0.0.1:1', fixtures}).success;
   assert.equal(environment({version: {script: 'targets/x/version.py'}}), false);
   assert.equal(environment({version: {script: 'targets/x/version.py'}, restore: {script: 'targets/x/state.py', snapshot: 'fresh', beforeTestTypes: true}}), true);
+});
+
+test('the worker switches the version only for a job that has the app alone, and others need the normal one', async () => {
+  const calls: string[] = [];
+  let code = 0;
+  const exec = (async (_: string, args: string[]) => { calls.push(args.slice(2).join(' ')); return {code, stdout: '', stderr: 'other version'}; }) as any;
+  const fixtures = {version: {script: 'targets/x/version.py'}, restore: {script: 'targets/x/state.py', snapshot: 'fresh', beforeTestTypes: true}};
+  const lease = [{name: 'fixture:p:local', mode: 'exclusive'}];
+  const make = (input: object, more: object = {}) => ({engine: 'web', test_type: 'smoke', environment: {name: 'local', kind: 'local', config: {fixtures}}, input, ...more});
+  const go = (j: any) => prepareTestType(j, undefined, exec);
+  assert.equal(await go(make({appVersion: A, resourceLeases: lease})), undefined);
+  assert.deepEqual(calls.splice(0), [`use ${A}`, 'restore fresh']);
+  await go(make({resourceLeases: lease}));
+  assert.deepEqual(calls.splice(0), ['use default', 'restore fresh'], 'the next normal job brings the normal version back');
+  await go(make({}, {test_type: null}));
+  assert.deepEqual(calls.splice(0), ['check']);
+  assert.match((await go(make({appVersion: A})))!, /does not hold the environment alone/);
+  assert.match((await go(make({appVersion: '--help', resourceLeases: lease})))!, /full commit id/);
+  assert.match((await go(make({appVersion: A, resourceLeases: lease}, {environment: {name: 'local', kind: 'local', config: {fixtures: {}}}})))!, /declares no fixtures.version/);
+  assert.match((await go(make({appVersion: A, resourceLeases: lease}, {environment: {name: 'local', kind: 'staging', config: {fixtures}}})))!, /only allowed in local/);
+  assert.deepEqual(calls, []);
+  code = 1;
+  assert.match((await go(make({}, {test_type: null})))!, /does not run its normal version: other version/);
 });

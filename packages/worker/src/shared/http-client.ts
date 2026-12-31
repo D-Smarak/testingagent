@@ -54,15 +54,17 @@ export class TargetClient {
     const headers: Record<string, string> = {accept: 'application/json', ...correlationHeaders(this.job.id), ...(opts.headers ?? {})};
     if (opts.token?.startsWith('identity:')) Object.assign(headers, this.credentialHeaders.get(opts.token.slice(9)) ?? {});
     else if (opts.token) headers.authorization = 'Bearer ' + opts.token;
-    let body: string | undefined;
+    let body: string | Uint8Array | undefined;
     if (opts.body !== undefined) {
-      body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
+      body = typeof opts.body === 'string' || opts.body instanceof Uint8Array ? opts.body : JSON.stringify(opts.body);
       headers['content-type'] ??= 'application/json';
     }
     const started = performance.now();
     const r = await undiciFetch(url, {method, headers, body, dispatcher: this.dispatcher, redirect: 'manual', signal});
     const headerMs = Math.round(performance.now() - started);
-    const limited = opts.maxResponseBytes === undefined ? undefined : await boundedText(r.body, opts.maxResponseBytes);
+    // An event stream never ends: its status, type and first event are the answer.
+    const stream = /^text\/event-stream\b/i.test(r.headers.get('content-type') ?? '');
+    const limited = stream ? await firstEvent(r.body) : opts.maxResponseBytes === undefined ? undefined : await boundedText(r.body, opts.maxResponseBytes);
     const text = limited?.text ?? await r.text();
     const ms = Math.round(performance.now() - started);
     const exchange: Exchange = {method, url: redactUrl(url), status: r.status, ms, identity: opts.identity,
@@ -72,8 +74,8 @@ export class TargetClient {
     try {
       json = JSON.parse(text);
     } catch {}
-    return {status: r.status, headers: Object.fromEntries(r.headers), text, json, headerMs, ms,
-      bytes: limited?.bytes ?? Buffer.byteLength(text), truncated: limited?.truncated ?? false};
+    return {status: r.status, headers: Object.fromEntries(r.headers), cookies: r.headers.getSetCookie(), text, json, headerMs, ms,
+      bytes: limited?.bytes ?? Buffer.byteLength(text), truncated: limited?.truncated ?? false, stream};
   }
   async close() {
     await this.dispatcher.close();
@@ -89,4 +91,14 @@ async function boundedText(body: AsyncIterable<Uint8Array> | null, limit: number
     bytes += chunk.byteLength;
   }
   return {text: Buffer.concat(chunks).toString('utf8'), bytes, truncated: false};
+}
+
+/** What an event stream sends first, or nothing when it stays silent for a second. Leaving the stream closes it. */
+async function firstEvent(body: {getReader(): any} | null) {
+  const reader = body?.getReader();
+  if (!reader) return {text: '', bytes: 0, truncated: false};
+  try {
+    const first = await Promise.race([reader.read().then((r: {value?: Uint8Array}) => r.value, () => undefined) as Promise<Uint8Array | undefined>, delay(1000, undefined)]);
+    return {text: first ? Buffer.from(first).toString('utf8').slice(0, 65_536) : '', bytes: first?.byteLength ?? 0, truncated: false};
+  } finally { await reader.cancel().catch(() => {}); }
 }

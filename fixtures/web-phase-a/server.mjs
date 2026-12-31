@@ -7,6 +7,8 @@ export function start(port = 0) {
   const routes = {
     '/app/ok': () => page('<h1>Fine</h1><img src="http://127.0.0.2:9/pixel.gif"><div role="dialog" aria-label="Menu" style="position:fixed;left:0;top:0;width:280px;height:100%;transform:translateX(-100%)">off-canvas drawer</div>', "fetch('/api/ok').then(r=>r.json())"),
     '/app/broken': () => page('<h1>Broken</h1>', "fetch('/api/fail');console.error('Widget crashed: boom')"),
+    // Requests TestingAgent refuses (image, redirect hop, WebSocket) next to errors of the page itself.
+    '/app/blocked-noise': () => page('<h1>Blocked</h1><img src="http://127.0.0.2:9/a.gif"><img src="/img/hop.gif"><img src="/img/missing.gif">', "new WebSocket('ws://127.0.0.2:18999/live');console.error('Map failed: net::ERR_BLOCKED_BY_CLIENT')"),
     '/app/clean': () => page('<h1>Clean</h1><p>No defects here.</p>'),
     // B3 quality defects: missing alt/label, broken same-origin image, late layout shift and a long task.
     '/app/quality': () => page('<h1>Quality</h1><img src="/img/broken.png" width="200" height="120"><input type="text"><div id="slot"></div><p style="color:#bbb;background:#fff">faint text</p><div style="height:1400px;background:#eee">long content</div>',
@@ -40,6 +42,8 @@ export function start(port = 0) {
     seen.paths.push(url.pathname);
     if (req.headers['x-testingagent-run']) seen.runHeader++;
     if (url.pathname === '/app/hardened') return res.writeHead(200, {'content-type': 'text/html', 'content-security-policy': "default-src 'self'; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY'}).end('<!doctype html><html lang="en"><head><title>ok</title></head><body><main><h1>Hardened</h1></main></body></html>');
+    if (url.pathname === '/app/report-only') return res.writeHead(200, {'content-type': 'text/html', 'content-security-policy-report-only': "default-src 'self' 'unsafe-inline'; frame-ancestors 'self'", 'x-content-type-options': 'nosniff'}).end(page('<h1>Report only</h1>'));
+    if (url.pathname === '/img/hop.gif') return res.writeHead(302, {location: 'http://127.0.0.2:18999/hop.gif'}).end();
     if (url.pathname === '/img/broken.png') return res.writeHead(200, {'content-type': 'image/png'}).end('not really a png');
     if (routes[url.pathname]) return res.writeHead(200, {'content-type': 'text/html'}).end(routes[url.pathname]());
     if (url.pathname === '/api/ok')

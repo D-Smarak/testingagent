@@ -15,6 +15,7 @@ import {candidateStateHash, classifyFailure, failureRecovery, smartWait} from '.
 import {runAiAction} from '../shared/ai-action.ts';
 import {runOracle} from './oracles.ts';
 import type {EngineContext} from '../engines/types.ts';
+import {allowedOrigins} from '../engines/web/egress.ts';
 
 /**
  * M9 warm interactive session runtime (`session-web`, `session-mobile`). At most one warm Playwright context or one
@@ -50,7 +51,7 @@ export class WebDriver implements SessionDriver {
     if (!target || target.kind !== 'web') throw Object.assign(Error('session-web needs a web target'), {policyBlocked: true});
     const origin = new URL(env.config.origin);
     const spec = {origin: origin.origin, basePath: target.basePath ?? '/', jobId: job.id, ignoreHTTPSErrors: !!env.config.tls?.allowSelfSigned,
-      allowedThirdParty: target.explorer?.allowedThirdPartyOrigins ?? [], outDir: dir, startRoute: job.input?.baseUrl || target.startRoute || '/', viewport: {width: 1280, height: 800}};
+      allowedThirdParty: allowedOrigins(target, env.config.forbiddenExternalHosts ?? []), firstPartyOrigins: (target.firstPartyOrigins ?? []).map((o: string) => new URL(o).origin), outDir: dir, startRoute: job.input?.baseUrl || target.startRoute || '/', viewport: {width: 1280, height: 800}};
     const child = startNodeSession(path.join(here, 'web-child.ts'), [], {jobDir: dir, signal, nodeArgs: ['--import', 'tsx'], stdinInit: JSON.stringify(spec)});
     const driver = new WebDriver(child);
     await driver.observe();

@@ -1,8 +1,7 @@
-import path from 'node:path';
 import {gateVerdict, signalReproduced, type GateVerdict, type ReproCandidate} from '../../../../contracts/src/index.ts';
 import {DeviceBroker} from '../../android/broker.ts';
 import {flutterErrorCounts} from '../../android/diagnostics.ts';
-import {root, run} from '../../runtime.ts';
+import {restoreFixtureIfLeased} from '../../shared/fixture-reset.ts';
 import {executeReplayWithAuth} from './promotion.ts';
 
 /**
@@ -11,20 +10,6 @@ import {executeReplayWithAuth} from './promotion.ts';
  * (environment policy `allowClearState`). A database fixture restore (`fixtures.restore`) runs only when the job holds
  * the exclusive `fixture:` lease. Signals: the replay failing at the defect step, a Flutter error, or an app crash.
  */
-function holdsExclusiveFixture(job: any) {
-  return (job.input?.resourceLeases ?? []).some((l: any) => l.mode === 'exclusive' && String(l.name).startsWith('fixture:'));
-}
-
-export async function restoreFixtureIfLeased(job: any, signal?: AbortSignal) {
-  const restore = job.environment?.config?.fixtures?.restore;
-  if (!restore || !holdsExclusiveFixture(job)) return false;
-  const script = path.join(root, restore.script);
-  if (!script.startsWith(path.join(root, 'targets') + path.sep)) throw Error('Fixture restore script must live under targets/');
-  const r = await run('python3', ['-B', script, 'restore', restore.snapshot], {timeout: 15 * 60_000, signal});
-  if (r.code !== 0) throw Error('Fixture restore failed: ' + r.stderr.slice(-200));
-  return true;
-}
-
 export async function mobileCleanRoomReproduce(job: any, c: ReproCandidate, opts: {attempts?: number; signal?: AbortSignal}): Promise<GateVerdict & {restored: boolean}> {
   if (!c.replayYaml) return {...gateVerdict(c.id, []), restored: false, reason: 'candidate has no shrunk replay'};
   const pkg = job.packageName;

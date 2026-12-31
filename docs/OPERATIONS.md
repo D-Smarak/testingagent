@@ -264,3 +264,18 @@ The same queue is in the dashboard under *Advanced → TestingAgent's own bugs*.
 **iOS jobs (D-42).** An iOS prompt creates one `ios-explore` job on a granted `ta-*` simulator of the Mac worker (the
 D-28 build, staging environment, rule walker). Allow the build on the simulator from the dashboard iOS tab or the
 Devices page. The command-line explorer for manual runs is in `docs/MACOS_OPERATIONS.md`.
+
+## Web pages compared, and protected hosts
+**Visual regression, cross-browser, localization.** One engine, `web-compare`, looks at the same page in another way. The web
+target declares it in `compare` (`packages/contracts/src/web-compare.ts`).
+- *Visual regression* compares `compare.visual.pages` with approved pictures in `targets/<name>/visual`. The first run gives no verdict.
+  Look at its pictures, then `bin/testingagent visual approve <job> [--pages /,/cart]`. Hide parts that change by themselves with `mask`;
+  `clock` fixes the time the page believes in. Another Chromium version draws differently, so its pictures need a new approval.
+- *Cross-browser* opens the pages in Chromium, Firefox and WebKit and reports only what the others do worse, seen twice. Without root,
+  unpack the missing system libraries in a user folder and point `PLAYWRIGHT_FIREFOX_EXECUTABLE_PATH` and `PLAYWRIGHT_WEBKIT_EXECUTABLE_PATH`
+  at a small start script there. Firefox runs at desktop size only.
+- *Localization* opens the pages in each of `compare.languages` (`storage` chooses the language) and reports text keys, unfilled places,
+  garbled letters, a wrong language mark, cut-off text and text left in Latin letters. Texts the server sent are not judged; names go into `keep`.
+
+**Protected hosts.** `bin/testingagent protect-host example.com 127.0.0.1:8000` refuses every project and job on this install that targets or
+allows one of these hosts. The list only grows. A forbidden host always wins over an allowed one.

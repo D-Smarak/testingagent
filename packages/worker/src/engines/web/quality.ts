@@ -5,15 +5,20 @@ import type {BrowserContext, Page} from 'playwright';
  * accessibility (axe-core), Core Web Vitals and long tasks, broken images, and passive HTTP security headers
  * and cookie flags. Thresholds follow the published "poor" boundaries; local numbers are noisy, so these are P3.
  */
-export type QualityOptions = {axe: 'off' | 'first-viewport' | 'all'; vitals: boolean; headers: boolean};
+export type QualityOptions = {axe: 'off' | 'first-viewport' | 'all'; vitals: boolean; headers: boolean; content?: boolean};
 export const DEFAULT_QUALITY: QualityOptions = {axe: 'first-viewport', vitals: true, headers: true};
 export const POOR = {lcpMs: 4000, cls: 0.25, totalBlockingMs: 600};
 
-/** Buffered PerformanceObservers installed before any page script runs. */
+/**
+ * Buffered PerformanceObservers installed before any page script runs. A layout shift just after real input is expected and
+ * not counted. Phone emulation also marks every shift in the first half second as "recent input", so real input is noted here.
+ */
 export const VITALS_INIT_SCRIPT = `(() => {
   const v = window.__taVitals = {lcp: 0, cls: 0, longTasks: 0, blockingMs: 0};
+  let input = 0;
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, e => { input = e.timeStamp; }, {capture: true, passive: true});
   try { new PerformanceObserver(l => { for (const e of l.getEntries()) v.lcp = Math.max(v.lcp, e.renderTime || e.loadTime || e.startTime); }).observe({type: 'largest-contentful-paint', buffered: true}); } catch {}
-  try { new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) v.cls += e.value; }).observe({type: 'layout-shift', buffered: true}); } catch {}
+  try { new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput || !input || e.startTime - input > 500) v.cls += e.value; }).observe({type: 'layout-shift', buffered: true}); } catch {}
   try { new PerformanceObserver(l => { for (const e of l.getEntries()) { v.longTasks++; v.blockingMs += Math.max(0, e.duration - 50); } }).observe({type: 'longtask', buffered: true}); } catch {}
 })();`;
 
@@ -45,11 +50,15 @@ type Finding = {defectClass: string; signature: string; title: string};
 export function headerFindings(headers: Record<string, string>, https: boolean): {checked: string[]; findings: Finding[]} {
   const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
   const csp = h['content-security-policy'] ?? '';
+  const reportOnly = h['content-security-policy-report-only'] ?? ''; // Browsers log violations of this one but block nothing.
   const findings: Finding[] = [];
   const checked = ['missing-csp', 'missing-nosniff', 'missing-frame-protection', 'cors-wildcard-credentials', ...(https ? ['missing-hsts'] : [])];
-  if (!csp) findings.push({defectClass: 'missing-csp', signature: 'content-security-policy', title: 'Page is served without a Content-Security-Policy'});
-  if ((h['x-content-type-options'] ?? '').toLowerCase() !== 'nosniff') findings.push({defectClass: 'missing-nosniff', signature: 'x-content-type-options', title: 'Page lacks X-Content-Type-Options: nosniff'});
-  if (!h['x-frame-options'] && !/frame-ancestors/i.test(csp)) findings.push({defectClass: 'missing-frame-protection', signature: 'x-frame-options', title: 'Page can be framed (no X-Frame-Options or frame-ancestors)'});
+  if (!csp) findings.push(reportOnly
+    ? {defectClass: 'missing-csp', signature: 'content-security-policy report-only', title: 'Content-Security-Policy is report-only: violations are logged, nothing is blocked'}
+    : {defectClass: 'missing-csp', signature: 'content-security-policy', title: 'Page is served without a Content-Security-Policy'});
+  // A header sent twice (app and proxy) arrives joined; browsers read the first value (Fetch standard, "determine nosniff").
+  if ((h['x-content-type-options'] ?? '').split(/[,\n]/)[0].trim().toLowerCase() !== 'nosniff') findings.push({defectClass: 'missing-nosniff', signature: 'x-content-type-options', title: 'Page lacks X-Content-Type-Options: nosniff'});
+  if (!h['x-frame-options'] && !/frame-ancestors/i.test(csp)) findings.push({defectClass: 'missing-frame-protection', signature: 'x-frame-options', title: /frame-ancestors/i.test(reportOnly) ? 'Page can be framed (frame-ancestors is only in a report-only policy, and there is no X-Frame-Options)' : 'Page can be framed (no X-Frame-Options or frame-ancestors)'});
   if (https && !h['strict-transport-security']) findings.push({defectClass: 'missing-hsts', signature: 'strict-transport-security', title: 'HTTPS page lacks Strict-Transport-Security'});
   if (h['access-control-allow-origin'] === '*' && h['access-control-allow-credentials'] === 'true') findings.push({defectClass: 'cors-wildcard-credentials', signature: 'acao * with credentials', title: 'Wildcard CORS together with credentials'});
   return {checked, findings};
@@ -71,5 +80,22 @@ export function cookieFindings(cookies: {name: string; httpOnly: boolean; secure
 export async function runAxe(page: Page) {
   const {default: AxeBuilder} = await import('@axe-core/playwright');
   const result = await new AxeBuilder({page}).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
-  return result.violations.map(v => ({id: v.id, impact: v.impact ?? 'minor', help: v.help, nodes: v.nodes.length}));
+  const label = result.violations.find(v => v.id === 'label-content-name-mismatch');
+  if (label) label.nodes = await reallyMismatched(page, label.nodes);
+  return result.violations.filter(v => v.nodes.length).map(v => ({id: v.id, impact: v.impact ?? 'minor', help: v.help, nodes: v.nodes.length, first: v.nodes[0]?.target.flat().join(' ') ?? ''}));
+}
+
+/** True when the name contains every visible word, next to each other and in order (WCAG 2.5.3). */
+export function nameContainsText(name: string, text: string): boolean {
+  const words = (value: string) => ` ${value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()} `;
+  return words(text).trim() !== '' && words(name).includes(words(text));
+}
+
+/** axe drops text in brackets from the name first, so a badge "3" on a "Notifications (3)" button looks like a mismatch. */
+async function reallyMismatched<T extends {target: unknown[]}>(page: Page, nodes: T[]): Promise<T[]> {
+  const seen = await page.evaluate(selectors => selectors.map(selector => {
+    const element = selector ? document.querySelector<HTMLElement>(selector) : null;
+    return element?.hasAttribute('aria-label') && !element.hasAttribute('aria-labelledby') ? {name: element.getAttribute('aria-label')!, text: element.innerText} : null;
+  }), nodes.map(n => (n.target.length === 1 && typeof n.target[0] === 'string' ? n.target[0] : null))); // Elements inside frames keep axe's verdict.
+  return nodes.filter((_, i) => !seen[i] || !nameContainsText(seen[i]!.name, seen[i]!.text));
 }

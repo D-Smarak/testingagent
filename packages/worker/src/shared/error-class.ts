@@ -64,6 +64,16 @@ export function exceptionOutcome(error: unknown, alreadyBlocked: boolean): {stat
   return errorClass ? {status: 'blocked', errorClass} : {status: 'failed'};
 }
 
+/** The TestingAgent frames of an error's stack, as `at function (packages/.../file.ts:line)`, without absolute paths. */
+export function errorTrace(error: unknown): string[] {
+  const stack = typeof (error as any)?.stack === 'string' ? (error as any).stack as string : '';
+  return stack.split('\n').slice(1, 40).flatMap(line => {
+    const m = /^\s*at\s+(?:async\s+)?(?:(.+?)\s+\()?(?:file:\/\/)?([^()\s]+?):(\d+):\d+\)?\s*$/.exec(line);
+    const file = m && !m[2].includes('node_modules') && /(?:^|\/)((?:packages|apps)\/[A-Za-z0-9_./-]+\.ts)$/.exec(m[2])?.[1];
+    return file ? [`at ${(m[1] ?? 'module').replace(/[^A-Za-z0-9_$.<> -]/g, '').slice(0, 80)} (${file}:${m[3]})`] : [];
+  }).slice(0, 12);
+}
+
 /**
  * D-42: the first TestingAgent code location in an error's stack, as `packages/…/file.ts:function` (no line or column,
  * so the identity survives edits elsewhere in the file; no absolute path, so it is the same on every site). Frames in

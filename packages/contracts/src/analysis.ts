@@ -61,9 +61,10 @@ export const UX_DEFECT_CLASSES = [
   'offscreen-control',
   'stuck-loading-or-empty',
   'broken-media-or-placeholder',
+  'unclear-action',
 ] as const;
 export type UxDefectClass = (typeof UX_DEFECT_CLASSES)[number];
-export const UX_RUBRIC_VERSION = 3;
+export const UX_RUBRIC_VERSION = 4;
 export const uxBoxSchema = z.object({x: z.number().int().min(0).max(1000), y: z.number().int().min(0).max(1000), w: z.number().int().min(1).max(1000), h: z.number().int().min(1).max(1000)});
 export type UxBox = z.infer<typeof uxBoxSchema>;
 export const uxFindingSchema = z.object({

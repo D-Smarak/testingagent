@@ -34,7 +34,7 @@ import {
 } from '../../packages/worker/src/engines/flutter/explore-missions.ts';
 
 test('M6 6A: UX rubric v3 extends defect classes and live android describe() differs from headless flutter', () => {
-  assert.equal(UX_RUBRIC_VERSION, 3);
+  assert.equal(UX_RUBRIC_VERSION, 4);
   assert.ok(UX_DEFECT_CLASSES.includes('stuck-loading-or-empty'));
   assert.ok(UX_DEFECT_CLASSES.includes('broken-media-or-placeholder'));
 

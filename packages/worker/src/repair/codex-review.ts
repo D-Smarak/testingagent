@@ -7,6 +7,7 @@ import {workerConfig} from '../config.ts';
 import {realSandboxPath, seatbeltBinary, seatbeltEnv, seatbeltProfile} from '../platform/sandbox.ts';
 import {redactText} from '../shared/redact.ts';
 import {PROBE_REQUIRED_CLIS, SUBSCRIPTION_MODEL, SUBSCRIPTION_PROBE_MAX_AGE_DAYS, class1SubscriptionList, subscriptionAllowedForClass, type SubscriptionCli} from '../../../contracts/src/models.ts';
+import {usageTokens, type Usage} from '../../../contracts/src/team.ts';
 import {dataClassOf, maxDataClass, type DataClass} from '../../../contracts/src/environment.ts';
 
 /**
@@ -99,17 +100,25 @@ function codexPlan(opts: {codex: string; auth: string; home: string; work: strin
 /** The Codex sandbox (unchanged layout; exported for the isolation test). */
 export const sandboxArgs = (opts: Parameters<typeof codexPlan>[0]) => cliSandboxArgs(codexPlan(opts));
 
-type Prepared = {binds: Bind[]; env: Record<string, string>; command: string; answer: (work: string, stdout: string) => unknown; statusCommand?: string};
+type Prepared = {binds: Bind[]; env: Record<string, string>; command: string; answer: (work: string, stdout: string) => unknown; usage?: () => Usage | undefined; statusCommand?: string; prompt?: (text: string, images: string[]) => string};
+
+/** What one Claude CLI call used. `usd` is the list price the CLI names; a subscription pays nothing for it. */
+export function claudeUsage(raw: any): Usage | undefined {
+  const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : 0, u = raw?.usage;
+  return u ? {input: n(u.input_tokens) + n(u.cache_creation_input_tokens), cached: n(u.cache_read_input_tokens), output: n(u.output_tokens), ...(typeof raw.total_cost_usd === 'number' ? {usd: raw.total_cost_usd} : {})} : undefined;
+}
 
 /** Per-CLI launch plan, or the reason the CLI or its sign-in is missing. */
-function prepare(cli: SubscriptionCli, model: string, home: string, work: string, schemaFile: string): Prepared | string {
+function prepare(cli: SubscriptionCli, model: string, home: string, work: string, schemaFile: string, images = 0): Prepared | string {
   if (cli === 'codex') {
     const codex = codexBinary(), auth = codexAuthFile();
     if (!codex) return 'Codex CLI not found (set TESTINGAGENT_CODEX_BIN or put codex on PATH)';
     if (!fs.existsSync(auth)) return 'Codex is not signed in on this host (run `codex login`)';
     if (!fs.existsSync(path.join(home, 'auth.json'))) fs.writeFileSync(path.join(home, 'auth.json'), '', {mode: 0o600});
     fs.writeFileSync(path.join(home, 'config.toml'), `model = "${model}"\n`);
-    return {...codexPlan({codex, auth, home, work, schema: schemaFile, model}), statusCommand: 'exec /opt/codex login status',
+    const plan = codexPlan({codex, auth, home, work, schema: schemaFile, model});
+    const pictures = Array.from({length: images}, (_, i) => `-i /work/image-${i}.png `).join('');
+    return {...plan, command: plan.command.replace(' - < /work/prompt.txt', () => ` ${pictures}- < /work/prompt.txt`), statusCommand: 'exec /opt/codex login status',
       answer: w => JSON.parse(fs.readFileSync(path.join(w, 'answer.json'), 'utf8'))};
   }
   if (cli === 'claude') {
@@ -117,19 +126,26 @@ function prepare(cli: SubscriptionCli, model: string, home: string, work: string
     if (!claude) return 'Claude Code CLI not found (set TESTINGAGENT_CLAUDE_BIN or put claude on PATH)';
     if (!fs.existsSync(token)) return `Claude long-lived sign-in file is missing: ${token} (create it from \`claude setup-token\` output, mode 0600)`;
     if ((fs.statSync(token).mode & 0o077) !== 0) return 'The Claude token file must not be readable by other users (chmod 600)';
-    const flags = `-p --model '${model}' --output-format json --json-schema "$(cat /opt/schema.json)" --tools '' --strict-mcp-config --no-session-persistence --disable-slash-commands`;
+    let usage: Usage | undefined;
+    const flags = `-p --model '${model}' ${images ? '--input-format stream-json --output-format stream-json --verbose' : '--output-format json'} --json-schema "$(cat /opt/schema.json)" --tools '' --strict-mcp-config --no-session-persistence --disable-slash-commands`;
     return {
       binds: [{from: home, to: '/claude-home', writable: true}, {from: claude, to: '/opt/claude'}, {from: token, to: '/opt/claude-token'},
         {from: schemaFile, to: '/opt/schema.json'}, {from: work, to: '/work', writable: true}],
       env: {HOME: '/work', CLAUDE_CONFIG_DIR: '/claude-home', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1'},
       // The token is read inside the sandbox, so it never appears on a host command line.
       command: `export CLAUDE_CODE_OAUTH_TOKEN="$(cat /opt/claude-token)"; exec /opt/claude ${flags} < /work/prompt.txt > /work/answer.raw`,
+      // Pictures travel inside the message, so the CLI needs no tool to read files.
+      ...(images ? {prompt: (text: string, png: string[]) => JSON.stringify({type: 'user', message: {role: 'user', content: [...png.map(data => ({type: 'image', source: {type: 'base64', media_type: 'image/png', data}})), {type: 'text', text}]}}) + '\n'} : {}),
       statusCommand: `export CLAUDE_CODE_OAUTH_TOKEN="$(cat /opt/claude-token)"; exec /opt/claude auth status --json`,
       answer: w => {
-        const raw = JSON.parse(fs.readFileSync(path.join(w, 'answer.raw'), 'utf8'));
-        if (raw.is_error) throw Error('Claude CLI returned an error result');
+        const text = fs.readFileSync(path.join(w, 'answer.raw'), 'utf8');
+        const raw = images ? text.split('\n').filter(Boolean).map(l => JSON.parse(l)).findLast(l => l.type === 'result') : JSON.parse(text);
+        if (!raw) throw Error('Claude CLI gave no result');
+        usage = claudeUsage(raw);
+        if (raw.is_error) throw Error(`Claude CLI returned an error result: ${String(raw.result ?? raw.subtype ?? 'no reason given').replace(/\s+/g, ' ').slice(0, 200)}`);
         return raw.structured_output ?? JSON.parse(String(raw.result ?? ''));
       },
+      usage: () => usage,
     };
   }
   return 'Unsupported subscription CLI';
@@ -225,9 +241,10 @@ function macLaunch(plan: Prepared, work: string, home: string, profile: string, 
   return {args: ['-f', profile, '/bin/bash', '-c', command], rawEnv};
 }
 
-async function sandboxed(model: string, prompt: string, schema: CliSchema, opts: {timeoutMs?: number; signal?: AbortSignal; statusOnly?: boolean}) {
+async function sandboxed(model: string, prompt: string, schema: CliSchema, opts: {timeoutMs?: number; signal?: AbortSignal; statusOnly?: boolean; images?: string[]}) {
   if (!SUBSCRIPTION_MODEL.test(model)) throw Error('Invalid subscription model id');
   const [cli, slug] = model.split(':') as [SubscriptionCli, string];
+  const images = opts.images ?? [];
   const mac = process.platform === 'darwin';
   if (!mac && process.platform !== 'linux') throw Error('No subscription CLI sandbox for this platform');
   const launcher = mac ? seatbeltBinary : bwrapBinary();
@@ -242,8 +259,10 @@ async function sandboxed(model: string, prompt: string, schema: CliSchema, opts:
     fs.mkdirSync(work, {recursive: true, mode: 0o700});
     fs.writeFileSync(path.join(work, 'prompt.txt'), prompt);
     fs.writeFileSync(schemaFile, JSON.stringify(schema));
-    const plan = prepare(cli, slug, home, work, schemaFile);
+    const plan = prepare(cli, slug, home, work, schemaFile, images.length);
     if (typeof plan === 'string') throw Error(plan);
+    images.forEach((data, i) => fs.writeFileSync(path.join(work, `image-${i}.png`), Buffer.from(data, 'base64')));
+    if (plan.prompt) fs.writeFileSync(path.join(work, 'prompt.txt'), plan.prompt(prompt, images));
     const command = opts.statusOnly ? plan.statusCommand ?? 'exit 3' : plan.command;
     const {args, rawEnv} = mac ? macLaunch(plan, work, home, path.join(base, 'sandbox.sb'), command) : {
       args: cliSandboxArgs({binds: plan.binds, env: plan.env, command}), rawEnv: {PATH: process.env.PATH ?? '/usr/bin'},
@@ -257,9 +276,10 @@ async function sandboxed(model: string, prompt: string, schema: CliSchema, opts:
     try {
       value = checkAnswer(schema, JSON.parse(redactText(JSON.stringify(plan.answer(work, r.stdout)))));
     } catch (error) {
-      throw Error(`${cli} produced no valid structured answer (exit ${r.code}; ${(error as Error).message.slice(0, 120)}): ` + redactText((r.stderr || r.stdout).slice(-300)));
+      throw Error(`${cli} produced no valid structured answer (exit ${r.code}; ${redactText((error as Error).message.slice(0, 240))}): ` + redactText((r.stderr || r.stdout).slice(-300)));
     }
-    return {value, text: JSON.stringify(value), ms: Date.now() - started, tokens, model};
+    const usage = plan.usage?.();
+    return {value, text: JSON.stringify(value), ms: Date.now() - started, tokens: tokens ?? (usage && usageTokens(usage)), usage, model};
   } finally {
     if (scratch) fs.rmSync(scratch, {recursive: true, force: true});
     else {
@@ -291,7 +311,8 @@ export function subscriptionUsable(model: string, access: ModelAccess, now = Dat
 }
 
 /** One structured, tool-less answer from an admitted subscription CLI inside the sandbox. */
-export async function subscriptionStructured(model: string, prompt: string, schema: CliSchema, opts: {access: ModelAccess; timeoutMs?: number; signal?: AbortSignal}) {
+/** `images` are PNG files as base64, in the order the prompt names them. */
+export async function subscriptionStructured(model: string, prompt: string, schema: CliSchema, opts: {access: ModelAccess; timeoutMs?: number; signal?: AbortSignal; images?: string[]}) {
   const id = model.includes(':') ? model : 'codex:' + model;
   // Class 1 check before anything is staged or launched: the prompt never reaches a refused CLI.
   const allowed = subscriptionAllowedForClass(id, opts?.access?.dataClass ?? 1, opts?.access?.class1Subscription ?? []);
