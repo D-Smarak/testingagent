@@ -37,18 +37,32 @@ export async function apiContract(job: any, signal?: AbortSignal, ctx: EngineCon
   for (const raw of (target.clients ?? []) as ClientAnalyzer[]) {
     const c = normalizeClient(raw);
     const root = resolveRepo(job, c.repo);
-    const sites: {path: string; file?: string; name?: string}[] = c.kind === 'ts-http' ? tsHttpCallsites(root, c.dirs, c.pathPrefix)
+    const sites: {path: string; file?: string; name?: string; method?: string}[] = c.kind === 'ts-http' ? tsHttpCallsites(root, c.dirs, c.pathPrefix, c.basePath)
       : c.kind === 'dart-http' ? dartHttpCallsites(root, c.files, {constantPrefix: c.constantPrefix, basePath: c.basePath, servicePrefixes})
       : openapiClientCallsites(root, c.spec, parseSpec, operations);
     // A stable label keeps probe identities (and incident deduplication) across manifest edits.
     const label = c.label ?? `${c.kind}:${c.repo}`;
     const missing = new Map<string, string[]>();
-    for (const s of sites) {
+    for (const site of sites) {
+      // `/faqs${query}`: an expression glued to the last segment is usually a query string. Used only when the full path is unknown.
+      const bare = site.path.replace(/([^/}])\$\{[^}]*\}$/, '$1');
+      const s = bare !== site.path && !live(site.path) && live(bare) ? {...site, path: bare} : site;
       const key = norm(s.path);
       const probe = {surface: 'api' as const, location: 'CLIENT ' + key, deviceProfile: label, defectClass: 'contract-missing-endpoint'};
       const exists = live(s.path);
       if (exists === undefined) assertions.push({probe, status: 'blocked', title: 'The declared service schema was unavailable'});
-      else if (exists) pass(probe);
+      else if (exists) {
+        pass(probe);
+        // Only the main schema carries methods here; a path another service answers is checked by path alone.
+        const served = ops.filter(o => matches(s.path, o.path)).map(o => o.method);
+        if (!s.method || !served.length) continue;
+        const call = `${s.method} ${key}`, methodProbe = {...probe, location: 'CLIENT ' + call, defectClass: 'contract-missing-method'};
+        if (served.includes(s.method)) pass(methodProbe);
+        else if (!missing.has(call)) {
+          missing.set(call, [(s.file ?? s.name) as string]);
+          fail(methodProbe, 'P2', call, `${label} client sends ${call}, but the live API only serves ${[...new Set(served)].join(', ')} there`);
+        } else missing.get(call)!.push((s.file ?? s.name) as string);
+      }
       else if (!missing.has(key)) {
         missing.set(key, [(s.file ?? s.name) as string]);
         fail(probe, 'P2', key, `${label} client calls ${key}, which the live API schema does not define`);
@@ -72,7 +86,8 @@ export async function apiContract(job: any, signal?: AbortSignal, ctx: EngineCon
     return validated.success ? validated.data : [];
   });
   const incomplete = services.length !== (target.serviceSchemas ?? []).length || validatedInventory.length !== inventory.length;
-  const result = await finish(dir, 'contract-report.json', {...report, inventory}, client, assertions, 'API contract drift',
+  const result = await finish(dir, 'contract-report.json', {...report, inventory}, client, assertions,
+    assertions.length ? 'API contract drift' : `API contract: ${ops.length} live operations recorded, nothing compared because the target declares no client code or committed spec`,
     {target: target.id, liveOperations: ops.length, inventory: validatedInventory});
   return incomplete && result.status === 'passed' ? {...result, status: 'blocked' as const, summary: 'At least one schema could not be fully inventoried'} : result;
 }

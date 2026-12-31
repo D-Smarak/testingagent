@@ -13,11 +13,11 @@ export function renderTemplate(template: Record<string, string>, account: Accoun
   return Object.fromEntries(Object.entries(template).map(([k, t]) => [k, t.replace(/\{\{(\w+)\}\}/g, (_, name) => value(name))]));
 }
 
-const pick = (json: any, dotted: string) => dotted.split('.').reduce((v, key) => (v && typeof v === 'object' ? v[key] : undefined), json);
+export const pick = (json: any, dotted: string) => dotted.split('.').reduce((v, key) => (v && typeof v === 'object' ? v[key] : undefined), json);
 
 /** The recipe's login request (POST is an explicit auth call, allowed by policy). Used by sign-in and by the login abuse probes. */
 export function loginRequest(client: TargetClient, recipe: AuthRecipe, account: Account, identity?: string) {
-  if (recipe.kind === 'bearer-json') return client.request('POST', recipe.loginPath, {auth: true, identity, body: renderTemplate(recipe.body, account)});
+  if (recipe.kind === 'bearer-json') return client.request('POST', (identity && recipe.roleLoginPaths?.[identity]) || recipe.loginPath, {auth: true, identity, body: renderTemplate(recipe.body, account)});
   if (recipe.kind === 'form-cookie')
     return client.request('POST', recipe.loginPath, {auth: true, identity, body: new URLSearchParams(renderTemplate(recipe.fields, account)).toString(), headers: {'content-type': 'application/x-www-form-urlencoded'}});
   throw Error('API-key recipes have no login request');

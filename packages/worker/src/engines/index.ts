@@ -13,6 +13,9 @@ import {apiCoverage} from './api/coverage.ts';
 import {apiOracles} from './api/oracles.ts';
 import {apiFuzz} from './api/fuzz.ts';
 import {apiRace} from './api/race.ts';
+import {apiScenario} from './api/scenario.ts';
+import {apiSecurity} from './api/security/index.ts';
+import {operationsEngine} from './operations/index.ts';
 import {webCompare} from './web/compare.ts';
 import {infraSecurity} from './api/infra.ts';
 import {wsAuth} from './api/ws.ts';
@@ -60,6 +63,9 @@ export const ENGINES = registerEngines([
   [m('api-oracles', 'mutating', ['api'], 'W11 API oracles: authorization matrix, wallet conservation, session lifecycle and chat WebSocket authorization with test accounts; <=100 req/min, <=5 in flight, request guard', {timeoutMinutes: 30, memoryMiB: 512}), apiOracles as EngineFn],
   [m('api-fuzz', 'destructive', ['api'], 'Bounded Schemathesis shards in a container', {timeoutMinutes: 30, memoryMiB: 1024}, {containerEngine: true}), apiFuzz as EngineFn],
   [m('api-race', 'destructive', ['api'], 'Parallel identical requests against declared race probes', {timeoutMinutes: 10, memoryMiB: 256}), apiRace as EngineFn],
+  [m('api-scenario', 'destructive', ['api'], 'Written requirements as given/when/then scenarios through the API, the browser, the mailbox and the clock', {timeoutMinutes: 25, memoryMiB: 768}), apiScenario as EngineFn],
+  [m('api-security', 'destructive', ['api'], 'Sessions, injection, personal data, request limits and uploads, with harmless probes', {timeoutMinutes: 30, memoryMiB: 768}), apiSecurity as EngineFn],
+  [m('operations', 'destructive', ['api'], 'Clean installation, upgrade, rollback and wrong settings of a local copy; what its log says and must not say', {timeoutMinutes: 50, memoryMiB: 512}), operationsEngine as EngineFn],
   [m('infra-security', 'observe', ['api'], 'Django/nginx/storage hardening and login abuse probes', {timeoutMinutes: 10, memoryMiB: 256}), infraSecurity as EngineFn],
   [m('ws-auth', 'observe', ['api', 'websocket'], 'WebSocket authentication probes', {timeoutMinutes: 5, memoryMiB: 256}), wsAuth as EngineFn],
   [m('ws-scenario', 'mutating', ['api'], 'One synthetic two-user message, delivery receipt and reconnect', {timeoutMinutes: 12, memoryMiB: 256}), wsScenario],

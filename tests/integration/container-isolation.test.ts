@@ -32,3 +32,15 @@ test('an aborted container job is removed even when its PID-1 workload ignores S
   assert.ok(!ps.stdout.includes(marker), 'container must be gone');
   assert.ok(elapsed < 20, `aborted job returned after ${elapsed}s`);
 });
+
+test('a job without capabilities can write to its rw mounts, as the user of the worker', async () => {
+  const [{default: fs}, {default: os}] = await Promise.all([import('node:fs'), import('node:os')]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-rw-'));
+  try {
+    const r = await runInContainer({image: (pinnedImage('job') || pinnedImage('node'))!, hostUser: true, workdir: '/', mounts: [{host: dir, target: '/out', mode: 'rw'}], command: ['node', '-e', "require('fs').writeFileSync('/out/a','1')"], timeoutMs: 60000});
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(fs.statSync(path.join(dir, 'a')).uid, process.getuid!());
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});

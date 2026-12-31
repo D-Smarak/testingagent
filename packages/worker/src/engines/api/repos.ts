@@ -37,11 +37,30 @@ function sourceFiles(root: string, dirs: string[], ext: RegExp) {
 }
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** TypeScript/JavaScript HTTP clients: string literals that start with the API path prefix. */
-export function tsHttpCallsites(root: string, dirs: string[], pathPrefix: string) {
-  const re = new RegExp(`['"\`](${escape(pathPrefix)}[^'"\`\\s)]+)['"\`]`, 'g');
-  return sourceFiles(root, dirs, /\.(ts|tsx|js|jsx|mjs)$/).flatMap(file =>
-    [...readRepoFile(root, file).matchAll(re)].map(m => ({path: m[1], file: path.basename(file)})));
+/**
+ * TypeScript/JavaScript HTTP clients: string literals that start with the API path prefix. A template may start with a
+ * path constant of the same file (`${root}/x`). The method is known when it stands next to the path in a request
+ * object (`{method: "POST", url: "/x"}`). Test files are not client code.
+ */
+export function tsHttpCallsites(root: string, dirs: string[], pathPrefix: string, basePath = '') {
+  const p = escape(pathPrefix);
+  const re = new RegExp(`(['"])(${p}[^'"\`\\s)]+)\\1|\`((?:${p}|\\$\\{\\w+\\}/)(?:\\$\\{[^}]*\\}|[^\`\\s$])*)\``, 'g');
+  return sourceFiles(root, dirs, /(?<!\.(test|spec))\.(ts|tsx|js|jsx|mjs)$/).flatMap(file => {
+    const text = readRepoFile(root, file);
+    const constants = new Map([...text.matchAll(/const\s+(\w+)\s*=\s*['"](\/[^'"\s]*)['"]/g)].map(m => [m[1], m[2]]));
+    const prefixes = new Set([...constants].filter(([name]) => text.includes('`${' + name + '}/')).map(([, value]) => value));
+    return [...text.matchAll(re)].flatMap(m => {
+      // `const root = "/x"` that templates of this file build on is a prefix, not a call.
+      if (m[2] && prefixes.has(m[2]) && /const\s+\w+\s*=\s*$/.test(text.slice(0, m.index))) return [];
+      const raw = m[2] ?? m[3].replace(/^\$\{(\w+)\}/, (whole, name) => constants.get(name) ?? whole);
+      if (!raw.startsWith(pathPrefix)) return [];
+      const end = m.index + m[0].length;
+      const before = text.slice(0, m.index), after = text.slice(end, end + 200);
+      const near = /\b(?:url|path)\s*:\s*$/.test(before) ? before.slice(before.lastIndexOf('{') + 1) + ' ' + after.split(/[{}]/)[0] : '';
+      const method = /\bmethod\s*:\s*['"](GET|POST|PUT|PATCH|DELETE)['"]/i.exec(near)?.[1].toUpperCase();
+      return [{path: basePath + raw, file: path.basename(file), ...(method ? {method} : {})}];
+    });
+  });
 }
 
 /**

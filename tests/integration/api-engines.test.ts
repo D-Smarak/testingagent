@@ -1,3 +1,4 @@
+import http from 'node:http';
 import test, {after, before} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -45,7 +46,7 @@ const job = (kind: 'local' | 'production', safety: any = {}) => {
     environment: {name: 'local', kind, safety: {maxRequestsPerMinute: 6000, ...safety}, config: {origin: `http://127.0.0.1:${fx.port}`, tls: {}, accounts: {userA: 'bao:testingagent/targets/fx/user-a', userB: 'bao:testingagent/targets/fx/user-b', admin: 'bao:testingagent/targets/fx/admin', bruteforce: 'bao:testingagent/targets/fx/brute'}}},
   };
 };
-const failedClasses = (r: any) => r.assertions.filter((a: any) => a.status === 'failed').map((a: any) => `${a.probe.defectClass} ${a.probe.location}`).sort();
+const failedClasses = (r: any): string[] => r.assertions.filter((a: any) => a.status === 'failed').map((a: any) => `${a.probe.defectClass} ${a.probe.location}`).sort();
 
 test('two synthetic peers exercise heartbeat, delivery, stale echoes and reconnection with an approved local scenario', async () => {
   const j: any = job('local', {allowMutatingHttp: true});
@@ -69,6 +70,26 @@ test('two synthetic peers exercise heartbeat, delivery, stale echoes and reconne
   j.environment.kind = 'production';
   assert.equal((await wsScenario(j)).status, 'blocked');
   assert.equal(fx.scenarioMessages(), before + 1);
+});
+
+test('access rules: a role that is not refused fails, a refusal passes, and an account that cannot sign in is never a clean pass', async () => {
+  const j: any = job('local', {allowMutatingHttp: true});
+  const target = j.project.targets[0];
+  Object.assign(target, {adminPathPrefixes: [], idor: [], undeclaredSecurity: 'public', accessRules: [{role: 'userB', refused: ['/api/v1/administrator'], writes: true}]});
+  const r: any = await apiAuthz(j);
+  const rule = (p: string) => r.assertions.filter((a: any) => a.probe.defectClass === 'authz-role-not-refused' && a.probe.location === p).map((a: any) => a.status);
+  assert.deepEqual(rule('GET /api/v1/administrator/stats/'), ['failed']);
+  assert.deepEqual(rule('GET /api/v1/administrator/users/'), ['passed']);
+  accounts['bao:testingagent/targets/fx/admin'].password = 'wrong';
+  try {
+    const k: any = job('local');
+    Object.assign(k.project.targets[0], {adminPathPrefixes: [], idor: [], schemaPath: '/api/schema/', accessRules: []});
+    const s: any = await apiAuthz(k);
+    assert.ok(s.assertions.some((a: any) => a.probe.defectClass === 'authz-account-unusable' && a.probe.deviceProfile === 'admin' && a.status === 'blocked'));
+    assert.notEqual(s.status, 'passed');
+  } finally {
+    accounts['bao:testingagent/targets/fx/admin'].password = 'padmin';
+  }
 });
 
 test('authz matrix flags the exposed admin route, anonymous leak and IDOR; protected routes pass', async () => {
@@ -175,6 +196,50 @@ test('infra probes flag debug page, CORS, public listing, source maps and user e
   const f = failedClasses(r).join('\n');
   for (const cls of ['django-debug', 'cors-credentials', 'storage-public-listing', 'sourcemaps-exposed', 'user-enumeration', 'no-login-rate-limit', 'api-docs-exposed']) assert.match(f, new RegExp(cls), cls);
   assert.doesNotMatch(f, /silk-exposed|missing-frame-protection \/superadmin\//);
+});
+
+/** An app of its own for the infra probes: `answer` gets the path and the Origin header. */
+async function infraOn(answer: (path: string, origin?: string) => {status?: number; type?: string; body?: string; headers?: Record<string, string>} | undefined, target: any = {}) {
+  const server = http.createServer((req, res) => {
+    const a = answer(new URL(req.url!, 'http://x').pathname, req.headers.origin);
+    res.writeHead(a?.status ?? (a ? 200 : 404), {'content-type': a?.type ?? 'application/json', ...a?.headers}).end(a?.body ?? '{}');
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const j: any = job('local');
+    j.project.targets[0] = {kind: 'api', id: 'fx-api', environment: 'local', schemaPath: '/openapi.json', ...target};
+    j.environment.config.origin = `http://127.0.0.1:${(server.address() as any).port}`;
+    return await infraSecurity(j) as any;
+  } finally { server.close(); }
+}
+
+test('infra probes find documentation at the usual addresses of FastAPI apps, except where it is public on purpose', async () => {
+  const app = (path: string) => path === '/docs' ? {type: 'text/html', body: '<html><div id="swagger-ui"></div>'} : path === '/openapi.json' ? {body: '{"openapi":"3.1.0"}'} : undefined;
+  const docs = async (target = {}) => failedClasses(await infraOn(app, target)).filter(f => f.startsWith('api-docs-exposed'));
+  assert.deepEqual(await docs(), ['api-docs-exposed /docs', 'api-docs-exposed /openapi.json']);
+  assert.deepEqual(await docs({publicApiDocs: [{path: '/openapi.json', reason: 'partners read this description'}]}), ['api-docs-exposed /docs']);
+  // A web app that answers every address with its start page publishes no documentation.
+  assert.ok(!failedClasses(await infraOn(() => ({type: 'text/html', body: '<!doctype html><title>Shop</title>'}))).some(f => f.startsWith('api-docs-exposed')));
+});
+
+test('infra probes do not judge the headers of pages that do not exist, and still judge those that do', async () => {
+  const absent = await infraOn(() => undefined);
+  assert.ok(!absent.assertions.some((a: any) => a.probe.defectClass.startsWith('missing-')));
+  const page = failedClasses(await infraOn(p => p === '/superadmin/' ? {type: 'text/html', body: '<html>'} : undefined));
+  for (const cls of ['missing-nosniff', 'missing-referrer-policy', 'missing-frame-protection']) assert.ok(page.includes(cls + ' /superadmin/'), cls);
+  assert.ok(!page.some(f => f.startsWith('missing-hsts')), 'browsers ignore HSTS over plain HTTP');
+});
+
+test('infra probes find an app that trusts look-alike addresses or sandboxed pages', async () => {
+  const cors = (trusts: (o: string) => boolean) => (_: string, o?: string) => ({status: 404, headers: {'access-control-allow-credentials': 'true', ...(o && trusts(o) ? {'access-control-allow-origin': o} : {})}});
+  assert.ok(failedClasses(await infraOn(cors(o => o.startsWith('http://127.0.0.1')))).includes('cors-credentials /api/v1/*'));
+  assert.ok(failedClasses(await infraOn(cors(o => o === 'null'))).includes('cors-credentials /api/v1/*'));
+  assert.ok(!failedClasses(await infraOn(cors(() => false))).includes('cors-credentials /api/v1/*'));
+});
+
+test('infra probes look for stored files where the project says they are', async () => {
+  const r = await infraOn(p => p === '/bucket/' ? {type: 'application/xml', body: '<ListBucketResult/>'} : undefined, {storagePath: '/bucket/'});
+  assert.ok(failedClasses(r).includes('storage-public-listing /bucket/'));
 });
 
 test('WebSocket probe flags the unauthenticated socket and passes the protected one', async () => {

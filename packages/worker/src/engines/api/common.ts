@@ -20,7 +20,8 @@ export function apiSetup(job: any, signal?: AbortSignal, ctx: EngineContext = {}
   const dir = evidenceDir(job.id);
   const assertions: ApiAssertion[] = [];
   const pass = (probe: ApiAssertion['probe']) => assertions.push({probe, status: 'passed'});
-  const fail = (probe: ApiAssertion['probe'], severity: ApiAssertion['severity'], signature: string, title: string) => assertions.push({probe, status: 'failed', severity, signature, title});
+  // One title over the limit of the contract would make the coordinator refuse the whole result.
+  const fail = (probe: ApiAssertion['probe'], severity: ApiAssertion['severity'], signature: string, title: string) => assertions.push({probe, status: 'failed', severity, signature, title: title.slice(0, 240)});
   const block = (probe: ApiAssertion['probe'], title: string) => assertions.push({probe, status: 'blocked', title: title.slice(0, 240)});
   return {env, target, client, dir, assertions, pass, fail, block};
 }
@@ -37,7 +38,7 @@ export async function tryRequest(client: TargetClient, method: string, path: str
     return await client.request(method, path, opts);
   } catch (e: any) {
     if (e instanceof PolicyRefusal || e instanceof LeaseExpiredError || e?.message === 'Job aborted' || e?.name === 'AbortError') throw e;
-    return {status: 0, headers: {} as Record<string, string>, text: '', json: undefined as any, error: String(e?.cause?.code || e?.message || e).slice(0, 120)};
+    return {status: 0, ms: 0, stream: false, headers: {} as Record<string, string>, cookies: [] as string[], text: '', json: undefined as any, error: String(e?.cause?.code || e?.message || e).slice(0, 120)};
   }
 }
 
