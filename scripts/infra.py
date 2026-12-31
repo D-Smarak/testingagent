@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Project-scoped rootless infrastructure with digest-pinned images."""
 import concurrent.futures,hashlib,json,os,pathlib,secrets,subprocess,sys
-from platform_utils import available_memory_bytes, compose_command, compose_env, container_engine, selinux_enforcing, volume as mnt
+from platform_utils import available_memory_bytes, bind_mount_user, build_network, compose_command, compose_env, container_engine, selinux_enforcing, volume as mnt
 
 ROOT=pathlib.Path(__file__).resolve().parents[1];SECRETS=ROOT/'.secrets';STATE=ROOT/'.state'
 
@@ -100,6 +100,9 @@ def write_config():
  'mariadb':service('mariadb','sharing',{'environment':{'MARIADB_ROOT_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}','MARIADB_DATABASE':'passbolt','MARIADB_USER':'passbolt','MARIADB_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}'},'volumes':['passbolt_db:/var/lib/mysql'],'mem_limit':'384m'}),
  'passbolt':service('passbolt','sharing',{'environment':{'APP_FULL_BASE_URL':'http://127.0.0.1:18481','DATASOURCES_DEFAULT_HOST':'mariadb','DATASOURCES_DEFAULT_USERNAME':'passbolt','DATASOURCES_DEFAULT_PASSWORD':'${TA_PASSBOLT_DB_PASSWORD}','DATASOURCES_DEFAULT_DATABASE':'passbolt','EMAIL_TRANSPORT_DEFAULT_HOST':'mailpit','EMAIL_TRANSPORT_DEFAULT_PORT':'1025','PASSBOLT_SSL_FORCE':'false'},'volumes':['passbolt_gpg:/etc/passbolt/gpg','passbolt_jwt:/etc/passbolt/jwt'],'ports':['127.0.0.1:18481:8080'],'mem_limit':'384m','depends_on':['mariadb','mailpit']}),
  'mailpit':service('mailpit',['sharing','mail-test'],{'ports':['127.0.0.1:18025:8025','127.0.0.1:11025:1025'],'mem_limit':'64m'})}
+ user=bind_mount_user()
+ if user:services['coordinator']['user']=user
+ if build_network():services['coordinator']['build']['network']=build_network()
  if sys.platform=='linux':
   options={'command':['--path.rootfs=/host'],'volumes':['/:/host:ro,rslave'],'ports':['127.0.0.1:19100:9100'],'mem_limit':'64m'}
   if selinux_enforcing():options['security_opt']=['label=disable']
@@ -126,7 +129,10 @@ if __name__=='__main__':
    # Lean single-service profiles (gatus 96 MiB, mailpit 64 MiB) need far less headroom than the bundled ones.
    need={'signoz':4*1024**3,'health':256*1024**2,'mail-test':192*1024**2}.get(command,1536*1024*1024)
    if available_memory_bytes()<need:raise SystemExit('Insufficient available memory for another profile; stop a TestingAgent heavy profile first')
-  resolve(list(SIGNOZ['images']) if command=='signoz' else names);write_config();compose('--profile',command,'up','-d',*names)
+  resolve(list(SIGNOZ['images']) if command=='signoz' else names);write_config()
+  # Docker leaves a new volume owned by root when the image has no such directory; OpenBao runs unprivileged. Podman chowns it itself.
+  if command=='core' and container_engine()=='docker':compose('--profile','core','run','--rm','--no-deps','--user','0:0','--entrypoint','chown','openbao','openbao:openbao','/openbao/data')
+  compose('--profile',command,'up','-d',*names)
  elif command=='app':write_config();compose('--profile','app','up','-d','--build','coordinator','caddy','pilot-web')
  elif command=='down':write_config();compose('--profile','*','down')
  elif command=='stop':write_config();compose('stop',*sys.argv[2:])

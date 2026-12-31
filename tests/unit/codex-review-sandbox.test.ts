@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {checkAnswer, cliSandboxArgs, sandboxArgs, subscriptionAdmitted} from '../../packages/worker/src/repair/codex-review.ts';
+import {checkAnswer, cliSandboxArgs, nativeCodex, sandboxArgs, subscriptionAdmitted} from '../../packages/worker/src/repair/codex-review.ts';
 import {isSubscriptionModel, SUBSCRIPTION_ROLES} from '../../packages/contracts/src/models.ts';
 import {root, state} from '../../packages/worker/src/config.ts';
 import {seatbeltBinary, seatbeltEnv, seatbeltProfile} from '../../packages/worker/src/platform/sandbox.ts';
@@ -140,4 +140,25 @@ test('Darwin memory uses the kernel page size and all four reclaimable counters'
   assert.equal(reclaimableDarwinBytes('Mach Virtual Memory Statistics: (page size of 16384 bytes)\n' + counts), 100 * 16384);
   assert.equal(reclaimableDarwinBytes(counts, 4096), 100 * 4096);
   assert.equal(reclaimableDarwinBytes('Pages free: 10.\n', 4096), 0);
+});
+
+test('an npm-installed Codex resolves to its native program, nested or hoisted; other files are kept', () => {
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ta-codex-npm-')));
+  try {
+    for (const [layout, base] of [['nested', 'codex/node_modules/@openai/codex-linux-x64'], ['hoisted', 'codex-linux-x64']]) {
+      const scope = path.join(scratch, layout, '@openai');
+      const launcher = path.join(scope, 'codex/bin/codex.js');
+      const native = path.join(scope, base, 'vendor/x86_64-unknown-linux-musl/bin/codex');
+      for (const file of [launcher, native]) {
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.writeFileSync(file, '');
+      }
+      assert.equal(nativeCodex(launcher, 'linux', 'x64'), native, layout);
+      assert.equal(nativeCodex(launcher, 'linux', 'arm64'), launcher, 'no program for this platform: unchanged');
+    }
+    assert.equal(nativeCodex('/usr/bin/true'), '/usr/bin/true');
+    assert.equal(nativeCodex(undefined), undefined);
+  } finally {
+    fs.rmSync(scratch, {recursive: true, force: true});
+  }
 });
