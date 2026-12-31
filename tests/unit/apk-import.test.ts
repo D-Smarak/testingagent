@@ -39,6 +39,16 @@ test('scanner finds the origin in flutter assets and libapp.so, and reports forb
   assert.match((d as any).reason, /api\.evil\.example/);
 });
 
+test('both scanners find a forbidden host that is named with its port', async () => {
+  const apk = makeApk({'lib/arm64-v8a/libapp.so': ORIGIN + '\0http://api.example.com:8000/v1\0http://localhost:9000\0https://pay.example.com/v1'});
+  const hosts = ['api.example.com:8000', 'api.example.com:8001', '127.0.0.1:9000', '127.0.0.1:9001', 'pay.example.com:443'], hit = ['api.example.com:8000', '127.0.0.1:9000', 'pay.example.com:443'];
+  assert.deepEqual((await scanApkEnvironment(apk, {origin: ORIGIN, hosts})).forbiddenHosts, hit);
+  const spec = path.join(path.dirname(apk), 'spec.json');
+  fs.writeFileSync(spec, JSON.stringify({hosts}));
+  const audit = spawnSync('python3', ['-I', 'scripts/phase-a/apk-scan.py', apk, spec], {encoding: 'utf8'});
+  assert.deepEqual(JSON.parse(audit.stdout).hosts.map((h: any) => h.host), hit);
+});
+
 test('scanner rejects a build that does not mention the local stack', async () => {
   const apk = makeApk({'assets/flutter_assets/kernel_blob.bin': 'https://staging.example.com/api', 'lib/x86_64/libapp.so': 'nothing'});
   const scan = await scanApkEnvironment(apk, {origin: ORIGIN, hosts: []});

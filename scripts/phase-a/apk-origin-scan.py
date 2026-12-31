@@ -18,12 +18,20 @@ def wanted(name: str) -> bool:
     return not name.endswith('/') and (name.startswith('assets/flutter_assets/') or re.fullmatch(r'lib/[^/]+/libapp\.so', name) is not None)
 
 
+def texts(rule: str) -> list:
+    """What to look for: `host`, or `host:port` for a rule with a port. The default ports are usually not written."""
+    host, _, port = rule.partition(':')
+    if port and host in ('localhost', '127.0.0.1'):
+        return [f'localhost:{port}', f'127.0.0.1:{port}']
+    return [host if port in ('', '80', '443') else rule]
+
+
 def scan(apk: str, origin: str, hosts: list, pin: str = '') -> dict:
     needles = {}
     for label, value in [('origin', origin), ('pin', pin)] + [('host:' + h, h) for h in hosts]:
-        raw = value.lower().encode('ascii', 'ignore')
-        if raw:
-            needles[label] = [raw, raw.decode().encode('utf-16-le')]
+        raws = [t.lower().encode('ascii', 'ignore') for t in (texts(value) if label.startswith('host:') else [value])]
+        if any(raws):
+            needles[label] = [v for raw in raws for v in (raw, raw.decode().encode('utf-16-le'))]
     found = {k: False for k in needles}
     longest = max((len(v) for vs in needles.values() for v in vs), default=1)
     out = {'entries': 0, 'scanned': 0, 'bytesScanned': 0}
@@ -53,7 +61,7 @@ def scan(apk: str, origin: str, hosts: list, pin: str = '') -> dict:
 if __name__ == '__main__':
     try:
         spec = json.load(open(sys.argv[2]))
-        hosts = [h.lower() for h in spec.get('hosts', []) if isinstance(h, str) and re.fullmatch(r'[a-z0-9.-]{3,100}', h.lower())]
+        hosts = [h.lower() for h in spec.get('hosts', []) if isinstance(h, str) and re.fullmatch(r'[a-z0-9.-]{3,100}(?::[1-9][0-9]{0,4})?', h.lower())]
         print(json.dumps(scan(sys.argv[1], str(spec.get('origin', '')), hosts, str(spec.get('pin', '')))))
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as e:
         print(json.dumps({'error': type(e).__name__}))

@@ -26,3 +26,8 @@ test('a manifest may not target or allow a host it forbids', () => {
   bad(project({}, {firstPartyOrigins: ['http://127.0.0.1:8000']}), /is a forbidden host/);
   bad(project({}, {firstPartyOrigins: ['https://api.other.test']}), /must be loopback/);
 });
+
+test('scripts of an environment stay below targets/', () => {
+  const ok = (script: string) => projectV2Schema.safeParse(project({fixtures: {control: {script}}})).success;
+  assert.deepEqual([ok('targets/shop/control.py'), ok('targets/../../control.py')], [true, false]);
+});

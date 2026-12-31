@@ -12,7 +12,7 @@ const base = {targetKinds: ['api'], defaults: {timeoutMinutes: 5, memoryMiB: 256
 const noop = async () => ({status: 'passed', summary: 'x', evidence: []}) as any;
 
 test('job creation knows the same target kinds as the worker and says what to choose instead', () => {
-  for (const [name, engine] of ENGINES) assert.deepEqual(ENGINE_TARGET_KINDS[name], engine.manifest.targetKinds, name);
+  for (const [name, engine] of ENGINES) assert.deepEqual(ENGINE_TARGET_KINDS[name as keyof typeof ENGINE_TARGET_KINDS], engine.manifest.targetKinds, name);
   assert.match(targetMismatch('ux-review', {id: 'shop-api', kind: 'api'})!, /shop-api.*without a target/);
   assert.match(targetMismatch('api-authz', {id: 'shop-web', kind: 'web'})!, /kind api\./);
   assert.equal(targetMismatch('web', {id: 'shop-web', kind: 'web'}), undefined);

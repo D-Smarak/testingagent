@@ -148,11 +148,11 @@ export const environmentSchema = z
      */
     fixtures: z.object({
       resetHttp: z.object({method: z.enum(['POST', 'PUT']).default('POST'), path: z.string().startsWith('/').max(200)}).strict().optional(),
-      restore: z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/), snapshot: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
+      restore: z.object({script: z.string().regex(/^targets\/(?!.*\.\.)[A-Za-z0-9_./-]+\.py$/), snapshot: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
         beforeTestTypes: z.boolean().optional()}).strict().optional(),
-      control: z.union([z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/)}).strict(), z.object({path: z.string().startsWith('/').max(200)}).strict()]).optional(),
-      version: z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/)}).strict().optional(),
-      recover: z.object({script: z.string().regex(/^targets\/[A-Za-z0-9_./-]+\.py$/)}).strict().optional(),
+      control: z.union([z.object({script: z.string().regex(/^targets\/(?!.*\.\.)[A-Za-z0-9_./-]+\.py$/)}).strict(), z.object({path: z.string().startsWith('/').max(200)}).strict()]).optional(),
+      version: z.object({script: z.string().regex(/^targets\/(?!.*\.\.)[A-Za-z0-9_./-]+\.py$/)}).strict().optional(),
+      recover: z.object({script: z.string().regex(/^targets\/(?!.*\.\.)[A-Za-z0-9_./-]+\.py$/)}).strict().optional(),
       mailbox: z.object({mailpit: z.url()}).strict().optional(),
     }).strict().optional(),
     /**
