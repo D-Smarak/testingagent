@@ -12,6 +12,8 @@ import {buildDossier, renderDossierHtml, renderSarif} from '../services/dossier.
 import {buildDigest, digestMarkdown} from '../services/digest.ts';
 import {digestSettings, generateNightlyDigest, parseDigestSettings, parseSince, validTimeZone} from '../services/nightly-digest.ts';
 import {config} from '../config.ts';
+import {z} from 'zod';
+import {hostRuleSchema} from '../../../../packages/contracts/src/environment.ts';
 import {CLASS1_SUBSCRIPTION_SETTING, MODEL_PROVIDERS, MODEL_TIERS, ROLE_TIER, SUBSCRIPTION_ROLES, class1SubscriptionSchema, isSubscriptionModel, modelProvidersSchema, modelTierSchema, modelTiersSchema, providerOf} from '../../../../packages/contracts/src/models.ts';
 import {baoSealed, baoStatus} from '../secrets/bao.ts';
 import type {Deps} from './types.ts';
@@ -86,6 +88,19 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/v1/settings/:key', async (req: any) => {
     admin(req);
     return setting(req.params.key, db);
+  });
+
+  /** Add-only: protects hosts (`example.com`, `127.0.0.1:8000`) from every project on this install. */
+  app.put('/api/v1/settings/protected-hosts', async (req: any) => {
+    admin(req);
+    const add = z.array(hostRuleSchema).min(1).max(100).parse(req.body?.hosts);
+    const row = await db.query(
+      `INSERT INTO settings(key,value) VALUES('protectedHosts',jsonb_build_object('hosts',$1::jsonb)) ON CONFLICT(key) DO UPDATE
+       SET value=jsonb_build_object('hosts',(SELECT jsonb_agg(DISTINCT h) FROM jsonb_array_elements(settings.value->'hosts' || $1::jsonb) h)) RETURNING value`,
+      [JSON.stringify([...new Set(add.map(h => h.toLowerCase()))])],
+    );
+    await audit(db, 'admin', 'protected-hosts.add', null, {hosts: add});
+    return row.rows[0].value;
   });
 
   /** D-43: digest time. `{time:"10:00", timeZone:"Asia/Kathmandu", enabled, since, runDigests}`; GET shows the effective values. */

@@ -13,6 +13,9 @@ export function register(program: Command) {
     if (!['on', 'off'].includes(state)) throw Error('Use on or off');
     show(await adminApi('/settings/scheduler', {enabled: state === 'on'}, 'PUT'));
   });
+  program.command('protect-host').description('Refuse every project and job that targets these hosts on this install (cannot be undone here)')
+    .argument('<hosts...>', 'e.g. example.com 127.0.0.1:8000')
+    .action(async (hosts: string[]) => show(await adminApi('/settings/protected-hosts', {hosts}, 'PUT')));
   program.command('breakers').description('Circuit breakers: target health, model availability, cooldowns and quotas').action(async () => show(await adminApi('/breakers')));
   const retention = program.command('retention').description('Evidence retention (passing evidence only; incidents and Phase 1 evidence are kept)');
   const q = (o: any) => [o.project ? 'project=' + encodeURIComponent(o.project) : '', o.days !== undefined ? 'days=' + Number(o.days) : '', o.scheduledOnly ? 'scheduledOnly=true' : ''].filter(Boolean).join('&');

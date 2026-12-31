@@ -27,7 +27,8 @@ Current architecture on `master` (Phase A delivered, Phase B fleet, D-42 dashboa
 - **Sandboxed subscription CLIs (`<cli>:<model>`, `packages/worker/src/repair/codex-review.ts`):** One bubblewrap layout for every CLI: read-only `/usr`, cleared environment (no API key can switch a call to pay-per-token), isolated workdir, and a dedicated CLI home holding only its sign-in; host home, `.state`, `.secrets` and target repos are invisible. Answers are schema-checked and redacted. Roles: `verification` and `explorer` only.
   - `codex:gpt-6-luna` (`codex exec --output-schema`): owner-approved for verification and exploration.
   - `claude:<model>` (official Claude Code, `-p --json-schema --tools ''`): admitted only after `scripts/phase-a/subscription-probe.ts` passes within 14 days (subscription sign-in, exact nonce/arithmetic answer, injected instruction ignored). Claude uses only a long-lived `claude setup-token` file, never the owner's interactive login (which is rewritten atomically and could be invalidated by a refresh inside the sandbox).
-  - The web explorer stays on gateway models (a subscription `explorer` role falls back to `escalation` there); `mobile-explore` (M2) calls the sandboxed CLI directly.
+  - The web explorer calls a subscription `explorer` role through a loopback relay in the worker (`engines/web/subscription-relay.ts`); a role that the job may not use falls back to `escalation` on the gateway. `mobile-explore` (M2) calls the sandboxed CLI directly.
+  - **Second look at leads:** the `web` engine asks the same verifier about the leads of every model-steered exploration (`verifyLeads: false` switches it off). Not with attached session secrets, because a picture could show them.
 - **Paid ZDR adapter:** Prepared in contracts/coordinator (`paidProviders`), inactive until the owner explicitly enables paid zero-data-retention routing with spend caps.
 
 ## 4. Test, analysis & repair engines

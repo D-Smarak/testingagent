@@ -1,6 +1,6 @@
 import type pg from 'pg';
-import {dataClassOf, decide, iosExploreAuthRole, iosExploreLaneDecision, isIOSDeviceEngine, testAccountsOnly, decideObserveOnly, LEGACY_LOCAL_ENVIRONMENT, maxDataClass, safetyPolicySchema, scenarioLaneDecision, validateScenario, type DataClass, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
-import {executionSettings} from '../db/settings.ts';
+import {dataClassOf, decide, iosExploreAuthRole, iosExploreLaneDecision, isIOSDeviceEngine, testAccountsOnly, decideObserveOnly, LEGACY_LOCAL_ENVIRONMENT, matchHostRule, maxDataClass, safetyPolicySchema, scenarioLaneDecision, validateScenario, type DataClass, type Engine, type EnvironmentKind, type PolicyDecision, type SafetyPolicy} from '../../../../packages/contracts/src/index.ts';
+import {executionSettings, protectedHosts} from '../db/settings.ts';
 
 type Querier = pg.Pool | pg.PoolClient;
 
@@ -51,7 +51,21 @@ export async function jobDataClass(q: Querier, env: ResolvedEnvironment, project
   return maxDataClass(env.dataClass, await evidenceDataClass(q, projectId, inputEvidenceRefs(input, parentJobId)));
 }
 
+/** The first protected host a project's manifest points at: environment origins, web allowlists, or a Phase 1 base URL. */
+export function protectedHostHit(config: any, hosts: string[]): {origin: string; rule: string} | undefined {
+  const origins = [config?.baseUrl, ...(config?.environments ?? []).map((e: any) => e.origin),
+    ...(config?.targets ?? []).flatMap((t: any) => [...(t.firstPartyOrigins ?? []), ...(t.explorer?.allowedThirdPartyOrigins ?? [])])];
+  for (const origin of origins) {
+    const rule = typeof origin === 'string' && URL.canParse(origin) ? matchHostRule(origin, hosts) : undefined;
+    if (rule) return {origin: new URL(origin).origin, rule};
+  }
+  return undefined;
+}
+
 export async function decideJob(q: Querier, env: ResolvedEnvironment, engine: Engine, project: any, input: Record<string, unknown>, dataClass?: DataClass, opts: {observeOnly?: boolean} = {}): Promise<PolicyDecision> {
+  // Checked at creation and again at lease, against the stored environment and the project's current manifest.
+  const hit = protectedHostHit({...project.config, environments: [...(project.config?.environments ?? []), ...(env.config ? [env.config] : [])]}, await protectedHosts(q));
+  if (hit) return {allowed: false, code: 'protected-host', reason: `${hit.origin} is protected on this install (${hit.rule}); no job may target it`};
   // mobile-explore defaults clearState to true when omitted (mobileExploreInputSchema); reflect that here so
   // coordinator admission stays fail-closed on environments with allowClearState=false.
   const clearState = engine === 'mobile-explore' ? input.clearState !== false : input.clearState === true;

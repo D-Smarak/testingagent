@@ -1,4 +1,4 @@
-// M9 warm web session child (isolated like engines/web/child.ts: process runner, allowlisted env, private HOME).
+// M9 warm web session child (isolated like engines/web/matrix-child.ts: process runner, allowlisted env, private HOME).
 // Line 1 on stdin is the non-secret spec; then JSON-lines requests {id, method, params} → {id, result | error}.
 // Same-origin navigation only, `X-TestingAgent-Run` on same-origin requests, third-party egress blocked unless allowlisted.
 import fs from 'node:fs';
@@ -7,8 +7,9 @@ import readline from 'node:readline';
 import {chromium, type Page} from 'playwright';
 import {pathTemplate, RUN_HEADER, traceparent} from '../shared/correlation.ts';
 import {redactText} from '../shared/redact.ts';
+import {egressArgs, httpOrigin, isSelfBlockedMessage, onRedirect} from '../engines/web/egress.ts';
 
-type Spec = {origin: string; basePath: string; jobId: string; ignoreHTTPSErrors: boolean; allowedThirdParty: string[]; outDir: string; startRoute: string;
+type Spec = {origin: string; basePath: string; jobId: string; ignoreHTTPSErrors: boolean; allowedThirdParty: string[]; firstPartyOrigins?: string[]; outDir: string; startRoute: string;
   viewport: {width: number; height: number}};
 const rl = readline.createInterface({input: process.stdin});
 const lines = rl[Symbol.asyncIterator]();
@@ -29,32 +30,42 @@ const routeOf = (u: string) => {
   }
 };
 
-const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
+const browser = await chromium.launch({headless: true, args: egressArgs(origin, spec.allowedThirdParty), executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined});
 const context = await browser.newContext({viewport: spec.viewport, ignoreHTTPSErrors: spec.ignoreHTTPSErrors, serviceWorkers: 'block'});
 // tsx/esbuild (keepNames) wraps named functions in `__name(...)`; functions passed to page.evaluate run in the page,
 // where that helper does not exist. A no-op shim keeps evaluate callbacks (DOM-quiet settle, candidate extraction) working.
 await context.addInitScript({content: 'globalThis.__name = globalThis.__name || ((f) => f);'});
 const http: {method: string; path: string; status: number; ms?: number}[] = [];
 const errors: string[] = [];
+const blockedUrls = new Set<string>();
+/** The app's own origins: its API may run on another port, and its responses belong to the step like the page's own. */
+const firstParty = new Set([origin, ...(spec.firstPartyOrigins ?? [])]);
+const leaves = (u: string) => httpOrigin(u) !== origin && !spec.allowedThirdParty.includes(httpOrigin(u));
 const started = new Map<any, number>();
 await context.route('**/*', async route => {
   const req = route.request();
   const target = new URL(req.url());
   if (target.origin === origin) return route.continue({headers: {...req.headers(), [RUN_HEADER.toLowerCase()]: spec.jobId, traceparent: traceparent(spec.jobId)}});
   if (target.protocol === 'data:' || target.protocol === 'blob:' || spec.allowedThirdParty.includes(target.origin)) return route.continue();
+  blockedUrls.add(req.url());
   return route.abort('blockedbyclient');
 });
 context.on('request', r => started.set(r, performance.now()));
 context.on('response', r => {
   const u = new URL(r.url());
-  if (u.origin !== origin || ['image', 'font', 'stylesheet', 'media'].includes(r.request().resourceType())) return;
+  // A redirect hop skips context.route; on loopback targets the resolver rules stop it.
+  const location = r.status() >= 300 && r.status() < 400 ? r.headers().location : undefined;
+  if (location && URL.canParse(location, r.url()) && leaves(new URL(location, r.url()).href)) blockedUrls.add(new URL(location, r.url()).href);
+  if (!firstParty.has(u.origin) || ['image', 'font', 'stylesheet', 'media'].includes(r.request().resourceType())) return;
   const t = started.get(r.request());
   http.push({method: r.request().method(), path: pathTemplate(u.pathname), status: r.status(), ...(t ? {ms: Math.round(performance.now() - t)} : {})});
   if (http.length > 500) http.splice(0, http.length - 500);
 });
 const page: Page = await context.newPage();
-page.on('console', m => m.type() === 'error' && errors.push('console: ' + redactText(m.text()).slice(0, 300)));
+page.on('console', m => m.type() === 'error' && !isSelfBlockedMessage(m.text(), m.location().url, blockedUrls) && errors.push('console: ' + redactText(m.text()).slice(0, 300)));
+page.on('websocket', ws => leaves(ws.url()) && blockedUrls.add(ws.url()));
 page.on('pageerror', e => errors.push('pageerror: ' + redactText(String(e?.message ?? e)).slice(0, 300)));
+await onRedirect(page, next => leaves(next.href) && blockedUrls.add(next.href));
 await page.goto(toUrl(spec.startRoute || '/'), {waitUntil: 'domcontentloaded', timeout: 30_000});
 
 /** Interactive, visible elements with accessible name, role, rect and neighbourhood (no DOM mutation; handles kept in-page). */

@@ -100,3 +100,17 @@ test('OpenBao paths for session secrets always pass the target-path guard', () =
   for (const name of ['nepolive', 'My Project!', 'Ünï.code', '--weird--', 'A'.repeat(200)]) assert.doesNotThrow(() => assertTargetPath(sessionSecretPath(name, id)), name);
   assert.equal(sessionSecretPath('nepolive', id), `testingagent/targets/nepolive/session-secrets/${id}`);
 });
+
+test('test contact data: placeholders become harmless values, the trace shows only their names, and a target may set its own number', async () => {
+  const {substituteTestPlaceholders, describeTestPlaceholders} = await import('../../packages/worker/src/shared/secret-placeholders.ts');
+  assert.equal(substituteTestPlaceholders('{{test:email}} {{TEST:phone}}'), 'qa.tester@example.com +12025550123');
+  assert.equal(substituteTestPlaceholders('{{test:phone}}', '+4915550100$&'), '+4915550100$&', 'the number is taken literally');
+  assert.equal(describeTestPlaceholders('{{test:email}} {{test:phone}}'), '[test email] [test phone]');
+});
+
+test('an action id goes to the model as it is, unless the privacy filter would change it', async () => {
+  const {modelActionId} = await import('../../packages/worker/src/engines/web/explorer.ts');
+  const id = (name: string) => modelActionId({id: `button:${name}:7`, name, index: 7});
+  assert.equal(id('Buy now'), 'button:Buy now:7');
+  for (const name of ['Write to help@shop.example', 'Call 9812345678 today', '9812345678', '+977 9812345678', 'Basic plan']) assert.equal(id(name), 'action:7', name);
+});

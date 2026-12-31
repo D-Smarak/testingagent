@@ -13,6 +13,7 @@ import {apiCoverage} from './api/coverage.ts';
 import {apiOracles} from './api/oracles.ts';
 import {apiFuzz} from './api/fuzz.ts';
 import {apiRace} from './api/race.ts';
+import {webCompare} from './web/compare.ts';
 import {infraSecurity} from './api/infra.ts';
 import {wsAuth} from './api/ws.ts';
 import {wsScenario} from './api/ws-scenario.ts';
@@ -73,6 +74,7 @@ export const ENGINES = registerEngines([
   [m('static-analysis', 'observe', ['project'], 'Semgrep plus stack-native analyzers on a private export', {timeoutMinutes: 20, memoryMiB: 2048}), staticAnalysis as EngineFn],
   [m('diagnose', 'model', ['project'], 'Read-only cross-repo diagnosis of open incidents with grounded citations', {timeoutMinutes: 30, memoryMiB: 512}, {modelGateway: true}), diagnose as EngineFn],
   [m('investigate', 'model', ['project'], 'Reviewed local probes with separately grounded model synthesis', {timeoutMinutes: 15, memoryMiB: 1024}, {modelGateway: true}), investigate],
+  [m('web-compare', 'observe', ['web'], 'Pages against approved pictures, in Firefox and WebKit, and in other languages', {timeoutMinutes: 30, memoryMiB: 1024}), webCompare as EngineFn],
   [m('ux-review', 'model', ['project'], 'Two-pass visual UX review of stored web and Flutter screenshots', {timeoutMinutes: 30, memoryMiB: 1024}, {modelGateway: true}), uxReview as EngineFn],
   [m('session-web', 'mutating', ['web'], 'M9 warm interactive web session for the developer MCP (preview steps, locator cache, oracles)', {timeoutMinutes: 60, memoryMiB: 768}), sessionEngine as EngineFn],
   [m('session-mobile', 'device', ['flutter'], 'M9 warm interactive Flutter/Android session for the developer MCP (DeviceBroker + bridge)', {timeoutMinutes: 60, memoryMiB: 512}, {device: true}), sessionEngine as EngineFn],

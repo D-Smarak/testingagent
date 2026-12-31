@@ -1,8 +1,8 @@
 import {gateVerdict, signalReproduced, type GateVerdict, type ReproCandidate, type ReproObservation} from '../../../../contracts/src/index.ts';
 import {TargetClient} from '../../shared/http-client.ts';
+import {resetFixture} from '../../shared/fixture-reset.ts';
 import {resolveAccounts} from '../../shared/credentials.ts';
 import {runStep, WebDriver} from '../../sessions/manager.ts';
-import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
 
 /**
  * M9 Clean-Room Reproducer Gate — web and API candidates (Harness²-locked). Each attempt: fixture reset (declared
@@ -10,15 +10,6 @@ import {isLoopbackKind} from '../../../../contracts/src/environment.ts';
  * model calls disabled (locator cache / deterministic match only). The candidate is confirmed only if every attempt
  * reproduces its own deterministic signal (`signalReproduced`).
  */
-async function resetFixture(job: any, signal?: AbortSignal) {
-  const reset = job.environment?.config?.fixtures?.resetHttp;
-  if (!reset) return false;
-  if (!isLoopbackKind(job.environment?.kind)) throw Error('Fixture reset is only allowed in local environments');
-  const r = await new TargetClient(job.environment.config.origin, job, {signal}).request(reset.method, reset.path, {auth: true, timeoutMs: 15_000});
-  if (r.status >= 400) throw Error(`Fixture reset answered HTTP ${r.status}`);
-  return true;
-}
-
 async function attemptWeb(job: any, c: ReproCandidate, dir: string, signal?: AbortSignal) {
   const cleanJob = {...job, input: {...job.input, baseUrl: c.steps[0]?.action === 'goto' ? '/' : c.route ?? '/', locatorMode: 'cache', allowModel: false}};
   const driver = await WebDriver.start(cleanJob, dir, signal);

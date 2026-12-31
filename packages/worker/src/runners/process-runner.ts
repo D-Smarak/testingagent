@@ -23,6 +23,8 @@ export function childEnv(home: string, extra: Record<string, string> = {}) {
     ...pick('TZ'),
     PLAYWRIGHT_BROWSERS_PATH: path.join(root, '.tools/playwright'),
     ...pick('PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH'),
+    ...pick('PLAYWRIGHT_FIREFOX_EXECUTABLE_PATH'),
+    ...pick('PLAYWRIGHT_WEBKIT_EXECUTABLE_PATH'),
     ...extra,
   };
 }
