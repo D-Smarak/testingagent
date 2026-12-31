@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export TESTINGAGENT_CWD="$PWD"  # paths a user types are relative to where they are
 cd "$root"
+# An older Node fails later, inside a library, with an error that does not name the cause.
+if ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 19) ? 0 : 1)' 2>/dev/null; then
+  echo "TestingAgent needs Node 22.19 or newer; this shell has $(node -v 2>/dev/null || echo none). Put a newer Node first on PATH." >&2
+  exit 1
+fi
 exec "$root/node_modules/.bin/tsx" "$root/packages/cli/src/index.ts" "$@"

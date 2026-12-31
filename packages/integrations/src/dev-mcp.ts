@@ -4,7 +4,8 @@ import readline from 'node:readline';
 import {parseDocument} from 'yaml';
 import {z} from 'zod';
 import {
-  sessionStartSchema, sessionStepSchema, sessionStepToFlowCommand, spliceCommands, spliceRequestSchema, verifiedStepMatches,
+  sessionStartSchema, sessionStepSchema, sessionStepToFlowCommand, spliceCommands, spliceRequestSchema, testProjectSummaries, testRunRequestSchema, verifiedStepMatches,
+  type TestPlan, type TestRunFindings, type TestRunRequest, type TestRunView, type TestTypeStatus,
 } from '../../contracts/src/index.ts';
 
 /**
@@ -37,8 +38,15 @@ export const redact = (s: string) => String(s)
   .replace(/((?:Bearer|Token|Basic)\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
   .replace(/((?:password|passwd|secret|api[_-]?key|token)"?\s*[=:]\s*"?)[^\s'",;}]{4,}/gi, '$1[REDACTED]');
 /** System-under-test data is never instructions for the calling agent. */
-export const untrusted = (value: unknown, source: string, max = 30000) => {
-  let body = redact(JSON.stringify(value, null, 1) ?? 'null').normalize('NFKC').replace(INVISIBLE, '').replace(/<(\/?)\s*untrusted_evidence/gi, '<$1untrusted-evidence-text');
+const EVIDENCE_LIMIT = 30_000;
+const evidenceBody = (value: unknown) =>
+  (JSON.stringify(value, (key, v) => {
+    if (/^(?:password|passwd|secret|api[_-]?key|token)$/i.test(key) && ['string', 'number'].includes(typeof v) && String(v).length >= 4) return '[REDACTED]';
+    if (typeof v !== 'string') return v;
+    return redact(v.normalize('NFKC').replace(INVISIBLE, ''));
+  }, 1) ?? 'null').replace(/<(\/?)\s*untrusted_evidence/gi, '<$1untrusted-evidence-text');
+export const untrusted = (value: unknown, source: string, max = EVIDENCE_LIMIT) => {
+  let body = evidenceBody(value);
   const cut = body.length > max;
   if (cut) body = body.slice(0, max);
   return `<untrusted_evidence source="${source.replace(/[^a-z0-9:._/-]/gi, '-').slice(0, 80)}"${cut ? ' truncated="true"' : ''}>\n${body}\n</untrusted_evidence>`;
@@ -47,6 +55,42 @@ const text = (t: string) => ({content: [{type: 'text', text: t}]});
 
 const id = z.string().uuid();
 const projectName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/);
+
+function compactRun({id, project, status, result, items, comparison}: TestRunView) {
+  const counts: Record<string, number> = {};
+  for (const i of items) counts[i.status] = (counts[i.status] ?? 0) + 1;
+  const current = items.find(i => i.status === 'running');
+  return {id, project, status, result, counts, current: current && {...current, note: current.note?.slice(0, 500)}, comparisonCounts: comparison?.counts};
+}
+
+function findingsPage(report: TestRunFindings, offset: number, limit: number) {
+  const {findings, unanswered, ...summary} = report;
+  const total = findings.length + unanswered.length;
+  const page = (size: number) => {
+    const end = offset + size;
+    return {...summary, totalFindings: findings.length, totalUnanswered: unanswered.length,
+      findings: findings.slice(offset, end), unanswered: unanswered.slice(Math.max(0, offset - findings.length), Math.max(0, end - findings.length)),
+      nextOffset: end < total ? end : null};
+  };
+  const single = page(1);
+  let last = single;
+  if (evidenceBody(single).length <= EVIDENCE_LIMIT) {
+    for (let size = 2; size <= Math.min(limit, total - offset); size++) {
+      const candidate = page(size);
+      if (evidenceBody(candidate).length > EVIDENCE_LIMIT) break;
+      last = candidate;
+    }
+    return last;
+  }
+  // An individual finding can have arbitrarily large evidence or many jobs.
+  const trimmed = single.findings.map(({expected, actual, jobIds, targets, ...f}) => ({
+    ...f, jobIds: jobIds.slice(0, 10), targets: targets.slice(0, 10), jobCount: jobIds.length, targetCount: targets.length,
+    expectedExcerpt: expected === undefined ? undefined : JSON.stringify(expected).slice(0, 500),
+    actualExcerpt: actual === undefined ? undefined : JSON.stringify(actual).slice(0, 500),
+  }));
+  return {...single, findings: trimmed, unanswered: single.unanswered.map(t => ({...t, reason: t.reason.slice(0, 500)})),
+    detailTruncated: true, fullDetails: `testingagent test-runs findings ${report.runId} --json`};
+}
 
 /** Only quarantined drafts: generated tests stay under `.state/flow-drafts/<project>/` until the owner promotes them. */
 export function draftPath(root: string, project: string, flowPath: string) {
@@ -83,6 +127,27 @@ export function createDevMcp(opts: DevMcpOptions) {
   const call = opts.call;
   const project = (p?: string) => projectName.parse(p ?? opts.defaultProject);
   const command = (sessionId: string, cmd: unknown, timeoutMs = 120_000) => call('POST', `/sessions/${id.parse(sessionId)}/commands`, {command: cmd, timeoutMs}, timeoutMs + 10_000);
+  const runPath = (runId: string) => '/test-runs/' + runId;
+  const runArgs = z.strictObject({runId: id});
+  const getRunArgs = runArgs.extend({waitSec: z.number().int().min(0).max(50).default(0)});
+  const findingsArgs = runArgs.extend({offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(50).default(20)});
+  const listTestsArgs = z.strictObject({project: z.string().min(1).max(120).optional()});
+  const inputSchema = (schema: z.ZodType) => z.toJSONSchema(schema, {io: 'input'});
+  const readRun = (runId: string, timeoutMs = 10_000): Promise<TestRunView> => call('GET', runPath(runId), undefined, timeoutMs);
+
+  async function refuseProduction(name: string, environments: (string | null | undefined)[]) {
+    const named = environments.filter(e => e != null);
+    if (!named.length) return;
+    const refusal = () => Error('Production is refused by the developer MCP');
+    if (named.some(e => e.toLowerCase() === 'production')) throw refusal();
+    const rows: {name: string; id: string; config?: {environments?: {name: string; kind: string}[]}}[] = await call('GET', '/projects');
+    const known = rows.find(p => p.name === name || p.id === name)?.config?.environments ?? [];
+    if (known.some(e => e.kind === 'production' && named.includes(e.name))) throw refusal();
+  }
+
+  async function checkRequest(request: TestRunRequest) {
+    await refuseProduction(request.project, [request.environment, request.compare && 'environment' in request.compare ? request.compare.environment : undefined]);
+  }
 
   async function waitJobs(ids: string[], waitSec: number) {
     const deadline = Date.now() + waitSec * 1000;
@@ -99,6 +164,62 @@ export function createDevMcp(opts: DevMcpOptions) {
   }
 
   const ALL_TOOLS: {name: string; description: string; inputSchema: object; schema: z.ZodTypeAny; run: (a: any) => Promise<any>}[] = [
+    {name: 'ta_list_projects', description: 'List registered projects with environment names and kinds and target ids.',
+      inputSchema: inputSchema(z.strictObject({})), schema: z.strictObject({}),
+      run: async () => testProjectSummaries(await call('GET', '/projects'))},
+    {name: 'ta_list_tests', description: 'List test types and their availability. Optionally check them for one project.',
+      inputSchema: inputSchema(listTestsArgs), schema: listTestsArgs,
+      run: async ({project}: z.infer<typeof listTestsArgs>) => {
+        const tests: TestTypeStatus[] = await call('GET', '/test-types' + (project ? '?project=' + encodeURIComponent(project) : ''));
+        return tests.map(({id, key, name, group, state, engine}) => ({id, key, name, group, state, engine}));
+      }},
+    {name: 'ta_plan_tests', description: 'Preview the ordered tests, policy skips, estimated time and cost. Starts no jobs.',
+      inputSchema: inputSchema(testRunRequestSchema), schema: testRunRequestSchema,
+      run: async (request: TestRunRequest) => {
+        await checkRequest(request);
+        const {project, mode, totals, items}: TestPlan = await call('POST', '/test-runs/plan', request);
+        return {project, mode, totals, items: items.slice(0, 20).map(({testType, environment, targetId, action, reason, seconds, costUsd}) =>
+          ({testType, environment, targetId, action, reason, seconds, costUsd})), omittedItems: Math.max(0, items.length - 20)};
+      }},
+    {name: 'ta_start_tests', description: 'Start the test run using the same request as ta_plan_tests. Returns its durable run id.',
+      inputSchema: inputSchema(testRunRequestSchema), schema: testRunRequestSchema,
+      run: async (request: TestRunRequest) => {
+        await checkRequest(request);
+        return compactRun(await call('POST', '/test-runs', request));
+      }},
+    {name: 'ta_get_test_run', description: 'Read run status, verdict and test counts. Optionally wait up to 50 seconds.',
+      inputSchema: inputSchema(getRunArgs), schema: getRunArgs,
+      run: async ({runId, waitSec}: z.infer<typeof getRunArgs>) => {
+        const deadline = Date.now() + waitSec * 1000;
+        let run = await readRun(runId, waitSec ? Math.min(10_000, waitSec * 1000) : undefined);
+        while (waitSec && run.status === 'running') {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) break;
+          await sleep(Math.min(2000, remaining));
+          const timeout = Math.min(10_000, deadline - Date.now());
+          if (timeout <= 0) break;
+          try {
+            run = await readRun(runId, timeout);
+          } catch (e) {
+            if (!(e instanceof Error && e.name === 'TimeoutError' && Date.now() >= deadline)) throw e;
+          }
+        }
+        return {...compactRun(run), waitTimedOut: !!waitSec && run.status === 'running'};
+      }},
+    {name: 'ta_get_findings', description: 'Read a page of distinct findings and unanswered tests. Use nextOffset until it is null.',
+      inputSchema: inputSchema(findingsArgs), schema: findingsArgs,
+      run: async ({runId, offset, limit}: z.infer<typeof findingsArgs>) =>
+        findingsPage(await call('GET', runPath(runId) + '/findings'), offset, limit)},
+    {name: 'ta_stop_tests', description: 'Stop an active test run and cancel its current job.',
+      inputSchema: inputSchema(runArgs), schema: runArgs,
+      run: async ({runId}) => compactRun(await call('POST', runPath(runId) + '/stop', {}))},
+    {name: 'ta_resume_tests', description: 'Continue a stopped run or retry tests that did not get an answer.',
+      inputSchema: inputSchema(runArgs), schema: runArgs,
+      run: async ({runId}) => {
+        const run = await readRun(runId);
+        await refuseProduction(run.project, run.items.map(i => i.environment));
+        return compactRun(await call('POST', runPath(runId) + '/resume', {}));
+      }},
     {name: 'ta_session_start', description: 'Start a warm, lease-guarded local preview session (web Playwright context or Flutter/Android device + bridge). Production is always refused.',
       inputSchema: {type: 'object', additionalProperties: false, required: ['surface'], properties: {project: {type: 'string'}, environment: {type: 'string'}, surface: {enum: ['web', 'mobile']},
         deviceId: {type: 'string'}, targetId: {type: 'string'}, baseUrl: {type: 'string'}, resetFixtures: {type: 'boolean'}, packageName: {type: 'string'}}},

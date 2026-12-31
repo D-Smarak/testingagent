@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ENGINE_TARGET_KINDS, affectedTestTypes, groupRunFindings, planTests, testRunRequestSchema, typeOutcome, unansweredRunTests, TEST_TYPES, targetKindOf, type FailedTest, type PlanProject, type RunFindingJob, type TestRunItem} from '../../packages/contracts/src/index.ts';
+import {execFileSync} from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {ENGINE_TARGET_KINDS, affectedTestTypes, groupRunFindings, planTests, testRunRequestSchema, testRunResult, typeOutcome, unansweredRunTests, TEST_TYPES, targetKindOf, type FailedTest, type PlanProject, type RunFindingJob, type TestRunItem} from '../../packages/contracts/src/index.ts';
+import {changedFiles, exitCodeOf, formatPlan, hasSelection, selectionOf, requirementsOf, waitSeconds} from '../../packages/cli/src/commands/test-runs.ts';
 
 const project: PlanProject = {
   environments: [{name: 'local', kind: 'local'}, {name: 'local-api', kind: 'local'}, {name: 'staging', kind: 'staging'}],
@@ -110,6 +115,17 @@ test('checks without an answer are counted with their most common reason, also b
   assert.deepEqual(o([assertion('idor-read', 'failed'), ...limited]), {status: 'failed', findings: 1, note: '3 of 4 checks gave no answer, because: owner baseline GET … answered 429. s'});
   assert.equal(o([assertion('idor-read', 'failed')]).note, 's');
 });
+test('result and exit code: findings, then missing answers, then passed', () => {
+  const r = (mode: any, ...status: any[]) => testRunResult(mode, status.map(s => ({status: s})));
+  assert.equal(r('all', 'passed', 'failed', 'blocked'), 'failed');
+  assert.equal(r('all', 'passed', 'interrupted'), 'incomplete');
+  assert.equal(r('all', 'passed', 'skipped'), 'passed');
+  assert.equal(r('types', 'passed', 'skipped'), 'incomplete', 'a type asked for by name did not run');
+  assert.deepEqual((['passed', 'failed', 'incomplete', null] as const).map(result => exitCodeOf({result})), [0, 1, 2, 2]);
+  assert.equal(exitCodeOf({result: null}, true), 5);
+  assert.equal(waitSeconds('30'), 30);
+  for (const bad of ['0', '-2', '1.5', 'NaN']) assert.throws(() => waitSeconds(bad), /positive whole number/);
+});
 
 test('findings group only counted failures and report incomplete checks alongside them', () => {
   const overflow = {...assertion('horizontal-overflow', 'failed'), title: 'Too wide', expected: 0, actual: 24};
@@ -133,4 +149,45 @@ test('findings group only counted failures and report incomplete checks alongsid
   const unanswered = unansweredRunTests(items, jobs);
   assert.match(unanswered[0].reason, /viewport unavailable/);
   assert.match(unanswered[1].reason, /truncated checks.*Stopped early/);
+});
+
+test('the command line makes the same request for every mode', async () => {
+  assert.deepEqual(await selectionOf(['smoke,59', 'load'], {}), {mode: 'types', types: ['smoke', '59', 'load']});
+  assert.deepEqual(await selectionOf([], {group: 'api,security'}), {mode: 'group', groups: ['api', 'security']});
+  assert.deepEqual(await selectionOf([], {all: true}), {mode: 'all'});
+  assert.deepEqual(await selectionOf([], {failed: true}), {mode: 'failed'});
+  assert.deepEqual(await selectionOf([], {files: 'a.ts, b.ts'}), {mode: 'changed', files: ['a.ts', 'b.ts']});
+  assert.ok(hasSelection([], {base: 'main'}) && !hasSelection([], {env: 'local', wait: true}));
+  await assert.rejects(selectionOf(['smoke'], {all: true}), /Choose one/);
+  await assert.rejects(selectionOf([], {}), /Choose one/);
+  const text = formatPlan({project: 'p', mode: 'types', totals: {run: 1, skip: 1, seconds: 200, costUsd: 0, costUnknown: 1}, items: [
+    {testType: 'usability', name: 'Usability testing', engine: 'ux-review', environment: 'local', targetId: null, input: {}, action: 'run', reason: 'Asked for', seconds: 200, secondsFrom: 'default', costUsd: null},
+    {testType: 'load', name: 'Load testing', engine: null, environment: null, targetId: null, input: {}, action: 'skip', reason: 'Cannot run yet', seconds: 0, secondsFrom: 'default', costUsd: 0}]});
+  assert.match(text, /1 test\(s\).*about 3 min.*unknown cost for 1/);
+  assert.match(text, /Usability testing: 3 min \(guess, never ran\), cost unknown/);
+  assert.match(text, /Not run \(1\):\n.*Load testing: Cannot run yet/);
+});
+
+test('changed files come from Git: since a base, uncommitted and new ones', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-changed-'));
+  const git = (...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], {stdio: 'pipe'});
+  try {
+    git('init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(dir, 'old.ts'), '1');
+    git('add', '.'); git('commit', '-qm', 'one'); git('checkout', '-qb', 'topic');
+    fs.writeFileSync(path.join(dir, 'committed.ts'), '1');
+    git('add', '.'); git('commit', '-qm', 'two');
+    fs.writeFileSync(path.join(dir, 'old.ts'), '2');
+    fs.writeFileSync(path.join(dir, 'new file.ts'), '1');
+    assert.deepEqual((await changedFiles(dir)).sort(), ['new file.ts', 'old.ts']);
+    assert.deepEqual((await changedFiles(dir, 'main')).sort(), ['committed.ts', 'new file.ts', 'old.ts']);
+    await assert.rejects(changedFiles(dir, '--output=x'), /must be a commit/);
+    await assert.rejects(changedFiles(dir, 'nowhere'), /git merge-base failed/);
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('requirements chosen by id become their test types, each kept to them', () => {
+  const targets = [{id: 'web'}, {id: 'api', scenarios: [{id: 'A', suite: 'webhook'}, {id: 'B', suite: 'webhook'}, {id: 'A', suite: 'concurrency'}, {id: 'C', suite: 'product'}]}];
+  assert.deepEqual(requirementsOf(targets, ['A', 'B']), {types: ['webhook', 'concurrency'], input: {webhook: {only: ['A', 'B']}, concurrency: {only: ['A']}}});
+  assert.throws(() => requirementsOf(targets, ['A', 'X']), /no requirement X/);
 });

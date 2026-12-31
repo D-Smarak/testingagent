@@ -1,0 +1,28 @@
+# Calls the reusable workflow next to it for every pull request. Change the names, the start command and the two TestingAgent lines.
+name: QA
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testingagent:
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/testingagent.yml
+    with:
+      project: my-shop
+      project-file: qa/my-shop.json
+      start: docker compose up -d --wait
+      tests: smoke accessibility authorization
+      fail-on: P2
+      testingagent-repository: OWNER/testingagent
+      testingagent-ref: 0000000000000000000000000000000000000000
+      code-scanning: true
+    secrets:
+      accounts: ${{ secrets.TESTINGAGENT_ACCOUNTS }}

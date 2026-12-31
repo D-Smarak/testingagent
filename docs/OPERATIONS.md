@@ -69,6 +69,12 @@ Physical Android devices are the priority for team QA; local `ta-*` AVDs are use
 
 ## 4. Running tests, investigations, profiling & dossiers
 
+Run `bin/testingagent guide` for the coding-agent workflow over CLI or local MCP. Use `project list --json` and `test-types --project APP --json` to choose a project, environment, target and test types. Run `test APP smoke --env ENV --target TARGET --dry-run --json` to preview the plan, then remove `--dry-run` to start it.
+
+`test-runs show RUN --wait 30 --json` returns the latest state if the wait expires (exit 5). The run continues. Omit the seconds to follow until the run stops or finishes. `test-runs findings RUN --json` and the admin endpoint `GET /api/v1/test-runs/:id/findings` list distinct findings, total counted occurrences across job attempts, and tests without a full answer. An incident can be absent even when an assertion failed. A finding's incident history refers to the start of the run, while comparison verdicts refer to the version before the change.
+
+The local stdio MCP offers `ta_list_projects`, `ta_list_tests`, `ta_plan_tests`, `ta_start_tests`, `ta_get_test_run`, `ta_get_findings`, `ta_stop_tests` and `ta_resume_tests`. Use a `waitSec` of at most 50. For findings, pass each `nextOffset` back as `offset` until it is null. Use the CLI or API for the full details if an MCP page marks details as truncated.
+
 ```sh
 # Flutter matrix, committed widget journeys, local APK build & mobile flows
 bin/testingagent test nepolive --engine flutter-test --target nepolive-android --wait
@@ -433,3 +439,87 @@ missing or not applicable. `POST /api/v1/jobs` accepts `testType` instead of `en
   you press Start or write "start". A model only turns the message into a plan request; the policy check and every result come from the
   coordinator. It uses the model of the role `explorer` when that is a subscription CLI on a worker. Without it, chat understands the names
   of test types and a few plain commands, and says so.
+- **Chat on the command line:** `bin/testingagent chat <project> "is the login safe?"`. `bin/testingagent test-types` prints the list with each state.
+
+**On the command line** every way to choose is one command. Tests run one after another, in the order
+of the plan. `--dry-run` shows that plan first: order, time and model cost, and what cannot run with the reason.
+
+```sh
+bin/testingagent test <project> accessibility --wait              # one type, by short name, number or full name
+bin/testingagent test <project> static-analysis 59 smoke --wait   # several, in this order
+bin/testingagent test <project> --group api,security --wait       # all types of a group
+bin/testingagent test <project> --all --dry-run                   # everything, e.g. the first full test
+bin/testingagent test <project> --failed --wait                   # only what did not pass (add a run id for one run)
+bin/testingagent test <project> --changed --repo <checkout> --base main --wait   # only what a change can affect
+bin/testingagent test <project> --next 60 --wait                  # the most useful tests for the next 60 minutes
+bin/testingagent test <project> --pr 12 --repo <checkout> --compare --wait       # a pull request; say which findings are new
+bin/testingagent test-runs                                        # list; also: show <run> [--wait], stop <run>, resume <run>
+```
+
+- Without `--env`, only the local environments of the project are used; `--target` limits the run to one target.
+- `--except <types>` leaves types out, for example `--all --except smoke,59`.
+- Exit code with `--wait`: 0 passed, 1 findings, 2 no complete answer (a test was blocked, lost or stopped).
+- `--changed` goes by file names (`affectedTestTypes` in `contracts/src/test-plan.ts`). Documentation selects nothing; an
+  unknown file selects a basic check.
+- **Testing a change.** The files come from the checkout (uncommitted, or with `--base` since that branch or commit), from
+  `--base main --head topic` (any two commits or branches; also a worktree with `--repo`), or from `--pr` (a number, `owner/name#12`
+  or the address; read with your own `gh` sign-in, nothing is written there). The plan names the parts of the web app the files
+  belong to, by the words that file names and page addresses share. A web test runs only on those targets. When one
+  of its files belongs to no known part, it runs on all of them; `--target` limits that.
+- **New or old bugs: `--compare`.** What fails on the changed version runs on the version before it too. If something is missing there, both
+  versions are asked a second time. *New*: found twice after the change and in neither try before it. *There before*: found on the
+  version before at least once. *Comes and goes* and *not decided* are named with the reason and never blamed on the change.
+  Exit code: 1 only for new findings, 2 when something is not decided or a test gave no answer, else 0.
+  - `--compare <environment>`: the version before already runs in that local environment of the project.
+  - `--compare` alone: the environment declares `fixtures.version`, a reviewed script that puts a commit on the test copy.
+    The next normal test brings the normal version back; a job that only shares the app does
+    not start before that. Findings on another commit open and close no bugs of the project; they are in the run.
+  - An app that limits requests per minute leaves many checks without an answer. The result then says how many and why; raise the limit
+    on the test copy and run that test again. Authorization testing is the first to show it.
+  - With `--compare`, tests can also be named: `test <project> concurrency --pr 12 --compare`.
+  - Tests that read the code or stored pictures are left out of a comparison and listed as not run.
+- **A team test: `bin/testingagent team <project> [--goal "..."] [--target <id>]`.** A model picks test types and gives up to three
+  explorers a task each; they run as normal jobs; then a second model call, which sees only the claim and its picture, tries to disprove
+  every finding. Limits, never passed: `--steps` (24, all explorers together), `--tokens` (600000), `--minutes` (15, for the test
+  types), `--explorers` (3), `--types` (10). The report lists what a program measured, what an explorer saw and the second look kept,
+  what stayed undecided, and what was disproved with the reason. Leads never make a run fail; a person decides about them.
+  Copy: `.state/reports/team/`. Exit code: 1 findings, 0 none, 2 something gave no answer.
+  - The team command works on the machine of the worker, because it calls the sandboxed model itself. Without a usable model it follows a fixed plan and says so.
+- **The most useful first: `--next [minutes]`.** The same tests as `--all`, in an order learned from the jobs of this project. Each
+  test of a type on a target gets a worth: the new findings it brought per run (a known open bug is not new, one that came back is),
+  mixed with what is known about its type and group; more when it never ran or did not run lately; times three when the files of
+  `--changed`, `--base` or `--pr` touch it; divided by its time, and by the time that its dismissed findings cost. One smoke test stays
+  first; the same type on a second target counts half, on a third a third; load and other disturbing tests stay last. With minutes only what fits runs, the rest is listed. Every line says why.
+  - Dismiss false alarms: that is what it learns from. `--all`, groups and named types keep their fixed order.
+- Times come from the last five jobs of a type on the project, then on other projects; a type that never ran shows a guess.
+
+**In a CI pipeline.** `testingagent ci` is `test` for a pipeline: it registers the project, follows the run, stops at a time limit,
+applies a quality gate and writes three files. It asks nothing and needs no dashboard.
+
+```sh
+bin/testingagent ci <project> smoke accessibility --project-file qa/project.json --max-minutes 20 --fail-on P2
+docker build -f Containerfile.ci -t testingagent-ci .    # the same in one container that brings everything along
+docker run --rm --init --network host -v "$PWD:/work" testingagent-ci <project> smoke --project-file qa/project.json
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every chosen test has a complete answer, and no finding breaks the gate |
+| 1 | Bugs found: at least one finding breaks the gate, also when other tests gave no answer |
+| 2 | No complete answer: TestingAgent failed, the app did not answer, a test was blocked, or the time limit or a stop request came first |
+| 4 | Wrong use: an unknown option or test type, a file that cannot be read |
+
+- **Gate:** `--fail-on P0..P3` is the least severe finding that fails the check (default P3, so every finding). `--baseline <results.sarif>` takes
+  the file of an earlier run: its findings are known and do not fail the check. Less severe and known findings stay in all files.
+  A finding is the same one when place, screen size, kind and message are the same; it needs no database, so it holds in a new container.
+- **Files** in `--out` (default `testingagent-results`): `junit.xml` (one case per test type and target; a finding that breaks the gate is a
+  failure, no complete answer is an error), `results.sarif` (every finding, for code scanning), `summary.md` (one row per cause).
+  When TestingAgent itself fails, `junit.xml` holds that error, so an empty list is never taken for a pass.
+- Before the first test it waits up to 30 seconds for the app of a local environment to accept connections, and says so when it does not.
+- GitHub shows a SARIF result only with a file. A finding on a page points to the first line of the project file.
+- **Sign-ins** of test accounts: the variable `TESTINGAGENT_CI_ACCOUNTS`, `{"bao:<path in the project file>": {"email": "...", "password": "..."}}`.
+- **The image** (`Containerfile.ci`, about 1.9 GB) runs without root, also with `--cap-drop ALL`, and gets along with 2.5 GB of memory. The results folder must
+  be writable for user 1000. Web (Chromium) and API types run in it. Types that need containers of their own (unit tests, scans of source code), other
+  browsers or a model give no answer there, so exit code 2. It forgets everything at the end: no learned order, no incidents, no pictures.
+- **GitHub Actions:** `examples/ci/testingagent.yml` is a reusable workflow, `examples/ci/pull-request.yml` calls it.
+  Check a change of them with `actionlint` (it uses `shellcheck` when that is on the PATH).

@@ -1,0 +1,118 @@
+# A reusable workflow: tests a web app or API with TestingAgent. Copy it to .github/workflows/ of your repository and call it
+# from a workflow of your own; examples/ci/pull-request.yml shows how. The check fails on bugs and also when a test gave no
+# complete answer. The results are an artifact, a summary on the run page and, with `code-scanning`, alerts.
+name: TestingAgent
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: Name of the project, as in the project file
+        type: string
+        required: true
+      project-file:
+        description: Project file in your repository; its environment is the address of the app on the runner, e.g. http://127.0.0.1:3000
+        type: string
+        required: true
+      tests:
+        description: What to test, as in "testingagent ci", e.g. "smoke accessibility" or "--group api,security"
+        type: string
+        default: smoke
+      start:
+        description: Command that starts your app and returns, e.g. "docker compose up -d --wait"
+        type: string
+        required: true
+      max-minutes:
+        description: Time limit of the tests; what has no answer by then leaves the check incomplete
+        type: number
+        default: 20
+      job-minutes:
+        description: Hard limit of the whole job; about 25 more than max-minutes, for building the image and starting the app
+        type: number
+        default: 45
+      fail-on:
+        description: The least severe finding that fails the check, P0 to P3
+        type: string
+        default: P2
+      baseline:
+        description: results.sarif of an earlier run in your repository; its findings do not fail the check
+        type: string
+        default: ''
+      testingagent-repository:
+        description: Repository with TestingAgent, as owner/name
+        type: string
+        required: true
+      testingagent-ref:
+        description: Commit of TestingAgent to use
+        type: string
+        required: true
+      code-scanning:
+        description: Also show the findings as code scanning alerts (the caller must grant security-events write)
+        type: boolean
+        default: false
+    secrets:
+      accounts:
+        description: 'Sign-ins of synthetic test accounts: {"bao:<path in the project file>": {"email": "...", "password": "..."}}'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.job-minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.testingagent-repository }}
+          ref: ${{ inputs.testingagent-ref }}
+          path: .testingagent
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the TestingAgent image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .testingagent
+          file: .testingagent/Containerfile.ci
+          tags: testingagent-ci
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start the app
+        env:
+          START: ${{ inputs.start }}
+        run: bash -euo pipefail -c "$START"
+      - name: Test
+        env:
+          TESTINGAGENT_CI_ACCOUNTS: ${{ secrets.accounts }}
+          PROJECT: ${{ inputs.project }}
+          PROJECT_FILE: ${{ inputs.project-file }}
+          TESTS: ${{ inputs.tests }}
+          MAX_MINUTES: ${{ inputs.max-minutes }}
+          FAIL_ON: ${{ inputs.fail-on }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          # The container has its own user, which must be able to write here.
+          install -d -m 777 testingagent-results
+          read -ra tests <<<"$TESTS"
+          args=("$PROJECT" "${tests[@]}" --project-file "$PROJECT_FILE" --max-minutes "$MAX_MINUTES" --fail-on "$FAIL_ON")
+          if [[ -n $BASELINE ]]; then args+=(--baseline "$BASELINE"); fi
+          docker run --rm --init --network host --cap-drop ALL --security-opt no-new-privileges \
+            -e TESTINGAGENT_CI_ACCOUNTS -v "$PWD:/work" testingagent-ci "${args[@]}"
+      - name: Show the summary
+        if: always()
+        run: if [[ -f testingagent-results/summary.md ]]; then cat testingagent-results/summary.md >>"$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: testingagent-results
+          path: testingagent-results
+          if-no-files-found: ignore
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: always() && inputs.code-scanning && hashFiles('testingagent-results/results.sarif') != ''
+        with:
+          sarif_file: testingagent-results/results.sarif
+          category: testingagent

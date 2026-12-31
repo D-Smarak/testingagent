@@ -925,3 +925,11 @@ catalogue lives in the git-ignored `.state/knowledge/<project>/features.json` on
 - **Tools:** `install-tools.py --only` installs a chosen subset and refuses unknown names.
 - **Codex from npm:** the sandbox mounts the native program instead of the Node launcher, which cannot start there.
 - **Tests:** `tests/unit/container-bind-user.test.ts`, `tests/unit/codex-review-sandbox.test.ts`.
+
+## 2026-12-31: Test runs on the command line, in CI and over MCP
+
+- **Command line:** `test` takes test types, groups, a change or a pull request and starts a test run; `test-runs`, `test-types`, `chat`, `team` and `guide` are new. With `--json`, errors are JSON on stderr.
+- **CI:** `testingagent ci` has a time limit, a quality gate with a baseline, and JUnit, SARIF and Markdown results. `Containerfile.ci` holds everything in one container; `examples/ci` has a reusable GitHub workflow.
+- **MCP:** eight tools plan, start, follow, read, stop and resume test runs. Production environments are refused.
+- **Tests:** `tests/unit/ci-report.test.ts`, `dev-mcp-test-runs.test.ts`, `test-plan.test.ts`, `change.test.ts`, `team.test.ts`, `test-types.test.ts`.
+- **Not public yet:** the engines for load, faults and the project's own code, self-healing, and the bench.
