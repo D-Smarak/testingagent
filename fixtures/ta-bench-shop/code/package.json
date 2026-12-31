@@ -1,0 +1,13 @@
+{
+  "name": "ta-bench-shop-code",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/unit/*.test.mjs tests/component/*.test.mjs tests/integration/*.test.mjs",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "test:component": "node --test tests/component/*.test.mjs",
+    "test:integration": "node --test tests/integration/*.test.mjs",
+    "typecheck": "tsc --noEmit"
+  }
+}

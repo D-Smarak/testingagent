@@ -19,7 +19,7 @@ const arg = (n: string, d?: string) => (process.argv.includes('--' + n) ? proces
 const surface = arg('surface', 'web') as 'web' | 'mobile';
 const project = arg('project', surface === 'web' ? 'ta-bench-shop' : 'nepolive')!;
 const out = path.join(state, 'reports/phase-a/M9', arg('out', `9b-locator-${surface}.json`)!);
-const fixture = arg('fixture-url', 'http://127.0.0.1:18480');
+const fixture = arg('fixture-url', 'http://127.0.0.1:18490');
 const record = !process.argv.includes('--no-record');
 
 type Step = any;

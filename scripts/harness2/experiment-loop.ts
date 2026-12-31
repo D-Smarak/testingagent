@@ -3,7 +3,7 @@
 //   → Pareto verdict persisted in Postgres `experiment_runs`; rejected mutations become `anti_pattern` memories and are
 //   never re-proposed. Winners are `candidate_ready` promotion cards only: this script never edits locked code.
 //
-//   npx tsx scripts/harness2/experiment-loop.ts --project ta-bench-shop --cycles 3 [--live --fixture-url http://127.0.0.1:18480]
+//   npx tsx scripts/harness2/experiment-loop.ts --project ta-bench-shop --cycles 3 [--live --fixture-url http://127.0.0.1:18490]
 //
 // Proposer: deterministic and diagnosis-driven (documented honestly — no model proposes mutations in this version).
 import fs from 'node:fs';

@@ -1,5 +1,6 @@
 import type {Command} from 'commander';
 import {adminApi, show} from '../api.ts';
+import {attached} from '../processes.ts';
 import {runSelection} from './test-runs.ts';
 import {TEST_TYPE_GROUPS, type TestTypeStatus} from '../../../contracts/src/index.ts';
 
@@ -29,6 +30,17 @@ export function register(program: Command) {
       const types = await adminApi('/test-types' + (opts.project ? `?project=${encodeURIComponent(opts.project)}` : ''));
       if (opts.json) return show(types);
       console.log(formatTestTypes(types));
+    });
+  command
+    .command('bench')
+    .description('Run the test types against the bench shop with planted defects and its clean twin; report found, missed and false alarms')
+    .option('--types <list>', 'Only these types, comma separated (short names or numbers)')
+    .option('--record', 'Save the result as the new baseline')
+    .option('--serve', 'Prepare and serve both shops until stopped')
+    .action(async opts => {
+      if (opts.serve && (opts.types !== undefined || opts.record)) throw Error('--serve cannot be combined with --types or --record');
+      await attached(process.execPath, ['--import', 'tsx', 'scripts/ta-bench/types.ts',
+        ...(opts.types !== undefined ? ['--types', opts.types] : []), ...(opts.record ? ['--record'] : []), ...(opts.serve ? ['--serve'] : [])]);
     });
   command
     .command('run')

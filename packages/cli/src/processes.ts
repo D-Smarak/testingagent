@@ -46,6 +46,20 @@ export function startPilotWeb() {
   fs.writeFileSync(path.join(state, 'pilot-web.pid'), String(child.pid));
 }
 
+/** Like `checked`, for long commands: output appears while it runs, and the exit code is passed on. */
+export async function attached(cmd: string, args: string[]) {
+  const child = spawn(cmd, args, {cwd: root, stdio: 'inherit'});
+  const interrupt = () => child.kill('SIGINT');
+  const terminate = () => child.kill('SIGTERM');
+  process.on('SIGINT', interrupt);
+  process.on('SIGTERM', terminate);
+  try {
+    process.exitCode = await new Promise<number>((resolve, reject) => child.once('error', reject).once('close', code => resolve(code ?? 1)));
+  } finally {
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', terminate);
+  }
+}
 export async function checked(cmd: string, args: string[], timeout = 300000) {
   const r = await run(cmd, args, {timeout});
   if (r.stdout) process.stdout.write(r.stdout);

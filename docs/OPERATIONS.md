@@ -170,9 +170,14 @@ bin/testingagent mcp --project nepolive                        # stdio developer
 bin/testingagent skills --target claude-code --dir /path/to/repo
 bin/testingagent init --quick --url http://127.0.0.1:3000 --name my-app   # scaffold + register a running local app
 
-node fixtures/ta-bench-shop/server.mjs 18480 &                 # external benchmark fixture (loopback)
+node fixtures/ta-bench-shop/server.mjs 18490 &                 # external benchmark fixture (loopback)
 bin/testingagent project add --file targets/ta-bench-shop/project.json
 npx tsx scripts/ta-bench/run.ts --suite B && npx tsx scripts/ta-bench/suite-a.ts && npx tsx scripts/ta-bench/record.ts
+
+bin/testingagent worker configure --workspace ta-bench=$PWD/.state/bench   # once, before `up`; the folder must exist
+bin/testingagent test-types bench                              # every test type on the planted bench and its clean twin: found, missed, false alarms
+bin/testingagent test-types bench --types smoke,59             # only some; exit code 1 when a type is worse than fixtures/ta-bench-shop/baseline.json
+bin/testingagent test-types bench --record                     # save a full run as the new baseline
 
 npx tsx scripts/phase-a/m9-dispatch-bench.ts --arm <name>      # dispatch + dashboard lag A/B
 npx tsx scripts/phase-a/m9-protocol-bench.ts --serial emulator-5554   # observe/transport A/B (refuses a device busy with a job)
@@ -181,6 +186,8 @@ npx tsx scripts/harness2/experiment-loop.ts --project ta-bench-shop --corpus loc
 npx tsx scripts/phase-a/m9-dashboard-check.ts
 ```
 
+- Test type bench: `test-types bench` starts both shops itself (ports 18490 and 18491) and builds their code base in `.state/bench/`. The planted defects are in `fixtures/ta-bench-shop/defects.mjs`, each with a check; `tests/unit/bench-shop.test.ts` proves that every one exists in the planted version and none in the clean twin. After a change there, copy the output of `node fixtures/ta-bench-shop/defects.mjs` into `bench.defects` of `targets/ta-bench-shop/project.json`.
+  The engines for load, faults and the project's own code are not part of this version yet, so the bench reports their 14 test types as not started.
 - Worker dispatch: `TESTINGAGENT_DISPATCH=poll` restores the M8 2 s poll; `TESTINGAGENT_LEASE_WAIT_MS` (≤ 25 000). ADB: `TESTINGAGENT_ADB_TRANSPORT=subprocess` restores the CLI transport.
 - Restart the worker only when no job is queued or running (other operators may be using devices).
 - Experiments and owner verdicts: dashboard **Benchmarks & Experiments**, or `GET /api/v1/experiments` / `POST /api/v1/experiments/:id/verdict`.
@@ -279,7 +286,7 @@ suite per test type: `product`, `user-acceptance`, `business-rule`, `reporting-a
 `payment-reconciliation`, `time-expiry`, `notification`, and with a browser `sanity`, `ui-functional`, `end-to-end`,
 `system`, `regression` and `multi-user`; for APIs `api-integration` and `background-job`; `negative`, `boundary-value`, `pairwise`,
 `state-transition`, `form-validation`, `data-integrity`, `webhook`, `idempotency` and `concurrency` work their cases out (schema:
-`packages/contracts/src/api-scenario.ts`).
+`packages/contracts/src/api-scenario.ts`; examples: `targets/ta-bench-shop/project.json`).
 
 - `given` prepares, `when` acts, `then` looks, `checks` judge with a `rule` (once, or for `each` record of a list). `as` keeps an
   answer, `keep` single values, `compute` counts and sums from lists, in order. `{{name}}` puts a kept value into a request.

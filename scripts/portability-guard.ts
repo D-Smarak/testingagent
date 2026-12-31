@@ -51,6 +51,15 @@ function afterShellLinuxGuard(file: string, lines: string[], index: number): boo
   return file.endsWith('.sh') && lines.slice(0, index).some(line => shellLinuxOnly.test(line));
 }
 
+/** A quoted command that is a direct argument of a Python call `docker(` runs inside a Linux container, not on the host. */
+function inContainerCommand(file: string, lines: string[], index: number): boolean {
+  if (!file.endsWith('.py') || !/^\s+"[^"]*",?\s*$/.test(lines[index])) return false;
+  const opener = lines.slice(0, index).findLast(line => line.trim() && line.search(/\S/) < lines[index].search(/\S/));
+  return /(?<![\w.])docker\($/.test(opener ?? '');
+}
+/** Task and bug lists of a run are prose that nothing executes. */
+const runRecord = /^targets\/[^/]+\/run\/(?:tasks|bugs)\.json$/;
+
 export function fileViolations(file: string, value: string): string[] {
   const violations = [];
   if (/\/(?:home|Users)\/[a-zA-Z0-9._-]+(?=\/|['"`\s]|$)/.test(value)) violations.push('hardcoded home path');
@@ -59,7 +68,7 @@ export function fileViolations(file: string, value: string): string[] {
   if (core.some(dir => file.startsWith(dir + '/')) && !enforcedAppPolicy.has(file) && appSpecific.test(value)) violations.push('app-specific literal');
   if (x64Artifact.test(value)) violations.push('linux/x86_64-only artifact');
   const lines = value.split('\n');
-  if (lines.some((line, index) => linuxPaths.test(line) && !inLinuxBranch(lines, index) && !afterShellLinuxGuard(file, lines, index))) violations.push('unguarded Linux path');
+  if (!runRecord.test(file) && lines.some((line, index) => linuxPaths.test(line) && !inLinuxBranch(lines, index) && !inContainerCommand(file, lines, index) && !afterShellLinuxGuard(file, lines, index))) violations.push('unguarded Linux path');
   return violations;
 }
 

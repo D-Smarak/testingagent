@@ -8,7 +8,7 @@ Status 2026-11-27: **first comparison run** (web, admin sign-in) — see `.state
    https://app.momentic.ai/settings/api-keys and `export MOMENTIC_API_KEY=…` in the terminal *before* starting the agent.
    Never paste the key into chat: chat text is sent to the model and kept in the session transcript (AGENTS.md: no secrets in model prompts).
 2. Momentic's cloud cannot reach `127.0.0.1`. Start a tunnel on this machine (keep it open):
-   `npx -y qa tunnel start --name nepolive-ta https://localhost:8443` (web admin) or `… --name ta-bench-shop http://127.0.0.1:18480` (benchmark fixture).
+   `npx -y qa tunnel start --name nepolive-ta https://localhost:8443` (web admin) or `… --name ta-bench-shop http://127.0.0.1:18490` (benchmark fixture).
    This is an explicit owner exception to "loopback only": it exposes the isolated synthetic stack, never the owner's real data.
 
 Then the agent runs (CLI path from the docs): `npx -y qa whoami --server <server>` → `qa start … --tunnel <tunnelId>` with the same
