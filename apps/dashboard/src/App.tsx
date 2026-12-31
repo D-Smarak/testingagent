@@ -49,12 +49,15 @@ import {Findings} from './views/Findings.tsx';
 import {Exports} from './views/Exports.tsx';
 import {Sessions, describeSession} from './views/Sessions.tsx';
 import {KnowledgePanel} from './views/Knowledge.tsx';
-import {BookOpen, ChevronDown, ChevronRight, CircleDot, LayoutList, Plus} from 'lucide-react';
+import {BookOpen, ChevronDown, ChevronRight, CircleDot, LayoutList, MessageSquare, Plus} from 'lucide-react';
 import {Settings} from './views/Settings.tsx';
 import {DetailDrawer} from './views/DetailDrawer.tsx';
 import {OwnBugs} from './views/OwnBugs.tsx';
+import {TestTypes} from './views/TestTypes.tsx';
+import {Chat} from './views/Chat.tsx';
 
 export type TabId =
+  | 'Chat'
   | 'Bugs'
   | 'Gallery'
   | 'New'
@@ -79,12 +82,13 @@ export type TabId =
   | 'Projects'
   | 'Integrations'
   | 'OwnBugs'
+  | 'TestTypes'
   | 'Settings';
 
 const VALID_TABS: readonly TabId[] = [
-  'Bugs', 'Gallery', 'New', 'Sessions', 'Findings', 'Exports', 'Knowledge', 'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
+  'Chat', 'Bugs', 'Gallery', 'New', 'Sessions', 'Findings', 'Exports', 'Knowledge', 'Overview', 'Replays', 'Kanban', 'Incidents', 'Dossier', 'BRD',
   'Runs', 'Coverage', 'Matrix', 'Analytics', 'Experiments', 'Usage',
-  'Devices', 'Schedules', 'Projects', 'Integrations', 'OwnBugs', 'Settings',
+  'Devices', 'Schedules', 'Projects', 'Integrations', 'OwnBugs', 'TestTypes', 'Settings',
 ];
 
 type NavEntry = {
@@ -402,6 +406,7 @@ export function App() {
     {id: 'Replays', label: 'Replays', icon: <IconFilm size={16} />},
     {id: 'Kanban', label: 'Board', icon: <IconBoard size={16} />},
     {id: 'BRD', label: 'Rules', icon: <IconCheckSquare size={16} />},
+    {id: 'TestTypes', label: 'Test types', icon: <IconCheckSquare size={16} />},
     {id: 'Coverage', label: 'Coverage', icon: <IconLayers size={16} />},
     {id: 'Analytics', label: 'Insights', icon: <IconBarChart size={16} />},
     {id: 'Experiments', label: 'Benchmarks & Experiments', icon: <IconSparkles size={16} />},
@@ -414,8 +419,9 @@ export function App() {
     {id: 'Projects', label: 'Projects', icon: <IconFolder size={16} />},
     {id: 'OwnBugs', label: "TestingAgent's own bugs", icon: <IconBug size={16} />},
   ];
+  const chatNav: NavEntry = {id: 'Chat', label: 'Chat', icon: <MessageSquare size={16} />};
   const navGroups: {label: string; items: NavEntry[]}[] = [
-    {label: 'Main', items: [{id: 'New', label: 'New test', icon: <Plus size={16} />}, ...primaryNav]},
+    {label: 'Main', items: [{id: 'New', label: 'New test', icon: <Plus size={16} />}, chatNav, ...primaryNav]},
     {label: 'More', items: moreNav},
     {label: 'Settings', items: [{id: 'Settings', label: 'Settings', icon: <IconSliders size={16} />}]},
   ];
@@ -461,6 +467,7 @@ export function App() {
             <button type="button" className={`nav-item nav-primary ${tab === 'New' ? 'active' : ''}`} aria-current={tab === 'New' ? 'page' : undefined} onClick={() => go('New')}>
               <Plus size={16} /><span>New test</span>
             </button>
+            {navButton(chatNav)}
             {primaryNav.map(navButton)}
           </div>
 
@@ -673,6 +680,8 @@ export function App() {
           {!detailRoute && tab === 'Integrations' && <Integrations data={data} projectName={activeProject} />}
           {!detailRoute && tab === 'Experiments' && <Experiments api={api} projectName={activeProject} />}
           {!detailRoute && tab === 'Usage' && <Usage api={api} projectName={activeProject} />}
+          {!detailRoute && tab === 'Chat' && <Chat api={api} projectName={activeProject} targets={activeProjectRow?.config?.targets ?? []} environments={(activeProjectRow?.config?.environments ?? []).filter((e: any) => e.kind !== 'production').map((e: any) => e.name)} />}
+          {!detailRoute && tab === 'TestTypes' && <TestTypes api={api} openRun={openRun} />}
           {!detailRoute && tab === 'OwnBugs' && <OwnBugs api={api} openRun={openRun} />}
           {!detailRoute && tab === 'Settings' && <Settings data={data} action={action} api={api} projectName={activeProject} />}
         </main>

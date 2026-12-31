@@ -8,6 +8,7 @@ import {actorOf, adminOrDeveloper, developerActor, developerView, isDeveloper} f
 import {audit} from '../services/audit.ts';
 import {createJob} from '../services/job-create.ts';
 import {explainQueuedJob} from '../services/routing.ts';
+import {recentIncidentsSql} from '../services/recent.ts';
 import {getEvidence, putEvidenceStream, ArtifactStreamError} from '../storage.ts';
 import {scopedToken} from '../models.ts';
 import type {Deps} from './types.ts';
@@ -64,7 +65,7 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
       return reply.code(409).send({error: 'Wait for the original job to finish'});
     const {denied, job: replay} = await createJob(db, {
       projectId: job.project_id, engine: job.engine, input: job.input, environment: job.env_name,
-      targetId: job.target_id ?? undefined, scenarioId: job.scenario_id ?? undefined, maxAttempts: 1,
+      targetId: job.target_id ?? undefined, scenarioId: job.scenario_id ?? undefined, testType: job.test_type ?? undefined, maxAttempts: 1,
     }, 'operator-reproduction', {parentJobId: job.id});
     if (denied) return reply.code(403).send(denied);
     return {id: replay.id, status: replay.status, parentJobId: job.id};
@@ -94,7 +95,8 @@ export async function jobRoutes(app: FastifyInstance, deps: Deps) {
   app.get('/api/v1/incidents', async (req: any) => {
     admin(req);
     const open = req.query?.open === 'true';
-    return (await db.query(`SELECT * FROM incidents ${open ? "WHERE status<>'resolved'" : ''} ORDER BY updated_at DESC LIMIT 500`)).rows;
+    const rows = (await db.query(recentIncidentsSql)).rows;
+    return open ? rows.filter(i => i.status !== 'resolved') : rows;
   });
 
   app.get('/api/v1/incidents/:id', async (req: any) => {

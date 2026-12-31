@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {ago, connectedAndroidDevices, humanEngine, parseDeviceInfo, pickAndroidDevice, v2Projects} from '../api.ts';
 import {Badge, EmptyState, Scroll} from '../components.tsx';
+import {projectParts} from '../plain.ts';
 import {
   IconAlert,
   IconBug,
@@ -84,9 +85,16 @@ const MORE_ENGINES: readonly MoreEngineItem[] = [
   {id: 'api-authz', kind: 'api', device: false},
   {id: 'api-fuzz', kind: 'api', device: false},
   {id: 'api-race', kind: 'api', device: false},
+  {id: 'api-scenario', kind: 'api', device: false},
+  {id: 'api-security', kind: 'api', device: false},
+  {id: 'load', kind: 'api', device: false},
+  {id: 'fault-injection', kind: 'api', device: false},
+  {id: 'operations', kind: 'api', device: false},
+  {id: 'web-compare', kind: 'web', device: false},
   {id: 'ws-auth', kind: 'websocket', device: false},
   {id: 'ws-scenario', kind: 'api', device: false},
   {id: 'static-analysis', kind: 'source', device: false},
+  {id: 'code-tests', kind: 'source', device: false},
   {id: 'apk-audit', kind: 'flutter', device: false},
   {id: 'repo-secrets', kind: 'source', device: false},
   {id: 'image-scan', kind: 'source', device: false},
@@ -121,6 +129,7 @@ function engineCategory(engine?: string | null): 'Mobile' | 'Web' | 'API' | 'UX'
     case 'apk-audit':
       return 'Mobile';
     case 'web':
+    case 'web-compare':
     case 'playwright':
       return 'Web';
     case 'api-coverage':
@@ -128,6 +137,11 @@ function engineCategory(engine?: string | null): 'Mobile' | 'Web' | 'API' | 'UX'
     case 'api-authz':
     case 'api-fuzz':
     case 'api-race':
+    case 'api-scenario':
+    case 'api-security':
+    case 'load':
+    case 'fault-injection':
+    case 'operations':
     case 'ws-auth':
     case 'ws-scenario':
       return 'API';
@@ -200,6 +214,13 @@ export function Runs({
   }, [data.projects]);
 
   const [engine, setEngine] = useState<string>('mobile-explore');
+  // Phone runs are offered only for a project with a mobile app.
+  const hasMobileApp = projectParts(selectedProject).mobile;
+  const presets = QUICK_PRESETS.filter(p => hasMobileApp || p.kind !== 'flutter');
+  const moreEngines = MORE_ENGINES.filter(m => hasMobileApp || m.kind !== 'flutter');
+  useEffect(() => {
+    if (!hasMobileApp && [...QUICK_PRESETS, ...MORE_ENGINES].some(p => p.id === engine && p.kind === 'flutter')) setEngine('web');
+  }, [hasMobileApp, engine]);
   const [environment, setEnvironment] = useState<string>('local');
   const [targetId, setTargetId] = useState<string>('');
   const [preferredDeviceId, setDeviceId] = useState<string>('');
@@ -563,7 +584,7 @@ export function Runs({
               gap: '10px',
             }}
           >
-            {QUICK_PRESETS.map(preset => {
+            {presets.map(preset => {
               const active = engine === preset.id;
               return (
                 <button
@@ -602,7 +623,7 @@ export function Runs({
                   <option value="">
                     {selectedPreset ? `Using preset: ${humanEngine(engine, true)} (choose another…)` : 'Choose test type…'}
                   </option>
-                  {MORE_ENGINES.map(m => (
+                  {moreEngines.map(m => (
                     <option key={m.id} value={m.id}>
                       {humanEngine(m.id)} ({m.id})
                     </option>

@@ -43,13 +43,16 @@ test('a qa environment must use a loopback origin', async () => {
 });
 
 test('job creation refuses every staging cell the matrix refuses, with an audited lane code', async () => {
-  for (const engine of ['api-authz', 'api-coverage', 'session-web', 'repro-gate', 'api-fuzz', 'api-race', 'load', 'fault-injection', 'repair', 'command', 'ux-review', 'prompt-tune']) {
+  const refused = async (engine: string, code: string) => {
     const r = await create(engine, 'staging');
     assert.equal(r.status, 403, `${engine}: ${JSON.stringify(r.body)}`);
-    assert.equal(r.body.code, 'lane-engine-blocked', engine);
-  }
+    assert.equal(r.body.code, code, engine);
+  };
+  for (const engine of ['api-fuzz', 'api-race', 'load', 'fault-injection', 'repair', 'command', 'ux-review', 'prompt-tune']) await refused(engine, 'lane-engine-blocked');
+  // D-36: these may run on staging, but only with test accounts, which this environment does not have.
+  for (const engine of ['api-authz', 'api-coverage', 'session-web', 'repro-gate']) await refused(engine, 'staging-test-accounts-required');
   for (const engine of ['repair', 'command']) assert.equal((await create(engine, 'qa-clone')).body.code, 'lane-engine-blocked', engine);
-  const audited = (await h.db.query("SELECT data FROM audit_events WHERE action='policy.denied' AND data->>'code'='lane-engine-blocked'")).rows;
+  const audited = (await h.db.query("SELECT data FROM audit_events WHERE action='policy.denied' AND data->>'code' IN ('lane-engine-blocked','staging-test-accounts-required')")).rows;
   assert.ok(audited.length >= 14);
   assert.ok(audited.every(a => a.data.dataClass === 0 || a.data.dataClass === 1));
 });
@@ -80,7 +83,7 @@ test('lease delivers the data class, the effective staging ceiling and the owner
   assert.equal(lease.body.job.id, staged.body.id);
   assert.equal(lease.body.job.data_class, 1);
   assert.deepEqual(lease.body.job.modelAccess, {dataClass: 1, class1Subscription: []});
-  assert.ok(lease.body.job.environment.safety.maxRequestsPerMinute <= 60);
+  assert.ok(lease.body.job.environment.safety.maxRequestsPerMinute <= 120, 'D-36');
   assert.equal(lease.body.job.environment.safety.requireCanaryAccounts, true);
   assert.equal(lease.body.job.environment.safety.allowFuzz, false, 'the stored allowFuzz=true is capped');
   // The gateway refuses every free pool for this job.
@@ -89,9 +92,9 @@ test('lease delivers the data class, the effective staging ceiling and the owner
   await h.db.query("UPDATE jobs SET status='cancelled' WHERE id=$1", [staged.body.id]);
 });
 
-test('models.class1Subscription: admin-only, exact claude ids, codex refused, audited, delivered on lease', async () => {
-  const codex = await h.admin('PUT', '/api/v1/settings/models', {...roles, class1Subscription: ['codex:gpt-6-luna']});
-  assert.equal(codex.status, 400);
+test('models.class1Subscription: admin-only, exact claude or codex ids, audited, delivered on lease', async () => {
+  for (const id of ['codex:../x', 'gemini:some-model', 'gpt-6-luna'])
+    assert.equal((await h.admin('PUT', '/api/v1/settings/models', {...roles, class1Subscription: [id]})).status, 400, id);
   assert.equal((await h.admin('PUT', '/api/v1/settings/models', {...roles, class1Subscription: 'claude:claude-haiku-5-5'})).status, 400);
   assert.equal((await h.admin('PUT', '/api/v1/settings/models', {...roles, class1Subscription: ['claude:../x']})).status, 400);
   const w = await h.worker(['web']);
@@ -106,6 +109,9 @@ test('models.class1Subscription: admin-only, exact claude ids, codex refused, au
   assert.equal(lease.body.job.id, staged.body.id);
   assert.deepEqual(lease.body.job.modelAccess, {dataClass: 1, class1Subscription: ['claude:claude-haiku-5-5']});
   await h.db.query("UPDATE jobs SET status='cancelled' WHERE id=$1", [staged.body.id]);
+  // D-41: Codex may serve Class 1 too, under the same exact-id approval.
+  assert.equal((await h.admin('PUT', '/api/v1/settings/models', {...roles, class1Subscription: ['codex:gpt-6-luna']})).status, 200);
+  assert.deepEqual((await h.admin('GET', '/api/v1/settings/models')).body.class1Subscription, ['codex:gpt-6-luna']);
   // A PUT without the key clears the list (default: refuse).
   await h.admin('PUT', '/api/v1/settings/models', roles);
   assert.equal((await h.admin('GET', '/api/v1/settings/models')).body.class1Subscription, undefined);

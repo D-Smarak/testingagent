@@ -3,6 +3,26 @@
  * Default views speak everyday words; the same data stays reachable one tap deeper for technical QA.
  */
 
+/** What a project has to test, so that a website is not offered phone runs. Without a project, or with an older one that lists no targets, everything is offered. */
+export function projectParts(project: any): {mobile: boolean; web: boolean; api: boolean} {
+  const kinds = new Set((Array.isArray(project?.config?.targets) ? project.config.targets : []).map((t: any) => t?.kind));
+  if (!kinds.size) return {mobile: true, web: true, api: true};
+  return {mobile: kinds.has('flutter') || Boolean(project.config.packageName), web: kinds.has('web'), api: kinds.has('api')};
+}
+
+/** How much was tested, from the coverage ledger of `/analytics`. A page or call with findings was tested too. */
+export function testedShare(ledger: any): {total: number; tested: number; pct: number | null; mobilePct: number; apiPct: number; webPct: number} | null {
+  if (!ledger) return null;
+  const part = (p: any) => {
+    const total = Number(p?.total ?? 0);
+    return {total, tested: Math.max(0, total - Number(p?.uncovered ?? 0) - Number(p?.skipped ?? 0))};
+  };
+  const pct = (p: {total: number; tested: number}) => (p.total ? Math.round((p.tested / p.total) * 100) : 0);
+  const mobile = part(ledger.flutterRoutes), api = part(ledger.apiOps), web = part(ledger.webRoutes);
+  const all = {total: mobile.total + api.total + web.total, tested: mobile.tested + api.tested + web.tested};
+  return {...all, pct: all.total ? pct(all) : null, mobilePct: pct(mobile), apiPct: pct(api), webPct: pct(web)};
+}
+
 /* ---------- redaction for anything shown on a shareable report ---------- */
 
 const PATTERNS: [RegExp, string][] = [

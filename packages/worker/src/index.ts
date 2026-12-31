@@ -11,6 +11,7 @@ import {flushSpool} from './spool.ts';
 import {DEVICE_JOB_CONCURRENCY_ENV, LANES, isDeviceJob, jobDeviceIds, mustWaitFor, nextHeavyLease, parseDeviceJobConcurrency, readsEnvironmentLogs,
   type EngineResult, type HeldSlot, type Lane} from '../../contracts/src/index.ts';
 import {workerConfig} from './config.ts';
+import {chatLoop} from './chat.ts';
 import {appBuildCorrelation, captureCorrelatedLogs} from './shared/logs.ts';
 import {redactJson, redactSecretValuesDeep} from './shared/redact.ts';
 import {TargetClient} from './shared/http-client.ts';
@@ -338,5 +339,7 @@ async function laneLoop(lane: Lane) {
     }
   }
 }
+// Two, so one slow answer does not hold up a second person.
+for (let i = 0; i < 2; i++) void chatLoop((url, body, opts) => api(url, body, undefined, undefined, opts), stopSignal.signal, LEASE_WAIT_MS);
 await Promise.all(LANES.map(laneLoop));
 clearInterval(timer);

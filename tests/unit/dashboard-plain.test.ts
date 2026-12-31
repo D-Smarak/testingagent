@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   redactForShare, confidenceOf, bugBucket, plainTitle, screenName, featureAreaOf, plainStep, plainSteps, buildRunMap, routeCoverage,
-  groupShotsByScreen, routeFromShotName, paginate, parseHash, routeHash, bugReportText, deviceName, connectionState, parseShotName, runShots, runFiles, runFileKind,
+  groupShotsByScreen, routeFromShotName, paginate, parseHash, routeHash, bugReportText, deviceName, connectionState, parseShotName, runShots, runFiles, runFileKind, projectParts, testedShare,
 } from '../../apps/dashboard/src/plain.ts';
 
 test('redactForShare hides emails, phones, tokens, secrets but keeps dates', () => {
@@ -155,4 +155,19 @@ test('runFiles splits kinds, sorts, counts files that never finished uploading',
   assert.deepEqual(r.files.map(f => f.kind), ['data', 'log', 'test', 'picture']);
   assert.equal(r.unavailable, 1);
   assert.equal(runFileKind({name: 'x.bin'}).kind, 'other');
+});
+
+test('a project with only a website is not offered phone runs', () => {
+  const parts = (...kinds: string[]) => projectParts({config: {targets: kinds.map(kind => ({kind}))}});
+  assert.deepEqual(parts('web', 'api'), {mobile: false, web: true, api: true});
+  assert.deepEqual(parts('flutter', 'web'), {mobile: true, web: true, api: false});
+  assert.equal(projectParts({config: {packageName: 'internal.testingagent.pilot', targets: [{kind: 'web'}]}}).mobile, true);
+  assert.deepEqual(projectParts(null), {mobile: true, web: true, api: true});
+});
+
+test('tested share: a page with findings was tested, a skipped or unvisited one was not', () => {
+  const ledger = {flutterRoutes: {total: 0, uncovered: 0}, apiOps: {total: 576, covered: 0, uncovered: 576}, webRoutes: {total: 119, covered: 33, error: 84, skipped: 0, uncovered: 2}};
+  assert.deepEqual(testedShare(ledger), {total: 695, tested: 117, pct: 17, mobilePct: 0, apiPct: 0, webPct: 98});
+  assert.equal(testedShare(undefined), null);
+  assert.equal(testedShare({})!.pct, null);
 });

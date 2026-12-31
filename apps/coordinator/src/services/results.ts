@@ -61,8 +61,11 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
     return;
   }
 
+  // Incidents describe the normal version of the app. A job on another commit (a comparison) neither opens nor closes
+  // them; its findings stay in the job and in the comparison of its run.
+  const otherVersion = job.input?.appVersion !== undefined;
   // Phase A: per-probe assertions drive deduplicated v2 incidents.
-  if (assertions.length) {
+  if (assertions.length && !otherVersion) {
     const evidenceComplete = !clean.details?.evidencePending;
     const summary = await applyAssertions(c, job, assertions, {resolvePasses: evidenceComplete && !recoverable && clean.status !== 'blocked'});
     await c.query("INSERT INTO job_events(job_id,kind,data) VALUES($1,'assertions_recorded',$2)", [job.id, summary]);
@@ -91,7 +94,7 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
   // Likewise a blocked result the worker attributed to a known infrastructure class (details.errorClass): no verdict was
   // produced, so it opens no incident (and, being blocked, never reaches maybeQueueAutoRepair below).
   const infraBlocked = infrastructureBlocked(clean);
-  if (clean.status !== 'passed' && job.engine !== 'repair' && !modelEngine && !targetDown && !infraBlocked && !assertions.length) {
+  if (clean.status !== 'passed' && !otherVersion && job.engine !== 'repair' && !modelEngine && !targetDown && !infraBlocked && !assertions.length) {
     const fingerprint = digest(job.project_id + ':' + job.engine + ':' + String(job.input.case || clean.summary).slice(0, 200) + (job.environment_id ? ':' + job.environment_id : ''));
     await c.query(
       "INSERT INTO incidents(id,project_id,job_id,fingerprint,title,status,kanban_stage,details,environment_id,last_job_id) VALUES($1,$2,$3,$4,$5,$6,'triage',$7,$8,$3) ON CONFLICT(fingerprint) DO UPDATE SET job_id=excluded.job_id,last_job_id=excluded.last_job_id,details=excluded.details,occurrence_count=incidents.occurrence_count+1,last_seen_at=now(),status=CASE WHEN incidents.status='resolved' THEN 'detected' ELSE incidents.status END,kanban_stage=CASE WHEN incidents.status='resolved' THEN 'triage' ELSE incidents.kanban_stage END,updated_at=now()",
@@ -99,8 +102,8 @@ export async function completeJob(c: pg.PoolClient, job: any, clean: any, fence:
     );
   }
 
-  if (job.engine !== 'repair' && !modelEngine && clean.status === 'failed') await maybeQueueAutoRepair(c, job);
-  if (clean.status === 'passed' && job.engine !== 'repair') await resolveLegacy(c, job, String(clean.summary));
+  if (job.engine !== 'repair' && !modelEngine && !otherVersion && clean.status === 'failed') await maybeQueueAutoRepair(c, job);
+  if (clean.status === 'passed' && !otherVersion && job.engine !== 'repair') await resolveLegacy(c, job, String(clean.summary));
   if (job.engine === 'repair') await recordRepair(c, job, clean);
   if (!recoverable && needsLogCorrelation(job, clean)) await queueLogCorrelation(c, job, clean);
   if (job.engine === 'diagnose') await recordDiagnoses(c, job, clean);
@@ -488,7 +491,7 @@ export async function finalizeEvidence(c: pg.PoolClient, job: any, candidate: an
     return;
   }
   const assertions = job.engine === 'investigate' ? [] : parseAssertions(candidate.assertions);
-  if (assertions.length) await resolveDeferredPasses(c, job, assertions);
+  if (assertions.length && job.input?.appVersion === undefined) await resolveDeferredPasses(c, job, assertions);
   if (job.engine === 'repair' && candidate.details?.verified && job.input.incidentId) {
     const nextStatus = candidate.details.deploymentVerified ? 'resolved' : 'verified';
     const nextStage = candidate.details.deploymentVerified ? 'resolved' : 'in_fix';

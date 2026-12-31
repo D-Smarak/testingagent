@@ -397,3 +397,39 @@ target declares it in `compare` (`packages/contracts/src/web-compare.ts`).
 
 **Protected hosts.** `bin/testingagent protect-host example.com 127.0.0.1:8000` refuses every project and job on this install that targets or
 allows one of these hosts. The list only grows. A forbidden host always wins over an allowed one.
+
+## Test types, test runs and chat
+
+The dashboard page **Test types** lists the 64 standard QA test types. Each has a state computed from job results: working, partial,
+missing or not applicable. `POST /api/v1/jobs` accepts `testType` instead of `engine`.
+
+**Test runs** choose what to test and run it one test after another. All addresses need the administrator:
+
+| Request | What it does |
+|---|---|
+| `POST /api/v1/test-runs/plan` | The dry run: order, time, cost, and why a test is left out. Changes nothing. |
+| `POST /api/v1/test-runs` | Starts the same request. |
+| `GET /api/v1/test-runs/<id>`, `.../findings` | Progress, and what was found. |
+| `POST /api/v1/test-runs/<id>/stop`, `.../resume` | Stops, or goes on with the tests that have no answer. |
+
+```json
+{"project": "my-app", "select": {"mode": "types", "types": ["smoke", "accessibility"]}}
+```
+
+- Other modes: `all`, `group`, `failed` (what did not pass last time), `changed` (from a list of changed files) and `next` (an order learned
+  from earlier jobs). `environment` and `target` narrow a run; without `environment` only local environments are used.
+- A test that no connected worker can run is left out with that reason. When no worker is connected at all, the test waits for one.
+- A test answers only for its own type: findings of other types in the same job are mentioned, not counted. A job
+  without any check of its type counts as no answer, not as passed.
+- A run goes on by itself after a restart. `resume` continues a stopped run, or repeats only the tests without an answer.
+  A project has at most one active run.
+- If a local environment declares `fixtures.resetHttp`, it is called before each web or API test, so a test does not depend
+  on the ones before it. Without it, tests that use something up (a coupon) may give no clear answer the second time.
+- An app without such an address can declare `fixtures.restore` with `beforeTestTypes: true`: a reviewed script under
+  `targets/` is called as `<script> restore <snapshot>` before each web or API test type. Such a job has the app alone, other
+  jobs on the app wait (lease `fixture:<project>:<environment>`; environments with the same script count as one app). If
+  the restore fails, the test is blocked, never run on unknown data.
+- **Chat** (dashboard) plans a run from a sentence such as "is the login safe?". The answer is a plan with time and cost; nothing starts before
+  you press Start or write "start". A model only turns the message into a plan request; the policy check and every result come from the
+  coordinator. It uses the model of the role `explorer` when that is a subscription CLI on a worker. Without it, chat understands the names
+  of test types and a few plain commands, and says so.

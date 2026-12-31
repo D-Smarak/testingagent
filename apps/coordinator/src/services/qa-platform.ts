@@ -237,8 +237,8 @@ export async function getKanbanBoard(db: Q, projectId: string) {
               first_seen_at, last_seen_at, created_at, updated_at
        FROM incidents
        WHERE project_id=$1
-       ORDER BY updated_at DESC
-       LIMIT 300`,
+       ORDER BY status IN ('resolved','dismissed'), updated_at DESC
+       LIMIT 1000`,
       [projectId],
     ),
     db.query(

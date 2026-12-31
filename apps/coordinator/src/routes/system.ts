@@ -19,6 +19,7 @@ import {baoSealed, baoStatus} from '../secrets/bao.ts';
 import type {Deps} from './types.ts';
 import {audit} from '../services/audit.ts';
 import {collectPipelineMetrics, renderMetrics} from '../services/metrics.ts';
+import {recentIncidentsSql, recentJobsSql} from '../services/recent.ts';
 
 export async function systemRoutes(app: FastifyInstance, deps: Deps) {
   const {db} = deps;
@@ -68,8 +69,8 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
     admin(req);
     const [projects, jobs, incidents, workers, devices, integrations, budget, models, usage, environments] = await Promise.all([
       db.query('SELECT * FROM projects ORDER BY created_at DESC'),
-      db.query('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 100'),
-      db.query('SELECT * FROM incidents ORDER BY updated_at DESC LIMIT 100'),
+      db.query(recentJobsSql),
+      db.query(recentIncidentsSql),
       db.query('SELECT id,name,capabilities,last_seen,revoked FROM workers'),
       db.query("SELECT d.*, COALESCE(json_agg(g.package_name) FILTER (WHERE g.package_name IS NOT NULL),'[]') AS grants FROM devices d LEFT JOIN device_package_grants g ON g.device_id=d.id GROUP BY d.id"),
       db.query('SELECT * FROM integration_runs ORDER BY tool'),
@@ -153,6 +154,9 @@ export async function systemRoutes(app: FastifyInstance, deps: Deps) {
         if (!SUBSCRIPTION_ROLES.includes(role)) throw Object.assign(Error(`Subscription model ${model} is only allowed for: ${SUBSCRIPTION_ROLES.join(', ')}`), {statusCode: 400});
         continue;
       }
+      // Only a new choice needs the catalog: without a gateway key nothing is listed, and re-checking the stored roles
+      // would refuse every change, even one to a subscription CLI. The gateway still admits each call on its own.
+      if (previous?.[role] === model) continue;
       const {entry, reason} = await catalogEntry(String(model), {pool: db, freeOnly: !!budget?.freeOnly});
       if (!entry) throw Error('Unavailable model ' + model + (reason && reason !== 'not-in-catalog' ? ` (${reason})` : ''));
     }

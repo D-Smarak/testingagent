@@ -149,3 +149,27 @@ test('an owner-approved Spec Sheet suppression dismisses matching failures with 
   const bad = await h.admin('POST', '/api/v1/projects', {...manifest, name: 'it-suppress-bad', suppressions: [{id: 'x', match: {defectClass: 'http-5xx', location: '/a'}, reason: 'short'}]});
   assert.notEqual(bad.status, 200, 'a suppression without approval metadata is refused');
 });
+
+test('a busy project never pushes the open findings or runs of a quiet one out of the lists', async () => {
+  const quiet = (await h.admin('POST', '/api/v1/projects', {schemaVersion: 2, name: 'it-quiet', environments: [localEnv]})).body.id;
+  const busy = (await h.admin('POST', '/api/v1/projects', {schemaVersion: 2, name: 'it-busy', environments: [localEnv]})).body.id;
+  const incidents = (project: string, n: number, status: string, age: string) => h.db.query(
+    `INSERT INTO incidents(id,project_id,fingerprint,title,kanban_stage,status,details,updated_at)
+     SELECT gen_random_uuid(),$1::uuid,$1::text||$3::text||n,'t','triage',$3::text,'{}',now()-$4::interval FROM generate_series(1,$2::int) n`, [project, n, status, age]);
+  await incidents(quiet, 130, 'detected', '2 days');
+  await incidents(quiet, 3, 'dismissed', '2 days');
+  await incidents(busy, 600, 'resolved', '1 minute');
+  await h.admin('POST', '/api/v1/jobs', {projectId: quiet, engine: 'web', environment: 'local'});
+  await h.db.query("UPDATE jobs SET created_at=now()-interval '2 days',status='cancelled' WHERE project_id=$1", [quiet]);
+  const model = (await h.admin('POST', '/api/v1/jobs', {projectId: busy, engine: 'web', environment: 'local'})).body.id;
+  await h.db.query(`INSERT INTO jobs(id,project_id,engine,input,max_attempts,environment_id,status) SELECT gen_random_uuid(),project_id,engine,input,max_attempts,environment_id,'cancelled' FROM jobs, generate_series(1,120) WHERE id=$1`, [model]);
+  const {incidents: listed, jobs} = (await h.admin('GET', '/api/v1/overview')).body;
+  const of = (rows: any[], project: string, status?: string) => rows.filter(r => r.project_id === project && (!status || r.status === status)).length;
+  assert.deepEqual([of(listed, quiet, 'detected'), of(listed, quiet, 'dismissed'), of(listed, busy)], [130, 3, 100]);
+  assert.equal(of(jobs, quiet), 1);
+  assert.ok(jobs.length < 200 && listed.every((r: any) => !('place' in r)), 'still bounded, and rows keep their shape');
+  const board = (await h.admin('GET', '/api/v1/projects/it-quiet/kanban')).body;
+  assert.equal(board.columns.triage.filter((c: any) => c.itemType === 'incident' && c.status === 'detected').length, 130);
+  const open = (await h.admin('GET', '/api/v1/incidents?open=true')).body;
+  assert.deepEqual([of(open, quiet, 'detected'), of(open, busy)], [130, 0]);
+});
