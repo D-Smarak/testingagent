@@ -16,15 +16,26 @@ export async function loginAbuse({client, target, job, assertions, pass, fail}: 
   if (!login) return {loginProbes: 'skipped: the api target declares no login recipe'};
   const probe = (defectClass: string) => ({surface, location: 'POST ' + login, deviceProfile: 'any', defectClass});
   const {found} = await resolveAccounts(job, ['userA', 'bruteforce']);
-  const signin = (email: string, password: string) => loginRequest(client, target.auth, {email, password});
+  const signin = (account: Record<string, unknown>, password: string) => loginRequest(client, target.auth, {...account, password});
+  /**
+   * A web form answers a wrong password with 422 or 400, like any other mistake in a form. For an account that exists the
+   * name is well formed, so the refusal comes from the sign-in itself; 401, 403 and 429 always do.
+   */
+  const form = target.auth.kind === 'session-csrf' || target.auth.kind === 'form-cookie';
+  const answered = (status: number) => [401, 403, 429].includes(status) || (form && [400, 422].includes(status));
+  const said = (r: {text: string}, name: unknown) => r.text.replaceAll(String(name), '').trim();
   if (found.userA) {
     // A plausible domain: a reserved TLD like .invalid can fail e-mail validation (HTTP 422) and look like enumeration.
-    const unknown = await signin(`ta-unknown-${crypto.randomUUID().slice(0, 8)}@example.com`, 'wrong-' + crypto.randomUUID());
-    const known = await signin(found.userA.email!, 'wrong-' + crypto.randomUUID());
+    const madeUp = `ta-unknown-${crypto.randomUUID().slice(0, 8)}` + (found.userA.username ? '' : '@example.com');
+    const unknown = await signin({email: madeUp, username: madeUp}, 'wrong-' + crypto.randomUUID());
+    const known = await signin(found.userA, 'wrong-' + crypto.randomUUID());
+    // The same refusal word for word: whatever the app checked, nobody can tell the two apart.
+    const alike = form && answered(unknown.status) && unknown.status === known.status && said(unknown, madeUp) === said(known, found.userA.username ?? found.userA.email);
     report.enumeration = {unknown: unknown.status, knownWrongPassword: known.status};
     // Enumeration needs the unknown attempt to have reached authentication; an input check (422/400) on the made-up
     // address is no answer about whether the account exists.
-    if (!conclusive(unknown.status) || !conclusive(known.status) || [400, 422].includes(unknown.status) || [400, 422].includes(known.status))
+    if (alike) pass(probe('user-enumeration'));
+    else if (!conclusive(unknown.status) || !conclusive(known.status) || [400, 422].includes(unknown.status) || [400, 422].includes(known.status))
       assertions.push({probe: probe('user-enumeration'), status: 'blocked', title: `Enumeration probe inconclusive: unknown ${unknown.status}, known wrong-password ${known.status}`});
     else if (unknown.status !== known.status) fail(probe('user-enumeration'), 'P3', `${unknown.status} vs ${known.status}`, `Sign-in reveals whether an account exists (${unknown.status} for unknown vs ${known.status} for a wrong password)`);
     else pass(probe('user-enumeration'));
@@ -32,9 +43,9 @@ export async function loginAbuse({client, target, job, assertions, pass, fail}: 
   if (found.bruteforce && kind !== 'production') {
     const statuses: number[] = [];
     // Long random wrong passwords, so every attempt reaches authentication instead of failing length validation.
-    for (let i = 0; i < 12; i++) statuses.push((await signin(found.bruteforce.email!, 'wrong-' + crypto.randomBytes(16).toString('hex'))).status);
+    for (let i = 0; i < 12; i++) statuses.push((await signin(found.bruteforce, 'wrong-' + crypto.randomBytes(16).toString('hex'))).status);
     report.bruteforce = statuses;
-    const authAttempts = statuses.filter(x => x === 401 || x === 403 || x === 429).length;
+    const authAttempts = statuses.filter(answered).length;
     report.bruteforceAuthAttempts = authAttempts;
     if (authAttempts < 10) assertions.push({probe: probe('no-login-rate-limit'), status: 'blocked', title: 'Throttling probe inconclusive: attempts did not reach authentication'});
     else if (!statuses.includes(429)) fail(probe('no-login-rate-limit'), 'P2', 'no throttling after 12 failures', 'Repeated failed logins are not throttled');

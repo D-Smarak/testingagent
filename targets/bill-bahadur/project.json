@@ -15,7 +15,6 @@
    "kind": "local",
    "origin": "http://127.0.0.1:8091",
    "healthPath": "/up",
-   "hostSite": "fedora-lab",
    "logs": {
     "kind": "container",
     "engine": "podman",
@@ -40,6 +39,9 @@
      "beforeTestTypes": true
     },
     "recover": {
+     "script": "targets/bill-bahadur/fixtures/bench.py"
+    },
+    "control": {
      "script": "targets/bill-bahadur/fixtures/bench.py"
     }
    },
@@ -437,8 +439,8 @@
       "role": "outletManager",
       "path": "/actions/restaurant/pin-switch",
       "body": {
-       "user_id": 1,
-       "pin": "{{n}}"
+       "user_id": 7,
+       "pin": "10{{n}}00"
       },
       "attempts": 15
      }
@@ -457,13 +459,34 @@
       "maxP95Ms": 800
      },
      {
-      "path": "/login",
-      "maxP95Ms": 600
+      "path": "/api/restaurant/bills",
+      "role": "outletOwner",
+      "maxP95Ms": 800
+     },
+     {
+      "path": "/app/orders",
+      "role": "outletWaiter",
+      "maxP95Ms": 1000
+     },
+     {
+      "path": "/app/reports",
+      "role": "outletOwner",
+      "maxP95Ms": 1500
+     },
+     {
+      "path": "/app/inventory",
+      "role": "outletOwner",
+      "maxP95Ms": 1000
+     },
+     {
+      "path": "/app/credit",
+      "role": "outletOwner",
+      "maxP95Ms": 1000
      }
     ],
     "load": {
      "users": 12,
-     "seconds": 8
+     "seconds": 10
     },
     "stress": {
      "users": 40
@@ -472,11 +495,1570 @@
      "requests": 50
     },
     "soak": {
-     "perSecond": 5,
-     "seconds": 45
+     "perSecond": 6,
+     "seconds": 60
+    },
+    "capacity": {
+     "users": 16,
+     "neededPerSecond": 20,
+     "maxQueries": 40,
+     "maxQueryMs": 60
+    },
+    "measure": {
+     "control": true
+    },
+    "queries": {
+     "control": true
     }
    },
-   "scenarios": []
+   "scenarios": [
+    {
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "id": "BB-PAY-BILL",
+     "suite": "payment-reconciliation",
+     "requirement": "A paid order has exactly one payment and one invoice, for the same amount, and stock went out once",
+     "about": "POST /actions/restaurant/orders/{id}/pay",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      },
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.table}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-pb-{{run}}-a"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "total": "data.order.total"
+       }
+      }
+     ],
+     "when": [
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/pay",
+       "body": {
+        "amount": "440.00",
+        "method": "cash"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-pb-{{run}}-b"
+       }
+      }
+     ],
+     "then": [
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "after"
+      }
+     ],
+     "checks": [
+      {
+       "name": "one-payment",
+       "means": "One payment of the whole amount",
+       "rule": "after.order.payments == 1 && after.order.paid == 44000"
+      },
+      {
+       "name": "one-invoice",
+       "means": "One invoice over the same amount",
+       "rule": "after.order.invoices == 1 && after.order.grand == 44000"
+      },
+      {
+       "name": "books-agree",
+       "means": "Stock, credit and number series still agree",
+       "rule": "after.stockWrong == 0 && after.stockNegative == 0 && after.creditWrong == 0 && after.invoiceGaps == 0 && after.invoiceRepeats == 0 && after.creditNoteGaps == 0"
+      }
+     ]
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "id": "BB-VAT",
+     "suite": "business-rule",
+     "requirement": "With VAT inside the menu price, 13/113 of a taxable bill is VAT, rounded to the paisa",
+     "about": "POST /actions/restaurant/orders/quick-bill",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "when": [
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/quick-bill",
+       "body": {
+        "kind": "counter",
+        "items": [
+         {
+          "product_id": 2,
+          "quantity": 3
+         }
+        ],
+        "amount": "840.00",
+        "method": "cash"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-vat-{{run}}"
+       },
+       "keep": {
+        "order": "data.order.id"
+       }
+      }
+     ],
+     "then": [
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "after"
+      }
+     ],
+     "checks": [
+      {
+       "name": "vat-part",
+       "means": "VAT is 13/113 of Rs 840",
+       "rule": "after.order.vat == round(84000 * 13 / 113)"
+      },
+      {
+       "name": "every-invoice",
+       "means": "Every invoice adds up",
+       "rule": "after.invoiceMathWrong == 0"
+      }
+     ]
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "id": "BB-VOID",
+     "suite": "business-rule",
+     "requirement": "Voiding a paid bill makes one credit note over the whole amount and returns the stock",
+     "about": "POST /actions/restaurant/orders/{id}/void",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      },
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.table}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-v-{{run}}-a"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "total": "data.order.total"
+       }
+      },
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/pay",
+       "body": {
+        "amount": "440.00",
+        "method": "cash"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-v-{{run}}-b"
+       }
+      }
+     ],
+     "when": [
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/void",
+       "body": {
+        "reason": "Wrong table"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-v-{{run}}-c"
+       }
+      }
+     ],
+     "then": [
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "after"
+      }
+     ],
+     "checks": [
+      {
+       "name": "credit-note",
+       "means": "One credit note over the whole amount",
+       "rule": "after.order.voids == 1 && after.order.creditNotes == 1 && after.order.credited == 44000"
+      },
+      {
+       "name": "books-agree",
+       "means": "The books still agree",
+       "rule": "after.stockWrong == 0 && after.stockNegative == 0 && after.creditWrong == 0 && after.invoiceGaps == 0 && after.invoiceRepeats == 0 && after.creditNoteGaps == 0"
+      }
+     ]
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "id": "BB-CREDIT",
+     "suite": "payment-reconciliation",
+     "requirement": "A bill on credit raises what the customer owes by its amount, and a repayment lowers it",
+     "about": "POST /actions/restaurant/customers/{id}/credit/collect",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      },
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.table}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-c-{{run}}-a"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "total": "data.order.total"
+       }
+      },
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/pay",
+       "body": {
+        "amount": "440.00",
+        "method": "credit",
+        "customer_id": "{{b.customer}}"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-c-{{run}}-b"
+       }
+      },
+      {
+       "control": "books",
+       "args": {
+        "customer": "{{b.customer}}"
+       },
+       "as": "owing"
+      }
+     ],
+     "when": [
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/customers/{{b.customer}}/credit/collect",
+       "body": {
+        "amount": "140.00",
+        "method": "cash"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-c-{{run}}-c"
+       }
+      }
+     ],
+     "then": [
+      {
+       "control": "books",
+       "args": {
+        "customer": "{{b.customer}}",
+        "order": "{{order}}"
+       },
+       "as": "after"
+      }
+     ],
+     "checks": [
+      {
+       "name": "owes-the-bill",
+       "means": "The customer owes the bill",
+       "rule": "owing.balance == 44000"
+      },
+      {
+       "name": "owes-less",
+       "means": "The repayment is taken off",
+       "rule": "after.balance == 30000 && after.collections == b.collections + 1"
+      },
+      {
+       "name": "books-agree",
+       "means": "The books still agree",
+       "rule": "after.stockWrong == 0 && after.stockNegative == 0 && after.creditWrong == 0 && after.invoiceGaps == 0 && after.invoiceRepeats == 0 && after.creditNoteGaps == 0"
+      }
+     ]
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P1",
+     "id": "BB-KITCHEN",
+     "suite": "multi-user",
+     "requirement": "An order a waiter sends shows at once to the kitchen with its items",
+     "about": "GET /api/restaurant/kitchen",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "when": [
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.table}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 3
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-k-{{run}}"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "total": "data.order.total"
+       }
+      }
+     ],
+     "then": [
+      {
+       "role": "outletBarista",
+       "path": "/api/restaurant/kitchen?station=all",
+       "as": "k",
+       "compute": [
+        {
+         "name": "seen",
+         "op": "count",
+         "from": "k.data.orders",
+         "where": "it.id == order"
+        }
+       ]
+      }
+     ],
+     "checks": [
+      {
+       "name": "seen",
+       "means": "The ticket is there once",
+       "rule": "seen == 1"
+      }
+     ]
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P1",
+     "id": "BB-BILLS-LIST",
+     "suite": "reporting-accuracy",
+     "requirement": "The bill list counts every bill of the day, and a new bill is its first record",
+     "about": "GET /api/restaurant/bills",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      },
+      {
+       "role": "outletOwner",
+       "path": "/api/restaurant/bills",
+       "as": "before"
+      }
+     ],
+     "when": [
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.table}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-l-{{run}}"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "total": "data.order.total"
+       }
+      }
+     ],
+     "then": [
+      {
+       "role": "outletOwner",
+       "path": "/api/restaurant/bills",
+       "as": "list",
+       "compute": [
+        {
+         "name": "newest",
+         "op": "first",
+         "from": "list.data",
+         "field": "id"
+        }
+       ]
+      }
+     ],
+     "checks": [
+      {
+       "name": "one-more",
+       "means": "One bill more",
+       "rule": "list.total == before.total + 1"
+      },
+      {
+       "name": "on-top",
+       "means": "The new one is first",
+       "rule": "newest == order"
+      }
+     ]
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P1",
+     "id": "BB-AUDIT-VOID",
+     "suite": "audit-trail",
+     "requirement": "Every void is in the audit trail with who did it",
+     "about": "POST /actions/restaurant/orders/{id}/void",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      },
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.table}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-a-{{run}}-a"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "total": "data.order.total"
+       }
+      },
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/pay",
+       "body": {
+        "amount": "440.00",
+        "method": "cash"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-a-{{run}}-b"
+       }
+      }
+     ],
+     "when": [
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/void",
+       "body": {
+        "reason": "Guest complained"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-a-{{run}}-c"
+       }
+      }
+     ],
+     "then": [
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "after",
+       "compute": [
+        {
+         "name": "entries",
+         "op": "count",
+         "from": "after.trail",
+         "where": "it.action == 'order.voided' && it.actor == 'owner'"
+        }
+       ]
+      }
+     ],
+     "checks": [
+      {
+       "name": "recorded",
+       "means": "The trail names the void and the role",
+       "rule": "entries == 1"
+      }
+     ]
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "id": "BB-PLACE-ONCE",
+     "suite": "idempotency",
+     "requirement": "An order sent twice with the same key is placed once",
+     "about": "POST /actions/restaurant/orders",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "derive": {
+      "request": {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "counter",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 1
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "{{key}}"
+       }
+      },
+      "same": [
+       "data.order.id"
+      ],
+      "once": [
+       {
+        "look": {
+         "role": "outletOwner",
+         "path": "/api/restaurant/bills"
+        },
+        "value": "total"
+       }
+      ],
+      "stranger": "otherOutletOwner"
+     }
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "id": "BB-PAY-ONCE",
+     "suite": "concurrency",
+     "requirement": "An order paid from several tills at the same moment is paid once",
+     "about": "POST /actions/restaurant/orders/{id}/pay",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      },
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.table}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-po-{{run}}-a"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "total": "data.order.total"
+       }
+      }
+     ],
+     "derive": {
+      "together": [
+       {
+        "role": "outletOwner",
+        "method": "POST",
+        "path": "/actions/restaurant/orders/{{order}}/pay",
+        "body": {
+         "amount": "440.00",
+         "method": "cash"
+        },
+        "headers": {
+         "Idempotency-Key": "ta-po-{{run}}-{{nth}}"
+        }
+       }
+      ],
+      "times": 8,
+      "atMost": 1
+     }
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "id": "BB-CREDIT-ONCE",
+     "suite": "concurrency",
+     "requirement": "A customer cannot pay back more than they owe, also when two tills collect at the same moment",
+     "about": "POST /actions/restaurant/customers/{id}/credit/collect",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      },
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.table}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-co-{{run}}-a"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "total": "data.order.total"
+       }
+      },
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/pay",
+       "body": {
+        "amount": "440.00",
+        "method": "credit",
+        "customer_id": "{{b.customer}}"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-co-{{run}}-b"
+       }
+      }
+     ],
+     "derive": {
+      "together": [
+       {
+        "role": "outletOwner",
+        "method": "POST",
+        "path": "/actions/restaurant/customers/{{b.customer}}/credit/collect",
+        "body": {
+         "amount": "440.00",
+         "method": "cash"
+        },
+        "headers": {
+         "Idempotency-Key": "ta-co-{{run}}-{{nth}}"
+        }
+       }
+      ],
+      "times": 6,
+      "atMost": 1
+     }
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P1",
+     "id": "BB-QUANTITY",
+     "suite": "boundary-value",
+     "requirement": "An order line takes 1 to 999 pieces",
+     "about": "POST /actions/restaurant/orders",
+     "given": [
+      {
+       "control": "stock",
+       "args": {
+        "product": 24
+       },
+       "as": "st"
+      }
+     ],
+     "derive": {
+      "field": "quantity",
+      "min": 1,
+      "max": 999,
+      "request": {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "counter",
+        "items": [
+         {
+          "product_id": 24,
+          "quantity": "{{value}}"
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-q-{{run}}-{{value}}"
+       }
+      },
+      "refused": [
+       1.5,
+       "two"
+      ]
+     }
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P1",
+     "id": "BB-WRONG-BILLS",
+     "suite": "negative",
+     "requirement": "A bill with wrong details is refused with a reason and changes nothing",
+     "about": "POST /actions/restaurant/orders/quick-bill",
+     "derive": {
+      "wrong": [
+       {
+        "name": "less money than the bill",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill",
+         "body": {
+          "kind": "counter",
+          "items": [
+           {
+            "product_id": 1,
+            "quantity": 1
+           }
+          ],
+          "amount": "219.99",
+          "method": "cash"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-n-{{run}}-a"
+         }
+        }
+       },
+       {
+        "name": "more money than the bill",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill",
+         "body": {
+          "kind": "counter",
+          "items": [
+           {
+            "product_id": 1,
+            "quantity": 1
+           }
+          ],
+          "amount": "2200.00",
+          "method": "cash"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-n-{{run}}-b"
+         }
+        }
+       },
+       {
+        "name": "unknown dish",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill",
+         "body": {
+          "kind": "counter",
+          "items": [
+           {
+            "product_id": 999999,
+            "quantity": 1
+           }
+          ],
+          "amount": "220.00",
+          "method": "cash"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-n-{{run}}-c"
+         }
+        }
+       },
+       {
+        "name": "no dish",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill",
+         "body": {
+          "kind": "counter",
+          "items": [],
+          "amount": "220.00",
+          "method": "cash"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-n-{{run}}-d"
+         }
+        }
+       },
+       {
+        "name": "unknown way to pay",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill",
+         "body": {
+          "kind": "counter",
+          "items": [
+           {
+            "product_id": 1,
+            "quantity": 1
+           }
+          ],
+          "amount": "220.00",
+          "method": "bitcoin"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-n-{{run}}-e"
+         }
+        }
+       },
+       {
+        "name": "credit without a customer",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill",
+         "body": {
+          "kind": "counter",
+          "items": [
+           {
+            "product_id": 1,
+            "quantity": 1
+           }
+          ],
+          "amount": "220.00",
+          "method": "credit"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-n-{{run}}-f"
+         }
+        }
+       },
+       {
+        "name": "amount that is not a number",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill",
+         "body": {
+          "kind": "counter",
+          "items": [
+           {
+            "product_id": 1,
+            "quantity": 1
+           }
+          ],
+          "amount": "two hundred",
+          "method": "cash"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-n-{{run}}-g"
+         }
+        }
+       },
+       {
+        "name": "amount with three decimals",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill",
+         "body": {
+          "kind": "counter",
+          "items": [
+           {
+            "product_id": 1,
+            "quantity": 1
+           }
+          ],
+          "amount": "220.001",
+          "method": "cash"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-n-{{run}}-h"
+         }
+        }
+       },
+       {
+        "name": "negative amount",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill",
+         "body": {
+          "kind": "counter",
+          "items": [
+           {
+            "product_id": 1,
+            "quantity": 1
+           }
+          ],
+          "amount": "-220.00",
+          "method": "cash"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-n-{{run}}-i"
+         }
+        }
+       },
+       {
+        "name": "discount over the limit",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill",
+         "body": {
+          "kind": "counter",
+          "items": [
+           {
+            "product_id": 1,
+            "quantity": 1
+           }
+          ],
+          "amount": "2.20",
+          "method": "cash",
+          "discount_type": "percent",
+          "discount_value": "99",
+          "discount_reason": "x"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-n-{{run}}-j"
+         }
+        }
+       }
+      ],
+      "unchanged": [
+       {
+        "look": {
+         "role": "outletOwner",
+         "path": "/api/restaurant/bills"
+        },
+        "value": "total"
+       }
+      ]
+     }
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P1",
+     "id": "BB-ORDER-STATES",
+     "suite": "state-transition",
+     "requirement": "A paid or cancelled order cannot be paid, cancelled or cooked again",
+     "about": "POST /actions/restaurant/orders/{id}/status",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "derive": {
+      "create": [
+       {
+        "role": "outletWaiter",
+        "method": "POST",
+        "path": "/actions/restaurant/orders",
+        "body": {
+         "kind": "dine_in",
+         "table_id": "{{b.table}}",
+         "items": [
+          {
+           "product_id": 1,
+           "quantity": 2
+          }
+         ]
+        },
+        "headers": {
+         "Idempotency-Key": "ta-s-{{run}}-{{case}}"
+        },
+        "keep": {
+         "order": "data.order.id",
+         "total": "data.order.total"
+        }
+       }
+      ],
+      "look": {
+       "role": "outletOwner",
+       "path": "/api/restaurant/orders/{{order}}"
+      },
+      "states": [
+       {
+        "name": "placed",
+        "is": "it.data.order.status == 'placed'"
+       },
+       {
+        "name": "paid",
+        "is": "it.data.order.status == 'paid'"
+       },
+       {
+        "name": "cancelled",
+        "is": "it.data.order.status == 'cancelled'"
+       }
+      ],
+      "events": [
+       {
+        "name": "pay",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/{{order}}/pay",
+         "body": {
+          "amount": "440.00",
+          "method": "cash"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-s-{{run}}-{{case}}-p"
+         }
+        },
+        "from": [
+         "placed"
+        ],
+        "to": "paid"
+       },
+       {
+        "name": "cancel",
+        "request": {
+         "role": "outletOwner",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/{{order}}/cancel",
+         "body": {
+          "reason": "Guest left"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-s-{{run}}-{{case}}-c"
+         }
+        },
+        "from": [
+         "placed"
+        ],
+        "to": "cancelled"
+       }
+      ]
+     }
+    },
+    {
+     "source": "docs/BRD.md",
+     "severity": "P1",
+     "id": "BB-SELL-AND-FIND",
+     "suite": "end-to-end",
+     "requirement": "The owner bills a takeaway on the till, takes the cash and finds the paid bill in the list",
+     "about": "JOURNEY sell-takeaway",
+     "when": [
+      {
+       "page": {
+        "role": "outletOwner",
+        "do": [
+         {
+          "open": "/app/orders"
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "Counter · takeaway"
+          }
+         },
+         {
+          "fill": {
+           "label": "Search the menu"
+          },
+          "with": "Americano"
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "Add Americano"
+          }
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "Charge"
+          }
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "received"
+          }
+         },
+         {
+          "see": "paid"
+         }
+        ],
+        "catch": {
+         "method": "POST",
+         "path": "/actions/restaurant/orders/quick-bill"
+        }
+       },
+       "as": "sale",
+       "keep": {
+        "number": "caught.data.order.number",
+        "total": "caught.data.order.netTotal"
+       }
+      }
+     ],
+     "then": [
+      {
+       "page": {
+        "role": "outletOwner",
+        "do": [
+         {
+          "open": "/app/bills"
+         },
+         {
+          "see": "#{{number}}"
+         },
+         {
+          "see": "{{total}}"
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "id": "BB-TABLE-SERVICE",
+     "source": "docs/plans/master-brd.md",
+     "severity": "P0",
+     "suite": "end-to-end",
+     "requirement": "A waiter serves a table on a phone, the kitchen cooks it and the manager takes the cash",
+     "about": "JOURNEY table service",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "when": [
+      {
+       "page": {
+        "role": "outletWaiter",
+        "viewport": "web-mobile",
+        "do": [
+         {
+          "open": "/app/orders"
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "T9"
+          }
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "Add Chicken C-Momo"
+          }
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "Place order"
+          }
+         },
+         {
+          "see": "sent to the kitchen"
+         }
+        ],
+        "catch": {
+         "method": "POST",
+         "path": "/actions/restaurant/orders"
+        }
+       },
+       "keep": {
+        "order": "caught.data.order.id"
+       }
+      },
+      {
+       "page": {
+        "role": "outletBarista",
+        "do": [
+         {
+          "open": "/app/kitchen"
+         },
+         {
+          "see": "T9"
+         }
+        ]
+       }
+      },
+      {
+       "role": "outletBarista",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/status",
+       "body": {
+        "status": "preparing"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-ts-{{run}}-1"
+       }
+      },
+      {
+       "role": "outletBarista",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/status",
+       "body": {
+        "status": "served"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-ts-{{run}}-2"
+       }
+      },
+      {
+       "page": {
+        "role": "outletManager",
+        "do": [
+         {
+          "open": "/app/bills/{{order}}"
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "Take payment"
+          }
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "received"
+          }
+         },
+         {
+          "see": "paid"
+         }
+        ]
+       }
+      }
+     ],
+     "then": [
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "after"
+      }
+     ],
+     "checks": [
+      {
+       "name": "paid-once",
+       "means": "One payment and one invoice over Rs 280",
+       "rule": "after.order.payments == 1 && after.order.invoices == 1 && after.order.grand == 28000"
+      }
+     ]
+    },
+    {
+     "id": "BB-PAY-COMBINATIONS",
+     "source": "docs/plans/master-brd.md",
+     "severity": "P0",
+     "suite": "pairwise",
+     "requirement": "Every way to sell, pay and discount gives one invoice that adds up",
+     "about": "POST /actions/restaurant/orders/quick-bill",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "derive": {
+      "before": [
+       {
+        "control": "quote",
+        "args": {
+         "price": 28000,
+         "packing": 1500,
+         "kind": "{{kind}}",
+         "percent": "{{percent}}",
+         "quantity": "{{quantity}}"
+        },
+        "as": "q"
+       }
+      ],
+      "factors": [
+       {
+        "name": "kind",
+        "values": [
+         "counter",
+         "takeaway"
+        ]
+       },
+       {
+        "name": "method",
+        "values": [
+         "cash",
+         "card",
+         "credit"
+        ]
+       },
+       {
+        "name": "percent",
+        "values": [
+         "5",
+         "10",
+         "12.5"
+        ]
+       },
+       {
+        "name": "quantity",
+        "values": [
+         1,
+         3
+        ]
+       },
+       {
+        "name": "full",
+        "values": [
+         true,
+         false
+        ]
+       }
+      ],
+      "request": {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/quick-bill",
+       "body": {
+        "kind": "{{kind}}",
+        "method": "{{method}}",
+        "items": [
+         {
+          "product_id": 2,
+          "quantity": "{{quantity}}"
+         }
+        ],
+        "customer_id": "{{b.customer}}",
+        "discount_type": "percent",
+        "discount_value": "{{percent}}",
+        "discount_reason": "Regular guest",
+        "buyer_name": "Sita Rai",
+        "amount": "{{q.amount}}",
+        "full_tax_invoice": "{{full}}"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-pc-{{case}}"
+       }
+      },
+      "checks": [
+       {
+        "name": "paid",
+        "means": "The bill is paid",
+        "rule": "answer.data.order.status == 'paid'"
+       },
+       {
+        "name": "total",
+        "means": "The bill comes to the amount worked out apart from the app",
+        "rule": "answer.data.order.netTotal == q.amount"
+       }
+      ]
+     }
+    },
+    {
+     "id": "BB-NEW-CUSTOMER",
+     "source": "docs/plans/master-brd.md",
+     "severity": "P1",
+     "suite": "form-validation",
+     "requirement": "A new customer needs a name and a believable phone number",
+     "about": "PAGE /app/setup?tab=customers",
+     "derive": {
+      "role": "outletManager",
+      "open": [
+       {
+        "open": "/app/setup?tab=customers"
+       },
+       {
+        "click": {
+         "role": "button",
+         "name": "Add customer"
+        }
+       }
+      ],
+      "fields": [
+       {
+        "name": "Name",
+        "at": {
+         "role": "textbox",
+         "name": "Name",
+         "inside": "[role=dialog]"
+        },
+        "valid": "Guest {{case}}",
+        "required": true
+       },
+       {
+        "name": "Phone",
+        "at": {
+         "label": "Phone",
+         "inside": "[role=dialog]"
+        },
+        "valid": "9841000000",
+        "wrong": [
+         "abc",
+         "12"
+        ]
+       }
+      ],
+      "submit": {
+       "role": "button",
+       "name": "Save",
+       "inside": "[role=dialog]"
+      },
+      "accepted": {
+       "call": {
+        "method": "POST",
+        "path": "/actions/restaurant/contacts/customer"
+       }
+      }
+     }
+    },
+    {
+     "id": "BB-ROWS",
+     "source": "docs/plans/master-brd.md",
+     "severity": "P0",
+     "suite": "data-integrity",
+     "requirement": "Every money and stock record belongs to something that exists, in the same outlet",
+     "about": "DATABASE money and stock",
+     "given": [
+      {
+       "control": "rows",
+       "args": {},
+       "as": "r"
+      }
+     ],
+     "derive": {
+      "rules": [
+       {
+        "kind": "reference",
+        "at": "payments.order_id",
+        "rows": "r.payments",
+        "field": "order_id",
+        "in": "r.orders",
+        "key": "id"
+       },
+       {
+        "kind": "reference",
+        "at": "invoices.order_id",
+        "rows": "r.invoices",
+        "field": "order_id",
+        "in": "r.orders",
+        "key": "id"
+       },
+       {
+        "kind": "unique",
+        "at": "invoices.number",
+        "rows": "r.invoices",
+        "fields": [
+         "restaurant_id",
+         "invoice_number"
+        ]
+       },
+       {
+        "kind": "row",
+        "at": "payments.outlet",
+        "rows": "r.payments",
+        "means": "A payment belongs to the outlet of its order",
+        "rule": "it.restaurant_id == it.order_restaurant_id"
+       },
+       {
+        "kind": "row",
+        "at": "invoices.sum",
+        "rows": "r.invoices",
+        "means": "An invoice adds up",
+        "rule": "it.grand_total == it.taxable_amount + it.non_taxable_amount + it.vat_amount + it.rounding_adjustment"
+       },
+       {
+        "kind": "total",
+        "at": "orders.total",
+        "rows": "r.orders",
+        "field": "lines_total",
+        "of": "r.lines",
+        "link": "order_id",
+        "sum": "line_total"
+       },
+       {
+        "kind": "total",
+        "at": "customers.credit_balance",
+        "rows": "r.customers",
+        "field": "credit_balance",
+        "of": "r.ledger",
+        "link": "customer_id",
+        "sum": "amount"
+       },
+       {
+        "kind": "total",
+        "at": "inventory_items.on_hand",
+        "rows": "r.items",
+        "field": "on_hand",
+        "of": "r.movements",
+        "link": "inventory_item_id",
+        "sum": "signed_quantity"
+       }
+      ]
+     }
+    }
+   ]
   }
  ],
  "stackTags": [

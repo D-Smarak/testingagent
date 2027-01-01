@@ -188,7 +188,10 @@ test('scenarios change data: refused on staging and production, and locally with
 
 test('templates keep types and figures are recomputed', () => {
   assert.deepEqual(fillTemplate({a: '{{n}}', b: 'x{{n}}', c: ['{{l}}']}, {n: 5, l: [1]}), {a: 5, b: 'x5', c: [[1]]});
+  assert.deepEqual(fillTemplate({id: '{{b.table}}', path: '/t/{{b.rows.0.id}}'}, {b: {table: 7, rows: [{id: 3}]}}), {id: 7, path: '/t/3'}, 'a field of a kept answer keeps its type');
   assert.throws(() => fillTemplate('{{toString}}', {}), /No value/);
+  assert.throws(() => fillTemplate('{{b.gone}}', {b: {}}), /No value for \{\{b\.gone\}\}/, 'never sent as it stands');
+  assert.throws(() => fillTemplate('{{b.toString}}', {b: {}}), /No value/);
   const v = {o: {items: [{t: 5, s: 'A'}, {t: '7', s: 'B'}, {t: 9, s: 'A'}]}};
   assert.equal(aggregate({op: 'sum', from: 'o.items', field: 't', where: "it.s == 'A'"}, v), 14);
   assert.equal(aggregate({op: 'max', from: 'o.items', field: 't'}, v), 9);

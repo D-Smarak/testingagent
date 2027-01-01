@@ -35,7 +35,7 @@ test('every registered worker engine matches ENGINE_POLICY and admission enforce
   assert.ok(ENGINES.has('static-analysis'));
   assert.throws(() => admitJob(ENGINES, {engine: 'mobile-flow', project: {}}), (e: any) => e.policyBlocked && /requires a granted device/.test(e.message));
   assert.throws(() => admitJob(ENGINES, {engine: 'web', target_id: 'm', project: {targets: [{id: 'm', kind: 'flutter'}]}}), /does not accept flutter targets/);
-  assert.throws(() => admitJob(ENGINES, {engine: 'load', project: {}}), /Unsupported engine/);
+  assert.throws(() => admitJob(ENGINES, {engine: 'no-such-engine', project: {}}), /Unsupported engine/);
   assert.equal(admitJob(ENGINES, {engine: 'web', target_id: 'w', project: {targets: [{id: 'w', kind: 'web'}]}}).manifest.name, 'web');
 });
 

@@ -35,6 +35,9 @@ export async function sessionSuite(s: Setup): Promise<SuiteResult> {
   const send = (r: {method: string; path: string; body?: Record<string, unknown>}, session: Session) =>
     tryRequest(s.client, r.method, r.path, {headers: carrying(session), body: r.body && fill(r.body, {refresh: session.refresh ?? ''})});
 
+  /** A web app answers a sign-out with a redirect to its front page. */
+  const signedOut = (status: number) => succeeded(status) || (['session-csrf', 'form-cookie'].includes(s.target.auth?.kind ?? '') && [302, 303].includes(status));
+
   const first = await openSession(s, c.role);
   const works = (await look(first)).status;
   if (!succeeded(works)) return {report: {checks: report}, summary: '', blocked: `The declared read answers ${works} to a person who just signed in`};
@@ -65,14 +68,14 @@ export async function sessionSuite(s: Setup): Promise<SuiteResult> {
         report.push({check: 'after a second use, the session that swapped it', status: (await look({token: fresh.token})).status});
       }
       const ended = await openSession(s, c.role), out = await send(c.signOut, ended);
-      if (!succeeded(out.status)) s.block(probeAt(at, 'refresh-token-survives-sign-out'), `Signing out answered ${out.status}`);
+      if (!signedOut(out.status)) s.block(probeAt(at, 'refresh-token-survives-sign-out'), `Signing out answered ${out.status}`);
       else mustFail(at, 'refresh-token-survives-sign-out', 'P1', 'after sign-out', 'After signing out, the refresh token still opens a new session', (await send(c.refresh, ended)).status);
     }
   }
 
   const leaving = await openSession(s, c.role), other = await openSession(s, c.role), outAt = `${c.signOut.method} ${c.signOut.path}`;
   const out = await send(c.signOut, leaving);
-  if (!succeeded(out.status)) s.block(probeAt(outAt, 'session-survives-sign-out'), `Signing out answered ${out.status}`);
+  if (!signedOut(out.status)) s.block(probeAt(outAt, 'session-survives-sign-out'), `Signing out answered ${out.status}`);
   else mustFail(outAt, 'session-survives-sign-out', 'P2', 'after sign-out', 'The session still works after signing out', (await look(leaving)).status);
   if (c.signOutEverywhere) {
     const at = `${c.signOutEverywhere.method} ${c.signOutEverywhere.path}`, here = await openSession(s, c.role);

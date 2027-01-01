@@ -145,6 +145,8 @@ export async function runDerived(s: ApiScenario, t: DerivedTools): Promise<Outco
       let allowedSeen = false;
       /** What is wrong with one combination, or undefined. */
       const attempt = async (c: Combination): Promise<{class: string; text: string} | undefined> => {
+        // `before` can use the options, for example to work out what this combination must cost.
+        Object.assign(t.values, c);
         await prepare(d.before);
         Object.assign(t.values, c);
         const allowed = !d.allowed || evaluateExpression(d.allowed, {...t.values}) === true;

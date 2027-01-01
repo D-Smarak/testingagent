@@ -49,7 +49,7 @@ export const suiteClasses = (suite: ScenarioSuite): string[] =>
 function usesKeptValue(steps: ApiScenarioStep[]): boolean {
   const kept = new Set<string>();
   return steps.some(x => {
-    const uses = requestsIn(x).some(r => [...JSON.stringify([r.path, r.body, r.headers]).matchAll(/\{\{(\w+)\}\}/g)].some(m => kept.has(m[1])));
+    const uses = requestsIn(x).some(r => [...JSON.stringify([r.path, r.body, r.headers]).matchAll(/\{\{(\w+)(?:\.\w+)*\}\}/g)].some(m => kept.has(m[1])));
     if ('keep' in x) Object.keys(x.keep ?? {}).forEach(k => kept.add(k));
     if ('compute' in x) x.compute?.forEach(c => kept.add(c.name));
     return uses;
@@ -122,15 +122,18 @@ export const coveringScenarios = <T extends {covers?: string[]}>(scenarios: T[],
   scenarios.filter(s => s.covers?.some(c => changed.some(f => wildcard(c).test(f))));
 
 type Values = Record<string, unknown>;
-const PLACEHOLDER = /\{\{(\w+)\}\}/g;
+/** A kept value, or a field inside one: {{order}}, {{books.table}}, {{list.0.id}}. */
+const PLACEHOLDER = /\{\{(\w+(?:\.\w+)*)\}\}/g;
+const ONLY_PLACEHOLDER = new RegExp(`^${PLACEHOLDER.source}$`);
 /** A string that is only one placeholder keeps the type of the value. A missing value is an error, never an empty text. */
 export function fillTemplate<T>(value: T, values: Values, encode = (s: string) => s): T {
   const get = (name: string) => {
-    if (!Object.hasOwn(values, name) || values[name] === undefined || values[name] === null) throw Error(`No value for {{${name}}}`);
-    return values[name];
+    const root = name.split('.')[0], found = Object.hasOwn(values, root) ? root === name ? values[name] : jsonPath(values, name) : undefined;
+    if (found === undefined || found === null || typeof found === 'function') throw Error(`No value for {{${name}}}`);
+    return found;
   };
   if (typeof value === 'string') {
-    const whole = /^\{\{(\w+)\}\}$/.exec(value);
+    const whole = ONLY_PLACEHOLDER.exec(value);
     return (whole ? get(whole[1]) : value.replace(PLACEHOLDER, (_, name) => encode(String(get(name))))) as T;
   }
   if (Array.isArray(value)) return value.map(v => fillTemplate(v, values, encode)) as T;

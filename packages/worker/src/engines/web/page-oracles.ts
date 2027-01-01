@@ -85,9 +85,13 @@ async function scan(page: Page) {
         const w = Math.min(hr.right, or.right) - Math.max(hr.left, or.left);
         const ht = Math.min(hr.bottom, or.bottom) - Math.max(hr.top, or.top);
         if (w <= 0 || ht <= 0 || (w * ht) / (hr.width * hr.height) < 0.4) continue;
-        // A menu or buying bar fixed or sticky at the bottom edge passes over content as it scrolls; it only covers a heading that cannot be
-        // scrolled clear of it.
-        const bottomBar = ['fixed', 'sticky'].includes(getComputedStyle(o).position) && or.bottom >= innerHeight - 1 && or.height <= innerHeight / 4;
+        // A menu or buying bar fixed or sticky at the bottom edge, or resting on another such bar, passes over content as it scrolls; it
+        // only covers a heading that cannot be scrolled clear of it.
+        const stuck = (e: Element) => ['fixed', 'sticky'].includes(getComputedStyle(e).position);
+        const atEdge = (r: DOMRect) => r.bottom >= innerHeight - 1;
+        const restsOnBar = candidates.some(b => b !== o && !b.contains(o) && !o.contains(b) && stuck(b) && atEdge(b.getBoundingClientRect())
+          && b.getBoundingClientRect().height <= innerHeight / 4 && Math.abs(b.getBoundingClientRect().top - or.bottom) <= 12);
+        const bottomBar = stuck(o) && or.height <= innerHeight / 4 && (atEdge(or) || (restsOnBar && innerHeight - or.top <= innerHeight / 3));
         if (bottomBar && document.documentElement.scrollHeight - innerHeight >= hr.bottom - or.top) continue;
         // The overlay must really be on top at the middle of the covered area, otherwise the heading is still readable.
         const cx = Math.max(hr.left, or.left) + w / 2, cy = Math.max(hr.top, or.top) + ht / 2;

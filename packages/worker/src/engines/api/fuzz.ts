@@ -88,11 +88,13 @@ async function fuzz(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   // One account per run: `role` picks it, because an operation of another role only refuses.
   const role = typeof job.input?.role === 'string' && Object.hasOwn(env.config.accounts ?? {}, job.input.role) ? job.input.role : 'userA';
   const {tokens: byRole, missing} = await tokens(job, client, [role]), token = byRole[role];
-  if (env.config.accounts?.[role] && (!token || token.startsWith('identity:')))
-    return blockedReport('The configured synthetic bearer account could not sign in');
+  if (env.config.accounts?.[role] && !token) return blockedReport('The configured synthetic account could not sign in');
+  // A bearer token, or the headers of a signed-in session or an API key. They reach the tool through its environment only.
+  const sent: [string, string][] = !token ? [] : token.startsWith('identity:') ? Object.entries(client.credentialHeaders.get(role) ?? {}) : [['Authorization', `Bearer ${token}`]];
+  const secrets = Object.fromEntries(sent.map(([, value], i) => [`TA_FUZZ_HEADER_${i}`, value]));
   const config = path.join(dir, 'schemathesis.toml');
   const insecure = isLoopbackKind(env.kind) && env.config.tls?.allowSelfSigned === true;
-  fs.writeFileSync(config, [`tls-verify = ${insecure ? 'false' : 'true'}`, token ? 'headers = { Authorization = "Bearer ${TA_FUZZ_TOKEN}", X-TestingAgent-Run = "' + job.id + '" }' : `headers = { X-TestingAgent-Run = "${job.id}" }`].join('\n') + '\n');
+  fs.writeFileSync(config, [`tls-verify = ${insecure ? 'false' : 'true'}`, `headers = { ${[...sent.map(([name], i) => `"${name}" = "\${TA_FUZZ_HEADER_${i}}"`), `X-TestingAgent-Run = "${job.id}"`].join(', ')} }`].join('\n') + '\n');
   const junit = path.join(dir, 'schemathesis-junit.xml');
   const schemaFile = path.join(dir, 'scoped-fuzz-schema.json');
   const args = [
@@ -107,11 +109,11 @@ async function fuzz(job: any, signal?: AbortSignal, ctx: EngineContext = {}) {
   let r: Awaited<ReturnType<typeof run>> | undefined;
   try {
     ctx.guard?.assertValid();
-    if (!allWrites) r = await run(tool, args, {timeout: (limits.maxMinutes + 2) * 60_000, signal, env: token ? {TA_FUZZ_TOKEN: token} : {}});
+    if (!allWrites) r = await run(tool, args, {timeout: (limits.maxMinutes + 2) * 60_000, signal, env: secrets});
   } finally {
     fs.rmSync(schemaFile, {force: true});
   }
-  const clean = (raw: string) => redactText(token ? raw.replaceAll(token, '[REDACTED]') : raw);
+  const clean = (raw: string) => redactText(Object.values(secrets).flatMap(v => [v, v.replace(/^Bearer /, '')]).reduce((text, v) => v ? text.replaceAll(v, '[REDACTED]') : text, raw));
   const log = await logEvidence(dir, 'schemathesis.log', clean(r ? r.stdout + '\n' + r.stderr : 'allWrites: only the fixed odd values, no random ones'));
   const xml = fs.existsSync(junit) ? clean(fs.readFileSync(junit, 'utf8')) : '';
   if (xml) fs.writeFileSync(junit, xml, {mode: 0o600});
