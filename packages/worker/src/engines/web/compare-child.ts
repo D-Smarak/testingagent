@@ -205,6 +205,8 @@ async function languages() {
         if (failed) return classes.forEach(c => add(route, profile, c, {status: 'blocked', title: `${route} did not open: ${failed}`}));
         const lang = await w.page.evaluate(() => document.documentElement.lang.trim());
         const lines = await linesOf(w.page), other = lang.toLowerCase().split('-')[0] !== language.code.split('-')[0], ignored = other && ignoresLanguage(lines, language.code);
+        // Some servers write the data of a page into the page itself instead of sending it as an answer of its own.
+        for (const text of await w.page.locator('script[type="application/json"]').allTextContents().catch(() => [])) try { textsOf(JSON.parse(text), w.data); } catch { /* not data */ }
         const found: {defectClass: string; signature: string; title: string}[] = languageProblems(lines, {code: language.code, keep: language.keep, data: w.data})
           // One cause, one finding: every text of such a page is in the other language.
           .filter(p => !ignored || p.defectClass !== 'untranslated-text' || !p.signature.includes(' '));

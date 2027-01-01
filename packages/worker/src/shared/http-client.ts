@@ -22,11 +22,11 @@ export class TargetClient {
   constructor(
     readonly origin: string,
     private readonly job: {id: string; environment?: any},
-    private readonly opts: {guard?: LeaseGuard; signal?: AbortSignal} = {},
+    private readonly opts: {guard?: LeaseGuard; signal?: AbortSignal; connections?: number} = {},
   ) {
     const env = job.environment ?? {kind: 'local', safety: {}, config: {}};
     const insecure = isLoopbackKind(env.kind) && env.config?.tls?.allowSelfSigned === true;
-    this.dispatcher = new Agent({connect: {rejectUnauthorized: !insecure}, connections: 16});
+    this.dispatcher = new Agent({connect: {rejectUnauthorized: !insecure}, connections: opts.connections ?? 16});
     this.minGapMs = 60000 / Math.max(1, env.safety?.maxRequestsPerMinute ?? 120);
   }
   /** Per-identity credential headers for cookie / API-key recipes; requests pass `token: 'identity:<role>'`. Never logged. */

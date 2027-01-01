@@ -114,6 +114,21 @@ export const authRecipeSchema = z.discriminatedUnion('kind', [
     fields: z.record(z.string(), templateValue),
     cookieName: z.string().regex(/^[A-Za-z0-9_.-]+$/),
   }),
+  /**
+   * Cookie session with a CSRF token, as Laravel, Django and Rails web apps use it: a page visit hands out the token in a
+   * readable cookie, the sign-in sends it back in a header, and every later write needs the cookies and the header.
+   */
+  z.object({
+    kind: z.literal('session-csrf'),
+    /** A public page whose answer sets the CSRF cookie. */
+    primePath: z.string().startsWith('/'),
+    loginPath: z.string().startsWith('/'),
+    roleLoginPaths: z.record(z.string(), z.string().startsWith('/')).default({}),
+    body: z.record(z.string(), templateValue),
+    cookieName: z.string().regex(/^[A-Za-z0-9_.-]+$/),
+    csrfCookie: z.string().regex(/^[A-Za-z0-9_.-]+$/).default('XSRF-TOKEN'),
+    csrfHeader: z.string().regex(/^[A-Za-z0-9-]+$/).default('X-XSRF-TOKEN'),
+  }),
   z.object({
     kind: z.literal('api-key'),
     header: z.string().regex(/^[A-Za-z0-9-]+$/),

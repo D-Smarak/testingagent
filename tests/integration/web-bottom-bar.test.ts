@@ -36,3 +36,18 @@ test('the dimmed layer behind an open dialog is not an overlay, a layer with tex
   assert.equal(await layer('<p style="margin-top:300px">We are offline</p>'), 1);
   assert.equal(await layer('<p>We are offline</p><div role="dialog"><h2>Enter your PIN</h2></div>'), 1);
 });
+
+test('an action bar that rests on the bottom menu counts as part of it', async () => {
+  const stacked = async (pageHeight: number, menu: string) => {
+    const page = await browser.newPage({viewport: {width: 390, height: 800}});
+    await page.setContent(`<body style="margin:0"><div style="position:relative;height:${pageHeight}px"><h2 style="position:absolute;top:680px;margin:0;height:30px;width:100%">What is still owed</h2></div>
+      <div style="position:fixed;left:0;right:0;bottom:64px;height:70px;background:#fff">Collect</div>${menu}</body>`);
+    const found = await pageOracleFindings(page, '/x', 'web-mobile', new Set());
+    await page.close();
+    return found.filter(f => f.defectClass === 'overlay-covers-heading').length;
+  };
+  const menu = '<nav style="position:fixed;left:0;right:0;bottom:0;height:64px;background:#fff">Home</nav>';
+  assert.equal(await stacked(1400, menu), 0, 'the page scrolls, so the heading can be read');
+  assert.equal(await stacked(790, menu), 1, 'the page does not scroll');
+  assert.equal(await stacked(1400, ''), 1, 'a bar that floats above nothing is not a menu');
+});

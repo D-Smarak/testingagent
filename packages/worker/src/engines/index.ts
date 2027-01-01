@@ -14,6 +14,8 @@ import {apiOracles} from './api/oracles.ts';
 import {apiFuzz} from './api/fuzz.ts';
 import {apiRace} from './api/race.ts';
 import {apiScenario} from './api/scenario.ts';
+import {apiLoad} from './api/load.ts';
+import {apiFaults} from './api/faults.ts';
 import {apiSecurity} from './api/security/index.ts';
 import {operationsEngine} from './operations/index.ts';
 import {webCompare} from './web/compare.ts';
@@ -65,6 +67,8 @@ export const ENGINES = registerEngines([
   [m('api-race', 'destructive', ['api'], 'Parallel identical requests against declared race probes', {timeoutMinutes: 10, memoryMiB: 256}), apiRace as EngineFn],
   [m('api-scenario', 'destructive', ['api'], 'Written requirements as given/when/then scenarios through the API, the browser, the mailbox and the clock', {timeoutMinutes: 25, memoryMiB: 768}), apiScenario as EngineFn],
   [m('api-security', 'destructive', ['api'], 'Sessions, injection, personal data, request limits and uploads, with harmless probes', {timeoutMinutes: 30, memoryMiB: 768}), apiSecurity as EngineFn],
+  [m('load', 'destructive', ['api'], 'Declared reads with many people at once, in one moment, for a long time and beyond the limit; stops when a neighbour suffers', {timeoutMinutes: 50, memoryMiB: 512}), apiLoad as EngineFn],
+  [m('fault-injection', 'destructive', ['api'], 'Takes a service, the data or the connection away on purpose, looks at what a user gets, and puts it back', {timeoutMinutes: 40, memoryMiB: 1024}), apiFaults as EngineFn],
   [m('operations', 'destructive', ['api'], 'Clean installation, upgrade, rollback and wrong settings of a local copy; what its log says and must not say', {timeoutMinutes: 50, memoryMiB: 512}), operationsEngine as EngineFn],
   [m('infra-security', 'observe', ['api'], 'Django/nginx/storage hardening and login abuse probes', {timeoutMinutes: 10, memoryMiB: 256}), infraSecurity as EngineFn],
   [m('ws-auth', 'observe', ['api', 'websocket'], 'WebSocket authentication probes', {timeoutMinutes: 5, memoryMiB: 256}), wsAuth as EngineFn],
