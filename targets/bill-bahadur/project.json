@@ -115,7 +115,7 @@
      "/app",
      "/notifications"
     ],
-    "denyActionPattern": "delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
+    "denyActionPattern": "read menu photo|delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
     "testPhone": "9841000000"
    },
    "quality": {
@@ -136,7 +136,118 @@
      "pattern": "/app/bills/:id",
      "limit": 3
     }
-   ]
+   ],
+   "compare": {
+    "visual": {
+     "baselines": "targets/bill-bahadur/visual",
+     "pages": [
+      "/app/menu",
+      "/app/setup",
+      "/app/staff",
+      "/password"
+     ]
+    },
+    "browsers": {
+     "also": [
+      "firefox"
+     ]
+    },
+    "languages": [
+     {
+      "code": "en"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "web",
+   "id": "owner-nepali-web",
+   "environment": "local",
+   "basePath": "/",
+   "viewports": [
+    "web-desktop",
+    "web-laptop",
+    "web-tablet",
+    "web-mobile",
+    "web-mobile-small"
+   ],
+   "routeSeeds": [
+    "/app",
+    "/app/orders",
+    "/app/kitchen",
+    "/app/bills",
+    "/app/purchases",
+    "/app/credit",
+    "/app/menu",
+    "/app/inventory",
+    "/app/setup",
+    "/app/setup?tab=customers",
+    "/app/settings",
+    "/app/device",
+    "/app/staff",
+    "/app/reports",
+    "/app/money",
+    "/app/finance",
+    "/app/finance/closing",
+    "/app/subscription",
+    "/notifications",
+    "/password"
+   ],
+   "auth": {
+    "role": "outletOwner",
+    "loginScenario": "targets/bill-bahadur/web/login-nepali.mjs"
+   },
+   "explorer": {
+    "enabled": true,
+    "maxSteps": 20,
+    "maxMinutes": 8,
+    "allowedPathPrefixes": [
+     "/app",
+     "/notifications"
+    ],
+    "denyActionPattern": "read menu photo|delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
+    "testPhone": "9841000000"
+   },
+   "quality": {
+    "axe": "all",
+    "vitals": true,
+    "headers": true
+   },
+   "health": [
+    "/up"
+   ],
+   "compare": {
+    "browsers": {
+     "also": [
+      "firefox"
+     ]
+    },
+    "languages": [
+     {
+      "code": "ne",
+      "keep": [
+       "Bill Bahadur",
+       "Station",
+       "PAN",
+       "VAT",
+       "IRD",
+       "CBMS",
+       "CSV",
+       "PDF",
+       "QR",
+       "PIN",
+       "NPR",
+       "Rs",
+       "POS",
+       "KOT",
+       "Fonepay",
+       "Chrome",
+       "Android",
+       "Asia/Kathmandu"
+      ]
+     }
+    ]
+   }
   },
   {
    "kind": "web",
@@ -171,7 +282,7 @@
      "/app/kitchen",
      "/app/bills"
     ],
-    "denyActionPattern": "delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
+    "denyActionPattern": "read menu photo|delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
     "testPhone": "9841000000"
    },
    "quality": {
@@ -181,7 +292,26 @@
    },
    "health": [
     "/up"
-   ]
+   ],
+   "compare": {
+    "visual": {
+     "baselines": "targets/bill-bahadur/visual",
+     "pages": [
+      "/app/orders",
+      "/password"
+     ]
+    },
+    "browsers": {
+     "also": [
+      "firefox"
+     ]
+    },
+    "languages": [
+     {
+      "code": "en"
+     }
+    ]
+   }
   },
   {
    "kind": "web",
@@ -217,7 +347,7 @@
     "allowedPathPrefixes": [
      "/superadmin"
     ],
-    "denyActionPattern": "delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
+    "denyActionPattern": "read menu photo|delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
     "testPhone": "9841000000"
    },
    "quality": {
@@ -233,7 +363,26 @@
      "from": "/superadmin/restaurants",
      "pattern": "/superadmin/restaurants/:id"
     }
-   ]
+   ],
+   "compare": {
+    "visual": {
+     "baselines": "targets/bill-bahadur/visual",
+     "pages": [
+      "/superadmin/plans",
+      "/superadmin/hardware"
+     ]
+    },
+    "browsers": {
+     "also": [
+      "firefox"
+     ]
+    },
+    "languages": [
+     {
+      "code": "en"
+     }
+    ]
+   }
   },
   {
    "kind": "web",
@@ -266,7 +415,7 @@
     "allowedPathPrefixes": [
      "/salesman"
     ],
-    "denyActionPattern": "delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
+    "denyActionPattern": "read menu photo|delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
     "testPhone": "9841000000"
    },
    "quality": {
@@ -282,7 +431,26 @@
      "from": "/salesman/customers",
      "pattern": "/salesman/customers/:id"
     }
-   ]
+   ],
+   "compare": {
+    "visual": {
+     "baselines": "targets/bill-bahadur/visual",
+     "pages": [
+      "/salesman/demo",
+      "/password"
+     ]
+    },
+    "browsers": {
+     "also": [
+      "firefox"
+     ]
+    },
+    "languages": [
+     {
+      "code": "en"
+     }
+    ]
+   }
   },
   {
    "kind": "web",
@@ -315,7 +483,7 @@
     "allowedPathPrefixes": [
      "/"
     ],
-    "denyActionPattern": "delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
+    "denyActionPattern": "read menu photo|delete|remove|archive|void|cancel|logout|sign out|refund|reject|revoke|deactivate|reset|reverse|close drawer|block|approve|suspend",
     "testPhone": "9841000000"
    },
    "quality": {
@@ -325,7 +493,30 @@
    },
    "health": [
     "/up"
-   ]
+   ],
+   "compare": {
+    "visual": {
+     "baselines": "targets/bill-bahadur/visual",
+     "pages": [
+      "/",
+      "/login",
+      "/salesman",
+      "/superadmin",
+      "/userguide",
+      "/device-check"
+     ]
+    },
+    "browsers": {
+     "also": [
+      "firefox"
+     ]
+    },
+    "languages": [
+     {
+      "code": "en"
+     }
+    ]
+   }
   },
   {
    "kind": "api",
@@ -360,6 +551,26 @@
    },
    "adminPathPrefixes": [
     "/actions/commercial/"
+   ],
+   "clients": [
+    {
+     "repo": "app",
+     "kind": "ts-http",
+     "label": "screens-actions",
+     "dirs": [
+      "resources/js"
+     ],
+     "pathPrefix": "/actions/"
+    },
+    {
+     "repo": "app",
+     "kind": "ts-http",
+     "label": "screens-data",
+     "dirs": [
+      "resources/js"
+     ],
+     "pathPrefix": "/api/"
+    }
    ],
    "accessRules": [
     {
@@ -416,7 +627,7 @@
    },
    "fuzz": {
     "maxExamples": 15,
-    "maxMinutes": 8,
+    "maxMinutes": 20,
     "excludePathRegex": "/(logout|password|menu/extract)$"
    },
    "security": {
@@ -509,6 +720,295 @@
     },
     "queries": {
      "control": true
+    }
+   },
+   "faults": {
+    "chaos": {
+     "maxAnswerMs": 8000,
+     "recoverySeconds": 30,
+     "faults": [
+      {
+       "service": "database",
+       "mode": "stopped",
+       "reads": [
+        {
+         "path": "/manifest.webmanifest",
+         "during": "works"
+        },
+        {
+         "path": "/up",
+         "during": "reports"
+        },
+        {
+         "path": "/login",
+         "during": "refuses"
+        },
+        {
+         "path": "/app/orders",
+         "role": "outletWaiter",
+         "during": "refuses"
+        },
+        {
+         "path": "/api/restaurant/orders",
+         "role": "outletWaiter",
+         "during": "refuses"
+        }
+       ]
+      },
+      {
+       "service": "database",
+       "mode": "frozen",
+       "reads": [
+        {
+         "path": "/manifest.webmanifest",
+         "during": "works"
+        },
+        {
+         "path": "/up",
+         "during": "reports"
+        },
+        {
+         "path": "/login",
+         "during": "refuses"
+        },
+        {
+         "path": "/app/orders",
+         "role": "outletWaiter",
+         "during": "refuses"
+        },
+        {
+         "path": "/api/restaurant/orders",
+         "role": "outletWaiter",
+         "during": "refuses"
+        }
+       ]
+      },
+      {
+       "service": "tax-office",
+       "mode": "stopped",
+       "work": [
+        "BB-TAX-OFFICE-AWAY"
+       ],
+       "reads": [
+        {
+         "path": "/app/orders",
+         "role": "outletWaiter",
+         "during": "works"
+        },
+        {
+         "path": "/app/reports/tax",
+         "role": "outletOwner",
+         "during": "works"
+        }
+       ]
+      },
+      {
+       "service": "tax-office",
+       "mode": "frozen",
+       "work": [],
+       "reads": [
+        {
+         "path": "/app/orders",
+         "role": "outletWaiter",
+         "during": "works"
+        },
+        {
+         "path": "/app/reports/tax",
+         "role": "outletOwner",
+         "during": "works"
+        }
+       ]
+      }
+     ]
+    },
+    "backup": {
+     "state": true,
+     "reads": [
+      {
+       "path": "/api/restaurant/orders/1",
+       "role": "outletOwner"
+      }
+     ],
+     "usable": [
+      {
+       "path": "/login"
+      },
+      {
+       "path": "/app/bills",
+       "role": "outletOwner"
+      },
+      {
+       "path": "/api/restaurant/orders",
+       "role": "outletWaiter"
+      }
+     ]
+    },
+    "network": {
+     "actions": [
+      {
+       "name": "Take cash for a bill",
+       "page": "/app/bills/:id",
+       "role": "outletOwner",
+       "given": [
+        {
+         "control": "books",
+         "args": {},
+         "as": "b"
+        },
+        {
+         "role": "outletWaiter",
+         "method": "POST",
+         "path": "/actions/restaurant/orders",
+         "body": {
+          "kind": "dine_in",
+          "table_id": "{{b.otherTable}}",
+          "items": [
+           {
+            "product_id": 1,
+            "quantity": 2
+           }
+          ]
+         },
+         "headers": {
+          "Idempotency-Key": "ta-net-{{run}}"
+         },
+         "keep": {
+          "order": "data.order.id"
+         }
+        }
+       ],
+       "open": [
+        {
+         "open": "/app/bills/{{order}}"
+        },
+        {
+         "click": {
+          "role": "button",
+          "name": "Take payment"
+         }
+        }
+       ],
+       "press": {
+        "role": "button",
+        "name": "received"
+       },
+       "again": {
+        "role": "button",
+        "name": "Retry safely"
+       },
+       "call": {
+        "method": "POST",
+        "path": "/actions/restaurant/orders/*/pay"
+       },
+       "count": {
+        "path": "/api/restaurant/orders/{{order}}",
+        "role": "outletOwner",
+        "field": "data.order.payments"
+       },
+       "remembers": [
+        "Paid",
+        "PAID",
+        "paid"
+       ]
+      },
+      {
+       "name": "Sell a takeaway",
+       "page": "/app/orders",
+       "role": "outletOwner",
+       "open": [
+        {
+         "open": "/app/orders"
+        },
+        {
+         "click": {
+          "role": "button",
+          "name": "Counter · takeaway"
+         }
+        },
+        {
+         "fill": {
+          "label": "Search the menu"
+         },
+         "with": "Americano"
+        },
+        {
+         "click": {
+          "role": "button",
+          "name": "Add Americano"
+         }
+        },
+        {
+         "click": {
+          "role": "button",
+          "name": "Charge"
+         }
+        }
+       ],
+       "press": {
+        "role": "button",
+        "name": "received"
+       },
+       "again": {
+        "role": "button",
+        "name": "Retry safely"
+       },
+       "call": {
+        "method": "POST",
+        "path": "/actions/restaurant/orders/quick-bill"
+       },
+       "count": {
+        "path": "/api/restaurant/bills",
+        "role": "outletOwner",
+        "field": "total"
+       }
+      },
+      {
+       "name": "Send an order to the kitchen",
+       "page": "/app/orders",
+       "role": "outletWaiter",
+       "given": [
+        {
+         "control": "books",
+         "args": {},
+         "as": "b"
+        }
+       ],
+       "open": [
+        {
+         "open": "/app/orders"
+        },
+        {
+         "click": {
+          "role": "button",
+          "name": "{{b.freeTable}}"
+         }
+        },
+        {
+         "click": {
+          "role": "button",
+          "name": "Add Chicken C-Momo"
+         }
+        }
+       ],
+       "press": {
+        "role": "button",
+        "name": "Place order"
+       },
+       "again": {
+        "role": "button",
+        "name": "Retry safely"
+       },
+       "call": {
+        "method": "POST",
+        "path": "/actions/restaurant/orders"
+       },
+       "count": {
+        "path": "/api/restaurant/orders",
+        "role": "outletWaiter",
+        "field": "data.activeOrders"
+       }
+      }
+     ]
     }
    },
    "scenarios": [
@@ -2057,6 +2557,117 @@
        }
       ]
      }
+    },
+    {
+     "id": "BB-TAX-OFFICE-AWAY",
+     "source": "docs/plans/master-brd.md",
+     "severity": "P0",
+     "suite": "business-rule",
+     "requirement": "A bill is sold, printed and booked also when the tax office does not answer, and reaches it afterwards without being sent twice",
+     "about": "POST /actions/finance/ird/{id}/retry",
+     "given": [
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/finance/ird/account",
+       "body": {
+        "enabled": true,
+        "username": "shop",
+        "password": "right",
+        "environment": "test"
+       },
+       "expect": {
+        "status": [
+         200,
+         302,
+         303
+        ]
+       }
+      },
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "when": [
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/quick-bill",
+       "body": {
+        "kind": "counter",
+        "items": [
+         {
+          "product_id": 2,
+          "quantity": 1
+         }
+        ],
+        "amount": "280.00",
+        "method": "cash"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-ird-{{run}}-a"
+       },
+       "keep": {
+        "order": "data.order.id"
+       }
+      },
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "sold"
+      }
+     ],
+     "then": [
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/finance/ird/{{sold.order.ird.id}}/retry",
+       "body": {},
+       "expect": {
+        "status": [
+         200,
+         302,
+         303,
+         409
+        ]
+       }
+      },
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "after"
+      },
+      {
+       "control": "tax-office-bills",
+       "args": {
+        "invoice": "{{sold.order.ird.invoice}}"
+       },
+       "as": "office"
+      }
+     ],
+     "checks": [
+      {
+       "name": "sold",
+       "means": "The bill is paid and has its number at once",
+       "rule": "sold.order.payments == 1 && sold.order.invoices == 1 && sold.order.grand == 28000"
+      },
+      {
+       "name": "arrived-once",
+       "means": "The tax office has this bill exactly once",
+       "rule": "office.received == 1"
+      },
+      {
+       "name": "known-as-sent",
+       "means": "The register shows it as received",
+       "rule": "after.order.ird.status == 'synced'"
+      }
+     ]
     }
    ]
   }
