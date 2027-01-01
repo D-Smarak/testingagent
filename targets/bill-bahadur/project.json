@@ -150,6 +150,63 @@
     "browsers": {
      "also": [
       "firefox"
+     ],
+     "without": [
+      {
+       "browser": "firefox",
+       "text": "Mozilla/5.0",
+       "reason": "The device page prints the name of the browser itself"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · Charging",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Battery",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Check again",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "Phone alerts are blocked",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "To get alerts",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · चार्ज हुँदै",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "ब्याट्री",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "फेरि जाँच्नुहोस्",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "फोन अलर्ट रोकिएको छ",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "अलर्ट पाउन",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      }
      ]
     },
     "languages": [
@@ -220,6 +277,63 @@
     "browsers": {
      "also": [
       "firefox"
+     ],
+     "without": [
+      {
+       "browser": "firefox",
+       "text": "Mozilla/5.0",
+       "reason": "The device page prints the name of the browser itself"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · Charging",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Battery",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Check again",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "Phone alerts are blocked",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "To get alerts",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · चार्ज हुँदै",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "ब्याट्री",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "फेरि जाँच्नुहोस्",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "फोन अलर्ट रोकिएको छ",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "अलर्ट पाउन",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      }
      ]
     },
     "languages": [
@@ -243,7 +357,21 @@
        "Fonepay",
        "Chrome",
        "Android",
-       "Asia/Kathmandu"
+       "Asia/Kathmandu",
+       "Mozilla",
+       "Linux",
+       "AppleWebKit",
+       "KHTML",
+       "like Gecko",
+       "HeadlessChrome",
+       "Safari",
+       "Cabbage",
+       "Milk",
+       "Onion",
+       "Paneer",
+       "Potato",
+       "Sugar",
+       "Tomato"
       ]
      }
     ]
@@ -297,13 +425,69 @@
     "visual": {
      "baselines": "targets/bill-bahadur/visual",
      "pages": [
-      "/app/orders",
-      "/password"
+      "/app/orders"
      ]
     },
     "browsers": {
      "also": [
       "firefox"
+     ],
+     "without": [
+      {
+       "browser": "firefox",
+       "text": "Mozilla/5.0",
+       "reason": "The device page prints the name of the browser itself"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · Charging",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Battery",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Check again",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "Phone alerts are blocked",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "To get alerts",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · चार्ज हुँदै",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "ब्याट्री",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "फेरि जाँच्नुहोस्",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "फोन अलर्ट रोकिएको छ",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "अलर्ट पाउन",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      }
      ]
     },
     "languages": [
@@ -375,6 +559,63 @@
     "browsers": {
      "also": [
       "firefox"
+     ],
+     "without": [
+      {
+       "browser": "firefox",
+       "text": "Mozilla/5.0",
+       "reason": "The device page prints the name of the browser itself"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · Charging",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Battery",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Check again",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "Phone alerts are blocked",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "To get alerts",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · चार्ज हुँदै",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "ब्याट्री",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "फेरि जाँच्नुहोस्",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "फोन अलर्ट रोकिएको छ",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "अलर्ट पाउन",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      }
      ]
     },
     "languages": [
@@ -436,13 +677,69 @@
     "visual": {
      "baselines": "targets/bill-bahadur/visual",
      "pages": [
-      "/salesman/demo",
-      "/password"
+      "/salesman/demo"
      ]
     },
     "browsers": {
      "also": [
       "firefox"
+     ],
+     "without": [
+      {
+       "browser": "firefox",
+       "text": "Mozilla/5.0",
+       "reason": "The device page prints the name of the browser itself"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · Charging",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Battery",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Check again",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "Phone alerts are blocked",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "To get alerts",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · चार्ज हुँदै",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "ब्याट्री",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "फेरि जाँच्नुहोस्",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "फोन अलर्ट रोकिएको छ",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "अलर्ट पाउन",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      }
      ]
     },
     "languages": [
@@ -509,6 +806,71 @@
     "browsers": {
      "also": [
       "firefox"
+     ],
+     "without": [
+      {
+       "browser": "firefox",
+       "text": "Mozilla/5.0",
+       "reason": "The device page prints the name of the browser itself"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · Charging",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Battery",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "Check again",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "Phone alerts are blocked",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "To get alerts",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "100% · चार्ज हुँदै",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "ब्याट्री",
+       "reason": "Firefox has no battery interface, so the line is left out"
+      },
+      {
+       "browser": "firefox",
+       "text": "फेरि जाँच्नुहोस्",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "फोन अलर्ट रोकिएको छ",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      },
+      {
+       "browser": "firefox",
+       "text": "अलर्ट पाउन",
+       "reason": "Shown when alerts are blocked; Firefox has not been asked yet"
+      }
+     ],
+     "pages": [
+      "/",
+      "/login",
+      "/salesman",
+      "/superadmin",
+      "/offline",
+      "/userguide"
      ]
     },
     "languages": [
@@ -2049,6 +2411,10 @@
         "is": "it.data.order.status == 'placed'"
        },
        {
+        "name": "preparing",
+        "is": "it.data.order.status == 'preparing'"
+       },
+       {
         "name": "paid",
         "is": "it.data.order.status == 'paid'"
        },
@@ -2073,7 +2439,8 @@
          }
         },
         "from": [
-         "placed"
+         "placed",
+         "preparing"
         ],
         "to": "paid"
        },
@@ -2084,16 +2451,55 @@
          "method": "POST",
          "path": "/actions/restaurant/orders/{{order}}/cancel",
          "body": {
-          "reason": "Guest left"
+          "reason": "Guest left",
+          "expected_version": "{{version}}"
          },
          "headers": {
           "Idempotency-Key": "ta-s-{{run}}-{{case}}-c"
          }
         },
         "from": [
+         "placed",
+         "preparing"
+        ],
+        "to": "cancelled",
+        "before": [
+         {
+          "role": "outletOwner",
+          "path": "/api/restaurant/orders/{{order}}",
+          "keep": {
+           "version": "data.order.version"
+          }
+         }
+        ]
+       },
+       {
+        "name": "cook",
+        "before": [
+         {
+          "role": "outletOwner",
+          "path": "/api/restaurant/orders/{{order}}",
+          "keep": {
+           "version": "data.order.version"
+          }
+         }
+        ],
+        "request": {
+         "role": "outletBarista",
+         "method": "POST",
+         "path": "/actions/restaurant/orders/{{order}}/status",
+         "body": {
+          "target_status": "preparing",
+          "expected_version": "{{version}}"
+         },
+         "headers": {
+          "Idempotency-Key": "ta-s-{{run}}-{{case}}-k"
+         }
+        },
+        "from": [
          "placed"
         ],
-        "to": "cancelled"
+        "to": "preparing"
        }
       ]
      }
@@ -2247,13 +2653,9 @@
       },
       {
        "role": "outletBarista",
-       "method": "POST",
-       "path": "/actions/restaurant/orders/{{order}}/status",
-       "body": {
-        "status": "preparing"
-       },
-       "headers": {
-        "Idempotency-Key": "ta-ts-{{run}}-1"
+       "path": "/api/restaurant/orders/{{order}}",
+       "keep": {
+        "version": "data.order.version"
        }
       },
       {
@@ -2261,7 +2663,27 @@
        "method": "POST",
        "path": "/actions/restaurant/orders/{{order}}/status",
        "body": {
-        "status": "served"
+        "target_status": "preparing",
+        "expected_version": "{{version}}"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-ts-{{run}}-1"
+       }
+      },
+      {
+       "role": "outletBarista",
+       "path": "/api/restaurant/orders/{{order}}",
+       "keep": {
+        "version": "data.order.version"
+       }
+      },
+      {
+       "role": "outletBarista",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/status",
+       "body": {
+        "target_status": "served",
+        "expected_version": "{{version}}"
        },
        "headers": {
         "Idempotency-Key": "ta-ts-{{run}}-2"
@@ -2466,10 +2888,7 @@
        "inside": "[role=dialog]"
       },
       "accepted": {
-       "call": {
-        "method": "POST",
-        "path": "/actions/restaurant/contacts/customer"
-       }
+       "see": "Customer saved."
       }
      }
     },
@@ -2666,6 +3085,636 @@
        "name": "known-as-sent",
        "means": "The register shows it as received",
        "rule": "after.order.ird.status == 'synced'"
+      }
+     ]
+    },
+    {
+     "id": "BB-ORDER-CHAIN",
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "suite": "api-integration",
+     "requirement": "An order goes from the waiter over the kitchen to the till, and a screen that is out of date cannot move it",
+     "about": "order, kitchen, serve, pay",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "when": [
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.freeTableId}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-chain-{{run}}"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "number": "data.order.number"
+       }
+      },
+      {
+       "role": "outletOwner",
+       "path": "/api/restaurant/orders/{{order}}",
+       "keep": {
+        "version": "data.order.version"
+       }
+      },
+      {
+       "role": "outletBarista",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/status",
+       "body": {
+        "target_status": "preparing",
+        "expected_version": "{{version}}"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-chain-1-{{run}}"
+       }
+      },
+      {
+       "role": "outletBarista",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/status",
+       "body": {
+        "target_status": "served",
+        "expected_version": "{{version}}"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-chain-2-{{run}}"
+       },
+       "expect": {
+        "status": [
+         409
+        ]
+       }
+      },
+      {
+       "role": "outletOwner",
+       "path": "/api/restaurant/orders/{{order}}",
+       "keep": {
+        "version": "data.order.version"
+       }
+      },
+      {
+       "role": "outletBarista",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/status",
+       "body": {
+        "target_status": "served",
+        "expected_version": "{{version}}"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-chain-3-{{run}}"
+       }
+      },
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/pay",
+       "body": {
+        "amount": "440.00",
+        "method": "cash"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-chain-4-{{run}}"
+       }
+      }
+     ],
+     "then": [
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "after"
+      }
+     ],
+     "checks": [
+      {
+       "name": "paid",
+       "means": "Served once and paid once",
+       "rule": "after.order.status == 'paid' && after.order.payments == 1 && after.order.invoices == 1"
+      }
+     ]
+    },
+    {
+     "id": "BB-SOLD-OUT",
+     "source": "docs/BRD.md",
+     "severity": "P1",
+     "suite": "ui-functional",
+     "requirement": "A dish marked sold out says so, and can be put back on the menu",
+     "about": "PAGE /app/menu",
+     "when": [
+      {
+       "page": {
+        "role": "outletOwner",
+        "do": [
+         {
+          "open": "/app/menu"
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "Mark sold out",
+           "nth": 0
+          }
+         },
+         {
+          "see": "Sold out"
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "Back on menu",
+           "nth": 0
+          }
+         },
+         {
+          "notSee": "Back on menu"
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "id": "BB-TILL-SANITY",
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "suite": "sanity",
+     "requirement": "After a change to orders or bills, a sale still works",
+     "about": "Selling",
+     "covers": [
+      "app/Domain/Restaurant/*",
+      "app/Domain/Tax/*",
+      "resources/js/pages/restaurant/*"
+     ],
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "when": [
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.freeTableId}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-san-{{run}}"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "number": "data.order.number"
+       }
+      },
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/pay",
+       "body": {
+        "amount": "440.00",
+        "method": "cash"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-san-p-{{run}}"
+       }
+      }
+     ],
+     "then": [
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "after"
+      }
+     ],
+     "checks": [
+      {
+       "name": "sold",
+       "means": "Paid, with one invoice",
+       "rule": "after.order.status == 'paid' && after.order.invoices == 1"
+      }
+     ]
+    },
+    {
+     "id": "BB-WAITER-TO-BOOKS",
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "suite": "system",
+     "requirement": "What the waiter taps, the kitchen's data and the ledgers are the same order",
+     "about": "waiter screen, kitchen data and books",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "when": [
+      {
+       "page": {
+        "role": "outletWaiter",
+        "do": [
+         {
+          "open": "/app/orders"
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "{{b.freeTable}}"
+          }
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "Add Chicken C-Momo"
+          }
+         },
+         {
+          "click": {
+           "role": "button",
+           "name": "Place order"
+          }
+         },
+         {
+          "see": "sent to the kitchen"
+         }
+        ],
+        "viewport": "web-mobile",
+        "catch": {
+         "method": "POST",
+         "path": "/actions/restaurant/orders"
+        }
+       },
+       "keep": {
+        "order": "caught.data.order.id"
+       }
+      }
+     ],
+     "then": [
+      {
+       "role": "outletBarista",
+       "path": "/api/restaurant/kitchen?station=all",
+       "as": "k",
+       "compute": [
+        {
+         "name": "tickets",
+         "op": "count",
+         "from": "k.data.orders",
+         "where": "it.id == order"
+        }
+       ]
+      },
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "after"
+      }
+     ],
+     "checks": [
+      {
+       "name": "same",
+       "means": "One ticket over Rs 280 and no payment yet",
+       "rule": "tickets == 1 && after.order.total == 28000 && after.order.payments == 0"
+      },
+      {
+       "name": "held",
+       "means": "The stock it needs is set aside",
+       "rule": "after.stockUnreserved > b.stockUnreserved"
+      }
+     ]
+    },
+    {
+     "id": "BB-FINANCE-AFTER-STOCK",
+     "source": "Fixed bug: the finance page crashed after stock was added without a bill",
+     "severity": "P1",
+     "suite": "regression",
+     "requirement": "Finance opens and lists stock that was added without a purchase bill",
+     "about": "GET /app/finance after stock without a bill",
+     "given": [
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/inventory/1/movements",
+       "body": {
+        "kind": "restock",
+        "quantity": "5"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-fin-{{run}}"
+       }
+      }
+     ],
+     "when": [
+      {
+       "page": {
+        "role": "outletOwner",
+        "do": [
+         {
+          "open": "/app/finance"
+         },
+         {
+          "see": "Finance"
+         },
+         {
+          "notSee": "Something went wrong"
+         }
+        ]
+       },
+       "as": "f"
+      }
+     ],
+     "checks": [
+      {
+       "name": "opens",
+       "means": "The page stays on Finance",
+       "rule": "f.path == '/app/finance'"
+      }
+     ]
+    },
+    {
+     "id": "BB-OWNER-SEES-THE-DAY",
+     "source": "docs/BRD.md",
+     "severity": "P1",
+     "suite": "user-acceptance",
+     "requirement": "After a sale the owner finds it among the bills and the day in the reports",
+     "about": "Owner at closing time",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      }
+     ],
+     "when": [
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.freeTableId}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-uat-{{run}}"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "number": "data.order.number"
+       }
+      },
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/pay",
+       "body": {
+        "amount": "440.00",
+        "method": "cash"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-uat-p-{{run}}"
+       }
+      }
+     ],
+     "then": [
+      {
+       "page": {
+        "role": "outletOwner",
+        "do": [
+         {
+          "open": "/app/bills"
+         },
+         {
+          "see": "#{{number}}"
+         },
+         {
+          "open": "/app/reports"
+         },
+         {
+          "see": "Net sales"
+         },
+         {
+          "notSee": "No sales on these days"
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "id": "BB-PROMISED-PARTS",
+     "source": "docs/BRD.md",
+     "severity": "P2",
+     "suite": "product",
+     "requirement": "The owner has tax registers, customer credit, cash closing and purchases",
+     "about": "Parts the owner was promised",
+     "then": [
+      {
+       "page": {
+        "role": "outletOwner",
+        "do": [
+         {
+          "open": "/app/reports/tax"
+         },
+         {
+          "see": "Tax registers"
+         },
+         {
+          "open": "/app/credit"
+         },
+         {
+          "see": "Udharo"
+         },
+         {
+          "open": "/app/finance/closing"
+         },
+         {
+          "see": "Cash"
+         },
+         {
+          "open": "/app/purchases"
+         },
+         {
+          "see": "Purchases"
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "id": "BB-FREE-ACCESS-ENDS",
+     "source": "docs/BRD.md",
+     "severity": "P0",
+     "suite": "time-expiry",
+     "requirement": "When free access and the grace days are over, new orders stop, while open orders can still be paid and the books read",
+     "about": "Free access and grace days",
+     "given": [
+      {
+       "control": "books",
+       "args": {},
+       "as": "b"
+      },
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.freeTableId}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-exp-{{run}}"
+       },
+       "keep": {
+        "order": "data.order.id",
+        "number": "data.order.number"
+       }
+      },
+      {
+       "advance": {
+        "days": 30
+       }
+      }
+     ],
+     "when": [
+      {
+       "role": "outletWaiter",
+       "method": "POST",
+       "path": "/actions/restaurant/orders",
+       "body": {
+        "kind": "dine_in",
+        "table_id": "{{b.otherTable}}",
+        "items": [
+         {
+          "product_id": 1,
+          "quantity": 2
+         }
+        ]
+       },
+       "headers": {
+        "Idempotency-Key": "ta-exp-2-{{run}}"
+       },
+       "expect": {
+        "status": [
+         402,
+         403,
+         409,
+         422,
+         423
+        ]
+       }
+      },
+      {
+       "role": "outletOwner",
+       "method": "POST",
+       "path": "/actions/restaurant/orders/{{order}}/pay",
+       "body": {
+        "amount": "440.00",
+        "method": "cash"
+       },
+       "headers": {
+        "Idempotency-Key": "ta-exp-3-{{run}}"
+       }
+      }
+     ],
+     "then": [
+      {
+       "control": "books",
+       "args": {
+        "order": "{{order}}"
+       },
+       "as": "after"
+      },
+      {
+       "role": "outletOwner",
+       "path": "/api/restaurant/bills"
+      }
+     ],
+     "checks": [
+      {
+       "name": "no-new-order",
+       "means": "Only the order from before is there",
+       "rule": "after.orders == b.orders + 1"
+      },
+      {
+       "name": "old-order-paid",
+       "means": "The open order could be paid",
+       "rule": "after.order.status == 'paid'"
+      }
+     ]
+    },
+    {
+     "id": "BB-DAILY-JOB",
+     "source": "docs/BRD.md",
+     "severity": "P1",
+     "suite": "background-job",
+     "requirement": "The daily job tells the owner once that the service is paused, however often it runs",
+     "about": "bb:commercial-daily",
+     "given": [
+      {
+       "advance": {
+        "days": 30
+       }
+      }
+     ],
+     "when": [
+      {
+       "control": "daily-job",
+       "args": {},
+       "as": "first"
+      },
+      {
+       "control": "daily-job",
+       "args": {},
+       "as": "second"
+      }
+     ],
+     "checks": [
+      {
+       "name": "told-once",
+       "means": "One message to the owner, none added by the second run",
+       "rule": "first.owner == 1 && second.owner == 1 && first.messages == second.messages"
       }
      ]
     }

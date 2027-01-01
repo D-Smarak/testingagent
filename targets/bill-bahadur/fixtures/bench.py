@@ -12,6 +12,8 @@
   bench.py tax-office-bills '{"invoice": "…"}'   how often the stand-in tax office has this bill
   bench.py backup|wipe|restore '{}'   the steps of docs/RUNBOOK.md "Backup and restore", on the bench's own database
   bench.py state '{}'         a fingerprint of every table
+  bench.py advance '{"seconds": 2592000}'   whole days pass for the outlets' free access; nothing else in the books moves
+  bench.py daily-job '{}'     runs the app's daily subscription job once and counts its messages
   bench.py measure '{}'       memory of the web server and open database connections
 
 The bench itself lives in the app's repository (scripts/local.sh). Nothing else on this host is touched.
@@ -76,6 +78,7 @@ SELECT json_build_object(
   'table', (SELECT id FROM dining_tables WHERE restaurant_id = (SELECT id FROM r) AND archived_at IS NULL ORDER BY id LIMIT 1),
   'otherTable', (SELECT id FROM dining_tables WHERE restaurant_id = (SELECT id FROM r) AND archived_at IS NULL ORDER BY id OFFSET 1 LIMIT 1),
   'freeTable', (SELECT name FROM dining_tables t WHERE restaurant_id = (SELECT id FROM r) AND archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.table_id = t.id AND x.status NOT IN ('paid', 'cancelled')) ORDER BY id DESC LIMIT 1),
+  'freeTableId', (SELECT id FROM dining_tables t WHERE restaurant_id = (SELECT id FROM r) AND archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.table_id = t.id AND x.status NOT IN ('paid', 'cancelled')) ORDER BY id DESC LIMIT 1),
   'customer', (SELECT id FROM customers WHERE restaurant_id = (SELECT id FROM r) AND credit_balance = 0 AND credit_limit IS NULL AND archived_at IS NULL ORDER BY id LIMIT 1),
   'orders', (SELECT count(*) FROM orders WHERE restaurant_id = (SELECT id FROM r)),
   'payments', (SELECT count(*) FROM payments WHERE restaurant_id = (SELECT id FROM r)),
@@ -169,6 +172,15 @@ elif action == 'state':
     # A function call takes at most 100 arguments.
     pairs = [f"SELECT '{t}' AS k, (SELECT json_build_array(count(*), coalesce(sum(hashtextextended(t::text, 0)), 0)::text) FROM \"{t}\" t) AS v" for t in tables]
     print(json.dumps(sql(f"SELECT json_object_agg(k, v) FROM ({' UNION ALL '.join(pairs)}) x") if pairs else {}))
+elif action == 'advance':
+    seconds = int(json.loads(sys.argv[2])['seconds'])
+    if seconds % 86400:
+        sys.exit('free access is counted in days: advance whole days only')
+    sql(f"WITH u AS (UPDATE free_grants SET starts_on = starts_on - {seconds // 86400}, ends_on = ends_on - {seconds // 86400} RETURNING 1) SELECT count(*) FROM u")
+    print(json.dumps({'advanced': seconds}))
+elif action == 'daily-job':
+    podman('exec', WEB, 'php', 'artisan', 'bb:commercial-daily')
+    print(json.dumps(sql("SELECT json_build_object('messages', (SELECT count(*) FROM notifications WHERE kind IN ('free_expired', 'suspended', 'grace')), 'owner', (SELECT count(*) FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.username = 'dev.owner' AND n.kind = 'suspended'))")))
 elif action == 'measure':
     memory = subprocess.run(['podman', 'exec', WEB, 'sh', '-c', "awk '/^anon /{print $2}' /sys/fs/cgroup/memory.stat"], capture_output=True, text=True, timeout=20).stdout.strip()
     print(json.dumps({'memoryMiB': round(int(memory or 0) / 1048576), 'connections': sql("SELECT count(*) FROM pg_stat_activity WHERE datname = '" + DB + "'")}))

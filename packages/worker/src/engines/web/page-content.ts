@@ -6,7 +6,10 @@ import {redactText} from '../../shared/redact.ts';
 const RISKY = /log-?_?out|sign-?_?out|delete|remove|unsubscribe|revoke|cancel/i;
 export const MAX_LINKS = 80;
 
-export const descriptionMissing = (page: Page) => page.evaluate(() => document.contentType === 'text/html' && !document.querySelector('meta[name="description" i]')?.getAttribute('content')?.trim());
+/** A page that asks search engines to stay away (`noindex`) needs no description for them. */
+export const descriptionMissing = (page: Page) => page.evaluate(() => document.contentType === 'text/html'
+  && ![...document.querySelectorAll('meta[name="robots" i]')].some(m => /\b(noindex|none)\b/i.test(m.getAttribute('content') ?? ''))
+  && !document.querySelector('meta[name="description" i]')?.getAttribute('content')?.trim());
 
 /** Paths of the links that stay inside the app, without the base path, query and fragment. */
 export function insideApp(hrefs: string[], app: {origin: string; basePath: string}): string[] {

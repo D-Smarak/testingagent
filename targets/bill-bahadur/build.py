@@ -14,7 +14,15 @@ def explorer(prefixes):
 
 
 # WebKit needs system libraries that the machine of this bench does not have.
-BROWSERS = {'browsers': {'also': ['firefox']}}
+# Firefox reports no battery, and a browser without a window answers the question about phone alerts for itself: Chromium "no", Firefox "not asked yet".
+WITHOUT = [('Mozilla/5.0', 'The device page prints the name of the browser itself'), ('100% · Charging', 'Firefox has no battery interface, so the line is left out'), ('Battery', 'Firefox has no battery interface, so the line is left out'),
+           ('Check again', 'Shown when alerts are blocked; Firefox has not been asked yet'), ('Phone alerts are blocked', 'Shown when alerts are blocked; Firefox has not been asked yet'),
+           ('To get alerts', 'Shown when alerts are blocked; Firefox has not been asked yet'),
+           # The same lines in Nepali.
+           ('100% · चार्ज हुँदै', 'Firefox has no battery interface, so the line is left out'), ('ब्याट्री', 'Firefox has no battery interface, so the line is left out'),
+           ('फेरि जाँच्नुहोस्', 'Shown when alerts are blocked; Firefox has not been asked yet'), ('फोन अलर्ट रोकिएको छ', 'Shown when alerts are blocked; Firefox has not been asked yet'),
+           ('अलर्ट पाउन', 'Shown when alerts are blocked; Firefox has not been asked yet')]
+BROWSERS = {'browsers': {'also': ['firefox'], 'without': [{'browser': 'firefox', 'text': t, 'reason': r} for t, r in WITHOUT]}}
 
 
 def pictures(*pages):
@@ -58,18 +66,24 @@ project = {
             missingRoutes=['/app/bills/99999999', '/app/no-such-page'], detailRoutes=[{'from': '/app/bills', 'pattern': '/app/bills/:id', 'limit': 3}],
             compare=pictures('/app/menu', '/app/setup', '/app/staff', '/password')),
         web('owner-nepali-web', 'outletOwner', 'login-nepali', OWNER, ['/app', '/notifications'],
-            compare={**BROWSERS, 'languages': [{'code': 'ne', 'keep': ['Bill Bahadur', 'Station', 'PAN', 'VAT', 'IRD', 'CBMS', 'CSV', 'PDF', 'QR', 'PIN', 'NPR', 'Rs', 'POS', 'KOT', 'Fonepay', 'Chrome', 'Android', 'Asia/Kathmandu']}]}),
+            compare={**BROWSERS, 'languages': [{'code': 'ne', 'keep': ['Bill Bahadur', 'Station', 'PAN', 'VAT', 'IRD', 'CBMS', 'CSV', 'PDF', 'QR', 'PIN', 'NPR', 'Rs', 'POS', 'KOT', 'Fonepay', 'Chrome', 'Android', 'Asia/Kathmandu',
+                                                                    # The browser's own name on the device page.
+                                                                    'Mozilla', 'Linux', 'AppleWebKit', 'KHTML', 'like Gecko', 'HeadlessChrome', 'Safari',
+                                                                    # Stock items of the seeded outlet.
+                                                                    'Cabbage', 'Milk', 'Onion', 'Paneer', 'Potato', 'Sugar', 'Tomato']}]}),
         web('waiter-web', 'outletWaiter', 'login', ['/app/orders', '/app/kitchen', '/app/bills', '/app/purchases', '/app/credit', '/notifications'], ['/app/orders', '/app/kitchen', '/app/bills'],
-            compare=pictures('/app/orders', '/password')),
+            compare=pictures('/app/orders')),
         web('admin-web', 'admin', 'login-admin', ['/superadmin/home', '/superadmin/salesmen', '/superadmin/restaurants', '/superadmin/leads', '/superadmin/cash', '/superadmin/hardware', '/superadmin/plans', '/superadmin/audit', '/notifications'], ['/superadmin'],
             detailRoutes=[{'from': '/superadmin/restaurants', 'pattern': '/superadmin/restaurants/:id'}],
             compare=pictures('/superadmin/plans', '/superadmin/hardware')),
         web('sales-web', 'salesAgent', 'login-sales', ['/salesman/home', '/salesman/leads', '/salesman/customers', '/salesman/cash', '/salesman/demo', '/notifications'], ['/salesman'],
             detailRoutes=[{'from': '/salesman/customers', 'pattern': '/salesman/customers/:id'}],
-            compare=pictures('/salesman/demo', '/password')),
+            compare=pictures('/salesman/demo')),
         {'kind': 'web', 'id': 'public-web', 'environment': 'local', 'basePath': '/', 'viewports': ['web-desktop', 'web-laptop', 'web-tablet', 'web-mobile', 'web-mobile-small'],
          'routeSeeds': ['/', '/login', '/salesman', '/superadmin', '/offline', '/userguide', '/device-check'], 'missingRoutes': ['/no-such-page'],
-         'explorer': explorer(['/']), 'quality': {'axe': 'all', 'vitals': True, 'headers': True}, 'health': ['/up'], 'compare': pictures('/', '/login', '/salesman', '/superadmin', '/userguide', '/device-check')},
+         'explorer': explorer(['/']), 'quality': {'axe': 'all', 'vitals': True, 'headers': True}, 'health': ['/up'], 
+         # The device check reports on the browser itself, so it must differ.
+         'compare': {**pictures('/', '/login', '/salesman', '/superadmin', '/userguide', '/device-check'), 'browsers': {**BROWSERS['browsers'], 'pages': ['/', '/login', '/salesman', '/superadmin', '/offline', '/userguide']}}},
         {
             'kind': 'api', 'id': 'app-api', 'environment': 'local', 'schemaPath': '/_dev/openapi.json', 'identities': ['anon', 'userA', 'userB', 'admin'],
             'publicApiDocs': [{'path': '/_dev/openapi.json', 'reason': 'Registered only in local and testing environments, so that test tools can read it'}],
