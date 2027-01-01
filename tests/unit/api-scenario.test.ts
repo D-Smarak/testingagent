@@ -1,11 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
-import {decide, safetyPolicySchema, aggregate, apiScenarioSchema, fillTemplate, judgeCheck, valuesOf} from '../../packages/contracts/src/index.ts';
+import {decide, safetyPolicySchema, aggregate, apiScenarioSchema, apiScenariosSchema, fillTemplate, judgeCheck, SCENARIO_SUITES, scoreBench, findTestType, valuesOf} from '../../packages/contracts/src/index.ts';
 import {environmentSchema} from '../../packages/contracts/src/environment.ts';
 import {rolesOf, runScenario, type ScenarioTools} from '../../packages/worker/src/engines/api/scenario.ts';
 import {fixtureControl} from '../../packages/worker/src/shared/fixture-reset.ts';
+import {claimsSuccess, Pages} from '../../packages/worker/src/engines/web/pages.ts';
 import {Mailpit, matchingMail} from '../../packages/worker/src/shared/mailpit.ts';
+
+const root = path.resolve(import.meta.dirname, '../..');
+const bench = JSON.parse(fs.readFileSync(path.join(root, 'targets/ta-bench-shop/project.json'), 'utf8'));
+const {start} = await import(path.join(root, 'fixtures/ta-bench-shop/server.mjs')) as any;
+const SCENARIOS = apiScenariosSchema.parse(bench.targets.find((t: any) => t.kind === 'api').scenarios);
 
 function context(request: (method: string, path: string, o: any) => Promise<any>) {
   const assertions: any[] = [];
@@ -14,6 +21,40 @@ function context(request: (method: string, path: string, o: any) => Promise<any>
     fail: (probe: any, severity: any, signature: string, title: string) => assertions.push({probe, status: 'failed', severity, signature, title}),
     block: (probe: any, title: string) => assertions.push({probe, status: 'blocked', title})} as any};
 }
+async function onBench(defects: 'all' | 'none', suite: string) {
+  const {server, port} = await start(0, '127.0.0.1', {defects});
+  try {
+    const {assertions, ctx} = context(async (method, url, o) => {
+      const r = await fetch(`http://127.0.0.1:${port}${url}`, {method, headers: {'content-type': 'application/json', ...(o.token ? {authorization: `Bearer ${o.token}`} : {}), ...o.headers}, body: o.body === undefined ? undefined : JSON.stringify(o.body)});
+      const text = await r.text();
+      let json: any;
+      try { json = JSON.parse(text); } catch {}
+      return {status: r.status, headers: {}, text, json};
+    });
+    const origin = `http://127.0.0.1:${port}`, box = new Mailpit(origin);
+    const job = {id: 'j', environment: {kind: 'local', safety: {}, config: {origin, fixtures: {control: {path: '/__control'}}}}};
+    const login = path.join(root, 'targets/ta-bench-shop/login.mjs');
+    const pages = new Pages({jobId: 'j', origin, basePath: '/', firstPartyOrigins: [], ignoreHTTPSErrors: false, signIn: {userA: login, userB: login}, actionTimeoutMs: 3000},
+      {userA: {email: 'alice@shop.test', password: 'x'}, userB: {email: 'bob@shop.test', password: 'x'}});
+    const tools: ScenarioTools = {race: true, pollMs: 100, page: step => pages.step(step), form: attempt => pages.form(attempt), mail: want => matchingMail(box, want), control: (action, args) => fixtureControl(job, action, args)};
+    for (const s of SCENARIOS.filter(s => s.suite === suite)) {
+      await runScenario(s, ctx, {userA: 'alice-token', userB: 'bob-token', admin: 'admin-token'}, tools);
+      await pages.clear();
+    }
+    await pages.close();
+    return assertions;
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+}
+
+for (const suite of SCENARIO_SUITES)
+  test(`${suite}: finds the planted defect on the bench and is silent on the clean version`, async () => {
+    const job = (id: string, assertions: any[]) => ({id, status: assertions.some(a => a.status === 'failed') ? 'failed' : 'passed', summary: null, assertions});
+    const row = scoreBench(findTestType(suite)!, bench.bench.defects, {planted: job('p', await onBench('all', suite)), clean: job('c', await onBench('none', suite))});
+    assert.deepEqual({result: row.result, missed: row.missed, falseAlarms: row.falseAlarms, notes: row.notes}, {result: 'pass', missed: [], falseAlarms: [], notes: []});
+  });
 
 const rule = (extra: any = {}) => apiScenarioSchema.parse({id: 'R-1', suite: 'business-rule', requirement: 'A made-up rule', source: 'rules.md:1',
   given: [{path: '/start', keep: {id: 'id'}}], when: [{method: 'POST', path: '/act/{{id}}', as: 'answer'}], checks: [{name: 'sum', means: 'The sum is right', rule: 'answer.sum == 3'}], ...extra});

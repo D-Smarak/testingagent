@@ -29,6 +29,13 @@ test('the guard detects planted violations while allowing reviewed platform bran
   assert.deepEqual(fileViolations('scripts/example.sh', `[[ "$(uname -s)" == Linux ]] || { exit 0; }\n${runtimeDir}`), ['unguarded Linux path']);
   assert.deepEqual(fileViolations('scripts/example.sh', `[[ "$(uname -s)" == Darwin ]] || { exit 2; }\n${runtimeDir}`), ['unguarded Linux path']);
   assert.deepEqual(fileViolations('scripts/example.py', `${linuxOnly}\nread('/proc/meminfo')`), ['unguarded Linux path']);
+  const status = '    "awk 1 /proc/1/status; id -u; "';
+  assert.deepEqual(fileViolations('scripts/example.py', `docker(\n    service, "sh", "-c",\n${status}\n)`), []);
+  for (const host of [`run(\n${status}\n)`, `docker(\n    service)\nrun(\n${status}\n)`, `docker(service)\nif True:\n${status}`,
+    `docker(\n    service, read("/proc/1/status"),\n)`, `docker(\n    service, *run(\n    ${status}\n))`, `podman.docker(\n${status}\n)`, `read("/proc/1/status")`])
+    assert.deepEqual(fileViolations('scripts/example.py', host), ['unguarded Linux path'], host);
+  assert.deepEqual(fileViolations('targets/example/run/tasks.json', '{"title":"reads /proc/1/status"}'), []);
+  assert.deepEqual(fileViolations('targets/example/run/tool.json', '{"read":"/proc/1/status"}'), ['unguarded Linux path']);
   assert.deepEqual(fileViolations('targets/example/lock.json', '{"tool":"binary_linux_amd64"}'), ['linux/x86_64-only artifact']);
   assert.deepEqual(nativeLockViolations('{"tool":"binary_linux_amd64"}'), ['native tool lock must be keyed by platform']);
 });

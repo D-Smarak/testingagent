@@ -16,7 +16,7 @@ const mechanism = exp.delta_summary?.mechanism as string | undefined;
 const {weights, thresholds} = mechanism ? {weights: undefined, thresholds: undefined} : JSON.parse(exp.candidate_diff);
 const outDir = path.join(state, 'reports/phase-a/M9');
 for (const which of process.argv.includes('--record-only') ? [] : ['baseline', 'candidate']) {
-  await fetch('http://127.0.0.1:18480/__reset', {method: 'POST'});
+  await fetch('http://127.0.0.1:18490/__reset', {method: 'POST'});
   execFileSync('npx', ['tsx', 'scripts/phase-a/m9-locator-bench.ts', '--surface', 'web', '--project', project, '--only-cache', '--no-record', '--out', `9d-harness2-live-${which}.json`,
     ...(which === 'candidate' ? (mechanism === 'structural-rescue' ? ['--structural-rescue'] : ['--use-env-weights']) : [])],
     {cwd: root, env: {...process.env, ...(weights ? {TA_LOCATOR_WEIGHTS: JSON.stringify(weights), TA_LOCATOR_THRESHOLDS: JSON.stringify(thresholds)} : {})}, stdio: 'inherit', timeout: 30 * 60_000});

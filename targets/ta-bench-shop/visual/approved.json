@@ -1,0 +1,35 @@
+{
+  "browser": "chromium 156.0.8078.4",
+  "pictures": {
+    "web-desktop-brand.png": {
+      "sha256": "3714c567d92dc438589428c2e00da8e91dc8e3c318304fbe7509dd7118edd6f5",
+      "job": "500affea-eafb-4107-ae8c-de0bc21c054b",
+      "at": "2026-12-25T14:16:07.583Z"
+    },
+    "web-desktop-confirm.png": {
+      "sha256": "9786263ae8dc711238c24b877c93d9d6df9098ca35528ab314bc9fbecdbaacc7",
+      "job": "500affea-eafb-4107-ae8c-de0bc21c054b",
+      "at": "2026-12-25T14:16:07.583Z"
+    },
+    "web-desktop-story.png": {
+      "sha256": "37ba8db3fcb46a3d724a77149fce02473c75faf4f123c78224d5586437acfbfa",
+      "job": "500affea-eafb-4107-ae8c-de0bc21c054b",
+      "at": "2026-12-25T14:16:07.583Z"
+    },
+    "web-mobile-brand.png": {
+      "sha256": "61948d21f76a6d6489beabe0ba6fb3554133ddb2d46d05f49288cadc06317444",
+      "job": "500affea-eafb-4107-ae8c-de0bc21c054b",
+      "at": "2026-12-25T14:16:07.583Z"
+    },
+    "web-mobile-confirm.png": {
+      "sha256": "ac49f2f1679e5aedafd7d852bede075c3b6061e342fdb921b6a0599924d5a98a",
+      "job": "500affea-eafb-4107-ae8c-de0bc21c054b",
+      "at": "2026-12-25T14:16:07.583Z"
+    },
+    "web-mobile-story.png": {
+      "sha256": "43d2451e72e181b2a52ac18d6179898f5a83644a78be9f98ed3622459c087353",
+      "job": "500affea-eafb-4107-ae8c-de0bc21c054b",
+      "at": "2026-12-25T14:16:07.583Z"
+    }
+  }
+}

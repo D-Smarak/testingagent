@@ -61,6 +61,21 @@ test('a sanity run takes only the checks that cover the change, and the plan han
   assert.equal(items.find(i => i.testType === 'smoke').input.changed, undefined);
 });
 
+test('pages are local only and their other origins are checked like those of a web target', () => {
+  const bench = JSON.parse(fs.readFileSync(path.join(root, 'targets/ta-bench-shop/project.json'), 'utf8'));
+  const withPages = (change: (project: any, api: any) => void) => {
+    const p = structuredClone(bench);
+    change(p, p.targets.find((t: any) => t.kind === 'api'));
+    return projectV2Schema.safeParse(p);
+  };
+  assert.equal(withPages(() => {}).success, true);
+  assert.equal(withPages((_, api) => { api.pages.environment = 'nowhere'; }).success, false);
+  assert.equal(withPages((_, api) => { api.pages.firstPartyOrigins = ['https://example.com']; }).success, false);
+  assert.equal(withPages((_, api) => { api.pages.signIn.userA = '/tmp/login.mjs'; }).success, false);
+  assert.equal(withPages((_, api) => { delete api.pages; }).success, false);
+  assert.equal(withPages(p => { p.environments[0].kind = 'staging'; }).success, false);
+});
+
 test('a smoke test asks the health addresses; no answer, a refusal and a redirect are not ready', async () => {
   const server = http.createServer((q, r) => r.writeHead(q.url === '/ok' ? 200 : q.url === '/moved' ? 302 : 503, {location: '/ok'}).end()).listen(0, '127.0.0.1');
   await new Promise(r => server.once('listening', r));

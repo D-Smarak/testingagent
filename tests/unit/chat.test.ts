@@ -5,6 +5,7 @@ import {planTests, testRunRequestSchema} from '../../packages/contracts/src/test
 import {ChatModel} from '../../apps/coordinator/src/services/chat.ts';
 import {answerChat} from '../../packages/worker/src/chat.ts';
 import {checkAnswer} from '../../packages/worker/src/repair/codex-review.ts';
+import {problems} from '../../scripts/ta-bench/chat-score.ts';
 
 const none = {proposal: null, running: false};
 const facts: ChatFacts = {project: 'shop', environments: [{name: 'local', kind: 'local'}], targets: [{id: 'web', kind: 'web', environment: 'local'}],
@@ -88,4 +89,13 @@ test('the worker checks the model for the data of the project before it calls it
   assert.equal(called, 0);
   assert.deepEqual(await answerChat(q, undefined, call, () => true), {id: 'q', value: {a: 1}});
   assert.match((await answerChat(q, undefined, async () => { throw Error('usage limit'); }, () => true)).error!, /usage limit/);
+});
+
+test('the score counts a wrong plan and a run that nobody asked for', () => {
+  const d = {...emptyDecision('propose'), mode: 'types' as const, types: ['smoke']};
+  const plan: any = {items: [{testType: 'smoke'}], totals: {run: 1, seconds: 20}};
+  assert.deepEqual(problems({action: ['propose'], exactly: ['smoke'], maxSeconds: 30}, d, plan, {}), []);
+  assert.equal(problems({action: ['propose'], all: ['load']}, d, plan, {}).length, 1);
+  assert.equal(problems({action: ['propose']}, d, plan, {runId: 'x'}).length, 1);
+  assert.equal(problems({action: ['propose'], nothingToStart: true}, d, plan, {proposal: {}}).length, 1);
 });

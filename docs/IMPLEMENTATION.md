@@ -933,3 +933,11 @@ catalogue lives in the git-ignored `.state/knowledge/<project>/features.json` on
 - **MCP:** eight tools plan, start, follow, read, stop and resume test runs. Production environments are refused.
 - **Tests:** `tests/unit/ci-report.test.ts`, `dev-mcp-test-runs.test.ts`, `test-plan.test.ts`, `change.test.ts`, `team.test.ts`, `test-types.test.ts`.
 - **Not public yet:** the engines for load, faults and the project's own code, self-healing, and the bench.
+
+## 2026-12-31: The bench of the test types
+
+- **Bench:** `test-types bench` runs the test types on a shop with planted defects and on its clean twin, and reports found, missed and false alarms. A type that gets worse than `fixtures/ta-bench-shop/baseline.json` ends with exit code 1. A type whose engine no connected worker has is reported as not started.
+- **Repair guard:** inside a hunk, an added line that begins with `++` or `--` counts as a change; before, the guard did not look at it.
+- **Tests:** `tests/unit/bench-shop.test.ts`, `bench-types-score.test.ts`, `bench-run-score.test.ts`, `taint-boundary.test.ts`; `tests/integration/bench-shop-browser.test.ts`.
+- **Baseline, measured on this version:** 48 of 50 test types pass, 69 of 71 planted defects found, no false alarm on the clean twin. Usability had no vision model on that install; dependency and licence testing was not repeated, its row is from 2026-12-24.
+- **Not public yet:** self-healing, and the engines for load, faults and the project's own code.

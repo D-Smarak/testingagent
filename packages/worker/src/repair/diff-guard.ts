@@ -29,14 +29,18 @@ const LOOPBACK = /^(localhost|127(?:\.\d+){3}|\[?::1\]?|0\.0\.0\.0|[a-z0-9-]+\.(
 export function parseUnifiedDiff(diff: string) {
   const files: {file: string; added: string[]; removed: string[]}[] = [];
   let current: (typeof files)[number] | undefined;
+  let inHunk = false;
   for (const line of diff.split('\n')) {
     const header = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
     if (header) {
       current = {file: header[2], added: [], removed: []};
+      inHunk = false;
       files.push(current);
       continue;
     }
-    if (!current || line.startsWith('+++') || line.startsWith('---')) continue;
+    // `+++` and `---` name the files only before the first hunk; inside one, `+++n;` is the added line `++n;`.
+    if (line.startsWith('@@')) inHunk = true;
+    if (!current || !inHunk) continue;
     if (line.startsWith('+')) current.added.push(line.slice(1));
     else if (line.startsWith('-')) current.removed.push(line.slice(1));
   }

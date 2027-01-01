@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inLearnedOrder, learn, planTests, testRunRequestSchema, type EstimatedTest, type PastJob} from '../../packages/contracts/src/index.ts';
+import {selectionOf} from '../../packages/cli/src/commands/test-runs.ts';
 
 const targets = [{kind: 'web', id: 'shop', environment: 'local', routeSeeds: ['/cart']}, {kind: 'web', id: 'admin', environment: 'local', routeSeeds: ['/coupons']}, {kind: 'api', id: 'api', environment: 'local'}];
 const plan = (seconds: Record<string, number> = {}): EstimatedTest[] =>
@@ -80,4 +81,11 @@ test('a smoke test that does not fit is listed once, and no other test gets lost
   const items = inLearnedOrder(plan({smoke: 600}), round(), {minutes: 2}), key = (i: EstimatedTest) => `${i.testType} ${i.targetId}`;
   assert.deepEqual(items.map(key).sort(), plan().map(key).sort());
   assert.ok(items.filter(i => i.testType === 'smoke').every(i => i.action === 'skip'));
+});
+
+test('the command line: --next, with minutes, with a change', async () => {
+  assert.deepEqual(await selectionOf([], {next: true}), {mode: 'next'});
+  assert.deepEqual(await selectionOf([], {next: '45', files: 'a.ts,b.ts'}), {mode: 'next', minutes: 45, files: ['a.ts', 'b.ts']});
+  await assert.rejects(selectionOf([], {next: 'soon'}), /number of minutes/);
+  await assert.rejects(selectionOf([], {next: true, all: true}), /Choose one of/);
 });

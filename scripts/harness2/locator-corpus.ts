@@ -1,6 +1,6 @@
 // Harness² v2: capture a REAL, frozen locator corpus from live UI through a warm session (no synthetic candidates).
 //
-//   npx tsx scripts/harness2/locator-corpus.ts --project ta-bench-shop --target shop-web --fixture-url http://127.0.0.1:18480
+//   npx tsx scripts/harness2/locator-corpus.ts --project ta-bench-shop --target shop-web --fixture-url http://127.0.0.1:18490
 //
 // For every page, candidates are captured in UI variant v1 and v2 (renamed + moved controls). The DOM structure is the
 // same across variants (only text and CSS differ), so candidate index i in v1 IS index i in v2: exact ground truth.
@@ -12,7 +12,7 @@ import {adminApi} from '../../packages/cli/src/api.ts';
 import {root} from '../../apps/coordinator/src/config.ts';
 
 const arg = (n: string, d?: string) => (process.argv.includes('--' + n) ? process.argv[process.argv.indexOf('--' + n) + 1] : d);
-const project = arg('project', 'ta-bench-shop')!, fixture = arg('fixture-url', 'http://127.0.0.1:18480')!;
+const project = arg('project', 'ta-bench-shop')!, fixture = arg('fixture-url', 'http://127.0.0.1:18490')!;
 const out = path.join(root, 'tests/golden', arg('name', 'locator-corpus-v1.json')!);
 if (fs.existsSync(out) && !process.argv.includes('--overwrite')) throw Error('Frozen corpus exists; write a new version instead: ' + out);
 const pages = ['/', '/products', '/product/1', '/cart', '/checkout', '/login'];

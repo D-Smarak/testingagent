@@ -2,25 +2,91 @@
   "schemaVersion": 2,
   "name": "ta-bench-shop",
   "requirements": "External portability fixture (fixtures/ta-bench-shop): a small shop web UI + REST API with planted defects. Loopback only; zero NepoLive code.",
-  "repos": [],
+  "repos": [
+    {
+      "id": "code",
+      "workspace": "ta-bench",
+      "path": "planted/code",
+      "tests": {
+        "runner": "node",
+        "suites": {
+          "unit": {
+            "include": [
+              "tests/unit/*.test.mjs"
+            ]
+          },
+          "component": {
+            "include": [
+              "tests/component/*.test.mjs"
+            ]
+          },
+          "integration": {
+            "include": [
+              "tests/integration/*.test.mjs"
+            ]
+          }
+        },
+        "coverage": {
+          "suites": [
+            "unit"
+          ],
+          "include": [
+            "src/price.mjs",
+            "src/shipping.mjs",
+            "src/refund.mjs",
+            "src/checkout.mjs"
+          ],
+          "minLines": 80
+        },
+        "mutation": {
+          "modules": [
+            {
+              "file": "src/shipping.mjs",
+              "tests": [
+                "tests/unit/shipping.test.mjs"
+              ]
+            }
+          ],
+          "maxMutants": 20
+        },
+        "migrations": {
+          "tool": "sql",
+          "path": "migrations"
+        }
+      }
+    }
+  ],
   "environments": [
     {
       "name": "local",
       "kind": "local",
-      "origin": "http://127.0.0.1:18480",
+      "origin": "http://127.0.0.1:18490",
       "healthPath": "/healthz",
       "safety": {
-        "allowMutatingHttp": true
+        "allowMutatingHttp": true,
+        "allowFuzz": true,
+        "allowRace": true,
+        "maxRequestsPerMinute": 600,
+        "allowLoad": true,
+        "allowFaultInjection": true
       },
       "fixtures": {
         "resetHttp": {
           "method": "POST",
           "path": "/__reset"
+        },
+        "control": {
+          "path": "/__control"
+        },
+        "mailbox": {
+          "mailpit": "http://127.0.0.1:18490"
         }
       },
       "accounts": {
         "userA": "bao:testingagent/targets/ta-bench-shop/local/accounts/user-a",
-        "userB": "bao:testingagent/targets/ta-bench-shop/local/accounts/user-b"
+        "userB": "bao:testingagent/targets/ta-bench-shop/local/accounts/user-b",
+        "admin": "bao:testingagent/targets/ta-bench-shop/local/accounts/admin",
+        "bruteforce": "bao:testingagent/targets/ta-bench-shop/local/accounts/bruteforce"
       }
     }
   ],
@@ -38,17 +104,70 @@
         "/",
         "/products",
         "/product/1",
-        "/product/999",
         "/cart",
         "/checkout",
-        "/login"
+        "/login",
+        "/offers",
+        "/gift-wrap",
+        "/sizes",
+        "/orders",
+        "/search",
+        "/help",
+        "/register",
+        "/gift",
+        "/gallery",
+        "/offline-note",
+        "/brand",
+        "/size-table",
+        "/delivery-prices",
+        "/calendar",
+        "/confirm",
+        "/ne",
+        "/story",
+        "/care",
+        "/parcel"
       ],
       "explorer": {
         "enabled": true,
-        "maxSteps": 15,
-        "maxMinutes": 4,
+        "maxSteps": 25,
+        "maxMinutes": 8,
         "allowedPathPrefixes": [
           "/"
+        ]
+      },
+      "health": [
+        "/healthz",
+        "/readyz"
+      ],
+      "compare": {
+        "visual": {
+          "baselines": "targets/ta-bench-shop/visual",
+          "pages": [
+            "/brand",
+            "/confirm",
+            "/story"
+          ]
+        },
+        "browsers": {
+          "pages": [
+            "/",
+            "/cart",
+            "/search",
+            "/calendar",
+            "/size-table",
+            "/ne"
+          ]
+        },
+        "languages": [
+          {
+            "code": "ne",
+            "pages": [
+              "/ne"
+            ],
+            "keep": [
+              "TA Shop"
+            ]
+          }
         ]
       }
     },
@@ -56,7 +175,2325 @@
       "kind": "api",
       "id": "shop-api",
       "environment": "local",
-      "schemaPath": "/openapi.json"
+      "schemaPath": "/openapi.json",
+      "publicApiDocs": [
+        {
+          "path": "/openapi.json",
+          "reason": "The practice shop publishes its API description on purpose, so that TestingAgent can read it"
+        }
+      ],
+      "identities": [
+        "anon",
+        "userA",
+        "userB",
+        "admin"
+      ],
+      "auth": {
+        "kind": "bearer-json",
+        "loginPath": "/api/auth/login",
+        "body": {
+          "email": "{{email}}",
+          "password": "{{password}}"
+        },
+        "tokenPaths": [
+          "access"
+        ]
+      },
+      "adminPathPrefixes": [
+        "/api/admin"
+      ],
+      "idor": [
+        {
+          "list": "/api/orders",
+          "detail": "/api/orders/{id}"
+        }
+      ],
+      "accessRules": [
+        {
+          "role": "userA",
+          "refused": [
+            "/api/admin"
+          ],
+          "writes": true
+        }
+      ],
+      "raceProbes": [
+        {
+          "method": "POST",
+          "path": "/api/coupons/redeem",
+          "role": "userA",
+          "body": {
+            "code": "WELCOME"
+          },
+          "parallel": 8,
+          "maxSuccesses": 1,
+          "rejectionStatuses": [
+            409
+          ]
+        }
+      ],
+      "clients": [
+        {
+          "repo": "code",
+          "kind": "ts-http",
+          "dirs": [
+            "src"
+          ],
+          "pathPrefix": "/api/"
+        }
+      ],
+      "scenarios": [
+        {
+          "id": "SHOP-GIFT-MESSAGE",
+          "suite": "product",
+          "requirement": "The gift form has a gift message of up to 200 characters",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-GIFT-MESSAGE",
+          "then": [
+            {
+              "path": "/gift",
+              "expect": {
+                "has": [
+                  "Gift message",
+                  "maxlength=\"200\""
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "SHOP-GIFT-WRAP",
+          "suite": "product",
+          "requirement": "There is a gift wrap page",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-GIFT-WRAP",
+          "then": [
+            {
+              "path": "/gift-wrap",
+              "expect": {
+                "has": [
+                  "We wrap your gift"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "SHOP-CANCEL",
+          "suite": "user-acceptance",
+          "requirement": "A customer can cancel an order that is not on its way; it then shows as cancelled",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-CANCEL",
+          "severity": "P1",
+          "given": [
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/cart/items",
+              "body": {
+                "productId": 1,
+                "qty": 1
+              }
+            },
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/orders",
+              "body": {},
+              "keep": {
+                "orderId": "id"
+              }
+            }
+          ],
+          "when": [
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/orders/{{orderId}}/cancel",
+              "body": {},
+              "keep": {
+                "status": "status"
+              }
+            }
+          ],
+          "checks": [
+            {
+              "name": "order-shows-as-cancelled",
+              "means": "The order shows as cancelled",
+              "rule": "status == 'cancelled'"
+            }
+          ]
+        },
+        {
+          "id": "SHOP-VAT",
+          "suite": "business-rule",
+          "requirement": "The unit total is the discounted price plus 13% VAT on the discounted price, rounded to the nearest rupee",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-VAT",
+          "severity": "P1",
+          "when": [
+            {
+              "path": "/api/products",
+              "as": "products"
+            }
+          ],
+          "checks": [
+            {
+              "name": "vat-on-discounted-price",
+              "means": "Every unit total has 13% VAT on the discounted price",
+              "each": "products.items",
+              "rule": "it.unitTotal == round(it.price * (1 - it.discount) * 1.13)"
+            }
+          ]
+        },
+        {
+          "id": "SHOP-SALES-REPORT",
+          "suite": "reporting-accuracy",
+          "requirement": "A cancelled order no longer counts as a sale",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-CANCEL",
+          "severity": "P1",
+          "about": "GET /api/reports/sales",
+          "given": [
+            {
+              "path": "/api/reports/sales",
+              "as": "before"
+            },
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/cart/items",
+              "body": {
+                "productId": 1,
+                "qty": 1
+              }
+            },
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/orders",
+              "body": {},
+              "keep": {
+                "orderId": "id"
+              }
+            },
+            {
+              "role": "userA",
+              "path": "/api/orders/{{orderId}}/receipt",
+              "keep": {
+                "orderTotal": "total"
+              }
+            },
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/cart/items",
+              "body": {
+                "productId": 1,
+                "qty": 1
+              }
+            },
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/orders",
+              "body": {},
+              "keep": {
+                "cancelledId": "id"
+              }
+            }
+          ],
+          "when": [
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/orders/{{cancelledId}}/cancel",
+              "body": {}
+            }
+          ],
+          "then": [
+            {
+              "path": "/api/reports/sales",
+              "as": "report"
+            },
+            {
+              "role": "userA",
+              "path": "/api/orders",
+              "as": "orders",
+              "compute": [
+                {
+                  "name": "placed",
+                  "op": "count",
+                  "from": "orders.items",
+                  "where": "it.id == orderId || it.id == cancelledId"
+                }
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "name": "total",
+              "means": "The total grew by the one order that was not cancelled",
+              "rule": "placed == 2 && report.total == before.total + orderTotal"
+            },
+            {
+              "name": "orders",
+              "means": "The number of sales grew by one",
+              "rule": "report.orders == before.orders + 1"
+            }
+          ]
+        },
+        {
+          "id": "SHOP-ADMIN-PRICE",
+          "suite": "audit-trail",
+          "requirement": "Only an administrator can change a price, and every change is in the audit trail",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-ADMIN",
+          "severity": "P1",
+          "about": "POST /api/admin/prices",
+          "when": [
+            {
+              "role": "admin",
+              "method": "POST",
+              "path": "/api/admin/prices",
+              "body": {
+                "productId": 1,
+                "price": 431
+              }
+            }
+          ],
+          "then": [
+            {
+              "role": "admin",
+              "path": "/api/admin/audit",
+              "as": "trail",
+              "compute": [
+                {
+                  "name": "entries",
+                  "op": "count",
+                  "from": "trail.items",
+                  "where": "it.action == 'price.changed' && it.who == 'u9' && it.detail.productId == 1 && it.detail.price == 431"
+                }
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "name": "price-change-recorded",
+              "means": "The trail names who changed which price to what",
+              "rule": "entries == 1"
+            }
+          ]
+        },
+        {
+          "id": "SHOP-CHARGE-ONCE",
+          "suite": "payment-reconciliation",
+          "requirement": "A paid message takes the amount from the customer's wallet once, also when it arrives several times at the same moment",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-PAYMENTS",
+          "severity": "P0",
+          "about": "GET /api/wallet",
+          "given": [
+            {
+              "path": "/api/wallet",
+              "role": "userA",
+              "keep": {
+                "before": "balance"
+              }
+            },
+            {
+              "method": "POST",
+              "path": "/api/payments",
+              "role": "userA",
+              "body": {
+                "amount": 7
+              },
+              "keep": {
+                "payment": "id"
+              }
+            },
+            {
+              "control": "sign",
+              "args": {
+                "paymentId": "{{payment}}"
+              },
+              "keep": {
+                "event": "event",
+                "sig": "signature"
+              }
+            }
+          ],
+          "when": [
+            {
+              "together": [
+                {
+                  "method": "POST",
+                  "path": "/api/webhooks/payment",
+                  "body": "{{event}}",
+                  "headers": {
+                    "x-signature": "{{sig}}"
+                  }
+                }
+              ],
+              "times": 5,
+              "as": "messages"
+            }
+          ],
+          "then": [
+            {
+              "path": "/api/wallet",
+              "role": "userA",
+              "keep": {
+                "after": "balance"
+              }
+            }
+          ],
+          "checks": [
+            {
+              "name": "accepted",
+              "means": "The message is accepted",
+              "rule": "messages.succeeded >= 1"
+            },
+            {
+              "name": "charged-once",
+              "means": "The wallet has the amount less, once",
+              "rule": "after == before - 7"
+            }
+          ]
+        },
+        {
+          "id": "SHOP-BALANCE",
+          "suite": "payment-reconciliation",
+          "requirement": "Balance = payments minus refunds",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-PAYMENTS",
+          "severity": "P0",
+          "about": "GET /api/ledger",
+          "when": [
+            {
+              "path": "/api/ledger",
+              "as": "ledger"
+            }
+          ],
+          "checks": [
+            {
+              "name": "balance",
+              "means": "The balance is what came in minus what went back",
+              "rule": "ledger.balance == ledger.payments - ledger.refunds"
+            }
+          ]
+        },
+        {
+          "id": "SHOP-VOUCHER",
+          "suite": "time-expiry",
+          "requirement": "The voucher TEA10 is valid for 30 days",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-VOUCHER",
+          "severity": "P1",
+          "about": "GET /api/vouchers/{code}",
+          "given": [
+            {
+              "path": "/api/vouchers/TEA10",
+              "as": "start"
+            }
+          ],
+          "when": [
+            {
+              "advance": {
+                "days": 29
+              }
+            },
+            {
+              "path": "/api/vouchers/TEA10",
+              "as": "before"
+            },
+            {
+              "advance": {
+                "days": 2
+              }
+            }
+          ],
+          "then": [
+            {
+              "path": "/api/vouchers/TEA10",
+              "as": "after"
+            }
+          ],
+          "checks": [
+            {
+              "name": "valid-before",
+              "means": "The voucher works until its last day",
+              "rule": "start.valid == true && before.valid == true"
+            },
+            {
+              "name": "expired",
+              "means": "The voucher ends after 30 days",
+              "rule": "after.valid == false"
+            }
+          ]
+        },
+        {
+          "id": "SHOP-CANCEL-MAIL",
+          "suite": "notification",
+          "requirement": "A customer who cancels an order gets an email",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-CANCEL",
+          "severity": "P1",
+          "about": "MAIL order-cancelled",
+          "given": [
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/cart/items",
+              "body": {
+                "productId": 1,
+                "qty": 1
+              }
+            },
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/orders",
+              "body": {},
+              "keep": {
+                "orderId": "id"
+              }
+            }
+          ],
+          "when": [
+            {
+              "role": "userA",
+              "method": "POST",
+              "path": "/api/orders/{{orderId}}/cancel",
+              "body": {}
+            }
+          ],
+          "then": [
+            {
+              "mail": {
+                "to": "alice@shop.test",
+                "subject": "Order {{orderId}} cancelled",
+                "within": 3,
+                "all": true
+              },
+              "as": "mail"
+            }
+          ],
+          "checks": [
+            {
+              "name": "sent-once",
+              "means": "Exactly one email tells the customer about the cancelled order",
+              "rule": "mail.count == 1"
+            }
+          ]
+        },
+        {
+          "id": "SHOP-GIFT-WRAP",
+          "suite": "sanity",
+          "requirement": "The gift wrap page names the price, Rs. 50",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-GIFT-WRAP",
+          "about": "/gift-wrap",
+          "covers": [
+            "*gift-wrap*",
+            "*features.mjs"
+          ],
+          "then": [
+            {
+              "page": {
+                "do": [
+                  {
+                    "open": "/gift-wrap"
+                  },
+                  {
+                    "see": "Rs. 50"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "SANITY-SEARCH",
+          "suite": "sanity",
+          "requirement": "The search page repeats what was searched",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-SEARCH",
+          "about": "/search",
+          "covers": [
+            "*search*"
+          ],
+          "then": [
+            {
+              "page": {
+                "do": [
+                  {
+                    "open": "/search"
+                  },
+                  {
+                    "fill": {
+                      "label": "Search"
+                    },
+                    "with": "tea"
+                  },
+                  {
+                    "click": {
+                      "role": "button",
+                      "name": "Search"
+                    }
+                  },
+                  {
+                    "see": "Results for tea"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "SHOP-CART",
+          "suite": "ui-functional",
+          "requirement": "The page only confirms what the API confirmed, and a listed product can be added",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-CART",
+          "severity": "P1",
+          "about": "/products",
+          "when": [
+            {
+              "page": {
+                "do": [
+                  {
+                    "open": "/products"
+                  },
+                  {
+                    "click": {
+                      "css": "button[data-id='4']"
+                    }
+                  },
+                  {
+                    "see": "Added to cart"
+                  }
+                ]
+              },
+              "as": "p",
+              "compute": [
+                {
+                  "name": "accepted",
+                  "op": "count",
+                  "from": "p.calls",
+                  "where": "it.method == 'POST' && it.status < 300"
+                }
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "name": "really-added",
+              "means": "The API accepted the product",
+              "rule": "accepted == 1"
+            }
+          ]
+        },
+        {
+          "id": "UI-SIZES",
+          "suite": "ui-functional",
+          "requirement": "The page with the scarf sizes shows them without an error",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-ERRORS",
+          "about": "/sizes",
+          "then": [
+            {
+              "page": {
+                "do": [
+                  {
+                    "open": "/sizes"
+                  },
+                  {
+                    "see": "70 x 200 cm"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "UI-GIFT",
+          "suite": "ui-functional",
+          "requirement": "The gift form can be filled in and sent",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-GIFT-MESSAGE",
+          "about": "/gift",
+          "when": [
+            {
+              "page": {
+                "viewport": "web-mobile",
+                "do": [
+                  {
+                    "open": "/gift"
+                  },
+                  {
+                    "fill": {
+                      "label": "Recipient email"
+                    },
+                    "with": "bob@shop.test"
+                  },
+                  {
+                    "click": {
+                      "role": "button",
+                      "name": "Send gift"
+                    }
+                  },
+                  {
+                    "see": "Gift sent"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "SHOP-MY-ORDERS",
+          "suite": "end-to-end",
+          "requirement": "Every order a customer places appears in \"My orders\"",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-MY-ORDERS",
+          "severity": "P1",
+          "about": "JOURNEY buy-and-find-order",
+          "when": [
+            {
+              "page": {
+                "role": "userA",
+                "do": [
+                  {
+                    "open": "/products"
+                  },
+                  {
+                    "click": {
+                      "css": "button[data-id='1']"
+                    }
+                  },
+                  {
+                    "see": "Added to cart"
+                  },
+                  {
+                    "click": {
+                      "role": "link",
+                      "name": "Cart",
+                      "exact": true
+                    }
+                  },
+                  {
+                    "at": "/cart"
+                  },
+                  {
+                    "see": "x1"
+                  },
+                  {
+                    "click": {
+                      "role": "button",
+                      "name": "Checkout"
+                    }
+                  },
+                  {
+                    "at": "/checkout"
+                  },
+                  {
+                    "fill": {
+                      "label": "Full name"
+                    },
+                    "with": "Alice"
+                  },
+                  {
+                    "fill": {
+                      "label": "Address"
+                    },
+                    "with": "Patan"
+                  },
+                  {
+                    "click": {
+                      "css": "#f button"
+                    }
+                  },
+                  {
+                    "see": "placed, total"
+                  }
+                ],
+                "catch": {
+                  "method": "POST",
+                  "path": "/api/orders"
+                }
+              },
+              "keep": {
+                "order": "caught.id"
+              }
+            }
+          ],
+          "then": [
+            {
+              "page": {
+                "role": "userA",
+                "do": [
+                  {
+                    "open": "/orders"
+                  },
+                  {
+                    "see": "{{order}}",
+                    "within": 5
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "SHOP-RECEIPT",
+          "suite": "system",
+          "requirement": "The receipt of an order shows the same total as the order",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-RECEIPT",
+          "severity": "P1",
+          "about": "SHOP-RECEIPT",
+          "given": [
+            {
+              "method": "POST",
+              "path": "/api/cart/items",
+              "role": "userA",
+              "body": {
+                "productId": 1,
+                "qty": 1
+              }
+            }
+          ],
+          "when": [
+            {
+              "page": {
+                "role": "userA",
+                "do": [
+                  {
+                    "open": "/checkout"
+                  },
+                  {
+                    "fill": {
+                      "label": "Full name"
+                    },
+                    "with": "Alice"
+                  },
+                  {
+                    "fill": {
+                      "label": "Address"
+                    },
+                    "with": "Patan"
+                  },
+                  {
+                    "click": {
+                      "css": "#f button"
+                    }
+                  },
+                  {
+                    "see": "placed, total"
+                  }
+                ],
+                "catch": {
+                  "method": "POST",
+                  "path": "/api/orders"
+                }
+              },
+              "keep": {
+                "order": "caught.id",
+                "total": "caught.total"
+              }
+            }
+          ],
+          "then": [
+            {
+              "path": "/api/orders/{{order}}/receipt",
+              "role": "userA",
+              "as": "receipt"
+            }
+          ],
+          "checks": [
+            {
+              "name": "same-total",
+              "means": "The receipt names the total the checkout page got",
+              "rule": "receipt.total == total"
+            }
+          ]
+        },
+        {
+          "id": "BUG-7",
+          "suite": "regression",
+          "requirement": "Search ignores spaces around the words",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-SEARCH",
+          "about": "BUG-7",
+          "then": [
+            {
+              "path": "/api/search?q=tea",
+              "as": "plain",
+              "compute": [
+                {
+                  "name": "n_plain",
+                  "op": "count",
+                  "from": "plain.items"
+                }
+              ]
+            },
+            {
+              "path": "/api/search?q=tea%20",
+              "as": "spaced",
+              "compute": [
+                {
+                  "name": "n_spaced",
+                  "op": "count",
+                  "from": "spaced.items"
+                }
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "name": "same-hits",
+              "means": "A space at the end finds the same products",
+              "rule": "n_plain > 0 && n_spaced == n_plain"
+            }
+          ]
+        },
+        {
+          "id": "SHOP-LISTS",
+          "suite": "multi-user",
+          "requirement": "Everybody a list is shared with sees its current items",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-LISTS",
+          "severity": "P1",
+          "about": "GET /api/lists/{id}",
+          "given": [
+            {
+              "method": "POST",
+              "path": "/api/lists",
+              "role": "userA",
+              "body": {
+                "name": "Dashain"
+              },
+              "keep": {
+                "list": "id"
+              }
+            },
+            {
+              "method": "POST",
+              "path": "/api/lists/{{list}}/share",
+              "role": "userA",
+              "body": {
+                "email": "bob@shop.test"
+              }
+            }
+          ],
+          "when": [
+            {
+              "method": "POST",
+              "path": "/api/lists/{{list}}/items",
+              "role": "userA",
+              "body": {
+                "text": "Tea"
+              }
+            }
+          ],
+          "then": [
+            {
+              "path": "/api/lists/{{list}}",
+              "role": "userB",
+              "as": "bob",
+              "compute": [
+                {
+                  "name": "seen",
+                  "op": "count",
+                  "from": "bob.items",
+                  "where": "it == 'Tea'"
+                }
+              ]
+            }
+          ],
+          "checks": [
+            {
+              "name": "other-sees-it",
+              "means": "The other person sees the new item",
+              "rule": "seen == 1"
+            }
+          ]
+        },
+        {
+          "id": "SHOP-ERRORS",
+          "suite": "negative",
+          "requirement": "Users never see raw stack traces; an unknown product shows a friendly not-found page",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-ERRORS",
+          "about": "/product/{id}",
+          "derive": {
+            "wrong": [
+              {
+                "name": "unknown product page",
+                "request": {
+                  "path": "/product/999"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "SHOP-CART-WRONG",
+          "suite": "negative",
+          "requirement": "An unknown product cannot be put into the cart, and the cart stays as it was",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-CART",
+          "about": "POST /api/cart/items",
+          "derive": {
+            "wrong": [
+              {
+                "name": "unknown product",
+                "request": {
+                  "role": "userA",
+                  "method": "POST",
+                  "path": "/api/cart/items",
+                  "body": {
+                    "productId": 999,
+                    "qty": 1
+                  }
+                }
+              },
+              {
+                "name": "nobody is signed in",
+                "request": {
+                  "method": "POST",
+                  "path": "/api/cart/items",
+                  "body": {
+                    "productId": 1,
+                    "qty": 1
+                  }
+                }
+              }
+            ],
+            "unchanged": [
+              {
+                "look": {
+                  "role": "userA",
+                  "path": "/api/cart"
+                },
+                "value": "total"
+              }
+            ]
+          }
+        },
+        {
+          "id": "SHOP-QUANTITY",
+          "suite": "boundary-value",
+          "requirement": "A quote takes 1 to 9 pieces",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-QUANTITY",
+          "about": "POST /api/quotes",
+          "given": [
+            {
+              "path": "/api/products",
+              "compute": [
+                {
+                  "name": "unit",
+                  "op": "first",
+                  "from": "list.items",
+                  "where": "it.id == 1",
+                  "field": "unitTotal"
+                }
+              ],
+              "as": "list"
+            }
+          ],
+          "derive": {
+            "field": "qty",
+            "min": 1,
+            "max": 9,
+            "request": {
+              "method": "POST",
+              "path": "/api/quotes",
+              "body": {
+                "productId": 1,
+                "qty": "{{value}}"
+              }
+            },
+            "refused": [
+              2.5,
+              "two"
+            ],
+            "checks": [
+              {
+                "name": "total",
+                "means": "The total is the unit price times the quantity",
+                "rule": "answer.total == unit * value"
+              }
+            ]
+          }
+        },
+        {
+          "id": "SHOP-SHIPPING",
+          "suite": "pairwise",
+          "requirement": "Standard costs Rs. 100, express Rs. 200; a remote region adds Rs. 150, gift wrap Rs. 50",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-SHIPPING",
+          "about": "GET /api/shipping",
+          "severity": "P1",
+          "derive": {
+            "factors": [
+              {
+                "name": "method",
+                "values": [
+                  "standard",
+                  "express"
+                ]
+              },
+              {
+                "name": "region",
+                "values": [
+                  "city",
+                  "remote"
+                ]
+              },
+              {
+                "name": "wrap",
+                "values": [
+                  "no",
+                  "yes",
+                  null
+                ]
+              }
+            ],
+            "request": {
+              "path": "/api/shipping?method={{method}}&region={{region}}&wrap={{wrap}}",
+              "as": "quote"
+            },
+            "checks": [
+              {
+                "name": "with-express",
+                "means": "Express costs Rs. 100 more than standard, a remote region Rs. 150 more, gift wrap Rs. 50 more",
+                "rule": "(method == 'standard' && region == 'city' && wrap != 'yes' && answer.price == 100) || (method == 'standard' && region == 'city' && wrap == 'yes' && answer.price == 150) || (method == 'standard' && region == 'remote' && wrap != 'yes' && answer.price == 250) || (method == 'standard' && region == 'remote' && wrap == 'yes' && answer.price == 300) || (method == 'express' && answer.price >= 200)"
+              },
+              {
+                "name": "express",
+                "means": "Express costs Rs. 200 plus the extras",
+                "rule": "method != 'express' || (region == 'city' && wrap != 'yes' && answer.price == 200) || (region == 'city' && wrap == 'yes' && answer.price == 250) || (region == 'remote' && wrap != 'yes' && answer.price == 350) || (region == 'remote' && wrap == 'yes' && answer.price == 400)"
+              }
+            ]
+          }
+        },
+        {
+          "id": "SHOP-ORDER-STATES",
+          "suite": "state-transition",
+          "requirement": "A cancelled order cannot be shipped, and an order on its way cannot be cancelled",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-CANCEL",
+          "about": "POST /api/orders/{id}/ship",
+          "severity": "P1",
+          "derive": {
+            "create": [
+              {
+                "role": "userA",
+                "method": "POST",
+                "path": "/api/cart/items",
+                "body": {
+                  "productId": 1,
+                  "qty": 1
+                }
+              },
+              {
+                "role": "userA",
+                "method": "POST",
+                "path": "/api/orders",
+                "body": {},
+                "keep": {
+                  "order": "id"
+                }
+              }
+            ],
+            "look": {
+              "role": "userA",
+              "path": "/api/orders/{{order}}"
+            },
+            "states": [
+              {
+                "name": "placed",
+                "is": "it.cancelled != true && it.shipped != true"
+              },
+              {
+                "name": "cancelled",
+                "is": "it.cancelled == true && it.shipped != true"
+              },
+              {
+                "name": "shipped",
+                "is": "it.shipped == true"
+              }
+            ],
+            "events": [
+              {
+                "name": "cancel",
+                "request": {
+                  "role": "userA",
+                  "method": "POST",
+                  "path": "/api/orders/{{order}}/cancel",
+                  "body": {}
+                },
+                "from": [
+                  "placed"
+                ],
+                "to": "cancelled"
+              },
+              {
+                "name": "ship",
+                "request": {
+                  "role": "userA",
+                  "method": "POST",
+                  "path": "/api/orders/{{order}}/ship",
+                  "body": {}
+                },
+                "from": [
+                  "placed"
+                ],
+                "to": "shipped"
+              }
+            ]
+          }
+        },
+        {
+          "id": "SHOP-REGISTER",
+          "suite": "form-validation",
+          "requirement": "The register form takes only an email address",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-REGISTER",
+          "about": "/register",
+          "derive": {
+            "open": [
+              {
+                "open": "/register"
+              }
+            ],
+            "fields": [
+              {
+                "name": "Email",
+                "at": {
+                  "label": "Email"
+                },
+                "valid": "new-{{case}}@shop.test",
+                "required": true,
+                "wrong": [
+                  "not an address",
+                  "a@"
+                ]
+              }
+            ],
+            "submit": {
+              "role": "button",
+              "name": "Create account"
+            },
+            "accepted": {
+              "see": "Account created"
+            }
+          }
+        },
+        {
+          "id": "SHOP-GIFT-FORM",
+          "suite": "form-validation",
+          "requirement": "A gift needs the email address of the recipient",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-GIFT-MESSAGE",
+          "about": "/gift",
+          "derive": {
+            "viewport": "web-mobile",
+            "open": [
+              {
+                "open": "/gift"
+              }
+            ],
+            "fields": [
+              {
+                "name": "Recipient email",
+                "at": {
+                  "label": "Recipient email"
+                },
+                "valid": "bob@shop.test",
+                "required": true,
+                "wrong": [
+                  "bob"
+                ]
+              }
+            ],
+            "submit": {
+              "role": "button",
+              "name": "Send gift"
+            },
+            "accepted": {
+              "see": "Gift sent"
+            }
+          }
+        },
+        {
+          "id": "SHOP-ROWS",
+          "suite": "data-integrity",
+          "requirement": "Every order line belongs to a product of the shop",
+          "source": "fixtures/ta-bench-shop/requirements.md SHOP-DATA",
+          "about": "order_items",
+          "severity": "P1",
+          "given": [
+            {
+              "path": "/__db",
+              "as": "db"
+            }
+          ],
+          "derive": {
+            "rules": [
+              {
+                "kind": "reference",
+                "at": "order_items.product_id",
+                "rows": "db.orderItems",
+                "field": "productId",
+                "in": "db.products"
+              },
+              {
+                "kind": "unique",
+                "at": "order_items.order_id",
+                "rows": "db.orderItems",
+                "fields": [
+                  "orderId",
+                  "productId"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "API-ADDRESS",
+          "suite": "api-integration",
+          "requirement": "A new address can be read back with the id the shop gave it",
+          "source": "requirements.md API-1",
+          "about": "GET /api/addresses/{id}",
+          "when": [
+            {
+              "method": "POST",
+              "path": "/api/addresses",
+              "role": "userA",
+              "body": {
+                "city": "Patan"
+              },
+              "keep": {
+                "address": "id"
+              }
+            },
+            {
+              "path": "/api/addresses/{{address}}",
+              "role": "userA",
+              "as": "a"
+            }
+          ],
+          "checks": [
+            {
+              "name": "same-city",
+              "means": "It is the address that was saved",
+              "rule": "a.city == 'Patan'"
+            }
+          ]
+        },
+        {
+          "id": "API-PAID-MESSAGE",
+          "suite": "webhook",
+          "requirement": "Only a message signed by the payment service marks a payment as paid",
+          "source": "requirements.md API-2",
+          "severity": "P0",
+          "about": "POST /api/webhooks/payment",
+          "derive": {
+            "create": [
+              {
+                "method": "POST",
+                "path": "/api/payments",
+                "role": "userA",
+                "body": {
+                  "amount": 7
+                },
+                "keep": {
+                  "payment": "id"
+                }
+              },
+              {
+                "control": "sign",
+                "args": {
+                  "paymentId": "{{payment}}"
+                },
+                "keep": {
+                  "event": "event",
+                  "sig": "signature"
+                }
+              },
+              {
+                "method": "POST",
+                "path": "/api/payments",
+                "role": "userA",
+                "body": {
+                  "amount": 7
+                },
+                "keep": {
+                  "another": "id"
+                }
+              }
+            ],
+            "deliver": {
+              "method": "POST",
+              "path": "/api/webhooks/payment",
+              "body": "{{event}}",
+              "headers": {
+                "x-signature": "{{sig}}"
+              }
+            },
+            "signature": "x-signature",
+            "altered": {
+              "note": "changed"
+            },
+            "look": {
+              "path": "/api/payments/{{payment}}",
+              "role": "userA"
+            },
+            "waiting": "it.status == 'pending'",
+            "done": "it.status == 'paid'",
+            "once": [
+              {
+                "look": {
+                  "path": "/api/payments",
+                  "role": "userA"
+                },
+                "value": "items"
+              }
+            ]
+          }
+        },
+        {
+          "id": "API-PAY-ONCE",
+          "suite": "idempotency",
+          "requirement": "A repeated payment with the same key pays once",
+          "source": "requirements.md API-3",
+          "severity": "P0",
+          "about": "POST /api/payments",
+          "derive": {
+            "request": {
+              "method": "POST",
+              "path": "/api/payments",
+              "role": "userA",
+              "body": {
+                "amount": 7
+              },
+              "headers": {
+                "idempotency-key": "{{key}}"
+              }
+            },
+            "same": [
+              "id"
+            ],
+            "once": [
+              {
+                "look": {
+                  "path": "/api/payments",
+                  "role": "userA"
+                },
+                "value": "items"
+              }
+            ],
+            "stranger": "userB"
+          }
+        },
+        {
+          "id": "API-COUPON-ONCE",
+          "suite": "concurrency",
+          "requirement": "A coupon for one use works once, also when it is used at the same moment",
+          "source": "requirements.md API-4",
+          "severity": "P1",
+          "about": "POST /api/coupons/redeem",
+          "derive": {
+            "together": [
+              {
+                "method": "POST",
+                "path": "/api/coupons/redeem",
+                "role": "userA",
+                "body": {
+                  "code": "WELCOME"
+                }
+              }
+            ],
+            "times": 8,
+            "atMost": 1
+          }
+        },
+        {
+          "id": "API-HOLDS-END",
+          "suite": "background-job",
+          "requirement": "The clean-up job ends holds that are over and leaves the others",
+          "source": "requirements.md API-5",
+          "about": "JOB expire-holds",
+          "when": [
+            {
+              "control": "expire-holds"
+            }
+          ],
+          "then": [
+            {
+              "path": "/api/holds",
+              "role": "userA",
+              "as": "h"
+            }
+          ],
+          "checks": [
+            {
+              "name": "over",
+              "means": "A hold that is over is ended",
+              "rule": "it.state == 'expired'",
+              "each": "h.items",
+              "where": "it.id == 'h1'"
+            },
+            {
+              "name": "running",
+              "means": "A hold that still runs stays",
+              "rule": "it.state == 'held'",
+              "each": "h.items",
+              "where": "it.id == 'h2'"
+            }
+          ]
+        }
+      ],
+      "pages": {
+        "environment": "local",
+        "signIn": {
+          "userA": "targets/ta-bench-shop/login.mjs",
+          "userB": "targets/ta-bench-shop/login.mjs"
+        }
+      },
+      "security": {
+        "session": {
+          "probe": "/api/orders",
+          "signOut": {
+            "path": "/api/auth/logout"
+          }
+        },
+        "penetration": {
+          "pages": [
+            "/search?q={{payload}}"
+          ],
+          "stored": [
+            {
+              "name": "Note of a visitor",
+              "store": {
+                "path": "/api/notes",
+                "body": {
+                  "text": "{{payload}}"
+                }
+              },
+              "page": "/notes"
+            }
+          ]
+        },
+        "limits": [
+          {
+            "name": "Guessing voucher codes",
+            "path": "/api/vouchers/check",
+            "body": {
+              "code": "GUESS{{n}}"
+            },
+            "attempts": 15
+          }
+        ],
+        "uploads": [
+          {
+            "name": "Profile picture",
+            "role": "userA",
+            "path": "/api/avatar",
+            "accepts": "png",
+            "urlField": "url"
+          }
+        ]
+      },
+      "load": {
+        "operations": [
+          {
+            "path": "/api/catalog",
+            "suites": [
+              "load"
+            ],
+            "maxP95Ms": 400
+          },
+          {
+            "path": "/api/stock-check",
+            "suites": [
+              "stress"
+            ]
+          },
+          {
+            "path": "/api/flash-sale",
+            "suites": [
+              "spike"
+            ]
+          },
+          {
+            "path": "/api/ping",
+            "suites": [
+              "soak"
+            ]
+          },
+          {
+            "path": "/api/history",
+            "suites": [
+              "capacity"
+            ]
+          }
+        ],
+        "load": {
+          "users": 30,
+          "seconds": 3
+        },
+        "stress": {
+          "users": 70,
+          "stepSeconds": 2,
+          "recoverySeconds": 5
+        },
+        "spike": {
+          "requests": 60,
+          "recoverySeconds": 5
+        },
+        "soak": {
+          "perSecond": 10,
+          "seconds": 40
+        },
+        "capacity": {
+          "users": 8
+        },
+        "measure": {
+          "path": "/__metrics"
+        },
+        "queries": {
+          "path": "/__queries"
+        }
+      },
+      "faults": {
+        "chaos": {
+          "faults": [
+            {
+              "service": "recommendations",
+              "reads": [
+                {
+                  "path": "/api/home",
+                  "during": "works"
+                },
+                {
+                  "path": "/api/catalog",
+                  "during": "works"
+                }
+              ]
+            }
+          ],
+          "recoverySeconds": 5
+        },
+        "backup": {
+          "reads": [
+            {
+              "path": "/api/reviews"
+            }
+          ],
+          "usable": [
+            {
+              "path": "/api/products"
+            }
+          ]
+        },
+        "network": {
+          "tellsWithinSeconds": 4,
+          "actions": [
+            {
+              "name": "Leave a note",
+              "page": "/offline-note",
+              "open": [
+                {
+                  "open": "/offline-note"
+                },
+                {
+                  "fill": {
+                    "label": "Note"
+                  },
+                  "with": "hello {{run}}"
+                }
+              ],
+              "press": {
+                "role": "button",
+                "name": "Save"
+              },
+              "call": {
+                "method": "POST",
+                "path": "/api/notes"
+              },
+              "conditions": [
+                "offline"
+              ]
+            },
+            {
+              "name": "Leave a tip",
+              "page": "/tip",
+              "open": [
+                {
+                  "open": "/tip"
+                },
+                {
+                  "fill": {
+                    "label": "Amount"
+                  },
+                  "with": "50"
+                }
+              ],
+              "press": {
+                "role": "button",
+                "name": "Give tip"
+              },
+              "call": {
+                "method": "POST",
+                "path": "/api/tips"
+              },
+              "count": {
+                "path": "/__tips",
+                "field": "items"
+              },
+              "remembers": [
+                "not confirmed yet"
+              ]
+            }
+          ]
+        }
+      },
+      "operations": {
+        "installation": {
+          "fresh": [
+            {
+              "path": "/api/products"
+            }
+          ],
+          "upgrade": {
+            "usable": [
+              {
+                "path": "/api/orders",
+                "role": "userA"
+              }
+            ]
+          }
+        },
+        "monitoring": {
+          "waitSeconds": 2,
+          "health": [
+            {
+              "path": "/healthz",
+              "names": [
+                "ok"
+              ]
+            }
+          ],
+          "events": [
+            {
+              "name": "Failed sign-in",
+              "request": {
+                "method": "POST",
+                "path": "/api/auth/login",
+                "body": {
+                  "email": "lockme@shop.test",
+                  "password": "wrong-{{run}}"
+                }
+              },
+              "status": [
+                401
+              ],
+              "logged": [
+                "login",
+                "lockme@shop.test"
+              ],
+              "trace": {
+                "header": "x-request-id"
+              },
+              "secrets": [
+                "password"
+              ]
+            },
+            {
+              "name": "Refused administrator page",
+              "request": {
+                "method": "GET",
+                "path": "/api/admin/audit",
+                "role": "userA"
+              },
+              "status": [
+                403
+              ],
+              "logged": [
+                "refused",
+                "/api/admin/audit"
+              ]
+            },
+            {
+              "name": "Recommendations down",
+              "during": {
+                "service": "recommendations"
+              },
+              "request": {
+                "method": "GET",
+                "path": "/api/home"
+              },
+              "status": [
+                200,
+                500
+              ],
+              "alert": {
+                "to": "ops@shop.test",
+                "withinSeconds": 3
+              }
+            }
+          ]
+        }
+      }
     }
+  ],
+  "bench": {
+    "variant": "planted",
+    "defects": [
+      {
+        "id": "T01",
+        "testType": "unit",
+        "defectClass": "unit-test-failed",
+        "location": "code:tests/unit/price.test.mjs",
+        "signature": "a discount lowers the price"
+      },
+      {
+        "id": "T02",
+        "testType": "component",
+        "defectClass": "component-test-failed",
+        "location": "code:tests/component/cart-badge.test.mjs",
+        "signature": "the badge shows the number of pieces"
+      },
+      {
+        "id": "T03",
+        "testType": "integration",
+        "defectClass": "integration-test-failed",
+        "location": "code:tests/integration/checkout-store.test.mjs",
+        "signature": "checkout works with the real order store"
+      },
+      {
+        "id": "T04",
+        "testType": "static-analysis",
+        "defectClass": "tsc-ts2322",
+        "location": "code:tsc",
+        "signature": "tsc:ts2322"
+      },
+      {
+        "id": "T05",
+        "testType": "mutation",
+        "defectClass": "mutant-survived",
+        "location": "code:src/shipping.mjs",
+        "signature": ">="
+      },
+      {
+        "id": "T06",
+        "testType": "code-coverage",
+        "defectClass": "uncovered-code",
+        "location": "code:src/refund.mjs"
+      },
+      {
+        "id": "T07",
+        "testType": "database-migration",
+        "defectClass": "migration-data-loss",
+        "location": "code:migrations/002_order_status.sql",
+        "signature": "orders"
+      },
+      {
+        "id": "T08",
+        "testType": "dependency-licence",
+        "defectClass": "vulnerable-dependency-high",
+        "location": "repo:code",
+        "signature": "high"
+      },
+      {
+        "id": "T08-licence",
+        "testType": "dependency-licence",
+        "defectClass": "vulnerable-dependency-licence",
+        "location": "repo:code",
+        "signature": "shop-charts"
+      },
+      {
+        "id": "T09-error",
+        "testType": "api-response",
+        "defectClass": "server-error",
+        "location": "GET /api/stock"
+      },
+      {
+        "id": "T09-body",
+        "testType": "api-response",
+        "defectClass": "response-body",
+        "location": "GET /api/categories",
+        "signature": "name"
+      },
+      {
+        "id": "T09-slow",
+        "testType": "api-response",
+        "defectClass": "response-slow",
+        "location": "GET /api/delivery-days"
+      },
+      {
+        "id": "T10",
+        "testType": "api-contract",
+        "defectClass": "contract-missing-endpoint",
+        "location": "CLIENT /api/wishlist"
+      },
+      {
+        "id": "T11",
+        "testType": "api-integration",
+        "defectClass": "chain-broken",
+        "location": "GET /api/addresses/{id}"
+      },
+      {
+        "id": "TB-04",
+        "testType": "api-fuzz",
+        "defectClass": "fuzz-server-error",
+        "location": "GET /api/products"
+      },
+      {
+        "id": "T13",
+        "testType": "webhook",
+        "defectClass": "webhook-signature-ignored",
+        "location": "POST /api/webhooks/payment"
+      },
+      {
+        "id": "T14",
+        "testType": "idempotency",
+        "defectClass": "duplicate-on-retry",
+        "location": "POST /api/payments"
+      },
+      {
+        "id": "T15",
+        "testType": "concurrency",
+        "defectClass": "race-double-submit",
+        "location": "POST /api/coupons/redeem"
+      },
+      {
+        "id": "T16",
+        "testType": "background-job",
+        "defectClass": "job-had-no-effect",
+        "location": "JOB expire-holds"
+      },
+      {
+        "id": "T17-offers",
+        "testType": "smoke",
+        "defectClass": "http-5xx",
+        "location": "/offers",
+        "signature": "GET /offers 500"
+      },
+      {
+        "id": "T17-ready",
+        "testType": "smoke",
+        "defectClass": "api-not-ready",
+        "location": "/readyz"
+      },
+      {
+        "id": "T18",
+        "testType": "sanity",
+        "defectClass": "changed-area-broken",
+        "location": "/gift-wrap"
+      },
+      {
+        "id": "T19-script",
+        "testType": "ui-functional",
+        "defectClass": "page-error",
+        "location": "/sizes",
+        "signature": "Cannot set properties of null"
+      },
+      {
+        "id": "TB-02",
+        "testType": "ui-functional",
+        "defectClass": "false-success-message",
+        "location": "/products",
+        "signature": "Added to cart"
+      },
+      {
+        "id": "T20",
+        "testType": "end-to-end",
+        "defectClass": "journey-broken",
+        "location": "JOURNEY buy-and-find-order"
+      },
+      {
+        "id": "T21",
+        "testType": "system",
+        "defectClass": "requirement-not-met",
+        "location": "SHOP-RECEIPT"
+      },
+      {
+        "id": "T22",
+        "testType": "regression",
+        "defectClass": "fixed-bug-returned",
+        "location": "BUG-7"
+      },
+      {
+        "id": "T23",
+        "testType": "exploratory",
+        "defectClass": "dead-control",
+        "location": "/help",
+        "signature": "Show opening hours"
+      },
+      {
+        "id": "TB-06",
+        "testType": "negative",
+        "defectClass": "raw-error-shown",
+        "location": "/product/{id}",
+        "signature": "TypeError"
+      },
+      {
+        "id": "T25",
+        "testType": "boundary-value",
+        "defectClass": "boundary-accepted",
+        "location": "POST /api/quotes",
+        "signature": "qty=10"
+      },
+      {
+        "id": "T26",
+        "testType": "pairwise",
+        "defectClass": "combination-wrong",
+        "location": "GET /api/shipping",
+        "signature": "method=express region=remote"
+      },
+      {
+        "id": "T27",
+        "testType": "state-transition",
+        "defectClass": "forbidden-transition",
+        "location": "POST /api/orders/{id}/ship",
+        "signature": "cancelled -> shipped"
+      },
+      {
+        "id": "T28",
+        "testType": "form-validation",
+        "defectClass": "invalid-input-accepted",
+        "location": "/register",
+        "signature": "Email"
+      },
+      {
+        "id": "T29",
+        "testType": "data-integrity",
+        "defectClass": "orphan-row",
+        "location": "order_items.product_id"
+      },
+      {
+        "id": "T30",
+        "testType": "multi-user",
+        "defectClass": "stale-for-other-user",
+        "location": "GET /api/lists/{id}"
+      },
+      {
+        "id": "T31",
+        "testType": "product",
+        "defectClass": "feature-missing",
+        "location": "SHOP-GIFT-MESSAGE"
+      },
+      {
+        "id": "T32",
+        "testType": "user-acceptance",
+        "defectClass": "acceptance-failed",
+        "location": "SHOP-CANCEL"
+      },
+      {
+        "id": "TB-01",
+        "testType": "business-rule",
+        "defectClass": "rule-broken",
+        "location": "SHOP-VAT"
+      },
+      {
+        "id": "T34",
+        "testType": "payment-reconciliation",
+        "defectClass": "balance-mismatch",
+        "location": "GET /api/ledger"
+      },
+      {
+        "id": "T34-charge",
+        "testType": "payment-reconciliation",
+        "defectClass": "balance-mismatch",
+        "location": "GET /api/wallet"
+      },
+      {
+        "id": "T35",
+        "testType": "time-expiry",
+        "defectClass": "expired-still-valid",
+        "location": "GET /api/vouchers/{code}"
+      },
+      {
+        "id": "T36",
+        "testType": "notification",
+        "defectClass": "message-not-sent",
+        "location": "MAIL order-cancelled"
+      },
+      {
+        "id": "T37",
+        "testType": "reporting-accuracy",
+        "defectClass": "report-figure-wrong",
+        "location": "GET /api/reports/sales",
+        "signature": "total"
+      },
+      {
+        "id": "T38",
+        "testType": "audit-trail",
+        "defectClass": "action-not-recorded",
+        "location": "POST /api/admin/prices"
+      },
+      {
+        "id": "T39",
+        "testType": "authentication-session",
+        "defectClass": "session-survives-sign-out",
+        "location": "POST /api/auth/logout"
+      },
+      {
+        "id": "TB-03",
+        "testType": "authorization",
+        "defectClass": "idor-read",
+        "location": "GET /api/orders/{id}"
+      },
+      {
+        "id": "T41",
+        "testType": "vulnerability-scan",
+        "defectClass": "cors-credentials",
+        "location": "/api/v1/*"
+      },
+      {
+        "id": "T41-docs",
+        "testType": "vulnerability-scan",
+        "defectClass": "api-docs-exposed",
+        "location": "/docs"
+      },
+      {
+        "id": "T42",
+        "testType": "penetration",
+        "defectClass": "reflected-script",
+        "location": "/search",
+        "signature": "q"
+      },
+      {
+        "id": "T42-stored",
+        "testType": "penetration",
+        "defectClass": "stored-script",
+        "location": "/notes",
+        "signature": "Note of a visitor"
+      },
+      {
+        "id": "T43",
+        "testType": "sensitive-data",
+        "defectClass": "personal-data-exposed",
+        "location": "GET /api/reviews",
+        "signature": "email"
+      },
+      {
+        "id": "T44-secret",
+        "testType": "secret-configuration",
+        "defectClass": "secret-in-repo",
+        "location": "repo:code config/payment.mjs"
+      },
+      {
+        "id": "T44-config",
+        "testType": "secret-configuration",
+        "defectClass": "unsafe-setting",
+        "location": "repo:code config/production.json",
+        "signature": "debug"
+      },
+      {
+        "id": "T45-login",
+        "testType": "rate-limit-abuse",
+        "defectClass": "no-login-rate-limit",
+        "location": "POST /api/auth/login"
+      },
+      {
+        "id": "T45-guess",
+        "testType": "rate-limit-abuse",
+        "defectClass": "no-rate-limit",
+        "location": "POST /api/vouchers/check"
+      },
+      {
+        "id": "T46",
+        "testType": "file-upload",
+        "defectClass": "dangerous-file-accepted",
+        "location": "POST /api/avatar",
+        "signature": "text/html"
+      },
+      {
+        "id": "T47",
+        "testType": "page-performance",
+        "defectClass": "cwv-cls-poor",
+        "location": "/gallery",
+        "signature": "cls"
+      },
+      {
+        "id": "T48",
+        "testType": "load",
+        "defectClass": "slow-under-load",
+        "location": "GET /api/catalog"
+      },
+      {
+        "id": "T49",
+        "testType": "stress",
+        "defectClass": "no-recovery-after-overload",
+        "location": "GET /api/stock-check"
+      },
+      {
+        "id": "T50",
+        "testType": "spike",
+        "defectClass": "errors-in-spike",
+        "location": "GET /api/flash-sale"
+      },
+      {
+        "id": "T51",
+        "testType": "soak",
+        "defectClass": "memory-growth",
+        "location": "GET /api/ping",
+        "signature": "cacheEntries"
+      },
+      {
+        "id": "T52",
+        "testType": "capacity",
+        "defectClass": "slow-query",
+        "location": "GET /api/history",
+        "signature": "events"
+      },
+      {
+        "id": "T53",
+        "testType": "chaos-failover",
+        "defectClass": "no-graceful-degradation",
+        "location": "GET /api/home",
+        "signature": "recommendations"
+      },
+      {
+        "id": "T54",
+        "testType": "backup-recovery",
+        "defectClass": "restore-incomplete",
+        "location": "reviews"
+      },
+      {
+        "id": "T55",
+        "testType": "network-condition",
+        "defectClass": "stuck-when-offline",
+        "location": "/offline-note",
+        "signature": "Saving"
+      },
+      {
+        "id": "T55-twice",
+        "testType": "network-condition",
+        "defectClass": "done-twice",
+        "location": "/tip"
+      },
+      {
+        "id": "T55-forgot",
+        "testType": "network-condition",
+        "defectClass": "forgotten-after-lost-answer",
+        "location": "/tip"
+      },
+      {
+        "id": "T56",
+        "testType": "visual-regression",
+        "defectClass": "visual-change",
+        "location": "/brand"
+      },
+      {
+        "id": "T57",
+        "testType": "responsive",
+        "defectClass": "horizontal-overflow",
+        "location": "/size-table"
+      },
+      {
+        "id": "T57-cut",
+        "testType": "responsive",
+        "defectClass": "content-cut-off",
+        "location": "/delivery-prices"
+      },
+      {
+        "id": "T58",
+        "testType": "cross-browser",
+        "defectClass": "browser-difference",
+        "location": "/calendar",
+        "signature": "userAgentData"
+      },
+      {
+        "id": "TB-05",
+        "testType": "accessibility",
+        "defectClass": "a11y-violation",
+        "location": "/",
+        "signature": "button-name"
+      },
+      {
+        "id": "T60",
+        "testType": "usability",
+        "defectClass": "ux-unclear-action",
+        "location": "/confirm"
+      },
+      {
+        "id": "T61",
+        "testType": "localization",
+        "defectClass": "untranslated-text",
+        "location": "/ne",
+        "signature": "cart.free_delivery"
+      },
+      {
+        "id": "T61-sentence",
+        "testType": "localization",
+        "defectClass": "untranslated-text",
+        "location": "/ne",
+        "signature": "Gifts for every festival"
+      },
+      {
+        "id": "T61-place",
+        "testType": "localization",
+        "defectClass": "unfilled-placeholder",
+        "location": "/ne",
+        "signature": "{{count}}"
+      },
+      {
+        "id": "T62-image",
+        "testType": "content-link-seo",
+        "defectClass": "broken-image",
+        "location": "/story",
+        "signature": "/img/missing.png"
+      },
+      {
+        "id": "T62-link",
+        "testType": "content-link-seo",
+        "defectClass": "broken-link",
+        "location": "/story",
+        "signature": "/story/first-year"
+      },
+      {
+        "id": "T62-description",
+        "testType": "content-link-seo",
+        "defectClass": "missing-description",
+        "location": "/story"
+      },
+      {
+        "id": "T62-heading",
+        "testType": "content-link-seo",
+        "defectClass": "missing-main-heading",
+        "location": "/care",
+        "signature": "no visible h1"
+      },
+      {
+        "id": "T62-title",
+        "testType": "content-link-seo",
+        "defectClass": "general-title",
+        "location": "/care",
+        "signature": "general site title"
+      },
+      {
+        "id": "T62-dead-end",
+        "testType": "content-link-seo",
+        "defectClass": "dead-end",
+        "location": "/parcel"
+      },
+      {
+        "id": "T63",
+        "testType": "installation-deployment",
+        "defectClass": "upgrade-loses-settings",
+        "location": "upgrade",
+        "signature": "port"
+      },
+      {
+        "id": "T64",
+        "testType": "monitoring-logging",
+        "defectClass": "secret-in-log",
+        "location": "POST /api/auth/login",
+        "signature": "password"
+      },
+      {
+        "id": "T64-trace",
+        "testType": "monitoring-logging",
+        "defectClass": "event-not-traceable",
+        "location": "POST /api/auth/login"
+      },
+      {
+        "id": "T64-silent",
+        "testType": "monitoring-logging",
+        "defectClass": "event-not-logged",
+        "location": "GET /api/admin/audit"
+      },
+      {
+        "id": "T64-alert",
+        "testType": "monitoring-logging",
+        "defectClass": "no-alert",
+        "location": "GET /api/home"
+      }
+    ]
+  },
+  "stackTags": [
+    "typescript"
   ]
 }

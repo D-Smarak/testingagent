@@ -1,6 +1,6 @@
 // ta-bench — reproducible full-stack benchmark (M9 Phase 9E). Suite B = external portability fixture (ta-bench-shop).
 //
-//   npx tsx scripts/ta-bench/run.ts --suite B [--fixture-url http://127.0.0.1:18480]
+//   npx tsx scripts/ta-bench/run.ts --suite B [--fixture-url http://127.0.0.1:18490]
 //
 // Arm 1 (M8 baseline): the existing engines only — web route matrix (axe, headers, HTTP errors), bounded web explorer,
 //   API contract. Arm 2 (M9 full stack): the same engine findings + requirement oracles authored from the fixture's
@@ -18,7 +18,7 @@ import {root, state} from '../../apps/coordinator/src/config.ts';
 import {reportRows} from '../phase-a/report-db.ts';
 
 const arg = (n: string, d?: string) => (process.argv.includes('--' + n) ? process.argv[process.argv.indexOf('--' + n) + 1] : d);
-const fixture = arg('fixture-url', 'http://127.0.0.1:18480')!;
+const fixture = arg('fixture-url', 'http://127.0.0.1:18490')!;
 const project = 'ta-bench-shop';
 const outDir = path.join(state, 'reports/phase-a/M9');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'scripts/ta-bench/manifest.json'), 'utf8'));

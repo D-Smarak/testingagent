@@ -1,0 +1,539 @@
+{
+  "at": "2026-12-31T23:10:01.296Z",
+  "summary": {
+    "pass": 48,
+    "incomplete": 2,
+    "cannotRun": 0,
+    "planted": 71,
+    "found": 69,
+    "missed": 2,
+    "falseAlarms": 0
+  },
+  "rows": [
+    {
+      "key": "static-analysis",
+      "result": "pass",
+      "found": [
+        "T04"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "dependency-licence",
+      "result": "incomplete",
+      "found": [
+        "T08"
+      ],
+      "missed": [
+        "T08-licence"
+      ],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "api-response",
+      "result": "pass",
+      "found": [
+        "T09-error",
+        "T09-body",
+        "T09-slow"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "api-contract",
+      "result": "pass",
+      "found": [
+        "T10"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "api-integration",
+      "result": "pass",
+      "found": [
+        "T11"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "api-fuzz",
+      "result": "pass",
+      "found": [
+        "TB-04"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "webhook",
+      "result": "pass",
+      "found": [
+        "T13"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "idempotency",
+      "result": "pass",
+      "found": [
+        "T14"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "concurrency",
+      "result": "pass",
+      "found": [
+        "T15"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "background-job",
+      "result": "pass",
+      "found": [
+        "T16"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "smoke",
+      "result": "pass",
+      "found": [
+        "T17-offers",
+        "T17-ready"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "sanity",
+      "result": "pass",
+      "found": [
+        "T18"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "ui-functional",
+      "result": "pass",
+      "found": [
+        "T19-script",
+        "TB-02"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "end-to-end",
+      "result": "pass",
+      "found": [
+        "T20"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "system",
+      "result": "pass",
+      "found": [
+        "T21"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "regression",
+      "result": "pass",
+      "found": [
+        "T22"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "exploratory",
+      "result": "pass",
+      "found": [
+        "T23"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "negative",
+      "result": "pass",
+      "found": [
+        "TB-06"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "boundary-value",
+      "result": "pass",
+      "found": [
+        "T25"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "pairwise",
+      "result": "pass",
+      "found": [
+        "T26"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "state-transition",
+      "result": "pass",
+      "found": [
+        "T27"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "form-validation",
+      "result": "pass",
+      "found": [
+        "T28"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "data-integrity",
+      "result": "pass",
+      "found": [
+        "T29"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "multi-user",
+      "result": "pass",
+      "found": [
+        "T30"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "product",
+      "result": "pass",
+      "found": [
+        "T31"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "user-acceptance",
+      "result": "pass",
+      "found": [
+        "T32"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "business-rule",
+      "result": "pass",
+      "found": [
+        "TB-01"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "payment-reconciliation",
+      "result": "pass",
+      "found": [
+        "T34",
+        "T34-charge"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "time-expiry",
+      "result": "pass",
+      "found": [
+        "T35"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "notification",
+      "result": "pass",
+      "found": [
+        "T36"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "reporting-accuracy",
+      "result": "pass",
+      "found": [
+        "T37"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "audit-trail",
+      "result": "pass",
+      "found": [
+        "T38"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "authentication-session",
+      "result": "pass",
+      "found": [
+        "T39"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "authorization",
+      "result": "pass",
+      "found": [
+        "TB-03"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "vulnerability-scan",
+      "result": "pass",
+      "found": [
+        "T41",
+        "T41-docs"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "penetration",
+      "result": "pass",
+      "found": [
+        "T42",
+        "T42-stored"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "sensitive-data",
+      "result": "pass",
+      "found": [
+        "T43"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "secret-configuration",
+      "result": "pass",
+      "found": [
+        "T44-secret",
+        "T44-config"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "rate-limit-abuse",
+      "result": "pass",
+      "found": [
+        "T45-login",
+        "T45-guess"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "file-upload",
+      "result": "pass",
+      "found": [
+        "T46"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "page-performance",
+      "result": "pass",
+      "found": [
+        "T47"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "visual-regression",
+      "result": "pass",
+      "found": [
+        "T56"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "responsive",
+      "result": "pass",
+      "found": [
+        "T57",
+        "T57-cut"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "cross-browser",
+      "result": "pass",
+      "found": [
+        "T58"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "accessibility",
+      "result": "pass",
+      "found": [
+        "TB-05"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "usability",
+      "result": "incomplete",
+      "found": [],
+      "missed": [
+        "T60"
+      ],
+      "falseAlarms": [],
+      "notes": [
+        "planted: job blocked, Visual review: 0/8 screenshots conclusive (0 cached), 0 confirmed finding(s), 0 rejected by confirmation. Not judged: No free model candidate is available for tier vision: nvidia/nemotron-3.5-super-vl:free skipped:unprobed",
+        "clean: job blocked, Visual review: 0/8 screenshots conclusive (0 cached), 0 confirmed finding(s), 0 rejected by confirmation. Not judged: No free model candidate is available for tier vision: nvidia/nemotron-3.5-super-vl:free skipped:unprobed"
+      ]
+    },
+    {
+      "key": "localization",
+      "result": "pass",
+      "found": [
+        "T61",
+        "T61-sentence",
+        "T61-place"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "content-link-seo",
+      "result": "pass",
+      "found": [
+        "T62-image",
+        "T62-link",
+        "T62-description",
+        "T62-heading",
+        "T62-title",
+        "T62-dead-end"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "installation-deployment",
+      "result": "pass",
+      "found": [
+        "T63"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    },
+    {
+      "key": "monitoring-logging",
+      "result": "pass",
+      "found": [
+        "T64",
+        "T64-trace",
+        "T64-silent",
+        "T64-alert"
+      ],
+      "missed": [],
+      "falseAlarms": [],
+      "notes": []
+    }
+  ]
+}

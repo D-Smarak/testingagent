@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exact-value scan; emit only filenames and credential labels, never values."""
-import pathlib,json
+import gzip,pathlib,json
 R=pathlib.Path(__file__).resolve().parents[1];K=R/'.secrets';secrets={}
 runtime=json.loads((K/'runtime.json').read_text())
 for k in ['adminToken','databasePassword','s3SecretKey','grafanaPassword','resticPassword']:secrets[k]=runtime[k].encode()
@@ -17,6 +17,7 @@ candidates=[p for folder in ['spool','reports','logs'] for p in (R/'.state'/fold
 for p in candidates:
   if not p.is_file() or '.secrets' in p.parts:continue
   checked+=1;data=p.read_bytes()
+  if p.name.endswith('.json.gz'):data+=b'\n'+gzip.decompress(data)  # old recordings are kept compressed; a damaged one stops the check
   for label,value in secrets.items():
    if len(value)>12 and value in data:found.append({'file':str(p.relative_to(R)),'credential':label})
 result={'status':'pass' if not found else 'fail','filesScanned':checked,'workingTreeFiles':len(tree),'findings':found};(R/'.state/reports/credential-leak-check.json').write_text(json.dumps(result,indent=2));print(json.dumps(result));raise SystemExit(bool(found))
