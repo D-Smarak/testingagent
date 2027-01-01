@@ -38,7 +38,9 @@ export const credentialRefSchema = z.string().regex(/^bao:testingagent\/targets\
 export const accountRoleSchema = z.enum(['userA', 'userB', 'admin', 'creator', 'bruteforce', 'user1', 'user2', 'host1', 'host2', 'seller1', 'seller2',
   // Marketplace web apps: shop, company and platform staff roles.
   'vendorOwner', 'vendorManager', 'vendorCashier', 'corporateOwner', 'corporateAdmin', 'corporateApprover', 'corporateBuyer', 'corporateFinance', 'corporateViewer', 'otherVendorOwner', 'otherCompanyOwner',
-  'platformStaff', 'platformSupport', 'editorialAuthor', 'editorialPublisher']);
+  'platformStaff', 'platformSupport', 'editorialAuthor', 'editorialPublisher',
+  // Point-of-sale apps: the people of one outlet, the owner of another one, and the sales team.
+  'outletOwner', 'outletManager', 'outletWaiter', 'outletBarista', 'otherOutletOwner', 'salesAgent']);
 
 export const safetyPolicySchema = z.object({
   allowMutatingHttp: z.boolean().default(false),

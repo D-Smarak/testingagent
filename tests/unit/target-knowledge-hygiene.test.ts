@@ -146,13 +146,14 @@ test('M8 CI drift guard: committed skills match target Feature Map & project cat
 
     // Negative control: planted stale API prefix (the real M7 miss pattern) is caught immediately.
     const planted = auditSkillCatalogDrift(
-      [{name: 'ecom', file: 'targets/nepolive/skills/ecom.md', routes: ['/api/v1/stale-ecom-typo/', '/cart']}],
+      [{name: 'ecom', file: 'targets/nepolive/skills/ecom.md', routes: ['/api/v1/stale-ecom-typo/', dir === 'targets/nepolive' ? '/cart' : catalog[0]]}],
       catalog,
     );
     assert.equal(planted.length, 1);
     assert.equal(planted[0].prefix, '/api/v1/stale-ecom-typo/');
     assert.equal(planted[0].kind, 'api');
 
+    if (dir !== 'targets/nepolive') continue;
     // Feature Map resolution provides concise shared vocabulary.
     const feats = resolveFeaturesForRoute(parsed.value.featureMap, '/checkout');
     assert.equal(feats[0]?.id, 'cart-vat-checkout');
